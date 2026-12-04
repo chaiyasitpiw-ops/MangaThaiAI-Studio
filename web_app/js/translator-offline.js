@@ -419,7 +419,15 @@ async function translateBatchClient(texts, sourceLang, tone, glossary) {
 /**
  * Translate a manga/webtoon page using Smart Speech-Bubble Detection + Fast Cropped OCR + Batch Natural Thai.
  */
-export async function translatePageOffline(srcOrBlob, options = {}) {
+let ocrChain = Promise.resolve();
+export function translatePageOffline(srcOrBlob, options = {}) {
+  // Serialize: Tesseract worker + canvases must never run concurrently (iOS crash)
+  const run = ocrChain.then(() => translatePageOfflineInner(srcOrBlob, options));
+  ocrChain = run.catch(() => {});
+  return run;
+}
+
+async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const {
     sourceLang = 'auto',
     sourceUrl = '',
@@ -476,7 +484,9 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     }
   }
 
+  const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
   if (!detectedRegions.length) {
+    freeSlices();
     return { bubbles: [], width: imgW, height: imgH };
   }
 
@@ -488,7 +498,16 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
 
     const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg);
-    const { data } = await worker.recognize(cropCanvas);
+    let data;
+    try {
+      ({ data } = await worker.recognize(cropCanvas));
+    } catch (err) {
+      try { await cachedWorker?.terminate(); } catch {}
+      cachedWorker = null;
+      cropCanvas.width = 0; cropCanvas.height = 0;
+      continue;
+    }
+    cropCanvas.width = 0; cropCanvas.height = 0;
 
     const conf = data?.confidence ?? 0;
     if (conf < 46) continue;
@@ -499,6 +518,7 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     ocrHits.push({ reg, text: cleaned });
   }
 
+  freeSlices();
   if (!ocrHits.length) {
     return { bubbles: [], width: imgW, height: imgH };
   }

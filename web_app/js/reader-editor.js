@@ -257,6 +257,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
     const img = await loadImageElement(blob || page.imageUrl);
     state.imgCache.set(page.id, img);
+    // LRU cap: keep decoded images few so iOS Safari never runs out of memory
+    while (state.imgCache.size > 4) {
+      const oldest = state.imgCache.keys().next().value;
+      state.imgCache.delete(oldest);
+    }
     return img;
   }
 
@@ -277,9 +282,14 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
     try {
       const img = await ensurePageImage(page);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const maxRenderW = Math.min(img.naturalWidth, 1280 * dpr);
-      const scale = maxRenderW / img.naturalWidth;
+      // iOS-safe: cap width 900px and total pixels ~3.5M per canvas
+      const maxRenderW = Math.min(img.naturalWidth, 900);
+      let scale = maxRenderW / img.naturalWidth;
+      const px = img.naturalWidth * scale * img.naturalHeight * scale;
+      if (px > 3500000) scale *= Math.sqrt(3500000 / px);
+      canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
+      canvas.style.aspectRatio = canvas.dataset.ratio;
+      canvas.dataset.painted = '1';
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
 
@@ -322,7 +332,32 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
   // ─── RENDER READER (WEBTOON vs MANGA PAGED + END-OF-CHAPTER NEXT LINK) ────
 
+  let lazyIO = null;
+  function lazyObserve(canvas, page) {
+    if (lazyIO) lazyIO.disconnect();
+    if (!state._lazyList) state._lazyList = [];
+    canvas._page = page;
+    state._lazyList.push(canvas);
+    if (!lazyIO) {
+      lazyIO = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          const c = e.target;
+          if (e.isIntersecting) {
+            if (c.dataset.painted !== '1' && c._page) paintPageCanvas(c, c._page);
+          } else if (c.dataset.painted === '1') {
+            // release backing store of far-away pages
+            c.dataset.painted = '0';
+            c.width = 1; c.height = 1;
+          }
+        }
+      }, { rootMargin: '1200px 0px' });
+    }
+    state._lazyList.forEach((c) => lazyIO.observe(c));
+  }
+
   async function renderReaderView() {
+    if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
+    state._lazyList = [];
     const mode = modeSelect.value || 'webtoon';
     pagesEl.innerHTML = '';
 
@@ -362,7 +397,9 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
       pagesEl.appendChild(card);
       const canvas = card.querySelector('canvas');
-      paintPageCanvas(canvas, page);
+      canvas.style.minHeight = '240px';
+      if (isPaged) paintPageCanvas(canvas, page);
+      else lazyObserve(canvas, page);
 
       card.querySelector('[data-action="translate"]').addEventListener('click', (e) => {
         e.stopPropagation();

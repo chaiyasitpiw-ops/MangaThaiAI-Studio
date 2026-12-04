@@ -728,3 +728,7 @@ async function boot() {
 }
 
 boot();
+
+// Global safety net: never let a stray error freeze the UI
+window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); e.preventDefault(); });
+window.addEventListener('error', (e) => console.warn('error', e.message));
