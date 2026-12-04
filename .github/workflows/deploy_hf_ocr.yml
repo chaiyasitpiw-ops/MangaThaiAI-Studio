@@ -1,0 +1,46 @@
+name: Deploy OCR Backend to Hugging Face Space
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "hf_space/**"
+      - ".github/workflows/deploy_hf_ocr.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install huggingface_hub
+        run: pip install -q huggingface_hub
+
+      - name: Upload hf_space to Chaiyasit2545/mangathai-ocr
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os
+          from huggingface_hub import HfApi
+
+          token = os.environ.get("HF_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("HF_TOKEN secret is missing")
+
+          api = HfApi(token=token)
+          api.upload_folder(
+              folder_path="hf_space",
+              repo_id="Chaiyasit2545/mangathai-ocr",
+              repo_type="space",
+              commit_message="Deploy MangaThai OCR backend from GitHub Actions",
+          )
+          print("Uploaded hf_space/ to https://huggingface.co/spaces/Chaiyasit2545/mangathai-ocr")
+          EOF

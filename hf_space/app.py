@@ -9,15 +9,27 @@ import easyocr
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-LANGS = {'en': ['en'], 'ja': ['ja', 'en'], 'ko': ['ko', 'en'], 'zh': ['ch_sim', 'en'], 'auto': ['en']}
-GTX = {'en': 'en', 'ja': 'ja', 'ko': 'ko', 'zh': 'zh-CN', 'auto': 'auto'}
+LANGS = {
+    'en': ['en'],
+    'ja': ['ja', 'en'], 'jp': ['ja', 'en'],
+    'ko': ['ko', 'en'], 'kr': ['ko', 'en'],
+    'zh': ['ch_sim', 'en'], 'cn': ['ch_sim', 'en'],
+    'auto': ['en'],
+}
+GTX = {
+    'en': 'en',
+    'ja': 'ja', 'jp': 'ja',
+    'ko': 'ko', 'kr': 'ko',
+    'zh': 'zh-CN', 'cn': 'zh-CN',
+    'auto': 'auto',
+}
 readers = {}
 
 def reader(lang):
-    key = lang if lang in LANGS else 'en'
-    if key not in readers:
-        readers[key] = easyocr.Reader(LANGS[key], gpu=False)
-    return readers[key]
+    langs = tuple(LANGS.get(lang, ['en']))
+    if langs not in readers:
+        readers[langs] = easyocr.Reader(list(langs), gpu=False)
+    return readers[langs]
 
 def translate(text, lang):
     for _ in range(3):
