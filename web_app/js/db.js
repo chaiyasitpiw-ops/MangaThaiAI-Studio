@@ -222,10 +222,10 @@ export async function deleteGlossaryEntry(id) {
 
 // ─── SETTINGS (LocalStorage) ─────────────────────────────────────────────────
 
-const SETTINGS_KEY = 'mangathai_x_settings_v1';
+const SETTINGS_KEY = 'mangathai_x_settings_v2';
 
 export const DEFAULT_SETTINGS = {
-  engine: 'gemini',             // 'gemini' | 'offline'
+  engine: 'offline',            // 'offline' (Smart Bubble Auto - Zero Setup) | 'gemini' (Optional Pro AI)
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
   workerUrl: '',                // Optional Cloudflare Worker URL for web crawling

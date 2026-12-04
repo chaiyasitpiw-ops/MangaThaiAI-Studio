@@ -220,22 +220,13 @@ function syncHeaderEngineStatus() {
   const s = getSettings();
   const dot = document.getElementById('engineStatusDot');
   const label = document.getElementById('engineStatusLabel');
-  const tipCard = document.getElementById('setupTipCard');
 
-  if (s.engine === 'gemini') {
-    if (s.geminiApiKey) {
-      dot.className = 'engine-dot';
-      label.textContent = 'Gemini AI พร้อมใช้';
-      if (tipCard) tipCard.style.display = 'none';
-    } else {
-      dot.className = 'engine-dot warn';
-      label.textContent = 'รอใส่คีย์ Gemini';
-      if (tipCard) tipCard.style.display = 'block';
-    }
+  if (s.engine === 'gemini' && s.geminiApiKey) {
+    dot.className = 'engine-dot';
+    label.textContent = 'Gemini AI';
   } else {
     dot.className = 'engine-dot';
-    label.textContent = 'OCR ออฟไลน์';
-    if (tipCard) tipCard.style.display = 'none';
+    label.textContent = 'พร้อมแปล 24 ชม.';
   }
 }
 
@@ -603,7 +594,7 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
 });
 
 document.getElementById('engineStatusChip').addEventListener('click', () => switchTab('settings'));
-document.getElementById('btnGoSettingsFromTip').addEventListener('click', () => switchTab('settings'));
+document.getElementById('btnGoSettingsFromTip')?.addEventListener('click', () => switchTab('settings'));
 document.getElementById('btnHomeSeeAll').addEventListener('click', () => switchTab('library'));
 
 document.getElementById('btnToggleTheme').addEventListener('click', () => {

@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v2.2 (Artwork-Safe OCR + GTX Thai)
-const CACHE_NAME = 'mangathai-x-v2.2.0';
+// MangaThai X — Offline-First Service Worker v3.0 (Smart Speech-Bubble Detector + Zero-Setup)
+const CACHE_NAME = 'mangathai-x-v3.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',

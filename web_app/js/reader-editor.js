@@ -364,10 +364,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
 
       let result;
-      if (settings.engine === 'gemini') {
-        if (!settings.geminiApiKey) {
-          throw new Error('ยังไม่ได้ใส่ Gemini API Key — ไปที่ "ตั้งค่า" หรือสลับเป็นโหมด OCR ออฟไลน์');
-        }
+      const useGemini = settings.engine === 'gemini' && Boolean(settings.geminiApiKey);
+      if (useGemini) {
         result = await translatePageWithGemini(src, {
           apiKey: settings.geminiApiKey,
           model: settings.geminiModel || 'gemini-2.5-flash',
@@ -381,6 +379,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       } else {
         result = await translatePageOffline(src, {
           sourceLang: state.series?.sourceLang || settings.sourceLang,
+          sourceUrl: state.chapter?.sourceUrl || '',
           tone: state.series?.tone || settings.tone,
           glossary,
           onProgress: (msg) => {
@@ -393,13 +392,17 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       page.width = result.width || page.width;
       page.height = result.height || page.height;
       page.translated = true;
-      page.engineUsed = settings.engine;
+      page.engineUsed = useGemini ? 'gemini' : 'smart_auto';
       // Save bubble translations (without bloated duplicate remote blobs) so unlimited chapters stay fast
       await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
 
       const canvas = document.getElementById(`readerCanvas_${idx}`);
       if (canvas) await paintPageCanvas(canvas, page);
-      if (statusEl) statusEl.textContent = `✅ แปลแล้ว (${page.bubbles.length} บับเบิล)`;
+      if (statusEl) {
+        statusEl.textContent = page.bubbles.length
+          ? `✅ แปลแล้ว (${page.bubbles.length} บับเบิล)`
+          : '✅ ตรวจแล้ว (ไม่มีบทพูด)';
+      }
       updateSubtitle();
       await saveReadingProgress();
     } catch (err) {
@@ -417,12 +420,6 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       state.queueRunning = false;
       btnTranslateAll.textContent = '▶ แปลต่อ';
       showToast('หยุดการแปลชั่วคราวแล้ว (กด "แปลต่อ" ได้ทุกเมื่อ)');
-      return;
-    }
-
-    const settings = getSettings();
-    if (settings.engine === 'gemini' && !settings.geminiApiKey) {
-      showToast('กรุณาใส่ Gemini API Key ในแท็บ "ตั้งค่า" หรือสลับเป็นโหมดออฟไลน์ก่อนครับ', 3800);
       return;
     }
 
