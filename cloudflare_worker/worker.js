@@ -112,13 +112,33 @@ async function handleOcr(request, env) {
   }
 }
 
-async function handleTranslate(request) {
+async function handleTranslate(request, env) {
   let body;
   try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
   const q = String(body.q || '').trim();
+  if (!q) return jsonResponse({ translated: '' });
+
+  // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
+  if (env.AI) {
+    try {
+      const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.'
+          },
+          { role: 'user', content: q }
+        ],
+        max_tokens: 600
+      });
+      const translated = String(out?.response || '').trim();
+      if (translated) return jsonResponse({ translated });
+    } catch {}
+  }
+
+  // 2. Fallback to Google GTX
   const sl = String(body.sl || 'auto').trim() || 'auto';
   const tl = String(body.tl || 'th').trim() || 'th';
-  if (!q) return jsonResponse({ translated: '' });
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
     const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
@@ -150,7 +170,7 @@ export default {
     }
 
     if (reqUrl.pathname === '/translate' && request.method === 'POST') {
-      return handleTranslate(request);
+      return handleTranslate(request, env);
     }
 
     if (reqUrl.pathname === '/extract') {
