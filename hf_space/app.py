@@ -74,7 +74,7 @@ def do_translate(body: dict):
         x0, x1 = max(0, int(min(xs)) - pad), min(W, int(max(xs)) + pad)
         y0, y1 = max(0, int(min(ys)) - pad), min(H, int(max(ys)) + pad)
         th = translate(text, lang)
-        if not th: continue
+        if not th or (th.strip() == text.strip() and len(text) < 6): continue
         bg, fg = colors(arr, x0, y0, x1, y1)
         bubbles.append({'id': f'hf_{int(time.time()*1000)%100000}_{i}',
             'xmin': round(x0 / W * 1000), 'xmax': round(x1 / W * 1000),
