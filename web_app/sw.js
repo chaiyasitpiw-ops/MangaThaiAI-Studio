@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v2.1 (Universal Link Engine)
-const CACHE_NAME = 'mangathai-x-v2.1.0';
+// MangaThai X — Offline-First Service Worker v2.2 (Artwork-Safe OCR + GTX Thai)
+const CACHE_NAME = 'mangathai-x-v2.2.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -43,6 +43,7 @@ self.addEventListener('fetch', (event) => {
 
   const isApi =
     url.hostname.includes('generativelanguage.googleapis.com') ||
+    url.hostname.includes('translate.googleapis.com') ||
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
     url.hostname.includes('mangadex.network') ||

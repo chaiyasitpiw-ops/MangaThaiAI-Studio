@@ -680,6 +680,19 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
   btnClose.addEventListener('click', closeReader);
   btnTranslateAll.addEventListener('click', () => translateAllPages(state.currentPageIndex));
+  document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
+    drawer.classList.remove('open');
+    state.cancelQueue = true;
+    state.queueRunning = false;
+    for (const p of state.pages) {
+      p.bubbles = [];
+      p.translated = false;
+      await savePage({ ...p, imageBlob: p.imageUrl ? null : p.imageBlob });
+    }
+    await renderReaderView();
+    showToast('ล้างคำแปลเก่าแล้ว กำลังแปลทั้งตอนใหม่...');
+    translateAllPages(0);
+  });
   btnPrev.addEventListener('click', () => stepPage(-1));
   btnNext.addEventListener('click', () => stepPage(1));
 

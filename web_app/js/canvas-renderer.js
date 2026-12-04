@@ -90,20 +90,32 @@ export function sampleBubbleColors(ctx, x, y, w, h, canvasW, canvasH) {
     const b = Math.round(bSum / count);
     const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
 
-    // Snap near-white bubbles to crisp white & near-black bubbles to crisp dark
-    if (luminance > 215) {
-      return { bgColor: '#ffffff', textColor: '#111111' };
+    // Measure color uniformity & chroma around perimeter to distinguish speech bubbles from colorful artwork
+    let varSum = 0;
+    for (let px = 0; px < sw; px += stepX) {
+      for (const py of [1, Math.max(0, sh - 2)]) {
+        const idx = (py * sw + px) * 4;
+        varSum += ((data[idx] - r) ** 2 + (data[idx + 1] - g) ** 2 + (data[idx + 2] - b) ** 2) / 3;
+      }
     }
-    if (luminance < 48) {
-      return { bgColor: '#111111', textColor: '#ffffff' };
+    const stdDev = Math.sqrt(varSum / Math.max(1, count / 2));
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    const isUniform = stdDev < 36 && chroma < 52;
+
+    if (luminance > 210) {
+      return { bgColor: '#ffffff', textColor: '#111111', isUniform };
+    }
+    if (luminance < 50) {
+      return { bgColor: '#111111', textColor: '#ffffff', isUniform };
     }
     const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
     return {
       bgColor: hex,
-      textColor: luminance > 135 ? '#111111' : '#ffffff'
+      textColor: luminance > 135 ? '#111111' : '#ffffff',
+      isUniform
     };
   } catch {
-    return { bgColor: '#ffffff', textColor: '#111111' };
+    return { bgColor: '#ffffff', textColor: '#111111', isUniform: true };
   }
 }
 
@@ -117,29 +129,42 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const w = Math.max(16, ((bubble.xmax - bubble.xmin) / 1000) * imgW);
   const h = Math.max(16, ((bubble.ymax - bubble.ymin) / 1000) * imgH);
 
-  const shape = bubble.shape || 'ellipse';
+  let shape = bubble.shape || 'ellipse';
   let bgColor = bubble.bgColor;
   let textColor = bubble.textColor;
+  let isUniform = true;
 
   if (!bgColor || bgColor === 'auto') {
     const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
     bgColor = sampled.bgColor;
+    isUniform = sampled.isUniform;
     if (!textColor || textColor === 'auto') textColor = sampled.textColor;
   }
   if (!textColor || textColor === 'auto') {
     textColor = '#111111';
   }
 
-  // 1. Clean original text backdrop
+  // Artwork protection guard: never erase huge chunks of original art or colorful non-bubble scenes
+  const isManual = String(bubble.id || '').startsWith('manual_');
+  const normArea = ((bubble.xmax - bubble.xmin) / 1000) * ((bubble.ymax - bubble.ymin) / 1000);
+  const isSuspiciouslyGiant = !isManual && ((w > imgW * 0.68 && h > imgW * 0.68) || normArea > 0.28);
+  if (isSuspiciouslyGiant) {
+    shape = 'transparent';
+  } else if (!isManual && (!bubble.bgColor || bubble.bgColor === 'auto') && !isUniform) {
+    // Colorful artwork behind text -> preserve original art & draw crisp outlined text instead!
+    shape = 'transparent';
+  }
+
+  // 1. Clean original text backdrop (only on real uniform speech bubbles)
   if (shape !== 'transparent') {
     ctx.save();
     ctx.fillStyle = bgColor;
     ctx.shadowColor = bgColor;
-    ctx.shadowBlur = Math.max(2, Math.min(w, h) * 0.04);
+    ctx.shadowBlur = Math.min(4, Math.max(1.5, Math.min(w, h) * 0.025));
 
     if (shape === 'ellipse') {
       ctx.beginPath();
-      ctx.ellipse(x + w / 2, y + h / 2, w * 0.51, h * 0.51, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w / 2, y + h / 2, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (shape === 'rounded') {
       const r = Math.min(w, h) * 0.18;
