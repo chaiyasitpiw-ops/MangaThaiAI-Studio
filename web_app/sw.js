@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v3.0 (Smart Speech-Bubble Detector + Zero-Setup)
-const CACHE_NAME = 'mangathai-x-v3.0.0';
+// MangaThai X — Offline-First Service Worker v3.1 (Fast Batch + Live ETA + Natural Thai)
+const CACHE_NAME = 'mangathai-x-v3.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -49,6 +49,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('mangadex.network') ||
     url.hostname.includes('r.jina.ai') ||
     url.hostname.includes('wsrv.nl') ||
+    url.hostname.includes('weserv.nl') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/image') ||
     url.pathname.startsWith('/extract');

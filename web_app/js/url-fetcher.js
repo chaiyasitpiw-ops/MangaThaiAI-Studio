@@ -272,43 +272,59 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   throw fallbackErr;
 }
 
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Fetch a remote image URL as a clean Blob so Canvas & Gemini Vision can read pixels without CORS taint.
- * Fallback chain: Direct CORS -> User's Cloudflare Worker -> wsrv.nl (Free Global CORS Image CDN).
+ * Fetch a remote image URL as a clean Blob so Canvas & AI can read pixels without CORS taint.
+ * Resilient fallback chain with width-safe sizing & retry for tall webtoon strips.
  */
 export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
   const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
+  const enc = encodeURIComponent(imageUrl);
 
+  const candidates = [];
   // 1. Direct CORS fetch (fastest when CDN allows CORS)
-  try {
-    const direct = await fetch(imageUrl, { mode: 'cors' });
-    if (direct.ok) {
-      const blob = await direct.blob();
-      if (blob.size > 500 && blob.type.startsWith('image/')) return blob;
-    }
-  } catch {}
-
-  // 2. User's Cloudflare Worker proxy (handles Referer-locked CDNs like Webtoons!)
+  candidates.push({ url: imageUrl, opts: { mode: 'cors' }, timeout: 9000 });
+  // 2. User's Cloudflare Worker proxy (best for Referer-locked CDNs)
   if (cleanWorker) {
+    candidates.push({
+      url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
+      opts: { mode: 'cors' },
+      timeout: 14000
+    });
+  }
+  // 3. wsrv.nl global CDN (width-capped cleanly so huge 10000px webtoon strips never fail!)
+  candidates.push({
+    url: `https://wsrv.nl/?url=${enc}&w=1400&we&output=jpg&q=85`,
+    opts: { mode: 'cors' },
+    timeout: 14000
+  });
+  // 4. Secondary images.weserv.nl mirror with lighter compression
+  candidates.push({
+    url: `https://images.weserv.nl/?url=${enc}&w=1100&we&output=jpg&q=80`,
+    opts: { mode: 'cors' },
+    timeout: 14000
+  });
+
+  for (const c of candidates) {
     try {
-      const proxyUrl = `${cleanWorker}/image?url=${encodeURIComponent(imageUrl)}&referer=${encodeURIComponent(referer || '')}`;
-      const res = await fetch(proxyUrl);
+      const res = await fetchWithTimeout(c.url, c.opts, c.timeout);
       if (res.ok) {
         const blob = await res.blob();
-        if (blob.size > 500) return blob;
+        if (blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) {
+          return blob;
+        }
       }
     } catch {}
   }
 
-  // 3. Automatic zero-config global CORS image relay (wsrv.nl — Cloudflare-backed, free 24/7!)
-  try {
-    const wsrvUrl = `https://wsrv.nl/?url=${encodeURIComponent(imageUrl)}&output=jpg&q=88`;
-    const wsrvRes = await fetch(wsrvUrl, { mode: 'cors' });
-    if (wsrvRes.ok) {
-      const blob = await wsrvRes.blob();
-      if (blob.size > 500 && blob.type.startsWith('image/')) return blob;
-    }
-  } catch {}
-
-  throw new Error('โหลดภาพไม่ได้ (เว็บต้นทางล็อก Referer — แนะนำตั้งค่า Cloudflare Worker ฟรีในหน้าตั้งค่า)');
+  throw new Error('โหลดภาพผ่าน CORS ไม่สำเร็จ');
 }

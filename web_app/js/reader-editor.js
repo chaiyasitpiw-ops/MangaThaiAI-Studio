@@ -44,6 +44,21 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function formatDurationTh(totalSec) {
+  const s = Math.max(0, Math.round(totalSec));
+  if (s < 60) return `${s} วิ`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `${m} นาที ${rem} วิ` : `${m} นาที`;
+}
+
+function formatClock(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(s / 60);
+  const rem = String(s % 60).padStart(2, '0');
+  return `${m}:${rem}`;
+}
+
 export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl }) {
   const state = {
     series: null,
@@ -55,6 +70,12 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     translatingSet: new Set(),
     queueRunning: false,
     cancelQueue: false,
+
+    // Live ETA & stopwatch state
+    queueStartedAt: 0,
+    queueDoneThisRun: 0,
+    queueTotalThisRun: 0,
+    etaTimerId: null,
 
     // Editor state
     editingPageIndex: -1,
@@ -68,6 +89,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const pagesEl = document.getElementById('readerPages');
   const titleEl = document.getElementById('readerTitle');
   const subEl = document.getElementById('readerSubtitle');
+  const etaEl = document.getElementById('readerEtaLine');
   const warmthLayer = document.getElementById('readerWarmthLayer');
   const drawer = document.getElementById('readerSettingsDrawer');
   const queueBar = document.getElementById('readerQueueBar');
@@ -101,9 +123,52 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const edFont = document.getElementById('edBubbleFont');
   const edBg = document.getElementById('edBubbleBg');
 
+  function startEtaTicker(totalRemaining) {
+    stopEtaTicker();
+    state.queueStartedAt = Date.now();
+    state.queueDoneThisRun = 0;
+    state.queueTotalThisRun = totalRemaining;
+    if (etaEl) {
+      etaEl.style.display = 'block';
+      etaEl.textContent = `⏱ 0:00 • กำลังคำนวณเวลาที่เหลือ (${totalRemaining} หน้า)...`;
+    }
+    state.etaTimerId = setInterval(updateEtaDisplay, 1000);
+  }
+
+  function updateEtaDisplay() {
+    if (!etaEl || !state.queueRunning) return;
+    const elapsedSec = (Date.now() - state.queueStartedAt) / 1000;
+    const remaining = Math.max(0, state.queueTotalThisRun - state.queueDoneThisRun);
+    if (state.queueDoneThisRun === 0) {
+      etaEl.textContent = `⏱ ${formatClock(elapsedSec)} • กำลังแปลหน้าแรก (เหลือ ${remaining} หน้า)...`;
+    } else {
+      const avgSec = elapsedSec / state.queueDoneThisRun;
+      const estLeft = avgSec * remaining;
+      etaEl.textContent = `⏱ ${formatClock(elapsedSec)} • เหลืออีก ~${formatDurationTh(estLeft)} (${remaining} หน้า)`;
+    }
+  }
+
+  function stopEtaTicker(doneText = '') {
+    if (state.etaTimerId) {
+      clearInterval(state.etaTimerId);
+      state.etaTimerId = null;
+    }
+    if (!etaEl) return;
+    if (doneText) {
+      etaEl.style.display = 'block';
+      etaEl.textContent = doneText;
+      setTimeout(() => {
+        if (!state.queueRunning && etaEl) etaEl.style.display = 'none';
+      }, 4500);
+    } else {
+      etaEl.style.display = 'none';
+    }
+  }
+
   // ─── OPEN / CLOSE READER ─────────────────────────────────────────────────
 
   async function openChapter(series, chapter) {
+    stopEtaTicker();
     state.series = series;
     state.chapter = chapter;
     state.pages = await getPagesByChapter(chapter.id);
@@ -138,15 +203,14 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     await renderReaderView();
 
     if (settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
-      if (settings.engine === 'offline' || settings.geminiApiKey) {
-        translateAllPages(state.currentPageIndex);
-      }
+      translateAllPages(state.currentPageIndex);
     }
   }
 
   function closeReader() {
     state.cancelQueue = true;
     state.queueRunning = false;
+    stopEtaTicker();
     queueBar.style.display = 'none';
     overlay.classList.remove('open');
     saveReadingProgress();
@@ -179,25 +243,38 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     warmthLayer.style.background = `rgba(255, 165, 60, ${(w / 100).toFixed(2)})`;
   }
 
-  // ─── IMAGE LOADING & CANVAS DRAWING ──────────────────────────────────────
+  // ─── IMAGE LOADING, PREFETCHING & CANVAS DRAWING ─────────────────────────
 
   async function ensurePageImage(page) {
     if (state.imgCache.has(page.id)) return state.imgCache.get(page.id);
 
-    let blob = page.imageBlob;
+    let blob = page.imageBlob || page._runtimeBlob;
     if (!blob && page.imageUrl) {
       const settings = getSettings();
       blob = await fetchImageAsBlob(page.imageUrl, page.referer, settings.workerUrl);
-      // Keep remote blob in memory cache to allow unlimited chapters without exhausting IndexedDB quota
       page._runtimeBlob = blob;
     }
 
-    const img = await loadImageElement(blob || page._runtimeBlob || page.imageUrl);
+    const img = await loadImageElement(blob || page.imageUrl);
     state.imgCache.set(page.id, img);
     return img;
   }
 
+  function prefetchNextPages(fromIdx, count = 2) {
+    for (let k = 1; k <= count; k++) {
+      const p = state.pages[fromIdx + k];
+      if (p && !state.imgCache.has(p.id) && p.imageUrl) {
+        ensurePageImage(p).catch(() => {});
+      }
+    }
+  }
+
   async function paintPageCanvas(canvas, page, showOriginalOverride = null) {
+    const card = canvas.closest('.reader-page-card');
+    const oldFallback = card?.querySelector('.reader-fallback-img');
+    if (oldFallback) oldFallback.remove();
+    canvas.style.display = 'block';
+
     try {
       const img = await ensurePageImage(page);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -219,15 +296,27 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         }
       }
     } catch {
-      const ctx = canvas.getContext('2d');
-      canvas.width = 640;
-      canvas.height = 220;
-      ctx.fillStyle = '#16191f';
-      ctx.fillRect(0, 0, 640, 220);
-      ctx.fillStyle = '#f87171';
-      ctx.font = '600 17px Prompt, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('โหลดภาพไม่สำเร็จ (แตะ "แปลหน้านี้" เพื่อลองใหม่)', 320, 115);
+      // Visual Fallback: render native <img> with no-referrer so the user ALWAYS sees the artwork even if CORS blocked canvas!
+      if (page.imageUrl && card) {
+        canvas.style.display = 'none';
+        const fallbackImg = document.createElement('img');
+        fallbackImg.className = 'reader-fallback-img';
+        fallbackImg.referrerPolicy = 'no-referrer';
+        fallbackImg.loading = 'lazy';
+        fallbackImg.src = page.imageUrl;
+        fallbackImg.alt = `หน้า ${(page.index || 0) + 1}`;
+        card.appendChild(fallbackImg);
+      } else {
+        const ctx = canvas.getContext('2d');
+        canvas.width = 640;
+        canvas.height = 200;
+        ctx.fillStyle = '#16191f';
+        ctx.fillRect(0, 0, 640, 200);
+        ctx.fillStyle = '#f87171';
+        ctx.font = '600 16px Prompt, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('โหลดภาพไม่สำเร็จ (แตะ "แปลหน้านี้" เพื่อลองใหม่)', 320, 105);
+      }
     }
   }
 
@@ -418,8 +507,22 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     if (state.queueRunning) {
       state.cancelQueue = true;
       state.queueRunning = false;
+      stopEtaTicker('⏸ หยุดแปลชั่วคราว');
       btnTranslateAll.textContent = '▶ แปลต่อ';
       showToast('หยุดการแปลชั่วคราวแล้ว (กด "แปลต่อ" ได้ทุกเมื่อ)');
+      return;
+    }
+
+    const order = [];
+    for (let i = startIdx; i < state.pages.length; i++) {
+      if (!state.pages[i]?.translated) order.push(i);
+    }
+    for (let i = 0; i < startIdx; i++) {
+      if (!state.pages[i]?.translated) order.push(i);
+    }
+
+    if (!order.length) {
+      showToast('แปลครบทุกหน้าแล้วครับ!');
       return;
     }
 
@@ -427,15 +530,16 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     state.cancelQueue = false;
     queueBar.style.display = 'block';
     btnTranslateAll.textContent = '⏸ หยุดแปล';
-
-    const order = [];
-    for (let i = startIdx; i < state.pages.length; i++) order.push(i);
-    for (let i = 0; i < startIdx; i++) order.push(i);
+    startEtaTicker(order.length);
 
     let consecutiveFatal = 0;
-    for (const idx of order) {
+    for (let pos = 0; pos < order.length; pos++) {
+      const idx = order[pos];
       if (state.cancelQueue) break;
       if (state.pages[idx]?.translated) continue;
+
+      // Pre-fetch next 2 images in background while translating current page!
+      prefetchNextPages(idx, 2);
 
       let attempt = 0;
       let done = false;
@@ -445,38 +549,44 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           await translateSinglePage(idx, false);
           done = true;
           consecutiveFatal = 0;
+          state.queueDoneThisRun++;
+          updateEtaDisplay();
         } catch (err) {
           const msg = String(err?.message || '');
-          // If Gemini rate-limited (429), back off politely and keep translating unlimited pages!
           if (/429|quota|rate|resource_exhausted/i.test(msg)) {
             const waitSec = attempt * 6;
             const statusEl = document.getElementById(`pgStatus_${idx}`);
             if (statusEl) statusEl.textContent = `⏳ รอโควต้า ${waitSec} วิ...`;
             await sleep(waitSec * 1000);
-          } else if (/API_KEY_INVALID|401|403|ยังไม่ได้ใส่ Gemini/i.test(msg)) {
+          } else if (/API_KEY_INVALID|401|403/i.test(msg)) {
             showToast(msg, 4200);
             state.cancelQueue = true;
             break;
           } else {
             consecutiveFatal++;
-            showToast(`หน้า ${idx + 1}: ${msg}`, 2600);
+            state.queueDoneThisRun++;
+            updateEtaDisplay();
             break;
           }
         }
       }
 
       if (consecutiveFatal >= 5) {
-        showToast('พบข้อผิดพลาดต่อเนื่องหลายหน้า หยุดชั่วคราวเพื่อตรวจสอบ', 3500);
+        showToast('บางภาพโหลดไม่ได้ต่อเนื่อง หยุดชั่วคราวเพื่อตรวจสอบ', 3500);
         break;
       }
     }
 
     const wasCanceled = state.cancelQueue;
+    const totalElapsed = (Date.now() - state.queueStartedAt) / 1000;
     state.queueRunning = false;
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
     if (!wasCanceled && state.pages.every((p) => p.translated)) {
       queueBar.style.display = 'none';
-      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าเรียบร้อย!`);
+      stopEtaTicker(`✅ แปลครบ ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}`);
+      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);
+    } else if (!wasCanceled) {
+      stopEtaTicker();
     }
   }
 

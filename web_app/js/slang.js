@@ -1,6 +1,7 @@
 /**
- * MangaThai X — Thai Manga Localization Dictionary & Tone Presets
- * Ported & expanded from control_center/pipeline/translator.py for 100% client-side operation.
+ * MangaThai X 3.1 — Natural Thai Manga Localization Engine
+ * Transforms stiff ALL-CAPS comic OCR & machine translations into natural,
+ * expressive Thai manga/manhwa dialogue (Shonen, Fantasy/RPG, 18+, Romance, Seinen, Comedy).
  */
 
 export const TONE_PRESETS = {
@@ -8,31 +9,31 @@ export const TONE_PRESETS = {
     label: '⚔️ โชเน็น / ต่อสู้',
     desc: 'ดุดัน โผงผาง ใช้ แก/ข้า/หนอย/ลุย',
     promptRule:
-      'Use punchy, expressive Thai shonen action manga dialogue (e.g. เฮ้ย, หนอย, แก, ฉัน/ข้า, ลุยเลย!, ว่าไงนะ!). Short, impactful sentences that fit speech bubbles naturally. Never sound like stiff Google Translate.'
+      'Use punchy, natural Thai shonen/action manhwa dialogue (เฮ้ย, หนอย, แก, ฉัน/ข้า, ลุยเลย!, ว่าไงนะ!). Short, vivid spoken Thai that sounds like a real Thai scanlation team. Never sound robotic.'
   },
   adult_18: {
     label: '🔞 18+ / เร้าอารมณ์',
     desc: 'เป็นธรรมชาติ ถึงอารมณ์ เสียงคราง/บทพูดไม่แข็งทื่อ',
     promptRule:
-      'Translate adult romance/manhwa dialogue naturally and expressively in colloquial Thai manga style (intimate pronouns, natural emotional exclamations and sound effects like อ๊ะ..., อื้อ..., หยุดนะ..., ไม่ไหวแล้ว...). Never censor emotionally or use overly formal Thai.'
+      'Translate adult romance/manhwa dialogue naturally and expressively in colloquial Thai manga style (intimate pronouns, natural emotional exclamations like อ๊ะ..., อื้อ..., หยุดนะ..., ไม่ไหวแล้ว...). Never use overly formal Thai.'
   },
   shojo: {
     label: '🌸 โรแมนซ์ / ตาหวาน',
     desc: 'ละมุน ซึนเดเระ เป็นธรรมชาติ (นาย, เธอ, บ้าจริง)',
     promptRule:
-      'Use warm, expressive Thai romance/shojo manga style (นาย, เธอ, ฉัน, บ้าจริง!, อย่าเข้าใจผิดนะ!). Natural teenage/adult spoken Thai with emotional nuance.'
+      'Use warm, natural Thai romance manga dialogue (นาย, เธอ, ฉัน, บ้าจริง!, อย่าเข้าใจผิดนะ!). Expressive everyday spoken Thai.'
   },
   seinen: {
     label: '🕵️ สืบสวน / ดาร์ก',
     desc: 'สุขุม จริงจัง คมคาย เป็นผู้ใหญ่',
     promptRule:
-      'Use grounded, mature, natural Thai seinen/thriller dialogue. Crisp phrasing, realistic spoken Thai without cartoon exaggeration.'
+      'Use grounded, mature, natural Thai seinen/thriller dialogue. Crisp phrasing, realistic spoken Thai.'
   },
   comedy: {
     label: '😂 ตลก / แก๊ก',
     desc: 'กวนๆ ภาษาพูด วลีฮาๆ ร่วมสมัย',
     promptRule:
-      'Use witty, snappy, colloquial Thai comedy manga slang (อะไรวะเนี่ย, เอาจริงดิ, บ้าไปแล้ว, ปัดโธ่เอ๊ย). Keep comedic timing sharp and punchy.'
+      'Use witty, snappy, colloquial Thai comedy slang (อะไรวะเนี่ย, เอาจริงดิ, บ้าไปแล้ว, ปัดโธ่เอ๊ย). Sharp comedic timing.'
   }
 };
 
@@ -45,15 +46,44 @@ export const FONT_PRESETS = {
 };
 
 export const LANG_PRESETS = {
-  auto: { label: '🌐 อัตโนมัติ (Auto)', tesseract: 'kor+jpn+eng', apiCode: 'autodetect' },
-  kr: { label: '🇰🇷 เกาหลี (Manhwa)', tesseract: 'kor', apiCode: 'ko' },
-  jp: { label: '🇯🇵 ญี่ปุ่น (Manga)', tesseract: 'jpn', apiCode: 'ja' },
-  en: { label: '🇺🇸 อังกฤษ (English)', tesseract: 'eng', apiCode: 'en' },
-  cn: { label: '🇨🇳 จีน (Manhua)', tesseract: 'chi_sim', apiCode: 'zh-CN' },
-  ru: { label: '🇷🇺 รัสเซีย (Russian)', tesseract: 'rus', apiCode: 'ru' }
+  auto: { label: '🌐 อัตโนมัติ', tesseract: 'eng', apiCode: 'autodetect' },
+  kr: { label: '🇰🇷 เกาหลี', tesseract: 'kor', apiCode: 'ko' },
+  jp: { label: '🇯🇵 ญี่ปุ่น', tesseract: 'jpn', apiCode: 'ja' },
+  en: { label: '🇺🇸 อังกฤษ', tesseract: 'eng', apiCode: 'en' },
+  cn: { label: '🇨🇳 จีน', tesseract: 'chi_sim', apiCode: 'zh-CN' },
+  ru: { label: '🇷🇺 รัสเซีย', tesseract: 'rus', apiCode: 'ru' }
 };
 
-// Built-in manga dialogue dictionary for instant offline/slang polish
+/**
+ * Fix ALL-CAPS English comic text & common OCR spacing artifacts BEFORE sending to translator.
+ * Google Translate produces MUCH more natural Thai on proper sentence-case English than ALL CAPS!
+ */
+export function normalizeEnglishComicText(text) {
+  if (!text) return '';
+  let t = String(text).replace(/\s+/g, ' ').trim();
+
+  // Fix common comic OCR misreads (e.g., "| am", "don ' t", "I ' m")
+  t = t
+    .replace(/\b\|\s*([a-zA-Z])/g, 'I $1')
+    .replace(/\s+(['’])\s*(s|t|m|re|ve|ll|d)\b/gi, "'$2")
+    .replace(/\s+([,?!.:;])/g, '$1')
+    .replace(/([?!.])([A-Za-z])/g, '$1 $2');
+
+  // If text is mostly ALL CAPS Latin (>75% uppercase letters), convert to clean sentence case!
+  const letters = t.match(/[a-zA-Z]/g) || [];
+  const uppers = t.match(/[A-Z]/g) || [];
+  if (letters.length >= 4 && uppers.length / letters.length > 0.72) {
+    t = t.toLowerCase();
+    // Capitalize start of string and after sentence punctuation
+    t = t.replace(/(^\s*[a-z])|([.!?]\s+[a-z])/g, (m) => m.toUpperCase());
+    // Capitalize standalone "i" and contractions "i'm", "i'll", "i've", "i'd"
+    t = t.replace(/\bi(?=('m|'ll|'ve|'d|\b))/g, 'I');
+  }
+
+  return t.trim();
+}
+
+// Direct manga/manhwa slang & catchphrase dictionary
 export const SLANG_MAP = {
   // Japanese
   'おい、待てよ': 'เฮ้ย! รอก่อนสิ!',
@@ -101,13 +131,13 @@ export const SLANG_MAP = {
   '살려줘': 'ช่วยด้วย!',
   '가자': 'ไปกันเลย!',
   '죽어': 'ไปตายซะ!',
-  '하아': 'ฮ้าา...',
-  '으응': 'อื้ออ...',
-  '아앗': 'อ๊ะ...!',
-  // English
+  // English comic phrases
   'what the hell': 'มันเรื่องบ้าอะไรวะเนี่ย!',
   'what the heck': 'อะไรกันเนี่ย!',
+  'what is this': 'นี่มันอะไรกันเนี่ย?!',
+  'what?': 'หา?! อะไรนะ?!',
   'no way': 'ไม่มีทางน่า...!',
+  'impossible': 'เป็นไปไม่ได้น่า...!',
   'damn it': 'โธ่เว้ย!',
   'dammit': 'บัดซบเอ๊ย!',
   'get out of here': 'ไสหัวไปให้พ้น!',
@@ -116,12 +146,77 @@ export const SLANG_MAP = {
   'are you kidding me': 'ล้อกันเล่นใช่ไหมเนี่ย...!',
   'shut up': 'หุบปากไปซะ!',
   'hold on': 'เดี๋ยวก่อนสิ!',
-  'wait a minute': 'ช้าก่อน!',
+  'wait a minute': 'เดี๋ยวก่อน!',
+  'wait a second': 'เดี๋ยวก่อนสิ!',
   'you bastard': 'ไอ้สารเลวเอ๊ย!',
   "i don't care": 'ใครสนกันล่ะ!',
   'huh?': 'หา?!',
-  'sigh': 'เฮ้อ...'
+  'sigh': 'เฮ้อ...',
+  'hahaha': 'ฮ่าๆๆๆ!',
+  'hehe': 'หึหึ...',
+  'tch': 'ชิ...!',
+  'ugh': 'อึก...!',
+  'argh': 'อ๊ากกก!',
+  'whoa': 'เฮ้ย...!',
+  'really?': 'จริงเหรอเนี่ย?!',
+  'of course': 'แน่นอนอยู่แล้ว!',
+  'leave it to me': 'ปล่อยเป็นหน้าที่ฉันเอง!',
+  'thank you': 'ขอบใจนะ',
+  'sorry': 'โทษทีนะ'
 };
+
+// Post-translation natural Thai manga polish rules (fixes stiff machine-translation phrasing!)
+const NATURAL_THAI_RULES = [
+  // Stiff textbook phrases -> authentic spoken manga Thai
+  [/ฉันไม่สามารถเชื่อได้(เลย)?/g, 'ไม่อยากจะเชื่อเลย!'],
+  [/ไม่น่าเชื่อเลย/g, 'ไม่อยากจะเชื่อเลย!'],
+  [/อะไรคือสิ่งนี้/g, 'นี่มันอะไรกันเนี่ย'],
+  [/นี่คืออะไร/g, 'นี่มันอะไรกัน'],
+  [/มันเป็นไปไม่ได้/g, 'เป็นไปไม่ได้น่า'],
+  [/คุณกำลังล้อเล่น(กับฉัน)?ใช่ไหม/g, 'ล้อกันเล่นใช่ไหมเนี่ย'],
+  [/คุณหมายความว่าอย่างไร/g, 'หมายความว่าไงน่ะ'],
+  [/เกิดอะไรขึ้นที่นี่/g, 'มันเกิดบ้าอะไรขึ้นเนี่ย'],
+  [/รอสักครู่/g, 'เดี๋ยวก่อนสิ'],
+  [/โปรดรอสักครู่/g, 'เดี๋ยวก่อนนะ'],
+  [/กรุณาหยุด/g, 'หยุดเดี๋ยวนี้นะ'],
+  [/ไปกันเถอะ/g, 'ไปกันเลย'],
+  [/ขอบคุณมาก(ครับ|ค่ะ)?/g, 'ขอบใจมากนะ'],
+  [/ขอขอบคุณ/g, 'ขอบใจนะ'],
+  [/ฉันขอโทษ(ครับ|ค่ะ)?/g, 'โทษทีนะ'],
+  [/ฉันสบายดี/g, 'ฉันไม่เป็นไรหรอก'],
+  [/ไม่เป็นไร(ครับ|ค่ะ)/g, 'ไม่เป็นไรหรอก'],
+  [/อย่างแน่นอน/g, 'แน่นอนอยู่แล้ว'],
+  [/ในที่สุดก็/g, 'ในที่สุดก็'],
+  [/มันน่าทึ่งมาก/g, 'สุดยอดไปเลย!'],
+  [/มันยอดเยี่ยมมาก/g, 'โคตรเจ๋งเลย!'],
+  [/น่ากลัวมาก/g, 'น่ากลัวชะมัด'],
+  [/แข็งแกร่งมาก/g, 'โคตรแกร่งเลย'],
+  [/ทรงพลังมาก/g, 'พลังมหาศาลชะมัด'],
+  [/รีบหน่อย/g, 'เร็วเข้าสิ'],
+  [/ระวังตัวด้วย/g, 'ระวังนะ'],
+  [/ฉันเข้าใจแล้ว/g, 'เข้าใจแล้วล่ะ'],
+  [/ฉันไม่รู้/g, 'ไม่รู้สิ'],
+  [/ช่างมันเถอะ/g, 'ช่างเถอะน่า'],
+  // Fantasy / Action Manhwa / RPG terms (Overgeared, Solo Leveling, etc.)
+  [/ภารกิจ(ย่อย|หลัก)?/g, 'เควสต์$1'],
+  [/ทักษะ/g, 'สกิล'],
+  [/ระดับตำนาน/g, 'ระดับตำนาน'],
+  [/ผู้เล่น/g, 'เพลเยอร์'],
+  [/สมาคม/g, 'กิลด์'],
+  [/หัวหน้ามอนสเตอร์/g, 'บอส'],
+  [/ความเสียหาย/g, 'ดาเมจ'],
+  [/พลังเวทมนตร์/g, 'มานา'],
+  [/ดันเจี้ยน/g, 'ดันเจี้ยน'],
+  [/รายการไอเท็ม/g, 'ไอเทม'],
+  [/ไอเท็ม/g, 'ไอเทม'],
+  [/เลเวลอัพ/g, 'เลเวลอัป'],
+  [/ช่างตีเหล็ก/g, 'ช่างตีเหล็ก'],
+  // Clean stiff formal endings
+  [/\s*(ครับ|ค่ะ|นะครับ|นะคะ|ขอรับ)\s*([!?.\u2026]*)$/g, '$2'],
+  [/ดิฉัน/g, 'ฉัน'],
+  [/กระผม/g, 'ผม'],
+  [/ข้าพเจ้า/g, 'ข้า']
+];
 
 export function applyGlossary(text, glossaryList = []) {
   if (!text || !glossaryList.length) return text;
@@ -138,20 +233,47 @@ export function lookupSlang(text) {
   if (!text) return null;
   const cleaned = text.trim();
   if (SLANG_MAP[cleaned]) return SLANG_MAP[cleaned];
-  const lower = cleaned.toLowerCase();
+  const lower = cleaned.toLowerCase().replace(/[.!?]+$/, '').trim();
+  if (SLANG_MAP[cleaned.toLowerCase()]) return SLANG_MAP[cleaned.toLowerCase()];
   if (SLANG_MAP[lower]) return SLANG_MAP[lower];
   return null;
 }
 
 export function polishThaiDialogue(text, tone = 'shonen') {
   if (!text) return '';
-  let t = text.trim();
-  // Remove overly formal robotic endings in manga speech
-  if (tone === 'shonen' || tone === 'comedy' || tone === 'adult_18') {
-    t = t.replace(/ครับ$/g, '').replace(/ค่ะ$/g, '').replace(/ดิฉัน/g, 'ฉัน');
+  let t = String(text).trim();
+
+  // Apply natural Thai manga phrasing rules
+  for (const [pattern, replacement] of NATURAL_THAI_RULES) {
+    t = t.replace(pattern, replacement);
   }
+
+  // Tone-specific natural pronouns & particles
   if (tone === 'shonen') {
-    t = t.replace(/คุณ/g, 'แก');
+    t = t
+      .replace(/คุณ/g, 'แก')
+      .replace(/ผม/g, 'ฉัน')
+      .replace(/อย่างไร/g, 'ยังไง')
+      .replace(/ทำไมคุณถึง/g, 'ทำไมแกถึง')
+      .replace(/ฉันจะฆ่าแก/g, 'ฉันจะเชือดแกทิ้งซะ!');
+  } else if (tone === 'shojo') {
+    t = t
+      .replace(/คุณ/g, 'นาย')
+      .replace(/อย่างไร/g, 'ยังไง');
+  } else if (tone === 'comedy') {
+    t = t
+      .replace(/คุณ/g, 'นาย')
+      .replace(/อย่างไร/g, 'ยังไง')
+      .replace(/อะไรกัน/g, 'อะไรวะเนี่ย');
+  } else if (tone === 'adult_18') {
+    t = t
+      .replace(/คุณ/g, 'เธอ')
+      .replace(/อย่างไร/g, 'ยังไง')
+      .replace(/กรุณาอย่า/g, 'อย่านะ...')
+      .replace(/ได้โปรด/g, 'ขอร้องล่ะ...');
+  } else {
+    t = t.replace(/อย่างไร/g, 'ยังไง');
   }
-  return t.trim();
+
+  return t.replace(/\s+/g, ' ').trim();
 }

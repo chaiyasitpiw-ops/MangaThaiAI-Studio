@@ -8,7 +8,13 @@
  *  4. Preserves 100% of original manga artwork & black speech bubble borders!
  */
 
-import { LANG_PRESETS, applyGlossary, lookupSlang, polishThaiDialogue } from './slang.js';
+import {
+  LANG_PRESETS,
+  applyGlossary,
+  lookupSlang,
+  polishThaiDialogue,
+  normalizeEnglishComicText
+} from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 let tesseractScriptPromise = null;
@@ -280,21 +286,20 @@ export function detectSpeechBubbles(sliceCanvas) {
 }
 
 /**
- * Crop a single speech bubble, upscale 2x, and apply high-contrast binarization
- * so Tesseract reads text with near-perfect accuracy!
+ * Crop a single speech bubble with balanced upscaling & high-contrast binarization
+ * (optimized for mobile speed + sharp OCR accuracy).
  */
 function prepareBubbleCropForOcr(sliceCanvas, region) {
   const cw = Math.max(16, region.x1 - region.x0);
   const ch = Math.max(16, region.y1 - region.y0);
-  const upscale = cw < 240 ? 2 : 1.5;
-  const pad = 16;
+  const upscale = cw < 170 ? 1.55 : cw > 420 ? 0.85 : 1.05;
+  const pad = 12;
 
   const out = document.createElement('canvas');
   out.width = Math.round(cw * upscale) + pad * 2;
   out.height = Math.round(ch * upscale) + pad * 2;
   const ctx = out.getContext('2d', { willReadFrequently: true });
 
-  // Clean white border padding helps Tesseract enormously
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(
@@ -309,13 +314,11 @@ function prepareBubbleCropForOcr(sliceCanvas, region) {
     Math.round(ch * upscale)
   );
 
-  // High-contrast grayscale + inversion for dark bubbles
   const imgData = ctx.getImageData(0, 0, out.width, out.height);
   const d = imgData.data;
   for (let i = 0; i < d.length; i += 4) {
     let v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     if (region.isDark) v = 255 - v;
-    // Soft high-contrast stretch
     v = v < 155 ? Math.max(0, v * 0.45) : Math.min(255, 225 + (v - 155) * 0.3);
     d[i] = d[i + 1] = d[i + 2] = v;
   }
@@ -324,19 +327,18 @@ function prepareBubbleCropForOcr(sliceCanvas, region) {
 }
 
 /**
- * Translate text client-side using Glossary + Slang Dict -> Google Translate GTX -> MyMemory fallback.
+ * Translate a single text string (fallback when batch split mismatches).
  */
-async function translateTextClient(text, sourceLang, tone, glossary) {
-  const preGlossary = applyGlossary(text, glossary);
+async function translateSingleClient(text, sourceLang, tone, glossary) {
+  const normalized = normalizeEnglishComicText(text);
+  const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary);
   if (slangHit) return applyGlossary(slangHit, glossary);
-
   if (!navigator.onLine) return preGlossary;
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
 
-  // 1. Google Translate GTX (CORS-enabled, fast, natural Thai!)
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
     const res = await fetch(gtxUrl);
@@ -344,23 +346,7 @@ async function translateTextClient(text, sourceLang, tone, glossary) {
       const json = await res.json();
       if (Array.isArray(json?.[0])) {
         const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
-        if (translated) {
-          return polishThaiDialogue(applyGlossary(translated, glossary), tone);
-        }
-      }
-    }
-  } catch {}
-
-  // 2. MyMemory fallback
-  try {
-    const langpair = `${langCode === 'autodetect' ? 'en' : langCode}|th`;
-    const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(preGlossary.slice(0, 450))}&langpair=${encodeURIComponent(langpair)}`;
-    const res = await fetch(mmUrl);
-    if (res.ok) {
-      const json = await res.json();
-      const translated = json?.responseData?.translatedText;
-      if (translated && translated.toUpperCase() !== 'INVALID LANGUAGE PAIR') {
-        return polishThaiDialogue(applyGlossary(translated, glossary), tone);
+        if (translated) return polishThaiDialogue(applyGlossary(translated, glossary), tone);
       }
     }
   } catch {}
@@ -369,7 +355,69 @@ async function translateTextClient(text, sourceLang, tone, glossary) {
 }
 
 /**
- * Translate a manga/webtoon page using Smart Speech-Bubble Detection + Cropped High-Contrast OCR.
+ * Batch-translate ALL bubbles on a page in ONE single Google GTX request (5x faster!).
+ */
+async function translateBatchClient(texts, sourceLang, tone, glossary) {
+  const results = new Array(texts.length).fill('');
+  const pendingIndices = [];
+  const pendingTexts = [];
+
+  for (let i = 0; i < texts.length; i++) {
+    const normalized = normalizeEnglishComicText(texts[i]);
+    const preGlossary = applyGlossary(normalized, glossary);
+    const slangHit = lookupSlang(preGlossary);
+    if (slangHit) {
+      results[i] = applyGlossary(slangHit, glossary);
+    } else if (!navigator.onLine) {
+      results[i] = preGlossary;
+    } else {
+      pendingIndices.push(i);
+      pendingTexts.push(preGlossary);
+    }
+  }
+
+  if (!pendingTexts.length) return results;
+
+  const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
+  const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
+  const SEP = '\n[[[B]]]\n';
+  const joined = pendingTexts.join(SEP);
+
+  let batchOk = false;
+  if (joined.length <= 2800) {
+    try {
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
+      const res = await fetch(gtxUrl);
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.[0])) {
+          const fullOut = json[0].map((seg) => seg?.[0] || '').join('');
+          const parts = fullOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
+          if (parts.length === pendingTexts.length) {
+            for (let k = 0; k < pendingIndices.length; k++) {
+              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
+            }
+            batchOk = true;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback to parallel single translations if batch delimiter was altered
+  if (!batchOk) {
+    await Promise.all(
+      pendingIndices.map(async (origIdx, k) => {
+        results[origIdx] = await translateSingleClient(pendingTexts[k], sourceLang, tone, glossary);
+      })
+    );
+  }
+
+  return results;
+}
+
+/**
+ * Translate a manga/webtoon page using Smart Speech-Bubble Detection + Fast Cropped OCR + Batch Natural Thai.
  */
 export async function translatePageOffline(srcOrBlob, options = {}) {
   const {
@@ -387,7 +435,6 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
   const langKey = inferLangFromUrl(sourceUrl, sourceLang);
   const tessLang = (LANG_PRESETS[langKey] || LANG_PRESETS.en).tesseract;
 
-  // Slice tall webtoon strips cleanly
   const isTall = imgH > 1800 && imgH / imgW > 2.2;
   const slices = [];
   if (!isTall) {
@@ -402,8 +449,7 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     }
   }
 
-  // Step 1: Detect real enclosed speech bubbles across all slices (takes ~15-40ms total!)
-  onProgress?.('ค้นหาบอลลูนคำพูด...');
+  onProgress?.('จับบอลลูน...');
   const detectedRegions = [];
   const sliceCanvases = [];
 
@@ -419,7 +465,6 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     for (const r of regions) {
       const fullY0 = y + r.y0;
       const fullY1 = y + r.y1;
-      // Deduplicate overlap zone
       const isDup = detectedRegions.some(
         (prev) =>
           Math.abs(prev.fullY0 - fullY0) < imgW * 0.06 &&
@@ -431,39 +476,54 @@ export async function translatePageOffline(srcOrBlob, options = {}) {
     }
   }
 
-  // If this page is pure artwork with zero speech bubbles, return cleanly without touching the image!
   if (!detectedRegions.length) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  // Step 2: Run cropped high-contrast OCR ONLY on each detected speech bubble
   const worker = await getWorker(tessLang, onProgress);
-  const bubbles = [];
+  const ocrHits = [];
 
   for (let i = 0; i < detectedRegions.length; i++) {
     const reg = detectedRegions[i];
-    onProgress?.(`แปลบับเบิล ${i + 1}/${detectedRegions.length}...`);
+    onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
 
     const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg);
     const { data } = await worker.recognize(cropCanvas);
 
-    // Require decent OCR confidence on the cropped bubble
     const conf = data?.confidence ?? 0;
     if (conf < 46) continue;
 
     const cleaned = cleanAndValidateOcrText(data?.text || '');
     if (!cleaned) continue;
 
-    const thai = await translateTextClient(cleaned, langKey, tone, glossary);
-    if (!thai || thai.trim().length < 1) continue;
+    ocrHits.push({ reg, text: cleaned });
+  }
 
+  if (!ocrHits.length) {
+    return { bubbles: [], width: imgW, height: imgH };
+  }
+
+  // Batch-translate ALL bubbles on this page in ONE fast call!
+  onProgress?.(`แปล ${ocrHits.length} บับเบิลเป็นไทย...`);
+  const translatedList = await translateBatchClient(
+    ocrHits.map((h) => h.text),
+    langKey,
+    tone,
+    glossary
+  );
+
+  const bubbles = [];
+  for (let i = 0; i < ocrHits.length; i++) {
+    const { reg, text } = ocrHits[i];
+    const thai = translatedList[i];
+    if (!thai || thai.trim().length < 1) continue;
     bubbles.push({
       id: `sb_${Date.now().toString(36)}_${i}`,
       xmin: Math.round((reg.x0 / imgW) * 1000),
       ymin: Math.round((reg.fullY0 / imgH) * 1000),
       xmax: Math.round((reg.x1 / imgW) * 1000),
       ymax: Math.round((reg.fullY1 / imgH) * 1000),
-      original: cleaned,
+      original: text,
       thai,
       shape: reg.shape,
       bgColor: reg.bgColor,
