@@ -1,0 +1,27 @@
+{
+  "name": "MangaThai X — แปลมังงะ AI ไร้โฮส 24 ชม.",
+  "short_name": "MangaThai X",
+  "description": "แอพแปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบไม่ต้องมีเซิร์ฟเวอร์ ทำงานบนมือถือ 24 ชม. อ่านออฟไลน์ได้เหมือน MangaX",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1013",
+  "theme_color": "#0e1013",
+  "lang": "th",
+  "categories": ["books", "entertainment", "comics"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

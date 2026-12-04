@@ -1,0 +1,292 @@
+/**
+ * MangaThai X — On-Device Canvas Cleaner & Thai Manga Typesetter
+ * Uses native Intl.Segmenter('th') for authentic Thai word wrapping (zero Python server needed!)
+ */
+
+import { FONT_PRESETS } from './slang.js';
+
+const thaiSegmenter =
+  typeof Intl !== 'undefined' && Intl.Segmenter
+    ? new Intl.Segmenter('th', { granularity: 'word' })
+    : null;
+
+/**
+ * Segment Thai + mixed text into wrappable tokens using native browser Thai word segmentation.
+ */
+export function segmentThaiWords(text) {
+  if (!text) return [];
+  if (thaiSegmenter) {
+    return Array.from(thaiSegmenter.segment(text), (s) => s.segment);
+  }
+  return text.split(/(\s+)/);
+}
+
+/**
+ * Wrap text into lines that fit maxWidth on a Canvas 2D context.
+ */
+export function wrapTextLines(ctx, text, maxWidth) {
+  const paragraphs = String(text || '').split(/\r?\n/);
+  const lines = [];
+
+  for (const para of paragraphs) {
+    const tokens = segmentThaiWords(para.trim());
+    if (!tokens.length) {
+      lines.push('');
+      continue;
+    }
+    let current = '';
+    for (const tok of tokens) {
+      const candidate = current + tok;
+      if (ctx.measureText(candidate).width <= maxWidth || !current) {
+        current = candidate;
+      } else {
+        lines.push(current.trim());
+        current = tok.trimStart();
+      }
+    }
+    if (current.trim()) lines.push(current.trim());
+  }
+  return lines;
+}
+
+/**
+ * Sample perimeter pixels of a bounding box to automatically guess bubble background & text colors.
+ */
+export function sampleBubbleColors(ctx, x, y, w, h, canvasW, canvasH) {
+  try {
+    const sx = Math.max(0, Math.floor(x));
+    const sy = Math.max(0, Math.floor(y));
+    const sw = Math.min(canvasW - sx, Math.max(4, Math.floor(w)));
+    const sh = Math.min(canvasH - sy, Math.max(4, Math.floor(h)));
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+
+    let rSum = 0, gSum = 0, bSum = 0, count = 0;
+    const stepX = Math.max(1, Math.floor(sw / 16));
+    const stepY = Math.max(1, Math.floor(sh / 16));
+
+    // Sample pixels near the inside perimeter of the bubble
+    for (let px = 0; px < sw; px += stepX) {
+      for (const py of [1, Math.max(0, sh - 2)]) {
+        const idx = (py * sw + px) * 4;
+        rSum += data[idx];
+        gSum += data[idx + 1];
+        bSum += data[idx + 2];
+        count++;
+      }
+    }
+    for (let py = 0; py < sh; py += stepY) {
+      for (const px of [1, Math.max(0, sw - 2)]) {
+        const idx = (py * sw + px) * 4;
+        rSum += data[idx];
+        gSum += data[idx + 1];
+        bSum += data[idx + 2];
+        count++;
+      }
+    }
+    if (!count) return { bgColor: '#ffffff', textColor: '#111111' };
+
+    const r = Math.round(rSum / count);
+    const g = Math.round(gSum / count);
+    const b = Math.round(bSum / count);
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    // Snap near-white bubbles to crisp white & near-black bubbles to crisp dark
+    if (luminance > 215) {
+      return { bgColor: '#ffffff', textColor: '#111111' };
+    }
+    if (luminance < 48) {
+      return { bgColor: '#111111', textColor: '#ffffff' };
+    }
+    const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    return {
+      bgColor: hex,
+      textColor: luminance > 135 ? '#111111' : '#ffffff'
+    };
+  } catch {
+    return { bgColor: '#ffffff', textColor: '#111111' };
+  }
+}
+
+/**
+ * Draw a single cleaned bubble + auto-fitted Thai typography onto ctx.
+ * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
+ */
+export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali') {
+  const x = (bubble.xmin / 1000) * imgW;
+  const y = (bubble.ymin / 1000) * imgH;
+  const w = Math.max(16, ((bubble.xmax - bubble.xmin) / 1000) * imgW);
+  const h = Math.max(16, ((bubble.ymax - bubble.ymin) / 1000) * imgH);
+
+  const shape = bubble.shape || 'ellipse';
+  let bgColor = bubble.bgColor;
+  let textColor = bubble.textColor;
+
+  if (!bgColor || bgColor === 'auto') {
+    const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
+    bgColor = sampled.bgColor;
+    if (!textColor || textColor === 'auto') textColor = sampled.textColor;
+  }
+  if (!textColor || textColor === 'auto') {
+    textColor = '#111111';
+  }
+
+  // 1. Clean original text backdrop
+  if (shape !== 'transparent') {
+    ctx.save();
+    ctx.fillStyle = bgColor;
+    ctx.shadowColor = bgColor;
+    ctx.shadowBlur = Math.max(2, Math.min(w, h) * 0.04);
+
+    if (shape === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h / 2, w * 0.51, h * 0.51, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (shape === 'rounded') {
+      const r = Math.min(w, h) * 0.18;
+      roundRect(ctx, x, y, w, h, r);
+      ctx.fill();
+    } else {
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
+  }
+
+  // 2. Render auto-fitted Thai text
+  const text = (bubble.thai || bubble.text || '').trim();
+  if (!text) return;
+
+  const fontKey = bubble.fontFamily || defaultFont || 'mali';
+  const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
+  const fontWeight = bubble.bold === false ? '600' : '700';
+
+  const padX = shape === 'ellipse' ? w * 0.14 : w * 0.08;
+  const padY = shape === 'ellipse' ? h * 0.13 : h * 0.08;
+  const innerW = Math.max(12, w - padX * 2);
+  const innerH = Math.max(12, h - padY * 2);
+
+  // Auto-size font from max down to min so Thai text never overflows bubble
+  let fontSize = bubble.fontSize
+    ? Math.max(10, (bubble.fontSize / 1000) * imgW)
+    : Math.max(12, Math.min(imgW * 0.055, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72))));
+
+  const minFont = Math.max(10, imgW * 0.015);
+  let lines = [];
+  let lineHeight = fontSize * 1.24;
+
+  if (!bubble.fontSize) {
+    while (fontSize >= minFont) {
+      ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
+      lines = wrapTextLines(ctx, text, innerW);
+      lineHeight = fontSize * 1.24;
+      const totalH = lines.length * lineHeight;
+      const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
+      if (totalH <= innerH && maxLineW <= innerW * 1.04) break;
+      fontSize -= 1.2;
+    }
+  } else {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
+    lines = wrapTextLines(ctx, text, innerW);
+    lineHeight = fontSize * 1.24;
+  }
+
+  ctx.save();
+  ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  const totalTextH = lines.length * lineHeight;
+  let curY = y + h / 2 - totalTextH / 2 + lineHeight / 2;
+
+  const useStroke = shape === 'transparent' || bubble.outline;
+  const strokeColor = textColor.toLowerCase() === '#ffffff' ? '#111111' : '#ffffff';
+
+  for (const line of lines) {
+    if (useStroke) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = Math.max(3, fontSize * 0.18);
+      ctx.strokeText(line, x + w / 2, curY);
+    }
+    ctx.fillStyle = textColor;
+    ctx.fillText(line, x + w / 2, curY);
+    curY += lineHeight;
+  }
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/**
+ * Load a Blob or URL into an HTMLImageElement.
+ */
+export function loadImageElement(srcOrBlob) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    let revoke = null;
+    if (srcOrBlob instanceof Blob) {
+      revoke = URL.createObjectURL(srcOrBlob);
+      img.src = revoke;
+    } else {
+      img.crossOrigin = 'anonymous';
+      img.src = srcOrBlob;
+    }
+    img.onload = () => {
+      if (revoke) URL.revokeObjectURL(revoke);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      if (revoke) URL.revokeObjectURL(revoke);
+      reject(err);
+    };
+  });
+}
+
+/**
+ * Render an entire manga page with all bubbles baked into a PNG/JPEG Blob (for sharing or CBZ export).
+ */
+export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
+  const { defaultFont = 'mali', mimeType = 'image/jpeg', quality = 0.92 } = options;
+  const img = await loadImageElement(srcOrBlob);
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+
+  for (const b of bubbles) {
+    if (!b.hidden) {
+      drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont);
+    }
+  }
+
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+  });
+}
+
+/**
+ * Create a lightweight cover thumbnail DataURL from an image Blob.
+ */
+export async function createThumbnailDataUrl(srcOrBlob, maxW = 360) {
+  const img = await loadImageElement(srcOrBlob);
+  const ratio = Math.min(1, maxW / img.naturalWidth);
+  const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+  const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/jpeg', 0.8);
+}

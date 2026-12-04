@@ -1,0 +1,19 @@
+{
+  "name": "mangathai-x",
+  "version": "3.0.0",
+  "private": true,
+  "description": "MangaThai X — Zero-Host 24/7 Serverless Manga Translator PWA & Capacitor Mobile App",
+  "scripts": {
+    "preview": "npx serve web_app -l 4173",
+    "cap:add:android": "npx cap add android",
+    "cap:sync": "npx cap sync",
+    "worker:deploy": "npx wrangler deploy --config cloudflare_worker/wrangler.toml"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0"
+  }
+}

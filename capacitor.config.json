@@ -1,0 +1,11 @@
+{
+  "appId": "com.mangathaiai.x",
+  "appName": "MangaThai X",
+  "webDir": "web_app",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

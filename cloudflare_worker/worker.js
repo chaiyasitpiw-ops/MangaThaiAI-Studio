@@ -1,0 +1,159 @@
+/**
+ * MangaThai X — Free 24/7 Cloudflare Edge Worker (Zero-Sleep Proxy)
+ * Deploy free on Cloudflare Workers (100,000 requests/day free tier, 0ms cold start).
+ *
+ * Endpoints:
+ *   GET /health
+ *   GET /extract?url=<chapter_url>
+ *   GET /image?url=<image_url>&referer=<chapter_url>
+ */
+
+const BLOCKED_KEYWORDS = [
+  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', 'advert',
+  'pixel', 'tracker', 'facebook', 'twitter', '/covers/', 'thumb',
+  'casino', 'slot', 'bet', 'gamble', 'ufabet', 'pgslot', 'bk8',
+  '1xbet', 'sponsor', 'promo', 'affiliate', 'popup', 'donate',
+  'patreon', 'discord', 'watermark', 'credit_page', 'favicon',
+  '.svg', 'placeholder', 'loading', 'emoji'
+];
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type'
+};
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...CORS_HEADERS
+    }
+  });
+}
+
+function isValidMangaImage(url) {
+  const lower = url.toLowerCase();
+  if (!/^https?:\/\//i.test(lower)) return false;
+  if (BLOCKED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
+  return /\.(jpg|jpeg|png|webp|avif)(\?.*)?$/i.test(lower) || /format=(webp|jpg|jpeg|png)/i.test(lower);
+}
+
+function resolveUrl(raw, baseUrl) {
+  try {
+    return new URL(raw.trim(), baseUrl).toString();
+  } catch {
+    return '';
+  }
+}
+
+function extractImagesFromHtml(html, pageUrl) {
+  const found = [];
+  const seen = new Set();
+
+  const add = (raw) => {
+    if (!raw || raw.startsWith('data:')) return;
+    const abs = resolveUrl(raw.replace(/\\\//g, '/'), pageUrl);
+    if (abs && isValidMangaImage(abs) && !seen.has(abs)) {
+      seen.add(abs);
+      found.push(abs);
+    }
+  };
+
+  // 1. Extract <title>
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : new URL(pageUrl).hostname;
+
+  // 2. Match img attributes: data-src, data-lazy-src, data-original, src
+  const attrRe = /(?:data-src|data-lazy-src|data-original|data-url|src)\s*=\s*["']([^"']+)["']/gi;
+  let m;
+  while ((m = attrRe.exec(html)) !== null) {
+    add(m[1]);
+  }
+
+  // 3. Match JSON-embedded image URLs inside <script> tags
+  const jsonUrlRe = /https?:\\?\/\\?\/[^\s"'<>\\]+\.(?:jpg|jpeg|png|webp|avif)(?:\?[^\s"'<>\\]*)?/gi;
+  while ((m = jsonUrlRe.exec(html)) !== null) {
+    add(m[0]);
+  }
+
+  return { title, images: found };
+}
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const reqUrl = new URL(request.url);
+
+    if (reqUrl.pathname === '/health' || reqUrl.pathname === '/') {
+      return jsonResponse({ status: 'online', service: 'MangaThai X Edge Worker' });
+    }
+
+    if (reqUrl.pathname === '/extract') {
+      const targetUrl = reqUrl.searchParams.get('url');
+      if (!targetUrl) return jsonResponse({ error: 'Missing url parameter' }, 400);
+
+      try {
+        const res = await fetch(targetUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,th;q=0.6'
+          },
+          redirect: 'follow'
+        });
+
+        if (!res.ok) {
+          return jsonResponse({ error: `Target returned HTTP ${res.status}` }, 502);
+        }
+
+        const html = await res.text();
+        const extracted = extractImagesFromHtml(html, res.url || targetUrl);
+        return jsonResponse({
+          status: 'ok',
+          title: extracted.title,
+          count: extracted.images.length,
+          images: extracted.images
+        });
+      } catch (err) {
+        return jsonResponse({ error: String(err) }, 500);
+      }
+    }
+
+    if (reqUrl.pathname === '/image') {
+      const imgUrl = reqUrl.searchParams.get('url');
+      const referer = reqUrl.searchParams.get('referer') || '';
+      if (!imgUrl) return new Response('Missing url', { status: 400, headers: CORS_HEADERS });
+
+      try {
+        const headers = {
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+        };
+        if (referer) headers['Referer'] = referer;
+
+        const imgRes = await fetch(imgUrl, { headers, redirect: 'follow' });
+        if (!imgRes.ok) {
+          return new Response(`Upstream HTTP ${imgRes.status}`, { status: 502, headers: CORS_HEADERS });
+        }
+
+        return new Response(imgRes.body, {
+          status: 200,
+          headers: {
+            'Content-Type': imgRes.headers.get('Content-Type') || 'image/jpeg',
+            'Cache-Control': 'public, max-age=86400',
+            ...CORS_HEADERS
+          }
+        });
+      } catch (err) {
+        return new Response(String(err), { status: 500, headers: CORS_HEADERS });
+      }
+    }
+
+    return jsonResponse({ error: 'Not found' }, 404);
+  }
+};

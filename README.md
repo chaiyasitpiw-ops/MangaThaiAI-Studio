@@ -8,7 +8,29 @@ app_port: 7860
 pinned: false
 ---
 
-# 🎨 MangaThaiAI-Studio 2.0 (iPhone / iPad & Cloud 24H)
+# 🎨 MangaThai X 3.0 & MangaThaiAI-Studio (ไร้โฮส 24 ชม. บน iPhone / Android / PC)
+
+## ✨ ใหม่! โหมดไร้โฮส 24 ชม. (`web_app/` — สไตล์ MangaX)
+
+ไม่ต้องเปิดคอม ไม่ต้องพึ่ง Render และเซิร์ฟเวอร์ไม่หลับ ทำงานบนมือถือได้ตลอด 24 ชม. พร้อมฟีเจอร์ครบแบบ MangaX:
+- **หน้าแรก & คลังออฟไลน์ (IndexedDB)**: แสดงปกเรื่องที่อ่านล่าสุด, ชั้นหนังสือออฟไลน์, จำหน้าที่อ่านค้างไว้, นำเข้ารูปภาพ / `.cbz` / `.zip` และส่งออกเป็น `.cbz` หรือ PNG
+- **สลับเอนจินแปลภาษาได้ 2 แบบในแอพ**:
+  1. **⚡ Gemini AI (BYOK ฟรี)**: ใส่ API Key ฟรีจาก Google AI Studio ในหน้าตั้งค่า → แปลและวางบับเบิลเนียนระดับ MangaX พร้อมตัดสไลซ์เว็บตูนยาวอัตโนมัติ
+  2. **📱 OCR ออฟไลน์บนเครื่อง (Tesseract.js)**: สแกนและแปลบนเครื่องโดยไม่ต้องใช้ API Key
+- **แก้บับเบิลละเอียด**: ลากย้าย/ย่อขยายบับเบิล, เปลี่ยนทรงบับเบิล (วงรี/มุมมน/เหลี่ยม/โปร่งใส), เลือกฟอนต์ไทย 5 แบบ (`Mali`, `Kanit`, `Chakra Petch`, `Sriracha`, `Itim`), **ลากกรอบแปลใหม่เฉพาะจุด**, และ **คลังคำแปล (Glossary)** แยกตามเรื่อง
+- **โหมดอ่านครบ**: เว็บตูน (เลื่อนยาว), มังงะทีละหน้า (ขวา→ซ้าย / ซ้าย→ขวา), ปรับความสว่าง + โทนอุ่น, สลับดูต้นฉบับ/แปลไทยทันที
+
+### 🚀 วิธีเปิดใช้งานฟรี 24 ชม. (GitHub Pages)
+1. ในหน้า GitHub Repository ไปที่ **Settings → Pages → Build and deployment → Source: GitHub Actions**
+2. ทุกครั้งที่ Push โค้ดขึ้น `main` เวิร์กโฟลว์ `.github/workflows/deploy_pages.yml` จะเผยแพร่แอพขึ้น `https://<username>.github.io/MangaThaiAI-Studio/` อัตโนมัติ (ฟรี 24 ชม. ไม่หลับ!)
+3. **ติดตั้งเป็นแอพบนมือถือ**:
+   - **iPhone / iPad**: เปิดใน Safari → แตะแชร์ → **เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)**
+   - **Android**: เปิดใน Chrome → **ติดตั้งแอป** หรือรันเวิร์กโฟลว์ **Actions → Build Android APK (MangaThai X)** เพื่อดาวน์โหลดไฟล์ `.apk` มาติดตั้งโดยตรง
+4. **(เสริม) ดึงลิงก์เว็บมังงะข้ามโดเมน 24 ชม. ฟรี**: ดีพลอย `cloudflare_worker/worker.js` ขึ้น Cloudflare Workers (ฟรี 100,000 ครั้ง/วัน) ด้วยคำสั่ง `npm run worker:deploy` แล้วนำ URL ไปวางในหน้า **ตั้งค่า** ของแอพ
+
+---
+
+# 🎨 MangaThaiAI-Studio 2.0 (Legacy Python Server Mode)
 
 ระบบแปลมังงะภาษาญี่ปุ่นเป็นภาษาไทยอัตโนมัติด้วย AI พร้อมการลบข้อความในบอลลูน (Inpainting) และการจัดเรียงตัวอักษรภาษาไทย (Typesetting)
 ออกแบบสถาปัตยกรรมแบบ **Distributed Multi-Machine (LAN Orchestration)** เพื่อรองรับการทำงานร่วมกันระหว่างโน้ตบุ๊กและคอมพิวเตอร์ประมวลผลสูง (Gaming PC)
