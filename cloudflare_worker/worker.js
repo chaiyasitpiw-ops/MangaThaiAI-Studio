@@ -91,12 +91,19 @@ async function handleOcr(request, env) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const prompt = body.prompt === 'agree' ? 'agree' :
-    'Read all the text in this comic speech bubble exactly as written. Output ONLY the text, no commentary. If there is no readable text output EMPTY.';
+    'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
       prompt, image: [...bytes], max_tokens: 200
     });
-    return jsonResponse({ text: String(out.response || '').trim() });
+    let text = String(out.response || '').trim();
+    text = text
+      .replace(/^\*\*[^*\n]+\*\*\s*/g, '')
+      .replace(/^(?:the text(?: in (?:the|this) (?:image|speech bubble))?(?: reads| says| is)?|transcription|speech bubble text|dialogue)\s*:\s*/i, '')
+      .replace(/^\s*[-*•]\s+/gm, '')
+      .replace(/^["'“”`]+|["'“”`]+$/g, '')
+      .trim();
+    return jsonResponse({ text });
   } catch (e) {
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
