@@ -148,3 +148,8 @@ MangaThaiAI-Studio/
 2. Repository access: เลือกเฉพาะรีโปนี้ / Permissions: **Actions = Read and write**, **Contents = Read**
 3. ในแอป ตั้งค่า > GitHub Token วางโทเคน
 4. เปิดตอนในโหมดอ่าน แล้วกด **☁️ แปลบนคลาวด์ฟรี** (รอ ~2-5 นาทีต่อตอน)
+
+## 🚀 Hugging Face Space (ฟรี) — เซิร์ฟเวอร์ OCR แม่น (EasyOCR) + แปลไทย
+1. สมัคร https://huggingface.co (ฟรี) > New Space > SDK: **Docker** > Blank > CPU basic (ฟรี)
+2. อัปโหลดไฟล์ทั้งหมดในโฟลเดอร์ `hf_space/` (Dockerfile, app.py, requirements.txt, README.md) ไปที่ Space แล้วรอ build (~10-20 นาทีครั้งแรก)
+3. คัดลอก URL ของ Space (`https://<user>-<space>.hf.space`) วางในแอป ตั้งค่า > Space URL

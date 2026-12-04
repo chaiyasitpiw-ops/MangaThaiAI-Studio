@@ -434,6 +434,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     tone = 'shonen',
     glossary = [],
     workerUrl = '',
+    spaceUrl = '',
     onProgress = null
   } = options;
 
@@ -442,6 +443,37 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const imgH = img.naturalHeight;
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang);
+
+  // 🚀 Free Hugging Face Space backend: strong OCR + translation in the cloud
+  const space = (spaceUrl || '').trim().replace(/\/+$/, '');
+  if (space) {
+    const scale = Math.min(1, 900 / imgW);
+    const outW = Math.round(imgW * scale);
+    const srcSliceH = Math.round(1400 / scale);
+    const all = [];
+    for (let y = 0; y < imgH; y += srcSliceH) {
+      const h = Math.min(srcSliceH, imgH - y);
+      onProgress?.(`ส่งให้เซิร์ฟเวอร์อ่าน ${Math.floor(y / srcSliceH) + 1}/${Math.ceil(imgH / srcSliceH)}...`);
+      const c = document.createElement('canvas');
+      c.width = outW; c.height = Math.max(1, Math.round(h * scale));
+      c.getContext('2d').drawImage(img, 0, y, imgW, h, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.85);
+      c.width = 0; c.height = 0;
+      const r = await fetch(space + '/translate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataUrl, lang: langKey })
+      });
+      if (!r.ok) throw new Error('เซิร์ฟเวอร์ตอบ ' + r.status);
+      const j = await r.json();
+      for (const b of j.bubbles || []) {
+        const fy0 = (y + (b.ymin / 1000) * h) / imgH * 1000;
+        const fy1 = (y + (b.ymax / 1000) * h) / imgH * 1000;
+        all.push({ ...b, ymin: Math.round(fy0), ymax: Math.round(fy1) });
+      }
+    }
+    return { bubbles: all, width: imgW, height: imgH };
+  }
+
   const tessLang = (LANG_PRESETS[langKey] || LANG_PRESETS.en).tesseract;
 
   const isTall = imgH > 1800 && imgH / imgW > 2.2;

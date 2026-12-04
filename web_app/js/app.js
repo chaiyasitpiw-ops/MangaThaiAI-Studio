@@ -535,6 +535,11 @@ function initSettingsUI() {
     }
   });
 
+  document.getElementById('setSpaceUrl').value = s.spaceUrl || '';
+  document.getElementById('setSpaceUrl').addEventListener('change', (e) => {
+    saveSettings({ spaceUrl: e.target.value.trim() });
+    showToast('บันทึก Space URL แล้ว');
+  });
   document.getElementById('setGhToken').value = s.ghToken || '';
   document.getElementById('setGhToken').addEventListener('change', (e) => {
     saveSettings({ ghToken: e.target.value.trim() });

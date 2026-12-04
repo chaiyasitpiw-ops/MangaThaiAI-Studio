@@ -229,6 +229,7 @@ export const DEFAULT_SETTINGS = {
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
   ghToken: '',
+  spaceUrl: '',
   workerUrl: '',                // Optional Cloudflare Worker URL for web crawling
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'

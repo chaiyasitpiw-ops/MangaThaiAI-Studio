@@ -510,6 +510,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           tone: state.series?.tone || settings.tone,
           glossary,
           workerUrl: settings.workerUrl,
+          spaceUrl: settings.spaceUrl,
           onProgress: (msg) => {
             if (statusEl) statusEl.textContent = `⏳ ${msg}`;
           }
