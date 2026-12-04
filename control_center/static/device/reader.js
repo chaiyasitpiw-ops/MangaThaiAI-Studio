@@ -34,6 +34,66 @@ byId('files').onchange = event => {
     lock(false);
 };
 
+function offerChapters(chapters) {
+    showPages([]);
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'เลือกตอน');
+    select.add(new Option('เลือกตอนเพื่อโหลดภาพ', ''));
+    for (const [url, title] of chapters) select.add(new Option(title, url));
+    select.onchange = () => {
+        if (!select.value || busy) return;
+        byId('query').value = select.value;
+        byId('open').requestSubmit();
+    };
+    byId('pages').append(select);
+    status.textContent = 'เลือกตอนที่ต้องการอ่าน';
+}
+
+const chapterNumber = /(?:chapter|episode|(?:^|[^a-z])ch\.?|ตอนที่|ตอน|บทที่)[\s/_-]*(\d+(?:\.\d+)?)/i;
+
+function httpAddress(value, base) {
+    if (!value || !value.trim() || value.startsWith('#')) return null;
+    try {
+        const url = new URL(value, base);
+        if (!['http:', 'https:'].includes(url.protocol)) return null;
+        url.hash = '';
+        return url;
+    } catch { return null; }
+}
+
+function discoverChapters(doc, base, current) {
+    const chapters = new Map();
+    for (const item of doc.querySelectorAll('a[href], select option[value]')) {
+        const raw = item.getAttribute('href') || item.getAttribute('value');
+        if (item.matches('option') && !/[/?]/.test(raw)) continue;
+        const url = httpAddress(raw, base);
+        if (!url || url.origin !== current.origin || url.href === current.href) continue;
+        const title = (item.textContent || item.getAttribute('title') || '').trim().replace(/\s+/g, ' ');
+        const match = title.match(chapterNumber) || url.pathname.match(chapterNumber);
+        const listed = item.closest('.wp-manga-chapter, .chapter-list, .chapterlist, #chapterlist, [data-chapter-list]');
+        if (match || listed) chapters.set(url.href, title || (match ? 'ตอน ' + match[1] : url.pathname));
+    }
+    return chapters;
+}
+
+async function showSavedListing(input) {
+    const target = new URL(input);
+    const match = target.pathname.match(/^\/comics\/overgeared-[a-f0-9]+(?:\/chapter\/(343))?\/?$/i);
+    if (target.hostname !== 'asurascans.com' || !match) return false;
+    const response = await fetch('./overgeared-343.json');
+    if (!response.ok) return false;
+    const saved = await response.json();
+    if (match[1]) {
+        byId('language').value = 'eng';
+        showPages(saved.images);
+        status.textContent = 'เปิดรายการลิงก์ภาพที่บันทึกไว้ ' + pages.length + ' หน้า ภาพโหลดจากเว็บต้นทาง';
+    } else {
+        offerChapters([[saved.source_url, 'Overgeared ตอน 343 (รายการที่บันทึกไว้)']]);
+        status.textContent = 'โหลดรายการสดไม่ได้ มีรายการที่บันทึกไว้เฉพาะตอน 343';
+    }
+    return true;
+}
+
 byId('open').onsubmit = async event => {
     event.preventDefault();
     if (busy) return;
@@ -52,20 +112,41 @@ byId('open').onsubmit = async event => {
             showPages([URL.createObjectURL(await response.blob())]);
         } else {
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const reader = doc.querySelector('.reading-content, #readerarea, .chapter-content, main, article') || doc;
+            const current = new URL(response.url);
+            current.hash = '';
+            const base = httpAddress(doc.querySelector('base[href]')?.getAttribute('href'), current) || current;
+            const reader = doc.querySelector('.reading-content, #readerarea, .chapter-content, .reader-images, [data-reader]');
+            const chapters = discoverChapters(doc, base, current);
+            const root = reader || doc.querySelector('main, article') || doc;
             const urls = new Set();
-            for (const img of reader.querySelectorAll('img')) {
-                const src = img.dataset.src || img.dataset.lazySrc || img.getAttribute('src');
-                if (!src) continue;
-                try {
-                    const url = new URL(src, response.url);
-                    if (['http:', 'https:'].includes(url.protocol)) urls.add(url.href);
-                } catch { continue; }
+            const images = [...root.querySelectorAll('img')];
+            const pageNumbers = new Map();
+            for (const img of images) {
+                const match = img.alt.trim().match(/^(?:page|หน้า)\s*#?\s*(\d+)\b/i);
+                if (match) pageNumbers.set(Number(match[1]), img);
+            }
+            const indices = [...pageNumbers.keys()].sort((a, b) => a - b);
+            const numbered = indices.map(n => pageNumbers.get(n));
+            for (const img of numbered.length ? numbered : images) {
+                if (img.closest('nav, header, footer, aside')) continue;
+                const src = img.dataset.src || img.dataset.lazySrc || img.dataset.original || img.getAttribute('src');
+                const url = httpAddress(src, base);
+                if (url) urls.add(url.href);
+            }
+            if (chapters.size && (!urls.size || (!reader && !numbered.length && !chapterNumber.test(current.pathname)))) {
+                offerChapters(chapters);
+                return;
             }
             if (!urls.size) throw Error('ไม่มีภาพ');
             showPages([...urls]);
+            if (indices.some((n, i) => n !== i + 1) || (indices.length && urls.size < indices.length)) {
+                status.textContent += ' · พบลำดับภาพไม่ครบ โปรดตรวจหน้าต้นฉบับ';
+            }
         }
     } catch {
+        try {
+            if (await showSavedListing(input)) return;
+        } catch { /* The saved image list may be unavailable too. */ }
         status.textContent = 'อ่านภาพจากลิงก์นี้ไม่ได้ ลองเลือกภาพจากเครื่อง';
     } finally { lock(false); }
 };
@@ -76,8 +157,10 @@ byId('translate').onclick = async () => {
     const lang = byId('language').value;
     let worker;
     let done = 0;
+    const failed = [];
     try {
         status.textContent = 'กำลังเตรียมโมเดลอ่านภาพและแปลไทย…';
+        const { readPage } = await import('./page-ocr.js');
         const ocr = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js');
         const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
         env.allowLocalModels = false;
@@ -87,24 +170,42 @@ byId('translate').onclick = async () => {
         for (const [i, page] of pages.entries()) {
             status.textContent = 'กำลังแปลหน้า ' + (i + 1) + ' / ' + pages.length;
             if (page.translatedLang === lang) { done++; continue; }
+            let stage = 'โหลดหรืออ่านข้อความจากภาพไม่ได้';
             try {
-                const { data } = await worker.recognize(page.url);
-                const paragraphs = data.text.trim().split(/\n\s*\n/).filter(Boolean);
-                if (!paragraphs.length) throw Error('อ่านข้อความไม่ได้');
+                page.result.parentElement.querySelector('details')?.remove();
+                const paragraphs = await readPage(worker, page.url);
+                if (!paragraphs.length) {
+                    stage = 'ไม่พบข้อความที่อ่านได้';
+                    throw Error(stage);
+                }
+                const details = document.createElement('details');
+                const summary = document.createElement('summary');
+                summary.textContent = 'ตรวจข้อความต้นฉบับที่อ่านได้';
+                const transcript = document.createElement('div');
+                transcript.style.whiteSpace = 'pre-line';
+                transcript.textContent = paragraphs.join('\n\n');
+                details.append(summary, transcript);
+                page.result.after(details);
+
+                stage = 'แปลข้อความไม่ครบ';
                 const lines = [];
                 for (const paragraph of paragraphs) {
                     const [translation] = await translator(paragraph, { src_lang: languageCodes[lang], tgt_lang: 'tha_Thai' });
-                    lines.push(translation.translation_text);
+                    const text = translation?.translation_text?.trim();
+                    if (!text) throw Error(stage);
+                    lines.push(text);
                 }
                 page.result.textContent = lines.join('\n\n');
                 page.translatedLang = lang;
                 done++;
             } catch {
                 page.translatedLang = null;
-                page.result.textContent = 'แปลหน้านี้ไม่ได้ ตรวจภาษาหรือเลือกภาพจากเครื่องแล้วลองอีกครั้ง';
+                failed.push(i + 1);
+                page.result.textContent = 'หน้า ' + (i + 1) + ' · ' + stage;
             }
         }
         status.textContent = 'แปลสำเร็จ ' + done + ' / ' + pages.length + ' หน้า';
+        if (failed.length) status.textContent += ' · ตรวจหน้า ' + failed.join(', ') + ' แล้วกดแปลอีกครั้ง';
     } catch {
         status.textContent = 'เปิดโมเดลไม่ได้ ตรวจอินเทอร์เน็ตและหน่วยความจำของเครื่อง แล้วลองอีกครั้ง';
     } finally {
