@@ -1,6 +1,6 @@
 /**
- * MangaThai X — Main Serverless PWA Application Controller
- * Runs 100% client-side (24/7 GitHub Pages + Capacitor Android APK ready)
+ * MangaThai X — Link-Only Serverless PWA Controller (Unlimited Pages & Chapters)
+ * Designed for iPhone Add-to-Home-Screen, Android, and Desktop (Zero Backend Host)
  */
 
 import {
@@ -21,8 +21,9 @@ import {
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob } from './url-fetcher.js';
-import { importFilesToLibrary } from './importer.js';
 import { createReaderEditor } from './reader-editor.js';
+
+const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
 
 let deferredInstallPrompt = null;
 let activeModalSeries = null;
@@ -30,7 +31,7 @@ let activeModalSeries = null;
 // ─── TOAST & PROGRESS ────────────────────────────────────────────────────────
 
 const toastEl = document.getElementById('toast');
-function showToast(msg, duration = 2600) {
+function showToast(msg, duration = 2800) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   clearTimeout(toastEl._t);
@@ -47,16 +48,31 @@ function setGlobalProgress(show, text = '', pct = 0) {
   }
 }
 
+function showUrlNotice(message = '') {
+  const box = document.getElementById('urlErrorNotice');
+  if (!message) {
+    box.style.display = 'none';
+    box.textContent = '';
+    return;
+  }
+  box.textContent = message;
+  box.style.display = 'block';
+}
+
 const readerEditor = createReaderEditor({
   showToast,
   onLibraryChanged: () => {
     refreshHomeAndLibrary();
     refreshGlossary();
     refreshStorageInfo();
+  },
+  onOpenNextUrl: (nextUrl, existingSeriesId) => {
+    document.getElementById('homeUrlInput').value = nextUrl;
+    handleFetchUrl(existingSeriesId);
   }
 });
 
-// ─── BUILT-IN DEMO CHAPTER SEEDER (Works Immediately Offline, No API Key!) ───
+// ─── BUILT-IN DEMO CHAPTER SEEDER ────────────────────────────────────────────
 
 async function ensureDemoChapter() {
   const existing = await getAllSeries();
@@ -141,6 +157,34 @@ async function ensureDemoChapter() {
   return { series, chapter };
 }
 
+// ─── IPHONE SAFARI BOOKMARKLET GENERATOR & RECEIVER ──────────────────────────
+
+function buildSafariBookmarkletCode() {
+  const appBase = `${window.location.origin}${window.location.pathname}`;
+  const snippet = `javascript:(function(){var imgs=[];var seen={};document.querySelectorAll('img').forEach(function(im){var s=im.currentSrc||im.src||im.getAttribute('data-src')||'';if(!s||s.indexOf('data:')===0||seen[s])return;if(im.naturalWidth>=280&&im.naturalHeight>=280){seen[s]=1;imgs.push(s);}});if(!imgs.length){alert('ไม่พบภาพมังงะในหน้านี้ ลองเลื่อนลงให้รูปโหลดก่อนครับ');return;}var payload={t:document.title||'ตอนมังงะ',u:location.href,i:imgs};window.open('${appBase}#bm='+encodeURIComponent(JSON.stringify(payload)),'_blank');})();`;
+  return snippet;
+}
+
+async function checkIncomingBookmarklet() {
+  if (!window.location.hash.startsWith('#bm=')) return;
+  try {
+    const raw = decodeURIComponent(window.location.hash.slice(4));
+    const payload = JSON.parse(raw);
+    history.replaceState(null, '', window.location.pathname);
+    if (!payload?.i?.length) return;
+
+    await openChapterFromImageList({
+      seriesTitle: payload.t || 'มังงะจาก Safari',
+      title: payload.t || 'ตอนจาก Safari',
+      sourceUrl: payload.u || '',
+      images: payload.i,
+      referer: payload.u || ''
+    });
+  } catch (err) {
+    showToast('อ่านข้อมูลจากบุ๊กมาร์กไม่สำเร็จ', 3000);
+  }
+}
+
 // ─── NAVIGATION & THEME ──────────────────────────────────────────────────────
 
 function switchTab(tabName) {
@@ -191,7 +235,6 @@ async function refreshHomeAndLibrary() {
   const grid = document.getElementById('libraryGrid');
   const gloSelect = document.getElementById('gloSeriesSelect');
 
-  // Update glossary series selector
   const prevGloVal = gloSelect.value;
   gloSelect.innerHTML = '<option value="__global__">🌐 ทุกเรื่อง (Global)</option>';
   for (const s of seriesList) {
@@ -206,7 +249,7 @@ async function refreshHomeAndLibrary() {
     rail.innerHTML = `
       <div class="empty-state" style="width:100%;">
         <h3>ยังไม่มีมังงะในคลัง</h3>
-        <p>แตะ "ลองอ่านตัวอย่าง" หรือนำเข้ารูปภาพ / ไฟล์ .cbz จากเครื่องได้เลย</p>
+        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
       </div>`;
     grid.innerHTML = rail.innerHTML;
     return;
@@ -219,10 +262,9 @@ async function refreshHomeAndLibrary() {
     const chapters = await getChaptersBySeries(ser.id);
     const activeCh = chapters.find((c) => c.id === ser.lastChapterId) || chapters[0];
     const progressText = activeCh
-      ? `หน้า ${(activeCh.lastPageIndex || 0) + 1}/${activeCh.pageCount || 1}`
+      ? `${activeCh.translatedCount || 0}/${activeCh.pageCount || 1} หน้า`
       : '0 ตอน';
 
-    // Home Continue Reading card
     const card = document.createElement('button');
     card.className = 'cover-card';
     card.innerHTML = `
@@ -239,7 +281,6 @@ async function refreshHomeAndLibrary() {
     });
     rail.appendChild(card);
 
-    // Library Bookshelf card
     const libCard = document.createElement('div');
     libCard.className = 'bookshelf-card';
     libCard.innerHTML = `
@@ -310,7 +351,7 @@ async function refreshGlossary() {
     listEl.innerHTML = `
       <div class="empty-state">
         <h3>ยังไม่มีคำศัพท์ในคลังคำแปล</h3>
-        <p>ตั้งชื่อตัวละครหรือคำเฉพาะไว้ที่นี่ เพื่อให้ AI แปลชื่อตรงกันทุกตอนเหมือน MangaX</p>
+        <p>ตั้งชื่อตัวละครหรือคำเฉพาะไว้ที่นี่ เพื่อให้ AI แปลชื่อตรงกันทุกตอน</p>
       </div>`;
     return;
   }
@@ -340,86 +381,92 @@ async function refreshGlossary() {
   }
 }
 
-// ─── URL FETCH & FILE IMPORT HANDLERS ────────────────────────────────────────
+// ─── LINK-ONLY CHAPTER LOADER (UNLIMITED PAGES & CHAPTERS) ───────────────────
 
-async function handleFetchUrl() {
+async function openChapterFromImageList(data, appendToSeriesId = null) {
+  const settings = getSettings();
+  const total = data.images.length;
+  setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
+
+  let coverDataUrl = '';
+  try {
+    const firstBlob = await fetchImageAsBlob(data.images[0], data.referer, settings.workerUrl);
+    coverDataUrl = await createThumbnailDataUrl(firstBlob, 380);
+  } catch {}
+
+  let series = null;
+  if (appendToSeriesId) {
+    const all = await getAllSeries();
+    series = all.find((s) => s.id === appendToSeriesId) || null;
+  }
+
+  if (!series) {
+    const all = await getAllSeries();
+    series = all.find((s) => !s.isDemo && s.title === (data.seriesTitle || data.title)) || null;
+  }
+
+  if (!series) {
+    series = await saveSeries({
+      title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
+      coverDataUrl,
+      sourceLang: document.getElementById('homeLangSelect').value,
+      tone: document.getElementById('homeToneSelect').value
+    });
+  } else if (coverDataUrl && !series.coverDataUrl) {
+    series = await saveSeries({ ...series, coverDataUrl });
+  }
+
+  const chapter = await saveChapter({
+    seriesId: series.id,
+    title: data.title || `ตอนใหม่ (${total} หน้า)`,
+    sourceUrl: data.sourceUrl || '',
+    pageCount: total,
+    translatedCount: 0
+  });
+
+  setGlobalProgress(true, `กำลังบันทึก ${total} หน้าลงคิวอ่าน...`, 75);
+  for (let i = 0; i < total; i++) {
+    await savePage({
+      chapterId: chapter.id,
+      index: i,
+      imageBlob: null,
+      imageUrl: data.images[i],
+      referer: data.referer || '',
+      bubbles: [],
+      translated: false
+    });
+  }
+
+  await saveSeries({ ...series, lastChapterId: chapter.id, lastReadAt: Date.now() });
+  setGlobalProgress(false);
+  await refreshHomeAndLibrary();
+  showToast(`โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
+  readerEditor.openChapter(series, chapter);
+}
+
+async function handleFetchUrl(appendToSeriesId = null) {
   const urlInput = document.getElementById('homeUrlInput');
   const rawUrl = urlInput.value.trim();
   const settings = getSettings();
   const btn = document.getElementById('btnFetchUrl');
 
+  showUrlNotice('');
   btn.disabled = true;
-  setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 15);
+  setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 18);
 
   try {
     const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
-    const total = data.images.length;
-    setGlobalProgress(true, `พบ ${total} หน้า • กำลังสร้างปก...`, 30);
-
-    let coverDataUrl = '';
-    let firstBlob = null;
-    try {
-      firstBlob = await fetchImageAsBlob(data.images[0], data.referer, settings.workerUrl);
-      coverDataUrl = await createThumbnailDataUrl(firstBlob, 380);
-    } catch {}
-
-    const series = await saveSeries({
-      title: data.title,
-      coverDataUrl,
-      sourceLang: document.getElementById('homeLangSelect').value,
-      tone: document.getElementById('homeToneSelect').value
-    });
-
-    const chapter = await saveChapter({
-      seriesId: series.id,
-      title: data.title,
-      sourceUrl: data.sourceUrl,
-      pageCount: total,
-      translatedCount: 0
-    });
-
-    for (let i = 0; i < total; i++) {
-      await savePage({
-        chapterId: chapter.id,
-        index: i,
-        imageBlob: i === 0 ? firstBlob : null,
-        imageUrl: data.images[i],
-        referer: data.referer,
-        bubbles: [],
-        translated: false
-      });
-    }
-
-    await saveSeries({ ...series, lastChapterId: chapter.id });
-    setGlobalProgress(false);
+    await openChapterFromImageList(data, appendToSeriesId);
     urlInput.value = '';
-    await refreshHomeAndLibrary();
-    showToast(`โหลด "${data.title}" (${total} หน้า) เรียบร้อย!`);
-    readerEditor.openChapter(series, chapter);
   } catch (err) {
     setGlobalProgress(false);
-    showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4500);
+    if (err?.isCorsOrCloudflare) {
+      showUrlNotice(err.message);
+    } else {
+      showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4200);
+    }
   } finally {
     btn.disabled = false;
-  }
-}
-
-async function handleImportFiles(fileList) {
-  if (!fileList || !fileList.length) return;
-  setGlobalProgress(true, 'กำลังนำเข้าไฟล์ลงคลังออฟไลน์...', 25);
-  try {
-    const result = await importFilesToLibrary(fileList, {
-      sourceLang: document.getElementById('homeLangSelect').value,
-      tone: document.getElementById('homeToneSelect').value,
-      onProgress: (msg) => setGlobalProgress(true, msg, 60)
-    });
-    setGlobalProgress(false);
-    await refreshHomeAndLibrary();
-    showToast(`นำเข้า "${result.series.title}" (${result.pageCount} หน้า) สำเร็จ!`);
-    readerEditor.openChapter(result.series, result.chapter);
-  } catch (err) {
-    setGlobalProgress(false);
-    showToast(err.message || 'นำเข้าไฟล์ไม่สำเร็จ', 3600);
   }
 }
 
@@ -437,6 +484,7 @@ function initSettingsUI() {
   document.getElementById('setFontSelect').value = s.fontFamily;
   document.getElementById('setReadingMode').value = s.readingMode;
   document.getElementById('setAutoAhead').checked = s.autoTranslateAhead;
+  document.getElementById('bookmarkletCodeBox').value = buildSafariBookmarkletCode();
 
   const updateEngineSeg = (engine) => {
     document.querySelectorAll('#engineSegmented button').forEach((b) => {
@@ -452,7 +500,7 @@ function initSettingsUI() {
       const eng = btn.dataset.engine;
       saveSettings({ engine: eng });
       updateEngineSeg(eng);
-      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด OCR ออฟไลน์บนเครื่อง');
+      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด OCR ออฟไลน์');
     });
   });
 
@@ -478,7 +526,7 @@ function initSettingsUI() {
     showToast('กำลังทดสอบการเชื่อมต่อ Gemini...');
     try {
       await testGeminiApiKey(key, model);
-      showToast('✅ เชื่อมต่อ Gemini API สำเร็จ! พร้อมแปลแล้ว');
+      showToast('✅ เชื่อมต่อ Gemini API สำเร็จ! พร้อมแปลไม่จำกัดหน้า');
     } catch (err) {
       showToast(`❌ คีย์ใช้งานไม่ได้: ${err.message}`, 4000);
     }
@@ -487,6 +535,18 @@ function initSettingsUI() {
   document.getElementById('setWorkerUrl').addEventListener('change', (e) => {
     saveSettings({ workerUrl: e.target.value.trim() });
     showToast('บันทึก Cloudflare Worker URL แล้ว');
+  });
+
+  document.getElementById('btnCopyBookmarklet').addEventListener('click', async () => {
+    const code = document.getElementById('bookmarkletCodeBox').value;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast('คัดลอกโค้ดบุ๊กมาร์กแล้ว! นำไปวางใน URL บุ๊กมาร์ก Safari ได้เลย');
+    } catch {
+      document.getElementById('bookmarkletCodeBox').select();
+      document.execCommand('copy');
+      showToast('คัดลอกโค้ดบุ๊กมาร์กแล้ว');
+    }
   });
 
   document.getElementById('setFontSelect').addEventListener('change', (e) => {
@@ -513,7 +573,7 @@ function initSettingsUI() {
 async function refreshStorageInfo() {
   const el = document.getElementById('storageEstimateText');
   const est = await getStorageEstimate();
-  el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลออฟไลน์ใน IndexedDB';
+  el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
 function escapeHtml(str) {
@@ -541,29 +601,42 @@ document.getElementById('btnToggleTheme').addEventListener('click', () => {
   applyTheme(next);
 });
 
-document.getElementById('btnFetchUrl').addEventListener('click', handleFetchUrl);
+document.getElementById('btnFetchUrl').addEventListener('click', () => handleFetchUrl(null));
 document.getElementById('homeUrlInput').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleFetchUrl();
+  if (e.key === 'Enter') handleFetchUrl(null);
 });
 
-const fileImages = document.getElementById('fileInputImages');
-const fileArchive = document.getElementById('fileInputArchive');
+document.getElementById('btnPasteUrl').addEventListener('click', async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      document.getElementById('homeUrlInput').value = text.trim();
+      showToast('วางลิงก์จากคลิปบอร์ดแล้ว');
+    } else {
+      showToast('ไม่มีข้อความในคลิปบอร์ด');
+    }
+  } catch {
+    document.getElementById('homeUrlInput').focus();
+    showToast('แตะค้างที่ช่องลิงก์แล้วกด "วาง" ได้เลยครับ');
+  }
+});
 
-document.getElementById('btnQuickImportImages').addEventListener('click', () => fileImages.click());
-document.getElementById('btnQuickImportArchive').addEventListener('click', () => fileArchive.click());
-document.getElementById('btnLibImport').addEventListener('click', () => fileArchive.click());
-document.getElementById('btnSeriesAddChapter').addEventListener('click', () => {
+document.getElementById('btnTryMangaDex').addEventListener('click', () => {
+  document.getElementById('homeUrlInput').value = SAMPLE_MANGADEX_URL;
+  document.getElementById('homeLangSelect').value = 'en';
+  saveSettings({ sourceLang: 'en' });
+  handleFetchUrl(null);
+});
+
+document.getElementById('btnLibNewLink').addEventListener('click', () => {
+  switchTab('home');
+  document.getElementById('homeUrlInput').focus();
+});
+
+document.getElementById('btnSeriesAddLink').addEventListener('click', () => {
   document.getElementById('seriesModal').classList.remove('open');
-  fileArchive.click();
-});
-
-fileImages.addEventListener('change', (e) => {
-  handleImportFiles(e.target.files);
-  e.target.value = '';
-});
-fileArchive.addEventListener('change', (e) => {
-  handleImportFiles(e.target.files);
-  e.target.value = '';
+  switchTab('home');
+  document.getElementById('homeUrlInput').focus();
 });
 
 document.getElementById('btnOpenDemo').addEventListener('click', async () => {
@@ -587,7 +660,6 @@ document.getElementById('btnAddGlossary').addEventListener('click', async () => 
   showToast(`เพิ่มคำแปล "${source} → ${target}" แล้ว`);
 });
 
-// Series modal actions
 document.getElementById('btnCloseSeriesModal').addEventListener('click', () => {
   document.getElementById('seriesModal').classList.remove('open');
 });
@@ -623,7 +695,6 @@ document.getElementById('btnClearStorage').addEventListener('click', async () =>
   showToast('ล้างคลังข้อมูลเรียบร้อย');
 });
 
-// PWA Install prompt (Android Chrome / Desktop Edge / Chrome)
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
@@ -638,20 +709,19 @@ document.getElementById('btnInstallPwa').addEventListener('click', async () => {
   document.getElementById('btnInstallPwa').style.display = 'none';
 });
 
-// Register Service Worker for offline 24/7 operation
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
 
-// Initial Boot
 async function boot() {
   initSettingsUI();
   await ensureDemoChapter();
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();
+  await checkIncomingBookmarklet();
 }
 
 boot();

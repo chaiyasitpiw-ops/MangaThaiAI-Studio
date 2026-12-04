@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker (Zero-Host 24/7 PWA)
-const CACHE_NAME = 'mangathai-x-v1.0.0';
+// MangaThai X — Offline-First Service Worker v2.0 (Link-Only Unlimited Mode)
+const CACHE_NAME = 'mangathai-x-v2.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,6 @@ const CORE_ASSETS = [
   './js/translator-gemini.js',
   './js/translator-offline.js',
   './js/url-fetcher.js',
-  './js/importer.js',
   './js/reader-editor.js',
   './js/app.js',
   './assets/icon-192.png',
@@ -42,18 +41,17 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never cache live API calls (Gemini, translation APIs, worker proxies, MangaDex)
   const isApi =
     url.hostname.includes('generativelanguage.googleapis.com') ||
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
+    url.hostname.includes('mangadex.network') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/image') ||
     url.pathname.startsWith('/extract');
 
   if (isApi) return;
 
-  // Cache-first for static CDN assets (Google Fonts, JSZip, Tesseract models)
   const isCdn =
     url.hostname.includes('fonts.googleapis.com') ||
     url.hostname.includes('fonts.gstatic.com') ||
@@ -75,7 +73,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback for same-origin app files
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(req)

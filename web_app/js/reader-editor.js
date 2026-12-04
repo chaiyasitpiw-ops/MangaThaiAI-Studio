@@ -1,11 +1,10 @@
 /**
  * MangaThai X — Fullscreen MangaX Reader & Interactive Bubble Editor
- * Features:
+ * Unlimited pages & unlimited chapters:
  * - Webtoon Vertical Scroll + Manga Page-by-Page (RTL / LTR)
- * - Auto-translating queue ahead of current reading page
- * - Brightness & Warmth filters + Toggle Original vs Translated
+ * - Auto-translating queue with automatic 429 rate-limit backoff & Pause/Resume (never capped!)
+ * - End-of-Chapter "Next Chapter Link" bar for seamless binge-reading
  * - Touch/Mouse Interactive Bubble Editor (Drag, Resize, Edit Text, Shape, Font, Area Re-translate, Glossary)
- * - PNG page download & .CBZ chapter export
  */
 
 import {
@@ -29,14 +28,28 @@ import {
 } from './translator-gemini.js';
 import { translatePageOffline } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
-import { exportChapterAsCBZ, triggerDownload } from './importer.js';
 
-export function createReaderEditor({ showToast, onLibraryChanged }) {
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl }) {
   const state = {
     series: null,
     chapter: null,
     pages: [],
-    imgCache: new Map(), // pageId -> HTMLImageElement
+    imgCache: new Map(),
     showOriginal: false,
     currentPageIndex: 0,
     translatingSet: new Set(),
@@ -52,17 +65,17 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
 
   // DOM refs
   const overlay = document.getElementById('readerOverlay');
-  const stage = document.getElementById('readerStage');
   const pagesEl = document.getElementById('readerPages');
   const titleEl = document.getElementById('readerTitle');
   const subEl = document.getElementById('readerSubtitle');
   const warmthLayer = document.getElementById('readerWarmthLayer');
   const drawer = document.getElementById('readerSettingsDrawer');
+  const queueBar = document.getElementById('readerQueueBar');
+  const queueFill = document.getElementById('readerQueueFill');
 
   const btnClose = document.getElementById('btnReaderClose');
   const btnTranslateAll = document.getElementById('btnReaderTranslateAll');
   const btnToggleOrig = document.getElementById('btnReaderToggleOriginal');
-  const btnExportCBZ = document.getElementById('btnReaderExportCBZ');
   const btnDrawerToggle = document.getElementById('btnReaderDrawerToggle');
   const btnPrev = document.getElementById('btnReaderPrevPage');
   const btnNext = document.getElementById('btnReaderNextPage');
@@ -97,6 +110,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     state.imgCache.clear();
     state.showOriginal = false;
     state.cancelQueue = false;
+    state.queueRunning = false;
     state.translatingSet.clear();
     state.currentPageIndex = Math.min(chapter.lastPageIndex || 0, Math.max(0, state.pages.length - 1));
 
@@ -110,19 +124,19 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     applyVisualFilters();
 
     titleEl.textContent = series.title;
+    btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
+    queueBar.style.display = 'none';
     updateSubtitle();
     btnToggleOrig.textContent = '👁 ต้นฉบับ';
     drawer.classList.remove('open');
     overlay.classList.remove('chrome-hidden');
     overlay.classList.add('open');
 
-    // Update lastReadAt on series
     await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
     onLibraryChanged?.();
 
     await renderReaderView();
 
-    // Auto-translate ahead if enabled and chapter has untranslated pages and engine is ready
     if (settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
       if (settings.engine === 'offline' || settings.geminiApiKey) {
         translateAllPages(state.currentPageIndex);
@@ -133,6 +147,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
   function closeReader() {
     state.cancelQueue = true;
     state.queueRunning = false;
+    queueBar.style.display = 'none';
     overlay.classList.remove('open');
     saveReadingProgress();
     onLibraryChanged?.();
@@ -150,7 +165,11 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
 
   function updateSubtitle() {
     const translatedCount = state.pages.filter((p) => p.translated).length;
-    subEl.textContent = `${state.chapter?.title || ''} • หน้า ${state.currentPageIndex + 1}/${state.pages.length} (แปลแล้ว ${translatedCount})`;
+    const total = state.pages.length;
+    subEl.textContent = `${state.chapter?.title || ''} • แปลแล้ว ${translatedCount}/${total} หน้า`;
+    if (queueBar && total > 0) {
+      queueFill.style.width = `${Math.round((translatedCount / total) * 100)}%`;
+    }
   }
 
   function applyVisualFilters() {
@@ -169,11 +188,11 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     if (!blob && page.imageUrl) {
       const settings = getSettings();
       blob = await fetchImageAsBlob(page.imageUrl, page.referer, settings.workerUrl);
-      page.imageBlob = blob;
-      await savePage(page);
+      // Keep remote blob in memory cache to allow unlimited chapters without exhausting IndexedDB quota
+      page._runtimeBlob = blob;
     }
 
-    const img = await loadImageElement(blob || page.imageUrl);
+    const img = await loadImageElement(blob || page._runtimeBlob || page.imageUrl);
     state.imgCache.set(page.id, img);
     return img;
   }
@@ -199,20 +218,20 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
           }
         }
       }
-    } catch (err) {
+    } catch {
       const ctx = canvas.getContext('2d');
       canvas.width = 640;
-      canvas.height = 240;
+      canvas.height = 220;
       ctx.fillStyle = '#16191f';
-      ctx.fillRect(0, 0, 640, 240);
+      ctx.fillRect(0, 0, 640, 220);
       ctx.fillStyle = '#f87171';
-      ctx.font = '600 18px Prompt, sans-serif';
+      ctx.font = '600 17px Prompt, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('โหลดภาพไม่สำเร็จ (แตะแปลใหม่หรือตรวจ Worker URL)', 320, 125);
+      ctx.fillText('โหลดภาพไม่สำเร็จ (แตะ "แปลหน้านี้" เพื่อลองใหม่)', 320, 115);
     }
   }
 
-  // ─── RENDER READER (WEBTOON vs MANGA PAGED) ──────────────────────────────
+  // ─── RENDER READER (WEBTOON vs MANGA PAGED + END-OF-CHAPTER NEXT LINK) ────
 
   async function renderReaderView() {
     const mode = modeSelect.value || 'webtoon';
@@ -283,13 +302,42 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
       });
     }
 
+    // End-of-chapter unlimited next-chapter link box
+    if (!isPaged || state.currentPageIndex === state.pages.length - 1) {
+      const nextBox = document.createElement('div');
+      nextBox.className = 'next-chapter-card';
+      nextBox.innerHTML = `
+        <strong>อ่านจบตอนแล้ว • เปิดตอนถัดไปได้ไม่จำกัด</strong>
+        <div class="input-row" style="margin-top:8px;">
+          <input id="readerNextChapterUrl" type="url" class="text-input" placeholder="วางลิงก์ตอนถัดไปที่นี่...">
+          <button id="btnReaderOpenNext" class="btn btn-primary btn-sm">อ่านต่อ →</button>
+        </div>
+      `;
+      pagesEl.appendChild(nextBox);
+      const nextInput = nextBox.querySelector('#readerNextChapterUrl');
+      const nextBtn = nextBox.querySelector('#btnReaderOpenNext');
+      const launchNext = () => {
+        const u = nextInput.value.trim();
+        if (!u) {
+          showToast('กรุณาวางลิงก์ตอนถัดไปก่อนครับ');
+          return;
+        }
+        closeReader();
+        onOpenNextUrl?.(u, state.series?.id);
+      };
+      nextBtn.addEventListener('click', launchNext);
+      nextInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') launchNext();
+      });
+    }
+
     updateSubtitle();
   }
 
   function stepPage(delta) {
     const next = state.currentPageIndex + delta;
     if (next < 0 || next >= state.pages.length) {
-      showToast(next < 0 ? 'อยู่หน้าแรกแล้ว' : 'อ่านจบตอนแล้ว!');
+      showToast(next < 0 ? 'อยู่หน้าแรกแล้ว' : 'อ่านจบตอนแล้ว! วางลิงก์ตอนถัดไปด้านล่างได้เลย');
       return;
     }
     state.currentPageIndex = next;
@@ -297,7 +345,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     saveReadingProgress();
   }
 
-  // ─── TRANSLATION ENGINE DISPATCHER (GEMINI / OFFLINE) ────────────────────
+  // ─── UNLIMITED TRANSLATION QUEUE (With Smart Rate-Limit Backoff) ─────────
 
   async function translateSinglePage(idx, force = false) {
     const page = state.pages[idx];
@@ -308,12 +356,12 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     const settings = getSettings();
     const statusEl = document.getElementById(`pgStatus_${idx}`);
     state.translatingSet.add(page.id);
-    if (statusEl) statusEl.textContent = '⏳ กำลังเตรียมภาพ...';
+    if (statusEl) statusEl.textContent = '⏳ กำลังโหลดภาพ...';
 
     try {
       await ensurePageImage(page);
       const glossary = await getGlossary(state.series?.id);
-      const src = page.imageBlob || page.imageUrl;
+      const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
 
       let result;
       if (settings.engine === 'gemini') {
@@ -346,7 +394,8 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
       page.height = result.height || page.height;
       page.translated = true;
       page.engineUsed = settings.engine;
-      await savePage(page);
+      // Save bubble translations (without bloated duplicate remote blobs) so unlimited chapters stay fast
+      await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
 
       const canvas = document.getElementById(`readerCanvas_${idx}`);
       if (canvas) await paintPageCanvas(canvas, page);
@@ -354,8 +403,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
       updateSubtitle();
       await saveReadingProgress();
     } catch (err) {
-      if (statusEl) statusEl.textContent = '⚠️ แปลไม่สำเร็จ';
-      showToast(err.message || 'เกิดข้อผิดพลาดในการแปล', 3600);
+      if (statusEl) statusEl.textContent = '⚠️ รอลองใหม่';
       throw err;
     } finally {
       state.translatingSet.delete(page.id);
@@ -363,10 +411,15 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
   }
 
   async function translateAllPages(startIdx = 0) {
+    // Allow pausing if already running
     if (state.queueRunning) {
-      showToast('กำลังแปลอยู่ในคิวแล้วครับ...');
+      state.cancelQueue = true;
+      state.queueRunning = false;
+      btnTranslateAll.textContent = '▶ แปลต่อ';
+      showToast('หยุดการแปลชั่วคราวแล้ว (กด "แปลต่อ" ได้ทุกเมื่อ)');
       return;
     }
+
     const settings = getSettings();
     if (settings.engine === 'gemini' && !settings.geminiApiKey) {
       showToast('กรุณาใส่ Gemini API Key ในแท็บ "ตั้งค่า" หรือสลับเป็นโหมดออฟไลน์ก่อนครับ', 3800);
@@ -375,29 +428,58 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
 
     state.queueRunning = true;
     state.cancelQueue = false;
-    btnTranslateAll.textContent = '⏳ กำลังแปล...';
+    queueBar.style.display = 'block';
+    btnTranslateAll.textContent = '⏸ หยุดแปล';
 
-    // Order pages starting from current reading position first!
     const order = [];
     for (let i = startIdx; i < state.pages.length; i++) order.push(i);
     for (let i = 0; i < startIdx; i++) order.push(i);
 
-    let failed = 0;
+    let consecutiveFatal = 0;
     for (const idx of order) {
       if (state.cancelQueue) break;
       if (state.pages[idx]?.translated) continue;
-      try {
-        await translateSinglePage(idx, false);
-      } catch {
-        failed++;
-        if (failed >= 2) break; // Stop spamming API on bad key/quota error
+
+      let attempt = 0;
+      let done = false;
+      while (!done && !state.cancelQueue && attempt < 4) {
+        attempt++;
+        try {
+          await translateSinglePage(idx, false);
+          done = true;
+          consecutiveFatal = 0;
+        } catch (err) {
+          const msg = String(err?.message || '');
+          // If Gemini rate-limited (429), back off politely and keep translating unlimited pages!
+          if (/429|quota|rate|resource_exhausted/i.test(msg)) {
+            const waitSec = attempt * 6;
+            const statusEl = document.getElementById(`pgStatus_${idx}`);
+            if (statusEl) statusEl.textContent = `⏳ รอโควต้า ${waitSec} วิ...`;
+            await sleep(waitSec * 1000);
+          } else if (/API_KEY_INVALID|401|403|ยังไม่ได้ใส่ Gemini/i.test(msg)) {
+            showToast(msg, 4200);
+            state.cancelQueue = true;
+            break;
+          } else {
+            consecutiveFatal++;
+            showToast(`หน้า ${idx + 1}: ${msg}`, 2600);
+            break;
+          }
+        }
+      }
+
+      if (consecutiveFatal >= 5) {
+        showToast('พบข้อผิดพลาดต่อเนื่องหลายหน้า หยุดชั่วคราวเพื่อตรวจสอบ', 3500);
+        break;
       }
     }
 
+    const wasCanceled = state.cancelQueue;
     state.queueRunning = false;
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
-    if (!state.cancelQueue && failed === 0) {
-      showToast('แปลครบทั้งตอนเรียบร้อย!');
+    if (!wasCanceled && state.pages.every((p) => p.translated)) {
+      queueBar.style.display = 'none';
+      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าเรียบร้อย!`);
     }
   }
 
@@ -517,7 +599,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     edBg.value = b.bgColor || 'auto';
   }
 
-  // Region drag-to-retranslate (like MangaX "ลากกรอบแปลใหม่เฉพาะจุด")
+  // Region drag-to-retranslate
   edStageBox.addEventListener('pointerdown', (e) => {
     if (!state.regionScanMode) return;
     e.preventDefault();
@@ -569,7 +651,8 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
       try {
         const page = state.pages[state.editingPageIndex];
         const glossary = await getGlossary(state.series?.id);
-        const found = await retranslateRegionWithGemini(page.imageBlob || page.imageUrl, normRect, {
+        const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
+        const found = await retranslateRegionWithGemini(src, normRect, {
           apiKey: settings.geminiApiKey,
           model: settings.geminiModel || 'gemini-2.5-flash',
           sourceLang: state.series?.sourceLang || settings.sourceLang,
@@ -638,23 +721,6 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     });
   });
 
-  btnExportCBZ.addEventListener('click', async () => {
-    if (!state.chapter) return;
-    try {
-      showToast('กำลังสร้างไฟล์ .CBZ สำหรับอ่านออฟไลน์...');
-      await exportChapterAsCBZ(
-        state.series?.title || 'MangaThaiX',
-        state.chapter,
-        fontSelect.value || 'mali',
-        (msg) => showToast(msg)
-      );
-      showToast('ดาวน์โหลดไฟล์ .CBZ สำเร็จ!');
-    } catch (err) {
-      showToast(err.message || 'ส่งออก .CBZ ไม่สำเร็จ');
-    }
-  });
-
-  // Editor toolbar buttons
   document.getElementById('btnEditorCancel').addEventListener('click', () => {
     edOverlay.classList.remove('open');
   });
@@ -664,7 +730,7 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     if (!page) return;
     page.bubbles = state.editingBubbles;
     page.translated = page.bubbles.length > 0;
-    await savePage(page);
+    await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
     await saveReadingProgress();
     edOverlay.classList.remove('open');
     const canvas = document.getElementById(`readerCanvas_${state.editingPageIndex}`);
@@ -709,13 +775,16 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
       state.selectedBubbleId = state.editingBubbles[0]?.id || null;
       await repaintEditor();
       showToast('แปลหน้านี้ใหม่เสร็จแล้ว!');
-    } catch {}
+    } catch (err) {
+      showToast(err?.message || 'แปลใหม่ไม่สำเร็จ', 3500);
+    }
   });
 
   document.getElementById('btnEdDownloadPng').addEventListener('click', async () => {
     const page = state.pages[state.editingPageIndex];
     if (!page) return;
-    const blob = await renderPageToBlob(page.imageBlob || page.imageUrl, state.editingBubbles, {
+    const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
+    const blob = await renderPageToBlob(src, state.editingBubbles, {
       defaultFont: fontSelect.value || 'mali',
       mimeType: 'image/png'
     });
@@ -723,7 +792,6 @@ export function createReaderEditor({ showToast, onLibraryChanged }) {
     showToast('บันทึกรูป PNG เรียบร้อย!');
   });
 
-  // Inspector field bindings
   edText.addEventListener('input', () => {
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;

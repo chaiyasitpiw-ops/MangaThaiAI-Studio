@@ -97,6 +97,37 @@ export default {
       const targetUrl = reqUrl.searchParams.get('url');
       if (!targetUrl) return jsonResponse({ error: 'Missing url parameter' }, 400);
 
+      // Native MangaDex public API support (works from any production origin with CORS)
+      const mdMatch = targetUrl.match(/mangadex\.org\/chapter\/([0-9a-f-]{36})/i);
+      if (mdMatch) {
+        try {
+          const chapterId = mdMatch[1];
+          const [metaRes, atHomeRes] = await Promise.all([
+            fetch(`https://api.mangadex.org/chapter/${chapterId}?includes[]=manga`, {
+              headers: { 'User-Agent': 'MangaThaiX/3.0' }
+            }),
+            fetch(`https://api.mangadex.org/at-home/server/${chapterId}`, {
+              headers: { 'User-Agent': 'MangaThaiX/3.0' }
+            })
+          ]);
+          if (!atHomeRes.ok) return jsonResponse({ error: `MangaDex HTTP ${atHomeRes.status}` }, 502);
+          const atHome = await atHomeRes.json();
+          const meta = metaRes.ok ? await metaRes.json() : null;
+          const useSaver = Boolean(atHome.chapter?.dataSaver?.length);
+          const files = useSaver ? atHome.chapter.dataSaver : (atHome.chapter?.data || []);
+          const folder = useSaver ? 'data-saver' : 'data';
+          const images = files.map((f) => `${atHome.baseUrl}/${folder}/${atHome.chapter.hash}/${f}`);
+          const attrs = meta?.data?.attributes || {};
+          const mangaRel = (meta?.data?.relationships || []).find((r) => r.type === 'manga');
+          const titles = mangaRel?.attributes?.title || {};
+          const seriesTitle = titles.th || titles.en || Object.values(titles)[0] || 'MangaDex';
+          const chTitle = attrs.chapter ? `ตอนที่ ${attrs.chapter}${attrs.title ? ' — ' + attrs.title : ''}` : seriesTitle;
+          return jsonResponse({ status: 'ok', seriesTitle, title: chTitle, count: images.length, images });
+        } catch (err) {
+          return jsonResponse({ error: String(err) }, 500);
+        }
+      }
+
       try {
         const res = await fetch(targetUrl, {
           headers: {

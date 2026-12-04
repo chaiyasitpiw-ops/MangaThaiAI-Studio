@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>MangaThai X — แปลมังงะ AI ไร้โฮส 24 ชม.</title>
-  <meta name="description" content="แอพแปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบไม่ต้องมีเซิร์ฟเวอร์ ทำงานบนมือถือ 24 ชม. อ่านออฟไลน์ แก้บับเบิลได้เหมือน MangaX">
+  <title>MangaThai X — วางลิงก์แปลมังงะไม่จำกัดหน้า 24 ชม.</title>
+  <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบไม่ต้องมีเซิร์ฟเวอร์ แปลไม่จำกัดหน้าและตอน ใช้งานบน iPhone/Android 24 ชม.">
   <meta name="theme-color" content="#0e1013">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -26,7 +26,7 @@
         <img src="./assets/icon-192.png" alt="MangaThai X" class="brand-icon">
         <div>
           <h1 class="brand-title">MangaThai X</h1>
-          <span class="brand-sub">ไร้โฮส 24 ชม. • แปลและอ่านบนเครื่อง</span>
+          <span class="brand-sub">ไร้โฮส 24 ชม.</span>
         </div>
       </div>
       <div class="top-actions">
@@ -46,7 +46,7 @@
     <!-- Global Progress Banner -->
     <div id="globalProgress" class="progress-banner">
       <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
-        <span id="globalProgressText">กำลังเตรียมข้อมูล...</span>
+        <span id="globalProgressText">กำลังดึงข้อมูลตอนมังงะ...</span>
         <strong id="globalProgressPct">0%</strong>
       </div>
       <div class="progress-bar-bg">
@@ -55,13 +55,14 @@
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <!-- TAB 1: HOME (MangaX-style Continue Reading + Quick Translate)       -->
+    <!-- TAB 1: HOME (100% Link-Only Reader + Unlimited Chapters)            -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="panel" aria-label="เริ่มแปลมังงะทันที">
+      <section class="panel" aria-label="วางลิงก์เพื่อแปลมังงะ">
+        <label for="homeUrlInput" class="field-label">วางลิงก์ตอนมังงะ / เว็บตูน (แปลได้ไม่จำกัดหน้าและตอน)</label>
         <div class="input-row">
-          <input id="homeUrlInput" type="url" class="text-input" placeholder="วางลิงก์ MangaDex, ลิงก์รูป หรือลิงก์เว็บมังงะ...">
-          <button id="btnFetchUrl" class="btn btn-primary">เปิดอ่าน</button>
+          <input id="homeUrlInput" type="url" class="text-input" placeholder="https://mangadex.org/chapter/... หรือลิงก์เว็บมังงะ">
+          <button id="btnPasteUrl" class="btn btn-secondary btn-sm" title="วางจากคลิปบอร์ด">📋 วาง</button>
         </div>
 
         <div class="quick-controls">
@@ -88,25 +89,17 @@
           </div>
         </div>
 
-        <div class="action-strip">
-          <button id="btnQuickImportImages" class="action-tile">
-            <span>🖼️</span>
-            <span>นำเข้ารูปภาพ</span>
-            <small>JPG / PNG / WEBP</small>
-          </button>
-          <button id="btnQuickImportArchive" class="action-tile">
-            <span>📦</span>
-            <span>นำเข้า CBZ/ZIP</span>
-            <small>ทั้งตอนออฟไลน์</small>
-          </button>
-          <button id="btnOpenDemo" class="action-tile">
-            <span>⚡</span>
-            <span>ลองอ่านตัวอย่าง</span>
-            <small>ไม่ต้องใช้คีย์</small>
-          </button>
+        <button id="btnFetchUrl" class="btn btn-primary btn-block" style="margin-top:12px;">
+          ⚡ เปิดอ่านและแปลไม่จำกัดหน้า
+        </button>
+
+        <div class="quick-links">
+          <span class="quick-links-label">ทดสอบด่วน:</span>
+          <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
+          <button id="btnOpenDemo" class="link-pill">⚡ ตัวอย่างพร้อมคำแปล</button>
         </div>
-        <input id="fileInputImages" type="file" accept="image/*" multiple hidden>
-        <input id="fileInputArchive" type="file" accept=".cbz,.zip,application/zip,image/*" multiple hidden>
+
+        <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
       </section>
 
       <!-- Continue Reading Cover Rail -->
@@ -120,7 +113,7 @@
       <div id="setupTipCard" class="panel" style="margin-top:16px;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
           <div>
-            <strong style="font-size:14px;">พร้อมใช้งาน 24 ชม. แบบไม่ต้องเปิดคอม</strong>
+            <strong style="font-size:14px;">พร้อมใช้งาน 24 ชม. แบบไม่ต้องมีโฮส</strong>
             <p style="font-size:12px; color:var(--text-muted); margin-top:4px;">
               ใส่ <b>Gemini API Key ฟรี</b> ในหน้าตั้งค่าเพื่อให้ AI แปลเนียนระดับ MangaX หรือสลับเป็น <b>โหมด OCR ออฟไลน์</b> เพื่อแปลบนเครื่องโดยไม่ต้องใช้คีย์
             </p>
@@ -131,12 +124,12 @@
     </main>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <!-- TAB 2: LIBRARY (Offline Bookshelf)                                  -->
+    <!-- TAB 2: LIBRARY (Bookshelf of Chapters from Links)                   -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewLibrary" class="tab-view">
       <div class="section-head">
-        <h2 class="section-title">ชั้นหนังสือออฟไลน์</h2>
-        <button id="btnLibImport" class="btn btn-primary btn-sm">+ นำเข้าตอนใหม่</button>
+        <h2 class="section-title">คลังตอนที่เคยเปิด</h2>
+        <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
       <div id="libraryGrid" class="bookshelf-grid"></div>
     </section>
@@ -152,11 +145,11 @@
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
             <label for="gloSourceInput" class="field-label">คำต้นฉบับ (เช่น ชื่อตัวละคร)</label>
-            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น 성진우 หรือ Jinwoo">
+            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น Grid หรือ 성진우">
           </div>
           <div>
             <label for="gloTargetInput" class="field-label">คำแปลภาษาไทยที่ต้องการ</label>
-            <input id="gloTargetInput" type="text" class="text-input" placeholder="เช่น ซองจินอู">
+            <input id="gloTargetInput" type="text" class="text-input" placeholder="เช่น กริด หรือ ซองจินอู">
           </div>
         </div>
         <div style="display:flex; gap:8px; align-items:end;">
@@ -174,10 +167,10 @@
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <!-- TAB 4: SETTINGS (Engine Switcher, Gemini BYOK, Cloudflare Worker)   -->
+    <!-- TAB 4: SETTINGS (Engine Switcher, Worker, iPhone Safari Bookmarklet)-->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
-      <div class="setting-group-title">ระบบแปลภาษา (ไร้โฮส 24 ชม.)</div>
+      <div class="setting-group-title">ระบบแปลภาษา (ไร้โฮส 24 ชม. ไม่จำกัดหน้า)</div>
       <div class="panel">
         <div class="setting-row">
           <div class="setting-info">
@@ -206,17 +199,27 @@
           </div>
 
           <div class="help-box">
-            วิธีขอคีย์ฟรีใน 30 วินาที: เข้า <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> → กด <b>Create API Key</b> → คัดลอกมาวางด้านบน ใช้งานฟรีได้ทันทีโดยไม่ต้องมีโฮส
+            ขอคีย์ฟรีใน 30 วินาที: เข้า <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> → กด <b>Create API Key</b> → คัดลอกมาวางด้านบน (ระบบจัดการคิวและรอโควต้าอัตโนมัติ แปลต่อได้ไม่จำกัดหน้า)
           </div>
         </div>
       </div>
 
-      <div class="setting-group-title">การดึงเว็บมังงะข้ามโดเมน (ตัวเลือกเสริม)</div>
+      <div class="setting-group-title">การดึงเว็บมังงะข้ามโดเมน & เว็บติด Cloudflare บน iPhone</div>
       <div class="panel">
         <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน • ไม่หลับ 24 ชม.)</label>
         <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
         <div class="help-box">
-          ลิงก์ <b>MangaDex</b> และไฟล์รูป/<b>.cbz/.zip</b> ใช้งานได้ทันทีโดยไม่ต้องตั้งค่านี้ แต่หากต้องการวางลิงก์จากเว็บมังงะทั่วไปบน iPhone/เว็บ ให้อัปโหลดไฟล์ <code>cloudflare_worker/worker.js</code> ขึ้น Cloudflare Workers ฟรีแล้ววาง URL ที่นี่
+          • ลิงก์ <b>MangaDex</b> ใช้งานได้ทันทีโดยไม่ต้องตั้งค่า Worker<br>
+          • สำหรับเว็บมังงะทั่วไป ให้ดีพลอย <code>cloudflare_worker/worker.js</code> ฟรีแล้ววาง URL ที่นี่<br>
+          • สำหรับเว็บที่ติดหน้าตรวจสอบ Cloudflare (เช่น AsuraScans): ให้เปิดตอนใน Safari ตามปกติก่อน แล้วกดบุ๊กมาร์ก <b>"ส่งเข้า MangaThai X"</b> ด้านล่างเพื่อส่งภาพทั้งตอนมาแปลได้ทันที
+        </div>
+
+        <div style="margin-top:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span class="field-label" style="margin:0;">สคริปต์บุ๊กมาร์กสำหรับ iPhone Safari</span>
+            <button id="btnCopyBookmarklet" class="btn btn-secondary btn-sm">📋 คัดลอกโค้ดบุ๊กมาร์ก</button>
+          </div>
+          <textarea id="bookmarkletCodeBox" class="textarea-input" rows="2" readonly style="font-size:11px; font-family:monospace;"></textarea>
         </div>
       </div>
 
@@ -250,22 +253,21 @@
 
         <div class="setting-row">
           <div class="setting-info">
-            <strong>แปลล่วงหน้าอัตโนมัติ</strong>
-            <span>เริ่มอ่านหน้าแรกได้เลยขณะแอพแปลหน้าถัดไปให้</span>
+            <strong>แปลต่อเนื่องทั้งตอนอัตโนมัติ</strong>
+            <span>เริ่มอ่านหน้าแรกได้ทันทีขณะแอพแปลหน้าถัดไปไม่จำกัดหน้า</span>
           </div>
           <input id="setAutoAhead" type="checkbox" style="width:20px; height:20px; accent-color:var(--accent);">
         </div>
       </div>
 
-      <div class="setting-group-title">วิธีติดตั้งลงหน้าจอมือถือ & พื้นที่จัดเก็บ</div>
+      <div class="setting-group-title">วิธีเพิ่มลงหน้าจอ iPhone & พื้นที่จัดเก็บ</div>
       <div class="panel">
         <div class="help-box" style="margin-top:0; margin-bottom:12px;">
-          <b>📱 iPhone / iPad:</b> เปิดใน Safari → แตะปุ่มแชร์ (สี่เหลี่ยมลูกศรขึ้น) → เลือก <b>"เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)"</b><br>
-          <b>🤖 Android:</b> เปิดใน Chrome → เมนู 3 จุด → <b>"ติดตั้งแอป"</b> หรือดาวน์โหลดไฟล์ <b>.apk</b> จาก GitHub Actions
+          <b>📱 iPhone / iPad:</b> เปิดลิงก์นี้ใน <b>Safari</b> → แตะปุ่มแชร์ด้านล่าง → เลือก <b>"เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)"</b> → กดเพิ่ม จะได้ไอคอนเหมือนแอพจริงทันที
         </div>
         <div class="setting-row">
           <div class="setting-info">
-            <strong>พื้นที่คลังออฟไลน์ในเครื่อง</strong>
+            <strong>พื้นที่คลังในเครื่อง</strong>
             <span id="storageEstimateText">กำลังคำนวณ...</span>
           </div>
           <button id="btnClearStorage" class="btn btn-secondary btn-sm">ล้างคลังทั้งหมด</button>
@@ -312,13 +314,13 @@
       <div id="seriesChaptersList"></div>
       <div style="display:flex; justify-content:space-between; margin-top:14px; gap:8px;">
         <button id="btnDeleteSeries" class="btn btn-ghost btn-sm" style="color:var(--accent);">ลบเรื่องนี้</button>
-        <button id="btnSeriesAddChapter" class="btn btn-primary btn-sm">+ เพิ่มตอนใหม่</button>
+        <button id="btnSeriesAddLink" class="btn btn-primary btn-sm">+ วางลิงก์ตอนใหม่</button>
       </div>
     </div>
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- FULLSCREEN MANGAX READER                                            -->
+  <!-- FULLSCREEN MANGAX READER (Unlimited Pages + Next Chapter Bar)       -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <div id="readerOverlay" class="reader-overlay">
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
@@ -330,6 +332,10 @@
         <div id="readerSubtitle" class="reader-subtitle">หน้า 1 / 1</div>
       </div>
       <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
+    </div>
+
+    <div id="readerQueueBar" class="reader-queue-bar" style="display:none;">
+      <div id="readerQueueFill" class="reader-queue-fill"></div>
     </div>
 
     <div id="readerStage" class="reader-stage">
@@ -371,7 +377,6 @@
           <button id="btnReaderToggleOriginal" class="mini-btn">👁 ต้นฉบับ</button>
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
-          <button id="btnReaderExportCBZ" class="mini-btn">📦 โหลด .CBZ</button>
           <button id="btnReaderDrawerToggle" class="mini-btn">⚙️ แสดงผล</button>
         </div>
       </div>
