@@ -280,9 +280,76 @@ export function detectSpeechBubbles(sliceCanvas) {
   const darks = findEnclosedRegions(darkMask, true);
   const all = [...whites, ...darks];
 
-  // Remove nested duplicates (keep the cleaner inner box if one sits strictly inside another)
-  all.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-  return all;
+  // Count repeated contrasting strokes in small tiles, independent of background color.
+  // A single outline or a smooth white patch rarely has repeated crossings.
+  const tile = 10;
+  const cols = Math.ceil(gw / tile);
+  const rows = Math.ceil(gh / tile);
+  const active = new Uint8Array(cols * rows);
+  for (let by = 0; by < rows; by++) {
+    for (let bx = 0; bx < cols; bx++) {
+      let strokeRows = 0;
+      let strokeCols = 0;
+      const left = bx * tile, top = by * tile;
+      const right = Math.min(gw, left + tile), bottom = Math.min(gh, top + tile);
+      for (let y = top; y < bottom; y++) {
+        let changes = 0;
+        for (let x = left + 1; x < right; x++) {
+          const i = y * gw + x;
+          if (Math.abs(lum[i] - lum[i - 1]) >= 32) changes++;
+        }
+        if (changes >= 3) strokeRows++;
+      }
+      for (let x = left; x < right; x++) {
+        let changes = 0;
+        for (let y = top + 1; y < bottom; y++) {
+          const i = y * gw + x;
+          if (Math.abs(lum[i] - lum[i - gw]) >= 32) changes++;
+        }
+        if (changes >= 2) strokeCols++;
+      }
+      active[by * cols + bx] = strokeRows >= 2 && strokeCols >= 2;
+    }
+  }
+
+  const enclosed = all.filter(r => {
+    for (let y = Math.floor(r.y0 * scale / tile); y < Math.ceil(r.y1 * scale / tile); y++) {
+      for (let x = Math.floor(r.x0 * scale / tile); x < Math.ceil(r.x1 * scale / tile); x++) {
+        if (active[y * cols + x]) return true;
+      }
+    }
+    return false;
+  });
+  const regions = [...enclosed];
+  for (let start = 0; start < active.length; start++) {
+    if (!active[start]) continue;
+    const group = [start];
+    active[start] = 0;
+    let left = cols, top = rows, right = 0, bottom = 0;
+    for (let n = 0; n < group.length; n++) {
+      const x = group[n] % cols, y = Math.floor(group[n] / cols);
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+      for (let yy = Math.max(0, y - 1); yy <= Math.min(rows - 1, y + 1); yy++) {
+        for (let xx = Math.max(0, x - 1); xx <= Math.min(cols - 1, x + 1); xx++) {
+          const next = yy * cols + xx;
+          if (active[next]) { active[next] = 0; group.push(next); }
+        }
+      }
+    }
+    if (group.length < 2 || (right-left+1)*(bottom-top+1) > Math.max(12, cols*rows*0.15)) continue;
+    const x0 = Math.max(0, Math.floor((left*tile-5)/scale));
+    const y0 = Math.max(0, Math.floor((top*tile-5)/scale));
+    const x1 = Math.min(srcW, Math.ceil(((right+1)*tile+5)/scale));
+    const y1 = Math.min(srcH, Math.ceil(((bottom+1)*tile+5)/scale));
+    if (enclosed.some(r => Math.max(0, Math.min(x1,r.x1)-Math.max(x0,r.x0)) *
+        Math.max(0, Math.min(y1,r.y1)-Math.max(y0,r.y0)) > 0.35*(x1-x0)*(y1-y0))) continue;
+    const pixel = 4 * (Math.floor(y0*scale)*gw + Math.floor(x0*scale));
+    const bgColor = '#' + Array.from(data.slice(pixel,pixel+3), v => v.toString(16).padStart(2,'0')).join('');
+    const isDark = lum[pixel/4] < 128;
+    regions.push({x0,y0,x1,y1,isDark,bgColor,shape:'rounded',textColor:isDark?'#ffffff':'#111111'});
+  }
+  return regions.sort((a,b) => a.y0-b.y0 || a.x0-b.x0);
 }
 
 /**
@@ -344,7 +411,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
       const res = await fetch(cloudBase + '/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: preGlossary.slice(0, 800), sl: gtxSl, tl: 'th' })
+        body: JSON.stringify({ q: preGlossary.slice(0, 800), sl: gtxSl, tl: 'th', tone, glossary: glossary.map(({source,target}) => ({source,target})) })
       });
       if (res.ok) {
         const json = await res.json();
@@ -403,7 +470,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       const res = await fetch(cloudBase + '/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th' })
+        body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone, glossary: glossary.map(({source,target}) => ({source,target})) })
       });
       if (res.ok) {
         const json = await res.json();
@@ -518,7 +585,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     slices.push({ y: 0, h: imgH });
   } else {
     const sliceH = Math.min(1600, Math.round(imgW * 1.9));
-    const overlap = 120;
+    const overlap = Math.min(120, Math.floor(sliceH / 3));
     for (let y = 0; y < imgH; y += sliceH - overlap) {
       const h = Math.min(sliceH, imgH - y);
       slices.push({ y, h });
@@ -561,9 +628,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
-  const ocrHits = [];
+  const hits = new Array(detectedRegions.length);
 
-  for (let i = 0; i < detectedRegions.length; i++) {
+  async function recognize(i) {
     const reg = detectedRegions[i];
     onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
 
@@ -576,51 +643,62 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         const r = await fetch(cloudBase + '/ocr', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl })
+          body: JSON.stringify({ image: dataUrl, translate: true, tone, glossary: glossary.map(({source,target}) => ({source,target})) })
         });
+        if (!r.ok) throw new Error('Cloud OCR HTTP ' + r.status);
         const j = await r.json();
         const t = (j.text || '').trim();
         const isEmpty = !t || /^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(t);
-        data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t };
+        data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t, thai: j.translated };
       } else {
         ({ data } = await worker.recognize(cropCanvas));
       }
     } catch (err) {
-      try { await cachedWorker?.terminate(); } catch {}
-      cachedWorker = null;
-      cropCanvas.width = 0; cropCanvas.height = 0;
-      continue;
+      if (cloudBase) throw err;
+      return;
+    } finally {
+      cropCanvas.width = 0;
+      cropCanvas.height = 0;
     }
-    cropCanvas.width = 0; cropCanvas.height = 0;
 
     const conf = data?.confidence ?? 0;
-    if (conf < 46) continue;
+    if (conf < 46) return;
 
     const cleaned = cleanAndValidateOcrText(data?.text || '');
-    if (!cleaned) continue;
+    if (!cleaned) return;
 
-    ocrHits.push({ reg, text: cleaned });
+    hits[i] = { reg, text: cleaned, thai: data.thai };
   }
 
-  freeSlices();
+  const concurrency = cloudBase ? 3 : 1;
+  try {
+    for (let i = 0; i < hits.length; i += concurrency) {
+      const batch = detectedRegions.slice(i, i + concurrency);
+      const results = await Promise.allSettled(batch.map((_, offset) => recognize(i + offset)));
+      const error = results.find(result => result.status === 'rejected');
+      if (error) throw error.reason;
+    }
+  } finally {
+    freeSlices();
+  }
+  const ocrHits = hits.filter(Boolean);
   if (!ocrHits.length) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
   // Batch-translate ALL bubbles on this page in ONE fast call!
   onProgress?.(`แปล ${ocrHits.length} บับเบิลเป็นไทย...`);
-  const translatedList = await translateBatchClient(
-    ocrHits.map((h) => h.text),
-    langKey,
-    tone,
-    glossary,
-    cloudBase
-  );
+  // Older Workers only return a transcription. Batch those together with local OCR hits.
+  const pending = ocrHits.filter(hit => !hit.thai);
+  if (pending.length) {
+    const translated = await translateBatchClient(pending.map(hit => hit.text), langKey, tone, glossary, cloudBase);
+    pending.forEach((hit, index) => { hit.thai = translated[index]; });
+  }
 
   const bubbles = [];
   for (let i = 0; i < ocrHits.length; i++) {
     const { reg, text } = ocrHits[i];
-    const thai = translatedList[i];
+    const thai = ocrHits[i].thai;
     if (!thai || thai.trim().length < 1) continue;
     bubbles.push({
       id: `sb_${Date.now().toString(36)}_${i}`,

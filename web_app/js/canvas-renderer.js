@@ -194,24 +194,17 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     ? Math.max(10, (bubble.fontSize / 1000) * imgW)
     : Math.max(12, Math.min(imgW * 0.055, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72))));
 
-  const minFont = Math.max(10, imgW * 0.015);
-  let lines = [];
-  let lineHeight = fontSize * 1.24;
-
-  if (!bubble.fontSize) {
-    while (fontSize >= minFont) {
-      ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
-      lines = wrapTextLines(ctx, text, innerW);
-      lineHeight = fontSize * 1.24;
-      const totalH = lines.length * lineHeight;
-      const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
-      if (totalH <= innerH && maxLineW <= innerW * 1.04) break;
-      fontSize -= 1.2;
-    }
-  } else {
+  let lines, lineHeight;
+  // Fit the largest whole-word layout inside a rectangle inscribed in the bubble.
+  const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
+  const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
+  while (true) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
-    lines = wrapTextLines(ctx, text, innerW);
+    lines = wrapTextLines(ctx, text, fitW);
     lineHeight = fontSize * 1.24;
+    const widest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
+    if (bubble.fontSize || (lines.length * lineHeight <= fitH && widest <= fitW) || fontSize <= 1) break;
+    fontSize = Math.max(1, fontSize - Math.max(0.5, fontSize * 0.05));
   }
 
   ctx.save();
