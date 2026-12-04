@@ -110,6 +110,13 @@ def run(browser_name, images_only):
             results = page.locator("#pages article > p:first-of-type")
             print("Status and translations:", page.locator("#status").inner_text(), results.all_inner_texts(), flush=True)
             expect(results.nth(0)).to_contain_text("ขอบคุณ")
+            layer = page.locator(".translation-layer").first
+            expect(layer).to_contain_text("ขอบคุณ")
+            toggle = page.locator(".overlay-toggle").first
+            toggle.click()
+            expect(layer).to_be_hidden()
+            toggle.click()
+            expect(layer).to_be_visible()
             expect(results.nth(1)).to_contain_text(re.compile("รัก.*(คุณ|เธอ)"))
             browser.close()
 

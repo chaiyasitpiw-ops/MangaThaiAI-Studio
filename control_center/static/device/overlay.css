@@ -1,0 +1,9 @@
+.translated-frame { position:relative; container-type:inline-size }
+.translation-layer { position:absolute; inset:0; pointer-events:none }
+.translation-layer span {
+    position:absolute; display:grid; align-items:center; text-align:center;
+    background:white; color:#182025; line-height:1.05; overflow:hidden;
+    overflow-wrap:anywhere; font-family:system-ui,sans-serif;
+}
+.overlay-toggle { margin:.4rem .6rem }
+.overlay-toggle[aria-pressed="false"] { background:white; color:#185248 }

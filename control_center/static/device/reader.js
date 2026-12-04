@@ -175,12 +175,14 @@ byId('translate').onclick = async () => {
     let done = 0;
     const failed = [];
     try {
+        const { clearOverlay, showOverlay } = await import('./overlay.js');
         const { readPage, loadPageImage } = await import('./page-ocr.js');
         for (const [i, page] of pages.entries()) {
             status.textContent = 'กำลังแปลหน้า ' + (i + 1) + ' / ' + pages.length;
             if (page.translatedLang === lang) { done++; continue; }
             let stage = 'โหลดหรืออ่านข้อความจากภาพไม่ได้';
             try {
+                clearOverlay(page);
                 page.result.parentElement.querySelector('details')?.remove();
                 const image = await loadPageImage(page.url);
                 if (page.image.complete && !page.image.naturalWidth) {
@@ -210,19 +212,20 @@ byId('translate').onclick = async () => {
                 summary.textContent = 'ตรวจข้อความต้นฉบับที่อ่านได้';
                 const transcript = document.createElement('div');
                 transcript.style.whiteSpace = 'pre-line';
-                transcript.textContent = paragraphs.join('\n\n');
+                transcript.textContent = paragraphs.map(item => item.text).join('\n\n');
                 details.append(summary, transcript);
                 page.result.after(details);
 
                 stage = 'แปลข้อความไม่ครบ';
                 const lines = [];
                 for (const paragraph of paragraphs) {
-                    const [translation] = await translator(paragraph, { src_lang: languageCodes[lang], tgt_lang: 'tha_Thai' });
+                    const [translation] = await translator(paragraph.text, { src_lang: languageCodes[lang], tgt_lang: 'tha_Thai' });
                     const text = translation?.translation_text?.trim();
                     if (!text) throw Error(stage);
                     lines.push(text);
                 }
                 page.result.textContent = lines.join('\n\n');
+                showOverlay(page, paragraphs, lines, image.naturalWidth, image.naturalHeight);
                 page.translatedLang = lang;
                 done++;
             } catch (error) {

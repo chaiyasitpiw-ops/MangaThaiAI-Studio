@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python -m pip install pillow playwright && python -m playwright install --with-deps webkit
       - run: python tests/device_reader.py
+      - run: python tests/read_visible_tab.py
   publish:
     if: github.event_name == 'workflow_dispatch'
     needs: verify
