@@ -1,0 +1,31 @@
+name: Publish on-device reader
+on:
+  workflow_dispatch:
+  push:
+    branches: [device-reader]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install pillow playwright && python -m playwright install --with-deps webkit
+      - run: python tests/device_reader.py
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: control_center/static/device
+      - id: publish
+        uses: actions/deploy-pages@v4
