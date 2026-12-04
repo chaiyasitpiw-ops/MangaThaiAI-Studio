@@ -52,11 +52,23 @@ function showUrlNotice(message = '') {
   const box = document.getElementById('urlErrorNotice');
   if (!message) {
     box.style.display = 'none';
-    box.textContent = '';
+    box.innerHTML = '';
     return;
   }
-  box.textContent = message;
+  box.innerHTML = `
+    <div>${escapeHtml(message)}</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+      <button type="button" id="btnNoticeCopyBm" class="btn btn-primary btn-sm">📋 คัดลอกบุ๊กมาร์ก Safari</button>
+      <button type="button" id="btnNoticeGoSettings" class="btn btn-secondary btn-sm">⚙️ ตั้งค่า Worker ฟรี</button>
+    </div>
+  `;
   box.style.display = 'block';
+  box.querySelector('#btnNoticeCopyBm')?.addEventListener('click', () => {
+    document.getElementById('btnCopyBookmarklet')?.click();
+  });
+  box.querySelector('#btnNoticeGoSettings')?.addEventListener('click', () => {
+    switchTab('settings');
+  });
 }
 
 const readerEditor = createReaderEditor({

@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v2.0 (Link-Only Unlimited Mode)
-const CACHE_NAME = 'mangathai-x-v2.0.0';
+// MangaThai X — Offline-First Service Worker v2.1 (Universal Link Engine)
+const CACHE_NAME = 'mangathai-x-v2.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -46,6 +46,8 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
     url.hostname.includes('mangadex.network') ||
+    url.hostname.includes('r.jina.ai') ||
+    url.hostname.includes('wsrv.nl') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/image') ||
     url.pathname.startsWith('/extract');
