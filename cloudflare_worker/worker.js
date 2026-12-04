@@ -90,13 +90,23 @@ async function handleOcr(request, env) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const prompt = body.prompt === 'agree' ? 'agree' :
+  const combined = body.translate === true && body.prompt !== 'agree';
+  const prompt = combined
+    ? 'Read this comic crop and translate its dialogue into Thai. Return only JSON with string fields text (exact transcription) and translated (Thai). If no dialogue is readable return both fields empty.' + translationContext(body)
+    : body.prompt === 'agree' ? 'agree' :
     'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-      prompt, image: [...bytes], max_tokens: 200
+      prompt, image: [...bytes], max_tokens: combined ? 400 : 200
     });
     let text = String(out.response || '').trim();
+    if (combined) {
+      const result = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+      if (typeof result.text !== 'string' || typeof result.translated !== 'string') {
+        throw new Error('Incomplete vision response');
+      }
+      return jsonResponse({text: result.text.trim(), translated: result.translated.trim()});
+    }
     text = text
       .replace(/^\*\*[^*\n]+\*\*\s*/g, '')
       .replace(/^(?:the text(?: in (?:the|this) (?:image|speech bubble))?(?: reads| says| is)?|transcription|speech bubble text|dialogue)\s*:\s*/i, '')
@@ -112,6 +122,19 @@ async function handleOcr(request, env) {
   }
 }
 
+function translationContext(body) {
+  const tones = {
+    shonen: 'energetic action', adult_18: 'intimate adult dialogue', comedy: 'playful comic timing',
+    shojo: 'gentle romantic', seinen: 'grounded mature', fantasy: 'fantasy adventure'
+  };
+  const terms = (Array.isArray(body.glossary) ? body.glossary : [])
+    .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
+    .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
+    .map(term => [term.source.slice(0,120), term.target.slice(0,120)]);
+  return ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
+    ' tone. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+}
+
 async function handleTranslate(request, env) {
   let body;
   try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
@@ -125,7 +148,7 @@ async function handleTranslate(request, env) {
         messages: [
           {
             role: 'system',
-            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.'
+            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.' + translationContext({...body, q})
           },
           { role: 'user', content: q }
         ],
