@@ -221,7 +221,7 @@ function syncHeaderEngineStatus() {
   const dot = document.getElementById('engineStatusDot');
   const label = document.getElementById('engineStatusLabel');
 
-  if (s.engine === 'gemini' && s.geminiApiKey) {
+  if (s.geminiApiKey && s.engine !== 'offline') {
     dot.className = 'engine-dot';
     label.textContent = 'Gemini AI';
   } else {
@@ -493,7 +493,7 @@ function initSettingsUI() {
     document.querySelectorAll('#engineSegmented button').forEach((b) => {
       b.classList.toggle('active', b.dataset.engine === engine);
     });
-    document.getElementById('geminiConfigBox').style.display = engine === 'gemini' ? 'block' : 'none';
+    document.getElementById('geminiConfigBox').style.display = 'block';
     syncHeaderEngineStatus();
   };
   updateEngineSeg(s.engine);
@@ -508,7 +508,7 @@ function initSettingsUI() {
   });
 
   document.getElementById('setGeminiKey').addEventListener('change', (e) => {
-    saveSettings({ geminiApiKey: e.target.value.trim() });
+    { const k = e.target.value.trim(); saveSettings({ geminiApiKey: k, engine: k ? 'gemini' : 'offline' }); }
     syncHeaderEngineStatus();
     showToast('บันทึก Gemini API Key ลงเครื่องแล้ว');
   });
@@ -524,7 +524,7 @@ function initSettingsUI() {
       showToast('กรุณาวาง Gemini API Key ก่อนทดสอบครับ');
       return;
     }
-    saveSettings({ geminiApiKey: key, geminiModel: model });
+    saveSettings({ geminiApiKey: key, geminiModel: model, engine: key ? 'gemini' : 'offline' });
     syncHeaderEngineStatus();
     showToast('กำลังทดสอบการเชื่อมต่อ Gemini...');
     try {

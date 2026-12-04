@@ -490,7 +490,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
 
       let result;
-      const useGemini = settings.engine === 'gemini' && Boolean(settings.geminiApiKey);
+      const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
       if (useGemini) {
         result = await translatePageWithGemini(src, {
           apiKey: settings.geminiApiKey,
