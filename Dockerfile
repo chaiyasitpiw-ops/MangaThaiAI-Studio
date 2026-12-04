@@ -37,7 +37,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY --chown=user:user . .
 
 # Ensure cache and runtime directories exist with proper write permissions
-RUN mkdir -p data/inputs data/outputs/cache control_center/static && \
+RUN mkdir -p data/inputs data/outputs/cache data/cloud_docs control_center/static && \
     chown -R user:user /home/user
 
 USER user

@@ -12,7 +12,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -402,6 +402,181 @@ class ThaiMangaTypesetter:
             draw.text(
                 (curr_x, curr_y), line, font=best_font, fill=text_fill,
                 stroke_width=stroke_width, stroke_fill=stroke_fill
+            )
+            curr_y += line_height
+
+        return image
+
+    @staticmethod
+    def _parse_hex_color(value: Optional[str], default: Tuple[int, int, int]) -> Tuple[int, int, int]:
+        """Parses a CSS hex color (#RGB or #RRGGBB) or named color into an RGB tuple."""
+        if not value:
+            return default
+        s = str(value).strip().lower()
+        if s == "white":
+            return (255, 255, 255)
+        if s == "black":
+            return (15, 23, 42)
+        if s.startswith("#"):
+            hex_part = s[1:]
+            if len(hex_part) == 3:
+                hex_part = "".join(c * 2 for c in hex_part)
+            if len(hex_part) == 6:
+                try:
+                    return (
+                        int(hex_part[0:2], 16),
+                        int(hex_part[2:4], 16),
+                        int(hex_part[4:6], 16),
+                    )
+                except ValueError:
+                    return default
+        return default
+
+    def render_custom_bubble(self, image: Image.Image, bubble: Dict[str, Any]) -> Image.Image:
+        """
+        Renders a bubble with optional custom styling (font_family, font_size, text_color,
+        stroke_color, bg_fill, align). Delegates to render_text_in_bubble when no custom
+        overrides are set so default auto-typesetting remains 100% unchanged.
+        """
+        bbox = bubble.get("bbox")
+        if not bbox or len(bbox) != 4:
+            return image
+
+        text = str(bubble.get("th_text") or "")
+        font_family = str(bubble.get("font_family") or self.default_font_family)
+        font_size_raw = bubble.get("font_size")
+        font_size = int(font_size_raw) if font_size_raw and int(font_size_raw) > 0 else None
+        text_color_raw = bubble.get("text_color")
+        stroke_color_raw = bubble.get("stroke_color")
+        bg_fill_raw = str(bubble.get("bg_fill") or "none").strip()
+        align = str(bubble.get("align") or "center").lower()
+        if align not in ("left", "center", "right"):
+            align = "center"
+
+        has_bg_fill = bool(bg_fill_raw and bg_fill_raw.lower() != "none")
+        if not text.strip() and not has_bg_fill:
+            return image
+
+        has_custom_override = (
+            font_size is not None
+            or bool(text_color_raw)
+            or bool(stroke_color_raw)
+            or has_bg_fill
+            or align != "center"
+        )
+        if not has_custom_override:
+            return self.render_text_in_bubble(image, bbox, text, font_family=font_family)
+
+        img_w, img_h = image.size
+        ymin, xmin, ymax, xmax = [int(round(v)) for v in bbox]
+        ymin, ymax = max(0, ymin), min(img_h, ymax)
+        xmin, xmax = max(0, xmin), min(img_w, xmax)
+        if ymax <= ymin or xmax <= xmin:
+            return image
+
+        box_w = max(20, xmax - xmin)
+        box_h = max(18, ymax - ymin)
+
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        draw = ImageDraw.Draw(image)
+
+        # Draw optional rounded background fill inside bbox
+        bg_rgb = None
+        if has_bg_fill:
+            bg_rgb = self._parse_hex_color(bg_fill_raw, (255, 255, 255))
+            radius = max(4, min(18, min(box_w, box_h) // 6))
+            try:
+                draw.rounded_rectangle([xmin, ymin, xmax, ymax], radius=radius, fill=bg_rgb)
+            except Exception:
+                draw.rectangle([xmin, ymin, xmax, ymax], fill=bg_rgb)
+
+        if not text.strip():
+            return image
+
+        pre_words = None
+        if HAS_PYTHAINLP:
+            try:
+                pre_words = word_tokenize(text, engine="newmm")
+            except Exception:
+                pass
+
+        pad_inner_x = max(4, int(box_w * 0.08))
+        pad_inner_y = max(4, int(box_h * 0.08))
+        target_w = max(20, box_w - (pad_inner_x * 2))
+        target_h = max(16, box_h - (pad_inner_y * 2))
+
+        if font_size is not None:
+            chosen_size = max(10, min(96, font_size))
+            best_font = self.get_font(font_family, chosen_size)
+            fitted_lines = self.wrap_thai_words(
+                text, target_w,
+                lambda s: draw.textbbox((0, 0), s, font=best_font)[2] - draw.textbbox((0, 0), s, font=best_font)[0],
+                pre_words=pre_words,
+            )
+        else:
+            chosen_size = min(48, max(12, int(box_h * 0.55)))
+            fitted_lines = [text]
+            best_font = None
+            while chosen_size >= 11:
+                font = self.get_font(font_family, chosen_size)
+                lines = self.wrap_thai_words(
+                    text, target_w,
+                    lambda s: draw.textbbox((0, 0), s, font=font)[2] - draw.textbbox((0, 0), s, font=font)[0],
+                    pre_words=pre_words,
+                )
+                line_height = int(chosen_size * 1.45)
+                if len(lines) * line_height <= target_h + 6:
+                    fitted_lines = lines
+                    best_font = font
+                    break
+                chosen_size -= 2
+
+            if best_font is None:
+                chosen_size = 11
+                best_font = self.get_font(font_family, chosen_size)
+                fitted_lines = self.wrap_thai_words(
+                    text, target_w,
+                    lambda s: draw.textbbox((0, 0), s, font=best_font)[2] - draw.textbbox((0, 0), s, font=best_font)[0],
+                    pre_words=pre_words,
+                )
+
+        if bg_rgb is not None:
+            mean_bright = (0.299 * bg_rgb[0]) + (0.587 * bg_rgb[1]) + (0.114 * bg_rgb[2])
+        else:
+            crop_bg = np.array(image.crop((xmin, ymin, xmax, ymax)))
+            mean_bright = float(np.mean(crop_bg)) if crop_bg.size > 0 else 255.0
+
+        is_dark_bg = mean_bright < 165
+        default_text_rgb = (255, 255, 255) if is_dark_bg else (15, 23, 42)
+        text_fill = self._parse_hex_color(text_color_raw, default_text_rgb)
+
+        text_lum = (0.299 * text_fill[0]) + (0.587 * text_fill[1]) + (0.114 * text_fill[2])
+        default_stroke_rgb = (10, 15, 25) if text_lum > 140 else (255, 255, 255)
+        stroke_fill = self._parse_hex_color(stroke_color_raw, default_stroke_rgb)
+        stroke_width = max(1, int(chosen_size * 0.10)) if text_lum > 140 else 1
+
+        line_height = int(chosen_size * 1.45)
+        total_block_h = len(fitted_lines) * line_height
+        curr_y = ymin + max(2, (box_h - total_block_h) // 2)
+
+        for line in fitted_lines:
+            t_bbox = draw.textbbox((0, 0), line, font=best_font)
+            t_w = t_bbox[2] - t_bbox[0]
+            if align == "left":
+                curr_x = xmin + pad_inner_x
+            elif align == "right":
+                curr_x = max(xmin + pad_inner_x, xmax - pad_inner_x - t_w)
+            else:
+                curr_x = xmin + max(2, (box_w - t_w) // 2)
+
+            draw.text(
+                (curr_x, curr_y),
+                line,
+                font=best_font,
+                fill=text_fill,
+                stroke_width=stroke_width,
+                stroke_fill=stroke_fill,
             )
             curr_y += line_height
 
