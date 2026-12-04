@@ -516,7 +516,12 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         });
       }
 
-      page.bubbles = result.bubbles || [];
+      // Never wipe a good existing translation when a re-run finds nothing
+      if ((result.bubbles || []).length || !(page.bubbles && page.bubbles.length)) {
+        page.bubbles = result.bubbles || [];
+      } else {
+        showToast('อ่านข้อความหน้านี้ไม่ได้ จึงคงคำแปลเดิมไว้');
+      }
       page.width = result.width || page.width;
       page.height = result.height || page.height;
       page.translated = true;
