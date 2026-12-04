@@ -1,18 +1,31 @@
 // The overlap provides context around lines that straddle two adjacent bands.
 // A line belongs to the band containing its vertical midpoint.
-export async function readPage(worker, url) {
-    const response = await fetch(url, { credentials: 'omit' });
+export async function loadPageImage(url) {
+    const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (!response.ok) throw Error('โหลดภาพไม่ได้');
     const objectUrl = URL.createObjectURL(await response.blob());
     const image = new Image();
-    const canvas = document.createElement('canvas');
+
     try {
         image.src = objectUrl;
         await image.decode();
+        return image;
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
+export async function readPage(worker, source) {
+    const image = typeof source === 'string' ? await loadPageImage(source) : source;
+    const canvas = document.createElement('canvas');
+    try {
         const width = image.naturalWidth;
         const height = image.naturalHeight;
         if (height <= 2048 && width <= 4096) {
-            const { data } = await worker.recognize(image);
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(image, 0, 0);
+            const { data } = await worker.recognize(canvas);
             return data.text.trim().split(/\n\s*\n/).filter(Boolean);
         }
 
@@ -39,7 +52,6 @@ export async function readPage(worker, url) {
         }
         return paragraphs;
     } finally {
-        URL.revokeObjectURL(objectUrl);
         canvas.width = canvas.height = 0;
     }
 }

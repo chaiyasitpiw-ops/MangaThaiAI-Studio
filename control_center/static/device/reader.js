@@ -11,19 +11,34 @@ function lock(value) {
     byId('translate').disabled = value || !pages.length;
 }
 
+function offerSource(input) {
+    const url = httpAddress(input);
+    if (!url) return;
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'เปิดหน้าต้นฉบับ';
+    byId('pages').prepend(link);
+}
+
 function showPages(sources) {
     for (const page of pages) if (page.url.startsWith('blob:')) URL.revokeObjectURL(page.url);
     byId('pages').replaceChildren();
     pages = sources.map((url, i) => {
         const article = document.createElement('article');
         const image = document.createElement('img');
+        const note = document.createElement('p');
+        image.onerror = () => { note.textContent = 'โหลดภาพไม่ได้ ลองเปิดหน้าต้นฉบับหรือเลือกภาพจากเครื่อง'; };
+        image.onload = () => { note.textContent = ''; };
+        image.referrerPolicy = 'no-referrer';
         image.src = url;
         image.loading = 'lazy';
         image.alt = 'หน้า ' + (i + 1);
         const result = document.createElement('p');
-        article.append(image, result);
+        article.append(image, result, note);
         byId('pages').append(article);
-        return { url, result };
+        return { url, result, image, note };
     });
     status.textContent = 'โหลดรายการแล้ว ' + pages.length + ' หน้า';
 }
@@ -104,6 +119,7 @@ byId('open').onsubmit = async event => {
         return;
     }
     lock(true);
+    showPages([]);
     try {
         status.textContent = 'กำลังเปิดตอน…';
         const response = await fetch(input, { credentials: 'omit' });
@@ -148,7 +164,7 @@ byId('open').onsubmit = async event => {
             if (await showSavedListing(input)) return;
         } catch { /* The saved image list may be unavailable too. */ }
         status.textContent = 'อ่านภาพจากลิงก์นี้ไม่ได้ ลองเลือกภาพจากเครื่อง';
-    } finally { lock(false); }
+    } finally { offerSource(input); lock(false); }
 };
 
 byId('translate').onclick = async () => {
@@ -159,21 +175,32 @@ byId('translate').onclick = async () => {
     let done = 0;
     const failed = [];
     try {
-        status.textContent = 'กำลังเตรียมโมเดลอ่านภาพและแปลไทย…';
-        const { readPage } = await import('./page-ocr.js');
-        const ocr = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js');
-        const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
-        env.allowLocalModels = false;
-        env.backends.onnx.wasm.numThreads = 1;
-        translator ||= await pipeline('translation', 'Xenova/nllb-200-distilled-600M', { quantized: true });
-        worker = await (ocr.default || ocr).createWorker(lang);
+        const { readPage, loadPageImage } = await import('./page-ocr.js');
         for (const [i, page] of pages.entries()) {
             status.textContent = 'กำลังแปลหน้า ' + (i + 1) + ' / ' + pages.length;
             if (page.translatedLang === lang) { done++; continue; }
             let stage = 'โหลดหรืออ่านข้อความจากภาพไม่ได้';
             try {
                 page.result.parentElement.querySelector('details')?.remove();
-                const paragraphs = await readPage(worker, page.url);
+                const image = await loadPageImage(page.url);
+                if (page.image.complete && !page.image.naturalWidth) {
+                    image.alt = page.image.alt;
+                    page.image.replaceWith(image);
+                    page.image = image;
+                    page.note.textContent = '';
+                }
+                if (!worker) {
+                    status.textContent = 'กำลังเตรียมโมเดลอ่านภาพและแปลไทย…';
+                    stage = 'เปิดโมเดลไม่ได้';
+                    const ocr = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js');
+                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
+                    env.allowLocalModels = false;
+                    env.backends.onnx.wasm.numThreads = 1;
+                    translator ||= await pipeline('translation', 'Xenova/nllb-200-distilled-600M', { quantized: true });
+                    worker = await (ocr.default || ocr).createWorker(lang);
+                }
+                stage = 'อ่านข้อความจากภาพไม่ได้';
+                const paragraphs = await readPage(worker, image);
                 if (!paragraphs.length) {
                     stage = 'ไม่พบข้อความที่อ่านได้';
                     throw Error(stage);
@@ -198,7 +225,8 @@ byId('translate').onclick = async () => {
                 page.result.textContent = lines.join('\n\n');
                 page.translatedLang = lang;
                 done++;
-            } catch {
+            } catch (error) {
+                if (stage === 'เปิดโมเดลไม่ได้') throw error;
                 page.translatedLang = null;
                 failed.push(i + 1);
                 page.result.textContent = 'หน้า ' + (i + 1) + ' · ' + stage;
@@ -212,3 +240,9 @@ byId('translate').onclick = async () => {
         try { await worker?.terminate(); } finally { lock(false); }
     }
 };
+
+import { setupTabReader } from './tab-reader.js';
+setupTabReader(byId('tabReader'), url => {
+    showPages([url]);
+    lock(false);
+}, () => busy);

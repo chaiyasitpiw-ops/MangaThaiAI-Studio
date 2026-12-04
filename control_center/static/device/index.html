@@ -1,16 +1,28 @@
-<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MangaThai · อ่านบนเครื่อง</title>
-<style>
-*{box-sizing:border-box}body{font:17px/1.55 system-ui;color:#20252e;background:#f4f3ef;max-width:48rem;margin:auto;padding:1rem}input,button,select{font:inherit;padding:.6rem;max-width:100%;border:1px solid #aaa;border-radius:.5rem}input[type=search]{width:100%}button{background:#284c56;color:white;cursor:pointer}article{background:white;padding:1rem;margin:1rem 0;border-radius:.5rem}img{width:100%;height:auto}output{display:block;margin:1rem 0}p{white-space:pre-line}
-</style>
-<h1>MangaThai</h1>
-<form id="open"><label>ชื่อเรื่อง ลิงก์เรื่อง หรือลิงก์ตอน<input id="query" type="search" required></label>
-<button>ค้นหาหรือเปิดตอน</button></form>
-<p>วางลิงก์แล้วเลือกตอนจากรายการที่พบ เว็บต้นทางต้องอนุญาตให้เบราว์เซอร์อ่านหน้าและภาพข้ามเว็บไซต์</p>
-<button type="button" id="example">ลองตอนตัวอย่าง 2 หน้า</button>
-<details><summary>ตัวเลือกเพิ่มเติม</summary><label>เลือกภาพหลายหน้า <input id="files" type="file" accept="image/*" multiple></label></details>
-<p><label>ภาษาต้นฉบับ <select id="language"><option value="jpn">ญี่ปุ่น</option><option value="eng">อังกฤษ</option><option value="kor">เกาหลี</option><option value="chi_sim">จีนตัวย่อ</option><option value="rus">รัสเซีย</option></select></label></p>
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#18252b"><title>MangaThai · อ่านและแปล</title>
+<link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+<header><div class="bar"><strong>MangaThai</strong><a href="#pages">ไปหน้าอ่าน</a></div></header>
+<div class="layout">
+<section class="library">
+<h1>เปิดมังงะ</h1>
+<form id="open"><label for="query">ชื่อเรื่องหรือลิงก์</label><div class="search"><input id="query" type="search" required placeholder="วางลิงก์เรื่องหรือตอน"><button>เปิดอ่าน</button></div></form>
+<div class="shelf"><button type="button" id="example">ลองตอนตัวอย่าง 2 หน้า</button><button type="button" id="bookmark">เก็บลิงก์ไว้อ่าน</button></div>
+<div id="saved"></div>
+</section>
+<section id="tabReader"></section>
+<section class="controls">
+<label for="language">แปลจาก</label>
+<select id="language"><option value="jpn">ญี่ปุ่น</option><option value="eng">อังกฤษ</option><option value="kor">เกาหลี</option><option value="chi_sim">จีนตัวย่อ</option><option value="rus">รัสเซีย</option></select>
 <button id="translate" disabled>แปลเป็นไทยบนเครื่อง</button>
-<p>ครั้งแรกต้องดาวน์โหลดโมเดลหลายร้อย MB ควรใช้ Wi-Fi และเปิดหน้านี้ค้างไว้</p>
-<output id="status" aria-live="polite"></output><main id="pages"></main>
-<script type="module" src="./reader.js"></script><script type="module" src="./example.js"></script></html>
+<details><summary>ตัวเลือกการอ่าน</summary><p>ครั้งแรกต้องดาวน์โหลดโมเดลหลายร้อย MB ควรใช้ Wi-Fi และเปิดหน้านี้ค้างไว้</p><label>เลือกภาพจากเครื่อง <input id="files" type="file" accept="image/*" multiple></label></details>
+</section>
+<output id="status" aria-live="polite"></output><main id="pages" aria-label="หน้าอ่าน"></main>
+</div>
+<script type="module" src="./reader.js"></script><script type="module" src="./example.js"></script>
+<script type="module" src="./library.js"></script>
+</body></html>
