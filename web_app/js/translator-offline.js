@@ -193,9 +193,9 @@ export function detectSpeechBubbles(sliceCanvas) {
 
     // Step B: Find enclosed interior regions (real speech bubbles!)
     const minW = Math.max(24, Math.round(gw * 0.085));
-    const maxW = Math.round(gw * 0.72);
+    const maxW = Math.round(gw * 0.94);
     const minH = Math.max(16, Math.round(gw * 0.05));
-    const maxH = Math.round(gw * 0.82);
+    const maxH = Math.round(gw * 0.92);
     const minArea = Math.round(gw * gw * 0.0045);
 
     for (let start = 0; start < total; start++) {
@@ -329,7 +329,7 @@ function prepareBubbleCropForOcr(sliceCanvas, region) {
 /**
  * Translate a single text string (fallback when batch split mismatches).
  */
-async function translateSingleClient(text, sourceLang, tone, glossary) {
+async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '') {
   const normalized = normalizeEnglishComicText(text);
   const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary);
@@ -338,6 +338,20 @@ async function translateSingleClient(text, sourceLang, tone, glossary) {
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
+
+  if (cloudBase) {
+    try {
+      const res = await fetch(cloudBase + '/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: preGlossary.slice(0, 800), sl: gtxSl, tl: 'th' })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.translated) return polishThaiDialogue(applyGlossary(json.translated, glossary), tone);
+      }
+    } catch {}
+  }
 
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
@@ -357,7 +371,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary) {
 /**
  * Batch-translate ALL bubbles on a page in ONE single Google GTX request (5x faster!).
  */
-async function translateBatchClient(texts, sourceLang, tone, glossary) {
+async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase = '') {
   const results = new Array(texts.length).fill('');
   const pendingIndices = [];
   const pendingTexts = [];
@@ -384,7 +398,29 @@ async function translateBatchClient(texts, sourceLang, tone, glossary) {
   const joined = pendingTexts.join(SEP);
 
   let batchOk = false;
-  if (joined.length <= 2800) {
+  if (joined.length <= 2800 && cloudBase) {
+    try {
+      const res = await fetch(cloudBase + '/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th' })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.translated) {
+          const parts = json.translated.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
+          if (parts.length === pendingTexts.length) {
+            for (let k = 0; k < pendingIndices.length; k++) {
+              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
+            }
+            batchOk = true;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (!batchOk && joined.length <= 2800) {
     try {
       const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
       const res = await fetch(gtxUrl);
@@ -408,7 +444,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary) {
   if (!batchOk) {
     await Promise.all(
       pendingIndices.map(async (origIdx, k) => {
-        results[origIdx] = await translateSingleClient(pendingTexts[k], sourceLang, tone, glossary);
+        results[origIdx] = await translateSingleClient(pendingTexts[k], sourceLang, tone, glossary, cloudBase);
       })
     );
   }
@@ -544,7 +580,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         });
         const j = await r.json();
         const t = (j.text || '').trim();
-        data = { confidence: t && !/^EMPTY$/i.test(t) ? 90 : 0, text: t };
+        const isEmpty = !t || /^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(t);
+        data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t };
       } else {
         ({ data } = await worker.recognize(cropCanvas));
       }
@@ -576,7 +613,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     ocrHits.map((h) => h.text),
     langKey,
     tone,
-    glossary
+    glossary,
+    cloudBase
   );
 
   const bubbles = [];

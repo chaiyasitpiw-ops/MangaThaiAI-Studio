@@ -103,7 +103,31 @@ async function handleOcr(request, env) {
       .replace(/^\s*[-*•]\s+/gm, '')
       .replace(/^["'“”`]+|["'“”`]+$/g, '')
       .trim();
+    if (/^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(text)) {
+      text = '';
+    }
     return jsonResponse({ text });
+  } catch (e) {
+    return jsonResponse({ error: String(e && e.message || e) }, 500);
+  }
+}
+
+async function handleTranslate(request) {
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
+  const q = String(body.q || '').trim();
+  const sl = String(body.sl || 'auto').trim() || 'auto';
+  const tl = String(body.tl || 'th').trim() || 'th';
+  if (!q) return jsonResponse({ translated: '' });
+  try {
+    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
+    const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    if (!res.ok) return jsonResponse({ error: `gtx ${res.status}` }, 502);
+    const json = await res.json();
+    const translated = Array.isArray(json?.[0])
+      ? json[0].map((seg) => seg?.[0] || '').join('').trim()
+      : '';
+    return jsonResponse({ translated });
   } catch (e) {
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
@@ -123,6 +147,10 @@ export default {
 
     if (reqUrl.pathname === '/ocr' && request.method === 'POST') {
       return handleOcr(request, env);
+    }
+
+    if (reqUrl.pathname === '/translate' && request.method === 'POST') {
+      return handleTranslate(request);
     }
 
     if (reqUrl.pathname === '/extract') {
