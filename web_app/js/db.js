@@ -230,7 +230,7 @@ export const DEFAULT_SETTINGS = {
   geminiModel: 'gemini-2.5-flash',
   ghToken: '',
   spaceUrl: '',
-  workerUrl: '',                // Optional Cloudflare Worker URL for web crawling
+  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (OCR + web crawling)
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
@@ -247,6 +247,7 @@ export function getSettings() {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
     if (merged.spaceUrl === 'https://chaiyasit2545-mangathai-ocr.hf.space') merged.spaceUrl = '';
+    if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
     return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
