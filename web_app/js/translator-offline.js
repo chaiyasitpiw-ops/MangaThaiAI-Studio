@@ -433,6 +433,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     sourceUrl = '',
     tone = 'shonen',
     glossary = [],
+    workerUrl = '',
     onProgress = null
   } = options;
 
@@ -490,7 +491,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  const worker = await getWorker(tessLang, onProgress);
+  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
+  const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
   const ocrHits = [];
 
   for (let i = 0; i < detectedRegions.length; i++) {
@@ -500,7 +502,20 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg);
     let data;
     try {
-      ({ data } = await worker.recognize(cropCanvas));
+      if (cloudBase) {
+        // Cloud OCR (Cloudflare Workers AI): phone only sends a small crop
+        const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
+        const r = await fetch(cloudBase + '/ocr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: dataUrl })
+        });
+        const j = await r.json();
+        const t = (j.text || '').trim();
+        data = { confidence: t && !/^EMPTY$/i.test(t) ? 90 : 0, text: t };
+      } else {
+        ({ data } = await worker.recognize(cropCanvas));
+      }
     } catch (err) {
       try { await cachedWorker?.terminate(); } catch {}
       cachedWorker = null;

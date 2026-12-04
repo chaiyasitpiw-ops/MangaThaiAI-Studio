@@ -136,3 +136,9 @@ MangaThaiAI-Studio/
 - **Drive Isolation:** โปรเจกต์ทั้งหมดถูกกักให้อยู่ใน `D:\code\MangaThaiAI-Studio` เท่านั้น ไม่แตะต้องโฟลเดอร์ BME หรือไฟล์ส่วนตัวอื่นๆ ในเครื่อง
 - **Cache Redirection:** ตั้งค่าแคชโมเดลขนาดใหญ่ลง Drive D (`D:\hf_cache` และ `D:\torch_cache`) เพื่อป้องกัน Drive C เต็ม
 - **Read-Only / No unauthorized network:** ไม่มีการเชื่อมต่อข้ามเครื่องอัตโนมัติหากผู้ใช้ยังไม่ได้เปิดและระบุ IP ของ Gaming PC
+
+## ☁️ Cloudflare Worker (ฟรี) — OCR บนคลาวด์ ไม่ใช้ RAM มือถือ
+1. สมัคร https://dash.cloudflare.com (ฟรี ไม่ต้องใช้บัตร)
+2. `cd cloudflare_worker && npx wrangler login && npx wrangler deploy`
+3. ครั้งแรกเรียกยอมรับสัญญาโมเดล: `curl -X POST <worker-url>/ocr -H 'Content-Type: application/json' -d '{"prompt":"agree","image":"/9j/4AAQSkZJRg=="}'`
+4. ในแอป ตั้งค่า > Cloudflare Worker URL วางลิงก์ Worker

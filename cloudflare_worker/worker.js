@@ -19,7 +19,7 @@ const BLOCKED_KEYWORDS = [
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type'
 };
 
@@ -81,8 +81,29 @@ function extractImagesFromHtml(html, pageUrl) {
   return { title, images: found };
 }
 
+async function handleOcr(request, env) {
+  if (!env.AI) return jsonResponse({ error: 'AI binding missing' }, 500);
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
+  const b64 = String(body.image || '').replace(/^data:[^,]+,/, '');
+  if (!b64) return jsonResponse({ error: 'no image' }, 400);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const prompt = body.prompt === 'agree' ? 'agree' :
+    'Read all the text in this comic speech bubble exactly as written. Output ONLY the text, no commentary. If there is no readable text output EMPTY.';
+  try {
+    const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+      prompt, image: [...bytes], max_tokens: 200
+    });
+    return jsonResponse({ text: String(out.response || '').trim() });
+  } catch (e) {
+    return jsonResponse({ error: String(e && e.message || e) }, 500);
+  }
+}
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -91,6 +112,10 @@ export default {
 
     if (reqUrl.pathname === '/health' || reqUrl.pathname === '/') {
       return jsonResponse({ status: 'online', service: 'MangaThai X Edge Worker' });
+    }
+
+    if (reqUrl.pathname === '/ocr' && request.method === 'POST') {
+      return handleOcr(request, env);
     }
 
     if (reqUrl.pathname === '/extract') {
