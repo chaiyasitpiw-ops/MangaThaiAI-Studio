@@ -535,6 +535,12 @@ function initSettingsUI() {
     }
   });
 
+  document.getElementById('setGhToken').value = s.ghToken || '';
+  document.getElementById('setGhToken').addEventListener('change', (e) => {
+    saveSettings({ ghToken: e.target.value.trim() });
+    showToast('บันทึก GitHub Token แล้ว');
+  });
+
   document.getElementById('setWorkerUrl').addEventListener('change', (e) => {
     saveSettings({ workerUrl: e.target.value.trim() });
     showToast('บันทึก Cloudflare Worker URL แล้ว');

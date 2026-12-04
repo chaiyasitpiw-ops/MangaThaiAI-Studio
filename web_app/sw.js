@@ -1,5 +1,5 @@
 // MangaThai X — Offline-First Service Worker v3.1 (Fast Batch + Live ETA + Natural Thai)
-const CACHE_NAME = 'mangathai-x-v3.4.0';
+const CACHE_NAME = 'mangathai-x-v3.5.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const CORE_ASSETS = [
   './js/slang.js',
   './js/canvas-renderer.js',
   './js/translator-gemini.js',
+  './js/cloud-actions.js',
   './js/translator-offline.js',
   './js/url-fetcher.js',
   './js/reader-editor.js',

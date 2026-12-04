@@ -26,7 +26,8 @@ import {
   translatePageWithGemini,
   retranslateRegionWithGemini
 } from './translator-gemini.js';
-import { translatePageOffline } from './translator-offline.js';
+import { runCloudTranslate } from './cloud-actions.js';
+import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
 function triggerDownload(blob, filename) {
@@ -825,6 +826,36 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
   btnClose.addEventListener('click', closeReader);
   btnTranslateAll.addEventListener('click', () => translateAllPages(state.currentPageIndex));
+
+  // ☁️ Free GitHub Actions backend (no phone load)
+  const btnCloud = document.createElement('button');
+  btnCloud.className = btnTranslateAll.className;
+  btnCloud.textContent = '☁️ แปลบนคลาวด์ฟรี';
+  btnTranslateAll.insertAdjacentElement('afterend', btnCloud);
+  btnCloud.addEventListener('click', async () => {
+    const settings = getSettings();
+    const urls = state.pages.map((p) => p.imageUrl);
+    if (!settings.ghToken) { showToast('ใส่ GitHub Token ในตั้งค่าก่อน (ดูวิธีใน README)'); return; }
+    if (urls.some((u) => !u)) { showToast('ตอนนี้ไม่มีลิงก์ภาพ ใช้แปลบนคลาวด์ไม่ได้'); return; }
+    btnCloud.disabled = true;
+    try {
+      const res = await runCloudTranslate({
+        token: settings.ghToken, images: urls, referer: state.chapter?.sourceUrl || '',
+        lang: inferLangFromUrl(state.chapter?.sourceUrl || '', state.series?.sourceLang || settings.sourceLang),
+        onStatus: (m) => { btnCloud.textContent = m; }
+      });
+      for (const pr of res.pages) {
+        const page = state.pages[pr.index];
+        if (!page || !pr.ok) continue;
+        page.bubbles = pr.bubbles; page.translated = true; page.engineUsed = 'github_cloud';
+        await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
+        const c = document.getElementById(`readerCanvas_${pr.index}`);
+        if (c) paintPageCanvas(c, page);
+      }
+      showToast('✅ แปลบนคลาวด์เสร็จทั้งตอน');
+    } catch (e) { showToast('❌ ' + e.message, 4000); }
+    btnCloud.disabled = false; btnCloud.textContent = '☁️ แปลบนคลาวด์ฟรี';
+  });
   document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
     drawer.classList.remove('open');
     state.cancelQueue = true;

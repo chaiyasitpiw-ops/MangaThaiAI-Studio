@@ -142,3 +142,9 @@ MangaThaiAI-Studio/
 2. `cd cloudflare_worker && npx wrangler login && npx wrangler deploy`
 3. ครั้งแรกเรียกยอมรับสัญญาโมเดล: `curl -X POST <worker-url>/ocr -H 'Content-Type: application/json' -d '{"prompt":"agree","image":"/9j/4AAQSkZJRg=="}'`
 4. ในแอป ตั้งค่า > Cloudflare Worker URL วางลิงก์ Worker
+
+## 🆓 แปลบนคลาวด์ฟรี (GitHub Actions) — ไม่ใช้เครื่องมือถือ ไม่ต้องผูกบัตร
+1. GitHub > Settings > Developer settings > Fine-grained tokens > Generate
+2. Repository access: เลือกเฉพาะรีโปนี้ / Permissions: **Actions = Read and write**, **Contents = Read**
+3. ในแอป ตั้งค่า > GitHub Token วางโทเคน
+4. เปิดตอนในโหมดอ่าน แล้วกด **☁️ แปลบนคลาวด์ฟรี** (รอ ~2-5 นาทีต่อตอน)

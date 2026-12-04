@@ -228,6 +228,7 @@ export const DEFAULT_SETTINGS = {
   engine: 'offline',            // 'offline' (Smart Bubble Auto - Zero Setup) | 'gemini' (Optional Pro AI)
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
+  ghToken: '',
   workerUrl: '',                // Optional Cloudflare Worker URL for web crawling
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
