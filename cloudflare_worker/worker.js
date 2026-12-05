@@ -92,6 +92,22 @@ function normalizeOcr(text) {
   return source;
 }
 
+async function structuredVision(env, image, prompt, limit) {
+  const imageUrl = /^data:image\/(?:jpeg|png|webp);base64,/i.test(image)
+    ? image : 'data:image/jpeg;base64,' + image;
+  const out = await env.AI.run('@cf/google/gemma-4-26b-a4b-it', {
+    messages: [{ role:'user', content:[
+      {type:'image_url', image_url:{url:imageUrl}}, {type:'text', text:prompt}
+    ] }],
+    temperature: 0, max_completion_tokens: limit, response_format: { type:'json_object' },
+    chat_template_kwargs: { enable_thinking: false }
+  });
+  const content = out?.choices?.[0]?.message?.content ?? out?.response;
+  if (content && typeof content === 'object') return content;
+  try { return JSON.parse(String(content ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')); }
+  catch { return null; }
+}
+
 async function handleOcr(request, env) {
   if (!env.AI) return jsonResponse({ error: 'AI binding missing' }, 500);
   let body;
@@ -104,9 +120,17 @@ async function handleOcr(request, env) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   if (body.reviewDialogue === true) {
     try {
+      const definition = 'Classify the entire comic page section. Real speech balloons, story captions or sound effects are dialogue. Ignore chapter numbers, scanlation staff credits, cover titles, logos, website notices and watermarks. If there is definitely no story lettering, choose no_dialogue. If blurry or ambiguous, choose uncertain. Never invent dialogue.';
+      let judgement;
+      try {
+        judgement = await structuredVision(env, String(body.image), definition +
+          ' Return a JSON object with one key dialogueStatus: no_dialogue, dialogue, or uncertain.', 96);
+      } catch { /* Older Worker AI bindings may not offer the multimodal model. */ }
+      const status = judgement?.dialogueStatus;
+      if (['dialogue','no_dialogue','uncertain'].includes(status)) return jsonResponse({ dialogueStatus: status });
       const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
         image: [...bytes], max_tokens: 24, temperature: 0,
-        prompt: 'Classify this entire comic page section. Reply with exactly one token: DIALOGUE if it contains any visible speech, story captions, or text effects; UNCERTAIN if blurry, cropped, or there are possible speech balloons or story text you cannot read; NO_DIALOGUE only if the artwork is clear and there are definitely no speech balloons, story captions, or story text effects. Ignore chapter numbers, scanlation staff credits, cover titles, logos, site notices and watermarks. Never provide a transcription.'
+        prompt: definition + ' Reply with exactly one token: DIALOGUE, NO_DIALOGUE, or UNCERTAIN.'
       });
       const label = String(out?.response || '').trim();
       const dialogueStatus = ({ NO_DIALOGUE: 'no_dialogue', DIALOGUE: 'dialogue' })[label];
@@ -118,14 +142,10 @@ async function handleOcr(request, env) {
   if (Number.isInteger(body.cropCount) && body.cropCount >= 2 && body.cropCount <= 4) {
     const count = body.cropCount;
     try {
-      const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-        image: [...bytes], temperature: 0, max_tokens: 650,
-        prompt: 'This image is a contact sheet of ' + count + ' numbered comic crops arranged left to right, then top to bottom. Each large index above a crop is a label, not dialogue. Do not merge crops. Return only a JSON array of ' + count +
-          ' entries with keys index, status, text. Index starts at 1. For clear speech/captions transcribe exactly and set status dialogue. For unmistakable plain artwork or credits only, use no_dialogue and empty text. For unclear, partial, or blurry text, use uncertain and empty text. Never invent or complete text. Output every index once.'
-      });
-      const raw = String(out?.response || '').trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
-      let rows;
-      try { rows = JSON.parse(raw); } catch { return jsonResponse({ crops: [] }); }
+      const result = await structuredVision(env, String(body.image), 'This contact sheet has ' + count +
+        ' numbered comic crops arranged left to right, then top to bottom. Ignore the large index labels. Do not merge crops. Return a JSON object with a crops array of ' + count +
+        ' entries with keys index, status and text. Index starts at 1. For clear speech/captions transcribe exactly and use dialogue. For unmistakable plain artwork or credits only, use no_dialogue and empty text. For uncertain, partial, or blurry text, use uncertain and empty text. Never invent text. Output every index once.', 640);
+      const rows = result?.crops;
       if (!Array.isArray(rows) || rows.length !== count || new Set(rows.map(row => row?.index)).size !== count
           || rows.some(row => !Number.isInteger(row?.index) || row.index < 1 || row.index > count)) {
         return jsonResponse({ crops: [] });

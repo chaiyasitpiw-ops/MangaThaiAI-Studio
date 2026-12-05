@@ -28,8 +28,8 @@ const batch = async rows => {
   const req = new Request('https://fixture.test/ocr',{ method:'POST',
     body:JSON.stringify({image:'YWJj',cropCount:2}) });
   const response = await worker.fetch(req,{AI:{run:async (_,input)=>{
-    assert.match(input.prompt,/Do not merge crops/);
-    return {response:JSON.stringify(rows)};
+    assert.match(input.messages[0].content[1].text,/Do not merge crops/);
+    return {choices:[{message:{content:JSON.stringify({crops:rows})}}]};
   }}});
   return (await response.json()).crops;
 };
