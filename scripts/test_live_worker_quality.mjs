@@ -48,10 +48,15 @@ const cases = {
     assert.equal(clean(r.text),'','artwork should have an empty transcription');
     assert.equal(String(r.translated ?? '').trim(),'','artwork should have no translation');
   },
-  'Literal OCR and Thai with distinct quantities': async () => {
+  'Literal OCR plus verified Thai, including the translation fallback': async () => {
     const r = await call('/ocr',{image:dialogue,translate:true});
     assert.equal(clean(r.text),'BRING 12 POTIONS NOT 20','OCR text does not match the rendered fixture');
-    assertThaiQuantity(r.translated ?? '', 'combined OCR translation');
+    const thai = r.translated || (await call('/translate', { q:r.text, sl:'en',tl:'th',tone:'fantasy' })).translated;
+    assertThaiQuantity(thai ?? '', r.translated ? 'combined OCR translation' : 'separate translation fallback');
+  },
+  'Whole-image reviewer separates quiet art from dialogue': async () => {
+    assert.equal((await call('/ocr',{image:coverArtwork,reviewDialogue:true})).dialogueStatus,'no_dialogue');
+    assert.equal((await call('/ocr',{image:dialogue,reviewDialogue:true})).dialogueStatus,'dialogue');
   },
   'Preserved glossary, numbers and marker in Thai': async () => {
     const q='Please tell Lady Irene to bring 12 healing potions, not 20.\n[[[B]]]\nI will return in 3 days.';

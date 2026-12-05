@@ -170,6 +170,7 @@ const THAI_TRANSLATION_RULES = [
   'Preserve every digit-based number and quantity, as written; do not invent numbers.',
   'Use approved glossary spellings for names and terms; transliterate other names consistently.',
   'Use natural Thai word order and honorifics; do not force rude or gendered pronouns.',
+  'ถอดเป็นภาษาไทยที่คนพูดจริง ไม่ใช้สำนวนแปลตรงตัว เลือกคำกริยาและลักษณนามให้ตรงสิ่งของ รักษาคำปฏิเสธ น้ำเสียงและความสัมพันธ์ตามต้นฉบับ',
   'Translate each bubble separately in its original order. ' +
     'Copy [[[B]]] exactly once between neighboring bubbles, never before the first or after the last.',
   'Return only the translation without Markdown or commentary.'
@@ -234,7 +235,8 @@ async function handleTranslate(request, env) {
   if (env.AI) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+        const model = attempt === 0 ? '@cf/aisingapore/gemma-sea-lion-v4-27b-it' : '@cf/meta/llama-3.1-8b-instruct-fast';
+        const out = await env.AI.run(model, {
           messages: [
             { role: 'system', content: THAI_TRANSLATION_RULES + translationContext({...body, q}) +
               (attempt ? ' Double-check every glossary spelling, number and bubble separator before returning.' : '') },
@@ -245,9 +247,7 @@ async function handleTranslate(request, env) {
         });
         const translated = String(out?.response || '').trim();
         if (verifiedTranslation(q, translated, body.glossary)) return jsonResponse({ translated });
-      } catch {
-        break;
-      }
+      } catch { /* If the preferred model is unavailable, try the existing one. */ }
     }
   }
 
@@ -282,7 +282,7 @@ async function handleTranslate(request, env) {
     for (let i = 0; i < pieces.length; i += 3) {
       translated.push(...await Promise.all(pieces.slice(i, i + 3).map(async(piece) => {
         const url = new URL('https://translate.googleapis.com/translate_a/single');
-        url.search = new URLSearchParams({ client: 'gtx', sl, tl, dt: 't', q: withGlossary(piece) });
+        url.search = new URLSearchParams({ client: 'gtx', sl, tl, dt: 't', q: withGlossary(piece) }).toString();
         const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
         if (!res.ok) throw new Error('gtx ' + res.status);
         const json = await res.json();
