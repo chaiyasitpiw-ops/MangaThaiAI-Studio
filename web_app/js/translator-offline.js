@@ -278,6 +278,7 @@ export function detectSpeechBubbles(sliceCanvas) {
         x1,
         y1,
         isDark: isDarkBubble,
+        enclosed: true,
         shape: fillRatio > 0.84 ? 'rounded' : 'ellipse',
         bgColor: isDarkBubble ? '#111111' : '#ffffff',
         textColor: isDarkBubble ? '#ffffff' : '#111111'
@@ -703,8 +704,65 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     hits[i] = { reg, text: cleaned, thai: data.thai };
   }
 
+  let batchAvailable = true;
+  async function recognizeBatch(indices) {
+    if (indices.length < 2 || !batchAvailable) {
+      for (const index of indices) await recognize(index);
+      return;
+    }
+    const sheet = document.createElement('canvas');
+    const cellW = 420, cellH = 308, columns = 2;
+    sheet.width = cellW * columns; sheet.height = cellH * Math.ceil(indices.length / columns);
+    const ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, sheet.width, sheet.height);
+    for (let i = 0; i < indices.length; i++) {
+      const reg = detectedRegions[indices[i]];
+      const crop = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg);
+      const x = (i % columns) * cellW, y = Math.floor(i / columns) * cellH;
+      const scale = Math.min((cellW - 22) / crop.width, (cellH - 46) / crop.height, 1);
+      const w = Math.max(1, Math.round(crop.width * scale)), h = Math.max(1, Math.round(crop.height * scale));
+      ctx.fillStyle = '#fff'; ctx.fillRect(x + 6, y + 5, cellW - 12, cellH - 10);
+      ctx.fillStyle = '#111'; ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(String(i + 1), x + 12, y + 25);
+      ctx.drawImage(crop, x + Math.round((cellW - w) / 2), y + 36, w, h);
+      crop.width = 0; crop.height = 0;
+    }
+    const image = sheet.toDataURL('image/jpeg', 0.88);
+    sheet.width = 0; sheet.height = 0;
+    onProgress?.(`อ่านบอลลูน ${indices[0] + 1}–${indices.at(-1) + 1}/${detectedRegions.length}...`);
+    let crops;
+    try {
+      ({ crops } = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image, cropCount: indices.length })
+      }));
+    } catch (err) {
+      if (err.status === 429) throw err;
+      // Preserve compatibility with older Workers and failed batch inference.
+    }
+    const valid = Array.isArray(crops) && crops.length === indices.length
+      && new Set(crops.map(c => c?.index)).size === indices.length
+      && crops.every(c => Number.isInteger(c?.index) && c.index >= 1 && c.index <= indices.length);
+    if (!valid) batchAvailable = false;
+    for (const [offset, index] of indices.entries()) {
+      const found = valid ? crops.find(c => c.index === offset + 1) : null;
+      if (found?.status === 'no_dialogue' && !found.text && !detectedRegions[index].enclosed) continue;
+      const original = found?.status === 'dialogue' ? cleanAndValidateOcrText(found.text) : null;
+      if (original) hits[index] = { reg: detectedRegions[index], text: original };
+      else await recognize(index);
+    }
+  }
+
   try {
-    await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
+    if (cloudBase && detectedRegions.length >= 8) {
+      const groups = [];
+      for (let i = 0; i < detectedRegions.length; i += 4) {
+        groups.push(Array.from({length: Math.min(4, detectedRegions.length - i)}, (_, n) => i + n));
+      }
+      await mapLimited(groups, 2, recognizeBatch);
+    } else {
+      await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
+    }
     if (!hits.some(Boolean)) return checkedArtwork || await resolveEmptyPage();
   } finally {
     freeSlices();

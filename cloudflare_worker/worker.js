@@ -106,11 +106,36 @@ async function handleOcr(request, env) {
     try {
       const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
         image: [...bytes], max_tokens: 24, temperature: 0,
-        prompt: 'Classify this entire comic page section. Reply with exactly one token: DIALOGUE if it contains any visible speech, story captions, or text effects; UNCERTAIN if blurry, cropped, or there are possible speech balloons or story text you cannot read; NO_DIALOGUE only if the artwork is clear and there are definitely no speech balloons, story captions, or story text effects. Ignore a plain cover title, logo, or site watermark. Never provide a transcription.'
+        prompt: 'Classify this entire comic page section. Reply with exactly one token: DIALOGUE if it contains any visible speech, story captions, or text effects; UNCERTAIN if blurry, cropped, or there are possible speech balloons or story text you cannot read; NO_DIALOGUE only if the artwork is clear and there are definitely no speech balloons, story captions, or story text effects. Ignore chapter numbers, scanlation staff credits, cover titles, logos, site notices and watermarks. Never provide a transcription.'
       });
       const label = String(out?.response || '').trim();
       const dialogueStatus = ({ NO_DIALOGUE: 'no_dialogue', DIALOGUE: 'dialogue' })[label];
       return jsonResponse({ dialogueStatus: typeof dialogueStatus === 'string' ? dialogueStatus : 'uncertain' });
+    } catch (e) {
+      return jsonResponse({ error: String(e?.message || e) }, 500);
+    }
+  }
+  if (Number.isInteger(body.cropCount) && body.cropCount >= 2 && body.cropCount <= 4) {
+    const count = body.cropCount;
+    try {
+      const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+        image: [...bytes], temperature: 0, max_tokens: 650,
+        prompt: 'This image is a contact sheet of ' + count + ' numbered comic crops arranged left to right, then top to bottom. Each large index above a crop is a label, not dialogue. Do not merge crops. Return only a JSON array of ' + count +
+          ' entries with keys index, status, text. Index starts at 1. For clear speech/captions transcribe exactly and set status dialogue. For unmistakable plain artwork or credits only, use no_dialogue and empty text. For unclear, partial, or blurry text, use uncertain and empty text. Never invent or complete text. Output every index once.'
+      });
+      const raw = String(out?.response || '').trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
+      let rows;
+      try { rows = JSON.parse(raw); } catch { return jsonResponse({ crops: [] }); }
+      if (!Array.isArray(rows) || rows.length !== count || new Set(rows.map(row => row?.index)).size !== count
+          || rows.some(row => !Number.isInteger(row?.index) || row.index < 1 || row.index > count)) {
+        return jsonResponse({ crops: [] });
+      }
+      return jsonResponse({ crops: rows.map(row => {
+        const text = normalizeOcr(row.text);
+        const status = row.status === 'dialogue' && text ? 'dialogue'
+          : row.status === 'no_dialogue' && !text ? 'no_dialogue' : 'uncertain';
+        return { index: row.index, status, text: status === 'dialogue' ? text : '' };
+      }) });
     } catch (e) {
       return jsonResponse({ error: String(e?.message || e) }, 500);
     }

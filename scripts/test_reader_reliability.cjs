@@ -205,6 +205,14 @@ async function main() {
     assert.deepEqual(afterReview, [[true,'no_dialogue',0],[false,null,0],[true,'translated',1]]);
     await fullPage.evaluate(() => window.openSmartFixture());
     assert.match(await fullPage.locator('#pgStatus_0').textContent(),/ไม่มีบทพูด/);
+    await fullPage.locator('[data-action="edit"][data-idx="1"]').click();
+    fullPage.once('dialog',d=>d.dismiss());
+    await fullPage.locator('#btnEdMarkSilent').click();
+    assert.equal(await fullPage.evaluate(async()=> (await (await import('/js/db.js')).getPage('p1')).translated),false);
+    fullPage.once('dialog',d=>d.accept());
+    await fullPage.locator('#btnEdMarkSilent').click();
+    await fullPage.waitForFunction(()=>/ไม่มีบทพูด/.test(document.querySelector('#pgStatus_1').textContent));
+    assert.equal(await fullPage.evaluate(async()=> (await (await import('/js/db.js')).getPage('p1')).engineUsed),'manual_review');
     console.log('PASS: verified silence clears stale automatic overlay; empty OCR stays unresolved; manual edits survive');
     console.log('PASS: 21-page UI queue survives six consecutive transient page failures and recovers all 21');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; no automatic translation');

@@ -1087,6 +1087,41 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     }
   });
 
+  document.getElementById('btnEdMarkSilent').addEventListener('click', async () => {
+    const index = state.editingPageIndex;
+    const page = state.pages[index];
+    const generation = state.readerGeneration;
+    if (!page || state.translatingSet.has(page.id) || state.queueRunning || state.cloudController) {
+      showToast('รอการแปลให้เสร็จก่อน');
+      return;
+    }
+    if (state.editingBubbles.some(b => b.id?.startsWith('manual_')) || (page.manuallyEdited && state.editingBubbles.length)) {
+      showToast('หน้านี้มีบับเบิลที่แก้เอง ลบออกในตัวแก้ไขก่อนหากต้องการยืนยัน', 4200);
+      return;
+    }
+    if (!window.confirm('ยืนยันว่าภาพหน้านี้ไม่มีบทพูดหรือคำบรรยายในเรื่อง? ระบบจะลบบับเบิลคำแปลของหน้านี้')) return;
+    const updated = { ...page, bubbles: [], translated: true, translationOutcome: 'no_dialogue',
+      translationDraft: null, manuallyEdited: false, engineUsed: 'manual_review' };
+    try {
+      await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
+      if (generation !== state.readerGeneration || state.pages[index]?.id !== page.id) return;
+      Object.assign(page, updated);
+      state.editingBubbles = [];
+      state.selectedBubbleId = null;
+      edOverlay.classList.remove('open');
+      const canvas = document.getElementById(`readerCanvas_${index}`);
+      if (canvas) await paintPageCanvas(canvas, page);
+      if (generation !== state.readerGeneration) return;
+      const status = document.getElementById(`pgStatus_${index}`);
+      if (status) status.textContent = pageTranslationLabel(page);
+      updateSubtitle();
+      await saveReadingProgress();
+      if (generation === state.readerGeneration) showToast('บันทึกว่าหน้านี้ไม่มีบทพูดแล้ว');
+    } catch {
+      showToast('บันทึกไม่สำเร็จ ลองใหม่ได้', 3600);
+    }
+  });
+
   document.getElementById('btnEdDownloadPng').addEventListener('click', async () => {
     const page = state.pages[state.editingPageIndex];
     if (!page) return;

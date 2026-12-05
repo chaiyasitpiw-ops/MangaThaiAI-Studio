@@ -24,4 +24,22 @@ assert.deepEqual(summarizeTranslation([{translated:true,translationOutcome:'no_d
 assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา ๑๒ ไม่ใช่ ๒๐'), true);
 assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา 12 และ 20'), false);
 assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา 20 ไม่ใช่ 12'), false);
+const batch = async rows => {
+  const req = new Request('https://fixture.test/ocr',{ method:'POST',
+    body:JSON.stringify({image:'YWJj',cropCount:2}) });
+  const response = await worker.fetch(req,{AI:{run:async (_,input)=>{
+    assert.match(input.prompt,/Do not merge crops/);
+    return {response:JSON.stringify(rows)};
+  }}});
+  return (await response.json()).crops;
+};
+assert.deepEqual(await batch([
+  {index:2,status:'no_dialogue',text:''}, {index:1,status:'dialogue',text:'Hello'},
+]), [{index:2,status:'no_dialogue',text:''}, {index:1,status:'dialogue',text:'Hello'}]);
+assert.deepEqual(await batch([
+  {index:1,status:'no_dialogue',text:''}, {index:1,status:'dialogue',text:'Hello'},
+]),[]);
+assert.deepEqual((await batch([
+  {index:1,status:'no_dialogue',text:'unexpected'}, {index:2,status:'dialogue',text:'EMPTY'},
+])).map(row=>row.status),['uncertain','uncertain']);
 console.log('PASS: Worker whole-section dialogue states, strict completion and failure handling');
