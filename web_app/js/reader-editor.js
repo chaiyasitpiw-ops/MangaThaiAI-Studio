@@ -27,7 +27,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
-import { createCloudPagePlan, summarizeTranslation } from './translation-reliability.js';
+import { createCloudPagePlan, summarizeTranslation, retryableTranslationError } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -414,7 +414,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         ? '⏳ กำลังแปล...'
         : page.translated
           ? `✅ แปลแล้ว (${page.bubbles?.length || 0} บับเบิล)`
-          : 'ยังไม่แปล';
+          : page.translationDraft ? `⚠️ เหลือ ${page.translationDraft.missing.length} กล่องคำพูด` : 'ยังไม่แปล';
 
       card.innerHTML = `
         <div class="reader-page-bar">
@@ -436,7 +436,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       card.querySelector('[data-action="translate"]').addEventListener('click', (e) => {
         e.stopPropagation();
         if (state.restarting || state.cloudController) return;
-        translateSinglePage(idx, true).catch(err => showToast(String(err.message || err), 4000));
+        translateSinglePage(idx, Boolean(state.pages[idx]?.translated)).catch(err => showToast(String(err.message || err), 4000));
       });
       card.querySelector('[data-action="edit"]').addEventListener('click', (e) => {
         e.stopPropagation();
@@ -549,6 +549,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           glossary,
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
+          resume: force ? null : page.translationDraft,
           onProgress: (msg) => {
             if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
           }
@@ -556,11 +557,23 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
 
       if (!isCurrent()) return false;
+      if (result.draft?.missing?.length) {
+        if (!page.translated) {
+          const partial = { ...page, bubbles: result.bubbles, width: result.width || page.width,
+            height: result.height || page.height, translationDraft: result.draft };
+          await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
+          if (!isCurrent()) return false;
+          Object.assign(page, partial);
+          const canvas = document.getElementById(`readerCanvas_${idx}`);
+          if (canvas?.dataset.painted) await paintPageCanvas(canvas, page);
+        }
+        throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
+      }
       if (!Array.isArray(result.bubbles) || !result.bubbles.length
           || result.bubbles.some(b => typeof b?.thai !== 'string' || !/[\u0E00-\u0E7F]/.test(b.thai))) {
         throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
-      const updated = { ...page, bubbles: result.bubbles, translated: true,
+      const updated = { ...page, bubbles: result.bubbles, translationDraft: null, translated: true,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini ? 'gemini' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
@@ -580,7 +593,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       return true;
     } catch (err) {
       if (!isCurrent()) return false;
-      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : '⚠️ รอลองใหม่';
+      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : `⚠️ ${err?.message || 'รอลองใหม่'}`;
       throw err;
     } finally {
       translatingSet.delete(page.id);
@@ -624,51 +637,48 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     btnTranslateAll.textContent = '⏸ หยุดแปล';
     startEtaTicker(order.length);
 
-    let consecutiveFatal = 0;
-    for (let pos = 0; pos < order.length; pos++) {
-      const idx = order[pos];
-      if (!active() || state.cancelQueue) break;
-      if (state.pages[idx]?.translated) continue;
-
-      // Save radio and memory on narrow/mobile views.
+    const retryPages = [];
+    async function runPage(idx, pass) {
+      if (!active() || state.cancelQueue) return;
+      if (state.pages[idx]?.translated) return;
       if (!window.matchMedia('(max-width: 768px)').matches) prefetchNextPages(idx, 1);
-
-      let attempt = 0;
-      let done = false;
-      while (!done && active() && !state.cancelQueue && attempt < 4) {
-        attempt++;
-        try {
-          const saved = await translateSinglePage(idx, false);
-          if (!active()) return;
-          if (!saved) break;
-          done = true;
-          consecutiveFatal = 0;
-          state.queueDoneThisRun++;
-          updateEtaDisplay();
-        } catch (err) {
-          if (!active()) return;
-          const msg = String(err?.message || '');
-          if (/429|quota|rate|resource_exhausted/i.test(msg)) {
-            const waitSec = attempt * 6;
-            const statusEl = document.getElementById(`pgStatus_${idx}`);
-            if (statusEl) statusEl.textContent = `⏳ รอโควต้า ${waitSec} วิ...`;
-            await sleep(waitSec * 1000);
-          } else if (/API_KEY_INVALID|401|403/i.test(msg)) {
-            showToast(msg, 4200);
-            state.cancelQueue = true;
-            break;
-          } else {
-            consecutiveFatal++;
-            state.queueDoneThisRun++;
-            updateEtaDisplay();
-            break;
+      try {
+        await translateSinglePage(idx, false);
+      } catch (err) {
+        if (!active()) return;
+        const message = String(err?.message || '');
+        if (/API_KEY_INVALID/i.test(message)) {
+          // Only an explicit invalid global credential makes every remaining page impossible.
+          state.cancelQueue = true;
+          showToast(message, 4200);
+          return;
+        }
+        if (pass === 0 && retryableTranslationError(err)) {
+          retryPages.push(idx);
+          const el = document.getElementById(`pgStatus_${idx}`);
+          if (el) el.textContent = '⏳ จะลองหน้านี้ใหม่หลังจบคิว';
+          if (err.status === 429) {
+            const wait = Math.min(30, Math.max(4, err.retryAfter || 0));
+            await sleep(wait * 1000);
           }
         }
       }
+      if (active()) {
+        state.queueDoneThisRun++;
+        updateEtaDisplay();
+      }
+    }
 
-      if (consecutiveFatal >= 5) {
-        showToast('บางภาพโหลดไม่ได้ต่อเนื่อง หยุดชั่วคราวเพื่อตรวจสอบ', 3500);
-        break;
+    for (const idx of order) {
+      if (!active() || state.cancelQueue) break;
+      await runPage(idx, 0);
+    }
+    // A single broken page must not prevent later pages from saving.
+    if (active() && !state.cancelQueue && retryPages.length) {
+      state.queueTotalThisRun += retryPages.length;
+      for (const idx of retryPages) {
+        if (!active() || state.cancelQueue) break;
+        await runPage(idx, 1);
       }
     }
 
@@ -930,7 +940,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           if (pageStatus) pageStatus.textContent = `⚠️ ${reason} • ลองใหม่ได้`;
           continue;
         }
-        const updated = { ...page, bubbles, translated: true, engineUsed: 'github_cloud' };
+        const updated = { ...page, bubbles, translationDraft: null, translated: true, engineUsed: 'github_cloud' };
         await savePage({ ...updated, imageBlob: null });
         if (!active()) return;
         Object.assign(page, updated);

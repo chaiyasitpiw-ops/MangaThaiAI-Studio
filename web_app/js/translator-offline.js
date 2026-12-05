@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout } from './translation-reliability.js';
+import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -68,11 +68,19 @@ export function inferLangFromUrl(url = '', userLang = 'auto') {
   return 'en';
 }
 
+/** Empty sentinels are sometimes wrapped in markdown by the live OCR model. */
+export function isEmptyOcrText(value) {
+  const text = String(value ?? '').trim()
+    .replace(/^(?:```(?:text|json)?\s*|[	*_`"'“”‘’]+)|(?:\s*```|[	*_`"'“”‘’]+)$/gi, '')
+    .trim().replace(/[.!?]+$/g, '').trim();
+  return !text || /^(?:empty|none|n\/a|no (?:readable |visible |legible )?(?:dialogue(?: text)?|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?|there is no (?:readable |visible |legible )?(?:dialogue|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?)$/i.test(text);
+}
+
 /**
  * Strictly validate OCR text to reject non-dialogue noise.
  */
 export function cleanAndValidateOcrText(rawText) {
-  if (!rawText) return null;
+  if (isEmptyOcrText(rawText)) return null;
   const raw = String(rawText).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (raw.length < 2) return null;
 
@@ -422,9 +430,8 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
 
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
-    const res = await fetch(gtxUrl);
-    if (res.ok) {
-      const json = await res.json();
+    const json = await fetchJsonWithTimeout(gtxUrl);
+    {
       if (Array.isArray(json?.[0])) {
         const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
         if (translated) return polishThaiDialogue(applyGlossary(translated, glossary), tone);
@@ -462,58 +469,45 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
   const SEP = '\n[[[B]]]\n';
-  const joined = pendingTexts.join(SEP);
-
-  let batchOk = false;
-  if (joined.length <= 2800 && cloudBase) {
-    try {
-      const json = await fetchJsonWithTimeout(cloudBase + '/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone, glossary: glossary.map(({source,target}) => ({source,target})) })
-      });
-      {
-        if (typeof json?.translated === 'string') {
-          const parts = json.translated.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
-          if (parts.length === pendingTexts.length && parts.every(part => /[\u0E00-\u0E7F]/.test(part))) {
-            for (let k = 0; k < pendingIndices.length; k++) {
-              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
-            }
-            batchOk = true;
-          }
-        }
-      }
-    } catch {}
-  }
-
-  if (!batchOk && joined.length <= 2800) {
-    try {
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
-      const res = await fetch(gtxUrl);
-      if (res.ok) {
-        const json = await res.json();
+  const thaiText = text => typeof text === 'string' && /[\u0E00-\u0E7F]/.test(text);
+  const parse = (text, length) => {
+    if (typeof text !== 'string') return null;
+    const parts = text.split(/\[\[\[\s*B\s*\]\]\]/i).map(part => part.trim());
+    return parts.length === length && parts.every(thaiText) ? parts : null;
+  };
+  const fallback = [];
+  await mapLimited(splitTranslationBatches(pendingTexts), cloudBase ? 3 : 1, async group => {
+    if (group.length === 1) { fallback.push(group[0]); return; }
+    const joined = group.map(item => item.text).join(SEP);
+    let parts;
+    if (cloudBase) {
+      try {
+        const result = await fetchJsonWithTimeout(cloudBase + '/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone,
+            glossary: glossary.map(({ source, target }) => ({ source, target })) })
+        });
+        parts = parse(result?.translated, group.length);
+      } catch {}
+    }
+    if (!parts) {
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
+        const json = await fetchJsonWithTimeout(url);
         if (Array.isArray(json?.[0])) {
-          const fullOut = json[0].map((seg) => seg?.[0] || '').join('');
-          const parts = fullOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
-          if (parts.length === pendingTexts.length && parts.every(part => /[\u0E00-\u0E7F]/.test(part))) {
-            for (let k = 0; k < pendingIndices.length; k++) {
-              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
-            }
-            batchOk = true;
-          }
+          parts = parse(json[0].map(seg => seg?.[0] || '').join(''), group.length);
         }
-      }
-    } catch {}
-  }
-
-  // Fallback to parallel single translations if batch delimiter was altered
-  if (!batchOk) {
-    await Promise.all(
-      pendingIndices.map(async (origIdx, k) => {
-        results[origIdx] = await translateSingleClient(pendingTexts[k], sourceLang, tone, glossary, cloudBase);
-      })
-    );
-  }
+      } catch {}
+    }
+    if (!parts) { fallback.push(...group); return; }
+    group.forEach(({ index }, i) => {
+      results[pendingIndices[index]] = polishThaiDialogue(applyGlossary(parts[i], glossary), tone);
+    });
+  });
+  await mapLimited(fallback, cloudBase ? 4 : 2, async ({ index, text }) => {
+    results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, cloudBase);
+  });
 
   return results;
 }
@@ -537,6 +531,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     glossary = [],
     workerUrl = '',
     spaceUrl = '',
+    resume = null,
     onProgress = null
   } = options;
 
@@ -545,6 +540,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const imgH = img.naturalHeight;
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang);
+  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
+  const version = JSON.stringify([langKey,tone,cloudBase,spaceUrl,glossary.map(({source,target})=>[source,target])]);
+  if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
+    return finishThaiBubbles(resume.missing, resume.ready, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  }
+
 
   // 🚀 Free Hugging Face Space backend: strong OCR + translation in the cloud
   const space = (spaceUrl || '').trim().replace(/\/+$/, '');
@@ -624,7 +625,6 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
   const hits = new Array(detectedRegions.length);
 
@@ -638,14 +638,24 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       if (cloudBase) {
         // Cloud OCR (Cloudflare Workers AI): phone only sends a small crop
         const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
-        const j = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+        const ocrRequest = () => fetchJsonWithTimeout(cloudBase + '/ocr', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl, translate: true, tone, glossary: glossary.map(({source,target}) => ({source,target})) })
+          body: JSON.stringify({ image: dataUrl, translate: true, tone,
+            glossary: glossary.map(({ source, target }) => ({ source, target })) })
         });
+        let j;
+        try { j = await ocrRequest(); }
+        catch (error) {
+          // Retry only transient crop failures so one timeout does not throw away the whole page.
+          // A provider quota applies across the pool: let the chapter queue defer that page instead.
+          if (!retryableTranslationError(error) || error.status === 429) throw error;
+          await new Promise(resolve => setTimeout(resolve, 500 + Math.random() * 300));
+          j = await ocrRequest();
+        }
         if (typeof j?.text !== 'string') throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งผล OCR');
         const t = j.text.trim();
-        const isEmpty = !t || /^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(t);
+        const isEmpty = isEmptyOcrText(t);
         data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t, thai: typeof j.translated === 'string' && /[\u0E00-\u0E7F]/.test(j.translated) ? j.translated : '' };
       } else {
         ({ data } = await worker.recognize(cropCanvas));
@@ -667,14 +677,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     hits[i] = { reg, text: cleaned, thai: data.thai };
   }
 
-  const concurrency = cloudBase ? 3 : 1;
   try {
-    for (let i = 0; i < hits.length; i += concurrency) {
-      const batch = detectedRegions.slice(i, i + concurrency);
-      const results = await Promise.allSettled(batch.map((_, offset) => recognize(i + offset)));
-      const error = results.find(result => result.status === 'rejected');
-      if (error) throw error.reason;
-    }
+    await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
   } finally {
     freeSlices();
   }
@@ -683,35 +687,34 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  // Batch-translate ALL bubbles on this page in ONE fast call!
-  onProgress?.(`แปล ${ocrHits.length} บับเบิลเป็นไทย...`);
-  // Older Workers only return a transcription. Batch those together with local OCR hits.
-  const pending = ocrHits.filter(hit => !hit.thai);
-  if (pending.length) {
-    const translated = await translateBatchClient(pending.map(hit => hit.text), langKey, tone, glossary, cloudBase);
-    pending.forEach((hit, index) => { hit.thai = translated[index]; });
-  }
+  const localized = ocrHits.map(({ reg, text, thai }, i) => ({
+    id: `sb_${i}`,
+    xmin: Math.round(reg.x0 / imgW * 1000), ymin: Math.round(reg.fullY0 / imgH * 1000),
+    xmax: Math.round(reg.x1 / imgW * 1000), ymax: Math.round(reg.fullY1 / imgH * 1000),
+    original: text, thai, shape: reg.shape, bgColor: reg.bgColor, textColor: reg.textColor
+  }));
+  return finishThaiBubbles(localized, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+}
 
-  const bubbles = [];
-  for (let i = 0; i < ocrHits.length; i++) {
-    const { reg, text } = ocrHits[i];
-    const thai = ocrHits[i].thai;
-    if (typeof thai !== 'string' || !/[\u0E00-\u0E7F]/.test(thai)) {
-      throw new Error('แปลบทพูดบางส่วนไม่สำเร็จ กรุณาลองหน้านี้ใหม่');
-    }
-    bubbles.push({
-      id: `sb_${Date.now().toString(36)}_${i}`,
-      xmin: Math.round((reg.x0 / imgW) * 1000),
-      ymin: Math.round((reg.fullY0 / imgH) * 1000),
-      xmax: Math.round((reg.x1 / imgW) * 1000),
-      ymax: Math.round((reg.fullY1 / imgH) * 1000),
-      original: text,
-      thai,
-      shape: reg.shape,
-      bgColor: reg.bgColor,
-      textColor: reg.textColor
-    });
-  }
+const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
-  return { bubbles, width: imgW, height: imgH };
+async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress}) {
+  const ready = saved.filter(b => !isEmptyOcrText(b.original));
+  input = input.filter(b => !isEmptyOcrText(b.original));
+  const outstanding = input.filter(b => !hasThai(b.thai));
+  // Translate repeated text just once, then fan it back out to the original region IDs.
+  const phrases = [...new Set(outstanding.map(b => b.original))];
+  onProgress?.(`แปลบทพูดที่เหลือ ${phrases.length} ข้อความ...`);
+  const translated = phrases.length
+    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase) : [];
+  const byText = new Map(phrases.map((phrase,index)=>[phrase,translated[index]]));
+  const missing = [];
+  for (const bubble of input) {
+    const thai = hasThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
+    if (hasThai(thai)) ready.push({...bubble,thai});
+    else missing.push({...bubble,thai:''});
+  }
+  ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
+  return {bubbles:ready,width:imgW,height:imgH,
+    draft:missing.length ? {version,missing,ready} : null};
 }

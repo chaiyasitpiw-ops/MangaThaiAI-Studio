@@ -11,6 +11,8 @@
  *  Layer 4: Honest Cloudflare / anti-bot detection -> guides user to 1-tap Safari Bookmarklet
  */
 
+import { uniqueChapterImageUrls } from './translation-reliability.js';
+
 const MANGADEX_CHAPTER_RE = /mangadex\.org\/chapter\/([0-9a-f-]{36})/i;
 const DIRECT_IMG_RE = /\.(jpg|jpeg|png|webp|gif|avif)(\?.*)?$/i;
 
@@ -111,7 +113,7 @@ export function extractImagesFromHtml(html, pageUrl) {
   return {
     seriesTitle: title,
     title,
-    images: found
+    images: uniqueChapterImageUrls(found)
   };
 }
 
@@ -130,7 +132,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
       seriesTitle: 'มังงะจากลิงก์ภาพ',
       title: directImgs.length > 1 ? `ตอนจากลิงก์ (${directImgs.length} หน้า)` : 'ภาพมังงะจากลิงก์',
       sourceUrl: directImgs[0],
-      images: directImgs,
+      images: uniqueChapterImageUrls(directImgs),
       referer: new URL(directImgs[0]).origin + '/'
     };
   }
@@ -162,9 +164,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return payload;
       });
-      const images = Array.isArray(data.images)
-        ? [...new Set(data.images.filter(value => typeof value === 'string' && /^https?:\/\//i.test(value)))]
-        : [];
+      const images = uniqueChapterImageUrls(Array.isArray(data.images) ? data.images : []);
       if (images.length) return importResult({ ...data, images });
     } catch (error) {
       if (error?.isCorsOrCloudflare) throw error;
@@ -309,5 +309,5 @@ export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
     } catch {}
   }
 
-  throw new Error('โหลดภาพผ่าน CORS ไม่สำเร็จ');
+  throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });
 }

@@ -124,6 +124,46 @@ async function main() {
     assert.deepEqual(savedChapter.ordered, [1, 2, 3].map(i => `${imageOrigin}/page-${i}.jpg`));
     assert.equal(savedChapter.translated, false);
     assert.ok(requestedImages.some(url => url.endsWith('/page-1.jpg')));
+    const fullPage = await browser.newPage({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
+    });
+    await fullPage.route(/^https:\/\/fonts\./, route => route.abort());
+    await fullPage.route('**/js/app.js', route => route.fulfill({contentType:'text/javascript', body:''}));
+    await fullPage.route('**/js/translator-offline.js', route => route.fulfill({contentType:'text/javascript',body:`
+      export function inferLangFromUrl(){return 'en'}
+      window.attempts=[]; window.resumedDraft=false;
+      export async function translatePageOffline(src,opts) {
+        const n=window.attempts.length;
+        const page=n<21?n:n-21;
+        window.attempts.push(page);
+        const bubble={id:'fixture'+page,xmin:10,ymin:10,xmax:300,ymax:300,thai:'คำแปลภาษาไทย '+page};
+        if(n===0) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
+        if(n<6) throw Object.assign(new Error('HTTP 503'),{status:503});
+        if(n===21) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        return {bubbles:[bubble]};
+      }
+    `}));
+    await fullPage.goto(appUrl);
+    await fullPage.evaluate(async()=>{
+      const db=await import(new URL('js/db.js',location.href));
+      const {createReaderEditor}=await import(new URL('js/reader-editor.js',location.href));
+      db.saveSettings({readingMode:'manga_ltr',autoTranslateAhead:false});
+      const series=await db.saveSeries({id:'whole',title:'Whole'});
+      const chapter=await db.saveChapter({id:'whole',seriesId:series.id,pageCount:21});
+      for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageUrl:new URL('assets/demo_page_1.jpg?page='+i,location.href).href});
+      const reader=createReaderEditor({showToast:()=>{}});
+      await reader.openChapter(series,chapter);
+    });
+    await fullPage.locator('#btnReaderTranslateAll').click();
+    await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('21/21'));
+    const coverage=await fullPage.evaluate(async()=>{
+      const db=await import(new URL('js/db.js',location.href));
+      return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
+    });
+    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5]);
+    assert.equal(coverage.resumedDraft,true);
+    assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
+    console.log('PASS: 21-page UI queue survives six consecutive transient page failures and recovers all 21');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; no automatic translation');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {

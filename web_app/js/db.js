@@ -189,6 +189,7 @@ export async function savePage(page) {
     bubbles: page.bubbles || [],           // Array of editable bubble objects
     translated: Boolean(page.translated),
     engineUsed: page.engineUsed || '',
+    translationDraft: page.translationDraft || null,
     updatedAt: Date.now()
   };
   await tx('pages', 'readwrite', (s) => s.put(record));

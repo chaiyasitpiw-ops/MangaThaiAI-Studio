@@ -87,25 +87,33 @@ async function handleOcr(request, env) {
   try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
   const b64 = String(body.image || '').replace(/^data:[^,]+,/, '');
   if (!b64) return jsonResponse({ error: 'no image' }, 400);
-  const bin = atob(b64);
+  let bin;
+  try { bin = atob(b64); } catch { return jsonResponse({ error: 'invalid image encoding' }, 400); }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const combined = body.translate === true && body.prompt !== 'agree';
+  const transcriptionPrompt = 'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
   const prompt = combined
     ? 'Read this comic crop and translate its dialogue into Thai. Return only JSON with string fields text (exact transcription) and translated (Thai). If no dialogue is readable return both fields empty.' + translationContext(body)
-    : body.prompt === 'agree' ? 'agree' :
-    'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
+    : body.prompt === 'agree' ? 'agree' : transcriptionPrompt;
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
       prompt, image: [...bytes], max_tokens: combined ? 400 : 200
     });
     let text = String(out.response || '').trim();
     if (combined) {
-      const result = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, ''));
-      if (typeof result.text !== 'string' || typeof result.translated !== 'string') {
-        throw new Error('Incomplete vision response');
+      let result;
+      try { result = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
+      catch { /* Gracefully fall back when the model did not return JSON. */ }
+      if (typeof result?.text === 'string') {
+        const source = result.text.trim();
+        const thai = typeof result.translated === 'string' ? result.translated.trim() : '';
+        return jsonResponse({ text: source, translated: /[\u0E00-\u0E7F]/.test(thai) ? thai : '' });
       }
-      return jsonResponse({text: result.text.trim(), translated: result.translated.trim()});
+      const fallback = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+        prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200
+      });
+      text = String(fallback.response || '').trim();
     }
     text = text
       .replace(/^\*\*[^*\n]+\*\*\s*/g, '')
