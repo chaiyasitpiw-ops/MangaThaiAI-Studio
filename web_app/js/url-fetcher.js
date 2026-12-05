@@ -272,11 +272,12 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   throw fallbackErr;
 }
 
-async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000, readBody = null) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...opts, signal: ctrl.signal });
+    const response = await fetch(url, { ...opts, signal: ctrl.signal });
+    return readBody ? await readBody(response) : response;
   } finally {
     clearTimeout(timer);
   }
@@ -316,13 +317,8 @@ export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
 
   for (const c of candidates) {
     try {
-      const res = await fetchWithTimeout(c.url, c.opts, c.timeout);
-      if (res.ok) {
-        const blob = await res.blob();
-        if (blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) {
-          return blob;
-        }
-      }
+      const blob = await fetchWithTimeout(c.url, c.opts, c.timeout, res => res.ok ? res.blob() : null);
+      if (blob && blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) return blob;
     } catch {}
   }
 

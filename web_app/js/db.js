@@ -47,10 +47,12 @@ async function tx(storeName, mode, fn) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(storeName, mode);
+    transaction.onabort = () => reject(transaction.error || new Error('บันทึกข้อมูลไม่สำเร็จ'));
     const store = transaction.objectStore(storeName);
     const req = fn(store);
     if (req && typeof req === 'object' && 'onsuccess' in req) {
-      req.onsuccess = () => resolve(req.result);
+      if (mode === 'readwrite') transaction.oncomplete = () => resolve(req.result);
+      else req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     } else {
       transaction.oncomplete = () => resolve(req);
@@ -238,7 +240,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'dark',                // 'dark' | 'paper'
   brightness: 100,              // 50 - 110
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
-  autoTranslateAhead: true
+  autoTranslateAhead: false
 };
 
 export function getSettings() {
