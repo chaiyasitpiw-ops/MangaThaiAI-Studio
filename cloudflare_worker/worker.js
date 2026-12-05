@@ -92,9 +92,9 @@ async function handleOcr(request, env) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const combined = body.translate === true && body.prompt !== 'agree';
-  const transcriptionPrompt = 'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
+  const transcriptionPrompt = 'Transcribe only clearly visible text inside the speech balloon or story caption in this comic crop. Copy spelling, punctuation, and digits without guessing or completing clipped words. Never invent dialogue in artwork. If the crop is artwork, a logo, a site credit, or does not contain legible story text, output EMPTY. Otherwise output only the exact text, without markdown or explanations.';
   const prompt = combined
-    ? 'Read this comic crop and translate its dialogue into Thai. Return only JSON with string fields text (exact transcription) and translated (Thai). If no dialogue is readable return both fields empty.' + translationContext(body)
+    ? 'Read the clearly visible dialogue or story caption in this crop and translate it into Thai. Preserve meaning, speaker, names and numbers. Do not infer text from characters or artwork, guess clipped words, or translate logos and site credits. Return only JSON with string fields text (exact transcription) and translated (Thai). If no story text is legible return both fields empty.' + translationContext(body)
     : body.prompt === 'agree' ? 'agree' : transcriptionPrompt;
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
@@ -137,10 +137,42 @@ function translationContext(body) {
   };
   const terms = (Array.isArray(body.glossary) ? body.glossary : [])
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
-    .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
+    .filter(term => term.source && term.target && (!body.q || body.q.toLowerCase().includes(term.source.toLowerCase()) || body.q.includes(term.target)))
     .map(term => [term.source.slice(0,120), term.target.slice(0,120)]);
-  return ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
-    ' tone. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+  return ' Keep the original speaker, listener, social rank, politeness and emotion. Use a ' + (tones[body.tone] || 'natural conversational') +
+    ' style only where it fits the source. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+}
+
+const THAI_TRANSLATION_RULES = [
+  'Translate the original comic text into concise, idiomatic modern Thai.',
+  'Preserve meaning: do not omit or add details, objects, qualifiers, or negation.',
+  'Preserve every digit-based number and quantity, as written; do not invent numbers.',
+  'Use approved glossary spellings for names and terms; transliterate other names consistently.',
+  'Use natural Thai word order and honorifics; do not force rude or gendered pronouns.',
+  'Translate each bubble separately in its original order. ' +
+    'Copy [[[B]]] exactly once between neighboring bubbles, never before the first or after the last.',
+  'Return only the translation without Markdown or commentary.'
+].join(' ');
+
+function splitBubbles(text) {
+  return String(text).split(/\[\[\[\s*B\s*\]\]\]/g).map(s => s.trim());
+}
+
+function digitsUsed(text) {
+  return (text.replace(/[๐-๙]/g, x => String(x.charCodeAt(0) - 0x0e50))
+    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '')
+    .match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
+}
+
+function verifiedTranslation(source, target) {
+  const from = splitBubbles(source);
+  const to = splitBubbles(target);
+  return from.length === to.length && to.every((value, i) => {
+    if (!value || /^(```|(?:Here is|Translation:)\b)/i.test(value)) return false;
+    if (digitsUsed(value) !== digitsUsed(from[i])) return false;
+    if (/[\u0E01-\u0E2E][A-Za-z]{2,}|[A-Za-z]{2,}[\u0E01-\u0E2E]/u.test(value)) return false;
+    return /[\u0E01-\u0E59]/u.test(value) || !/[\p{L}]/u.test(from[i]);
+  });
 }
 
 async function handleTranslate(request, env) {
@@ -151,20 +183,23 @@ async function handleTranslate(request, env) {
 
   // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
   if (env.AI) {
-    try {
-      const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.' + translationContext({...body, q})
-          },
-          { role: 'user', content: q }
-        ],
-        max_tokens: 600
-      });
-      const translated = String(out?.response || '').trim();
-      if (translated) return jsonResponse({ translated });
-    } catch {}
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+          messages: [
+            { role: 'system', content: THAI_TRANSLATION_RULES + translationContext({...body, q}) +
+              (attempt ? ' Double-check every number and every bubble separator before returning.' : '') },
+            { role: 'user', content: q }
+          ],
+          max_tokens: 600,
+          temperature: attempt ? 0 : 0.1
+        });
+        const translated = String(out?.response || '').trim();
+        if (verifiedTranslation(q, translated)) return jsonResponse({ translated });
+      } catch {
+        break;
+      }
+    }
   }
 
   // 2. Fallback to Google GTX
@@ -178,6 +213,9 @@ async function handleTranslate(request, env) {
     const translated = Array.isArray(json?.[0])
       ? json[0].map((seg) => seg?.[0] || '').join('').trim()
       : '';
+    if (!verifiedTranslation(q, translated)) {
+      return jsonResponse({ error: 'translation needs retry; numbers or bubble formatting did not match' }, 502);
+    }
     return jsonResponse({ translated });
   } catch (e) {
     return jsonResponse({ error: String(e && e.message || e) }, 500);

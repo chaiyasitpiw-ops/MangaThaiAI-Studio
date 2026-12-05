@@ -166,67 +166,33 @@ export const SLANG_MAP = {
 };
 
 // Post-translation natural Thai manga polish rules (fixes stiff machine-translation phrasing!)
+// Use unambiguous conversational edits only. Pronouns, honorifics, and
+// generic RPG words depend on who's speaking and what is happening.
 const NATURAL_THAI_RULES = [
-  // Stiff textbook phrases -> authentic spoken manga Thai
-  [/ฉันไม่สามารถเชื่อได้(เลย)?/g, 'ไม่อยากจะเชื่อเลย!'],
-  [/ไม่น่าเชื่อเลย/g, 'ไม่อยากจะเชื่อเลย!'],
-  [/อะไรคือสิ่งนี้/g, 'นี่มันอะไรกันเนี่ย'],
-  [/นี่คืออะไร/g, 'นี่มันอะไรกัน'],
-  [/มันเป็นไปไม่ได้/g, 'เป็นไปไม่ได้น่า'],
-  [/คุณกำลังล้อเล่น(กับฉัน)?ใช่ไหม/g, 'ล้อกันเล่นใช่ไหมเนี่ย'],
-  [/คุณหมายความว่าอย่างไร/g, 'หมายความว่าไงน่ะ'],
-  [/เกิดอะไรขึ้นที่นี่/g, 'มันเกิดบ้าอะไรขึ้นเนี่ย'],
-  [/รอสักครู่/g, 'เดี๋ยวก่อนสิ'],
-  [/โปรดรอสักครู่/g, 'เดี๋ยวก่อนนะ'],
-  [/กรุณาหยุด/g, 'หยุดเดี๋ยวนี้นะ'],
-  [/ไปกันเถอะ/g, 'ไปกันเลย'],
-  [/ขอบคุณมาก(ครับ|ค่ะ)?/g, 'ขอบใจมากนะ'],
-  [/ขอขอบคุณ/g, 'ขอบใจนะ'],
-  [/ฉันขอโทษ(ครับ|ค่ะ)?/g, 'โทษทีนะ'],
-  [/ฉันสบายดี/g, 'ฉันไม่เป็นไรหรอก'],
-  [/ไม่เป็นไร(ครับ|ค่ะ)/g, 'ไม่เป็นไรหรอก'],
-  [/อย่างแน่นอน/g, 'แน่นอนอยู่แล้ว'],
-  [/ในที่สุดก็/g, 'ในที่สุดก็'],
-  [/มันน่าทึ่งมาก/g, 'สุดยอดไปเลย!'],
-  [/มันยอดเยี่ยมมาก/g, 'โคตรเจ๋งเลย!'],
-  [/น่ากลัวมาก/g, 'น่ากลัวชะมัด'],
-  [/แข็งแกร่งมาก/g, 'โคตรแกร่งเลย'],
-  [/ทรงพลังมาก/g, 'พลังมหาศาลชะมัด'],
-  [/รีบหน่อย/g, 'เร็วเข้าสิ'],
-  [/ระวังตัวด้วย/g, 'ระวังนะ'],
-  [/ฉันเข้าใจแล้ว/g, 'เข้าใจแล้วล่ะ'],
-  [/ฉันไม่รู้/g, 'ไม่รู้สิ'],
-  [/ช่างมันเถอะ/g, 'ช่างเถอะน่า'],
-  // Fantasy / Action Manhwa / RPG terms (Overgeared, Solo Leveling, etc.)
-  [/ภารกิจ(ย่อย|หลัก)?/g, 'เควสต์$1'],
-  [/ทักษะ/g, 'สกิล'],
-  [/ระดับตำนาน/g, 'ระดับตำนาน'],
-  [/ผู้เล่น/g, 'เพลเยอร์'],
-  [/สมาคม/g, 'กิลด์'],
-  [/หัวหน้ามอนสเตอร์/g, 'บอส'],
-  [/ความเสียหาย/g, 'ดาเมจ'],
-  [/พลังเวทมนตร์/g, 'มานา'],
-  [/ดันเจี้ยน/g, 'ดันเจี้ยน'],
-  [/รายการไอเท็ม/g, 'ไอเทม'],
+  [/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง'],
+  [/มันเป็นไปไม่ได้/g, 'เป็นไปไม่ได้'],
+  [/อย่างไร/g, 'ยังไง'],
   [/ไอเท็ม/g, 'ไอเทม'],
-  [/เลเวลอัพ/g, 'เลเวลอัป'],
-  [/ช่างตีเหล็ก/g, 'ช่างตีเหล็ก'],
-  // Clean stiff formal endings
-  [/\s*(ครับ|ค่ะ|นะครับ|นะคะ|ขอรับ)\s*([!?.\u2026]*)$/g, '$2'],
-  [/ดิฉัน/g, 'ฉัน'],
-  [/กระผม/g, 'ผม'],
-  [/ข้าพเจ้า/g, 'ข้า']
+  [/เลเวลอัพ/g, 'เลเวลอัป']
 ];
 
 export function applyGlossary(text, glossaryList = []) {
   if (!text || !glossaryList.length) return text;
-  let out = text;
-  for (const g of glossaryList) {
-    if (!g.source || !g.target) continue;
-    const escaped = g.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(escaped, 'gi'), g.target);
+  const bySource = new Map();
+  const patterns = [];
+  const entries = glossaryList.filter(g => g?.source?.trim() && g?.target)
+    .sort((a, b) => b.source.length - a.source.length);
+  for (const g of entries) {
+    const source = g.source.trim();
+    const key = source.toLowerCase();
+    if (bySource.has(key)) continue;
+    bySource.set(key, g.target);
+    const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    patterns.push((/^[a-z0-9_]/i.test(source) ? '(?<![a-z0-9_])' : '') + escaped +
+      (/[a-z0-9_]$/i.test(source) ? '(?![a-z0-9_])' : ''));
   }
-  return out;
+  if (!patterns.length) return text;
+  return text.replace(new RegExp(patterns.join('|'), 'gi'), m => bySource.get(m.toLowerCase()) ?? m);
 }
 
 export function lookupSlang(text) {
@@ -246,33 +212,6 @@ export function polishThaiDialogue(text, tone = 'shonen') {
   // Apply natural Thai manga phrasing rules
   for (const [pattern, replacement] of NATURAL_THAI_RULES) {
     t = t.replace(pattern, replacement);
-  }
-
-  // Tone-specific natural pronouns & particles
-  if (tone === 'shonen') {
-    t = t
-      .replace(/คุณ/g, 'แก')
-      .replace(/ผม/g, 'ฉัน')
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ทำไมคุณถึง/g, 'ทำไมแกถึง')
-      .replace(/ฉันจะฆ่าแก/g, 'ฉันจะเชือดแกทิ้งซะ!');
-  } else if (tone === 'shojo') {
-    t = t
-      .replace(/คุณ/g, 'นาย')
-      .replace(/อย่างไร/g, 'ยังไง');
-  } else if (tone === 'comedy') {
-    t = t
-      .replace(/คุณ/g, 'นาย')
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/อะไรกัน/g, 'อะไรวะเนี่ย');
-  } else if (tone === 'adult_18') {
-    t = t
-      .replace(/คุณ/g, 'เธอ')
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/กรุณาอย่า/g, 'อย่านะ...')
-      .replace(/ได้โปรด/g, 'ขอร้องล่ะ...');
-  } else {
-    t = t.replace(/อย่างไร/g, 'ยังไง');
   }
 
   return t.replace(/\s+/g, ' ').trim();
