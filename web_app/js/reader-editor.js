@@ -27,7 +27,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
-import { createCloudPagePlan, summarizeTranslation, retryableTranslationError, verifiedPageOutcome, pageTranslationLabel } from './translation-reliability.js';
+import { createCloudPagePlan, dailyAiQuotaError, summarizeTranslation, retryableTranslationError, verifiedPageOutcome, pageTranslationLabel } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -640,6 +640,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     startEtaTicker(order.length);
 
     const retryPages = [];
+    let quotaError;
     async function runPage(idx, pass) {
       if (!active() || state.cancelQueue) return;
       if (state.pages[idx]?.translated) return;
@@ -649,6 +650,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       } catch (err) {
         if (!active()) return;
         const message = String(err?.message || '');
+        if (dailyAiQuotaError(err)) {
+          quotaError = err;
+          state.cancelQueue = true;
+          return;
+        }
         if (/API_KEY_INVALID/i.test(message)) {
           // Only an explicit invalid global credential makes every remaining page impossible.
           state.cancelQueue = true;
@@ -696,8 +702,14 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       showToast(`ตรวจและแปลครบ ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);
     } else {
       btnTranslateAll.textContent = '↻ ลองหน้าที่เหลือ';
-      stopEtaTicker(`เสร็จแล้ว ${summary.checked}/${summary.total} หน้า • รอลองใหม่ ${summary.remaining} หน้า`);
-      showToast(`เสร็จแล้ว ${summary.checked}/${summary.total} หน้า กดลองหน้าที่เหลือได้`);
+      const progress = `เสร็จแล้ว ${summary.checked}/${summary.total} หน้า`;
+      if (quotaError) {
+        stopEtaTicker(`${progress} • ${quotaError.message}`);
+        showToast(`${progress} • ${quotaError.message}`, 6000);
+      } else {
+        stopEtaTicker(`${progress} • รอลองใหม่ ${summary.remaining} หน้า`);
+        showToast(`${progress} กดลองหน้าที่เหลือได้`);
+      }
     }
   }
 

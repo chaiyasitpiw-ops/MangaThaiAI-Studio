@@ -82,13 +82,43 @@ export function summarizeTranslation(pages) {
     remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
 }
 
+const aiQuotaByOrigin = new Map();
+
+export function dailyAiQuotaError(error) {
+  return error?.status === 429 && error?.code === 'AI_DAILY_QUOTA';
+}
+
+function quotaError(retryAt) {
+  const time = new Intl.DateTimeFormat('th-TH', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+  }).format(retryAt);
+  return Object.assign(new Error(`โควตาแปลฟรีหมด ลองแปลต่อหลัง ${time}`),
+    { status: 429, code: 'AI_DAILY_QUOTA', retryAt });
+}
+
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
+  const target = new URL(url, globalThis.location?.href);
+  const quotaKey = ['ocr', 'translate'].includes(target.pathname.split('/').at(-1)) ? target.origin : null;
+  const blockedUntil = aiQuotaByOrigin.get(quotaKey);
+  if (blockedUntil > Date.now()) throw quotaError(blockedUntil);
+  if (blockedUntil) aiQuotaByOrigin.delete(quotaKey);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) {
       const delay = Number(response.headers.get('Retry-After'));
+      if (response.status === 429 && quotaKey) {
+        const detail = await response.json().catch(() => null);
+        if (detail?.code === 'AI_DAILY_QUOTA') {
+          const now = Date.now();
+          const fallbackReset = (Math.floor(now / 86400000) + 1) * 86400000;
+          const retryAt = Number.isFinite(detail.retryAt) &&
+            detail.retryAt > now && detail.retryAt - now <= 86400000 ? detail.retryAt : fallbackReset;
+          aiQuotaByOrigin.set(quotaKey, retryAt);
+          throw quotaError(retryAt);
+        }
+      }
       throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, retryAfter: delay || 0 });
     }
     return await response.json();
@@ -128,7 +158,9 @@ export async function mapLimited(items, limit, mapper) {
     while (!firstError && next < items.length) {
       const index = next++;
       try { results[index] = await mapper(items[index], index); }
-      catch (error) { firstError = error || new Error('Task failed'); }
+      catch (error) {
+        if (!firstError || dailyAiQuotaError(error)) firstError = error || new Error('Task failed');
+      }
     }
   }));
   if (firstError) throw firstError;
@@ -154,7 +186,7 @@ export function splitTranslationBatches(texts, maxItems = 6, maxChars = 950) {
 
 
 export function retryableTranslationError(error) {
-  return [408, 425, 429, 500, 502, 503, 504].includes(error?.status)
+  return !dailyAiQuotaError(error) && ([408, 425, 429, 500, 502, 503, 504].includes(error?.status)
     || ['TIMEOUT', 'IMAGE_UNAVAILABLE', 'THAI_INCOMPLETE'].includes(error?.code)
-    || (error instanceof TypeError && /failed to fetch|network/i.test(error.message));
+    || (error instanceof TypeError && /failed to fetch|network/i.test(error.message)));
 }

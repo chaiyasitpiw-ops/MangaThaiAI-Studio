@@ -23,12 +23,30 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type'
 };
 
-function jsonResponse(data, status = 200) {
+function aiLimitResponse(error) {
+  const message = String(error?.message || error);
+  const code = String(error?.code ?? error?.errors?.[0]?.code ?? '');
+  if (code === '3036' || /\b3036\b|(?:daily|free).{0,48}(?:allocation|quota|neuron)/i.test(message)) {
+    const now = Date.now();
+    const retryAt = (Math.floor(now / 86400000) + 1) * 86400000;
+    return jsonResponse({ error: 'Workers AI daily quota exhausted', code: 'AI_DAILY_QUOTA', retryAt },
+      429, { 'Retry-After': String(Math.ceil((retryAt - now) / 1000)) });
+  }
+  if (code === '3040' || /\b3040\b|capacity temporarily exceeded/i.test(message)) {
+    return jsonResponse({ error: 'Workers AI temporarily busy', code: 'AI_CAPACITY' },
+      429, { 'Retry-After': '4' });
+  }
+  return null;
+}
+
+function jsonResponse(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...CORS_HEADERS
+      ...CORS_HEADERS,
+      'Access-Control-Expose-Headers': 'Retry-After',
+      ...headers
     }
   });
 }
@@ -137,8 +155,8 @@ async function handleOcr(request, env) {
       const status = valid && scan.status === 'complete' && blocks.length ? 'complete'
         : valid && scan.status === 'no_dialogue' && !blocks.length ? 'no_dialogue' : 'uncertain';
       return jsonResponse({storyScan:{status, blocks}});
-    } catch {
-      return jsonResponse({storyScan:{status:'uncertain', blocks:[]}});
+    } catch (e) {
+      return aiLimitResponse(e) || jsonResponse({storyScan:{status:'uncertain', blocks:[]}});
     }
   }
   if (body.reviewDialogue === true) {
@@ -148,7 +166,11 @@ async function handleOcr(request, env) {
       try {
         judgement = await structuredVision(env, String(body.image), definition +
           ' Return a JSON object with one key dialogueStatus: no_dialogue, dialogue, or uncertain.', 96);
-      } catch { /* Older Worker AI bindings may not offer the multimodal model. */ }
+      } catch (e) {
+        const limited = aiLimitResponse(e);
+        if (limited) return limited;
+        // Older bindings may not offer the multimodal model.
+      }
       const status = judgement?.dialogueStatus;
       if (['dialogue','no_dialogue','uncertain'].includes(status)) return jsonResponse({ dialogueStatus: status });
       const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
@@ -159,7 +181,7 @@ async function handleOcr(request, env) {
       const dialogueStatus = ({ NO_DIALOGUE: 'no_dialogue', DIALOGUE: 'dialogue' })[label];
       return jsonResponse({ dialogueStatus: typeof dialogueStatus === 'string' ? dialogueStatus : 'uncertain' });
     } catch (e) {
-      return jsonResponse({ error: String(e?.message || e) }, 500);
+      return aiLimitResponse(e) || jsonResponse({ error: String(e?.message || e) }, 500);
     }
   }
   if (Number.isInteger(body.cropCount) && body.cropCount >= 2 && body.cropCount <= 4) {
@@ -180,7 +202,7 @@ async function handleOcr(request, env) {
         return { index: row.index, status, text: status === 'dialogue' ? text : '' };
       }) });
     } catch (e) {
-      return jsonResponse({ error: String(e?.message || e) }, 500);
+      return aiLimitResponse(e) || jsonResponse({ error: String(e?.message || e) }, 500);
     }
   }
   const combined = body.translate === true && body.prompt !== 'agree';
@@ -215,7 +237,7 @@ async function handleOcr(request, env) {
       .trim();
     return jsonResponse({ text: normalizeOcr(text) });
   } catch (e) {
-    return jsonResponse({ error: String(e && e.message || e) }, 500);
+    return aiLimitResponse(e) || jsonResponse({ error: String(e?.message || e) }, 500);
   }
 }
 
@@ -315,7 +337,11 @@ async function handleTranslate(request, env) {
         });
         const translated = String(out?.response || '').trim();
         if (verifiedTranslation(q, translated, body.glossary)) return jsonResponse({ translated });
-      } catch { /* If the preferred model is unavailable, try the existing one. */ }
+      } catch (e) {
+        const limited = aiLimitResponse(e);
+        if (limited) return limited;
+        // Try the existing model when the preferred model is unavailable.
+      }
     }
   }
 

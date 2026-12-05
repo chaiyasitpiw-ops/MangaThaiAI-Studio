@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { mergeStoryBlocks, hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { dailyAiQuotaError, mergeStoryBlocks, hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -428,7 +428,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
       if (typeof json?.translated === 'string' && /[\u0E00-\u0E7F]/.test(json.translated)) {
         return polishThaiDialogue(applyGlossary(json.translated, glossary), tone);
       }
-    } catch {}
+    } catch (error) { if (dailyAiQuotaError(error)) throw error; }
   }
 
   try {
@@ -492,7 +492,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             glossary: glossary.map(({ source, target }) => ({ source, target })) })
         });
         parts = parse(result?.translated, group.length);
-      } catch {}
+      } catch (error) { if (dailyAiQuotaError(error)) throw error; }
     }
     if (!parts) {
       try {
@@ -681,7 +681,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   if (reviewArtworkFirst && cloudBase && !hasScan) {
     // Cover artwork can produce false crop text. Check the complete image first.
     // An unavailable or uncertain reviewer does not override later OCR.
-    try { checkedArtwork = await resolveEmptyPage(); } catch { /* Fall back to normal OCR. */ }
+    try { checkedArtwork = await resolveEmptyPage(); }
+    catch (error) {
+      if (error?.status === 429) { freeSlices(); throw error; }
+      // Fall back to normal OCR.
+    }
     if (checkedArtwork?.outcome === 'no_dialogue') {
       freeSlices();
       return checkedArtwork;
