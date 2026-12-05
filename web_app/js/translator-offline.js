@@ -68,11 +68,19 @@ export function inferLangFromUrl(url = '', userLang = 'auto') {
   return 'en';
 }
 
+/** Empty sentinels are sometimes wrapped in markdown by the live OCR model. */
+export function isEmptyOcrText(value) {
+  const text = String(value ?? '').trim()
+    .replace(/^(?:```(?:text|json)?\s*|[	*_`"'“”‘’]+)|(?:\s*```|[	*_`"'“”‘’]+)$/gi, '')
+    .trim().replace(/[.!?]+$/g, '').trim();
+  return !text || /^(?:empty|none|n\/a|no (?:readable |visible |legible )?(?:dialogue(?: text)?|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?|there is no (?:readable |visible |legible )?(?:dialogue|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?)$/i.test(text);
+}
+
 /**
  * Strictly validate OCR text to reject non-dialogue noise.
  */
 export function cleanAndValidateOcrText(rawText) {
-  if (!rawText) return null;
+  if (isEmptyOcrText(rawText)) return null;
   const raw = String(rawText).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (raw.length < 2) return null;
 
@@ -647,7 +655,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         }
         if (typeof j?.text !== 'string') throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งผล OCR');
         const t = j.text.trim();
-        const isEmpty = !t || /^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(t);
+        const isEmpty = isEmptyOcrText(t);
         data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t, thai: typeof j.translated === 'string' && /[\u0E00-\u0E7F]/.test(j.translated) ? j.translated : '' };
       } else {
         ({ data } = await worker.recognize(cropCanvas));
@@ -691,7 +699,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
 async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress}) {
-  const ready = [...saved];
+  const ready = saved.filter(b => !isEmptyOcrText(b.original));
+  input = input.filter(b => !isEmptyOcrText(b.original));
   const outstanding = input.filter(b => !hasThai(b.thai));
   // Translate repeated text just once, then fan it back out to the original region IDs.
   const phrases = [...new Set(outstanding.map(b => b.original))];

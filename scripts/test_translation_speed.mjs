@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches } from '../web_app/js/translation-reliability.js';
+import { isEmptyOcrText } from '../web_app/js/translator-offline.js';
 import worker from '../cloudflare_worker/worker.js';
+
+for (const empty of ['EMPTY', '*no text*', '**Empty**', '"No visible text in the image."', '```text\nEMPTY\n```']) {
+  assert.equal(isEmptyOcrText(empty), true, empty);
+}
+for (const dialogue of ['I have no text messages', 'None of us knows', 'Empty your pockets']) {
+  assert.equal(isEmptyOcrText(dialogue), false, dialogue);
+}
 
 const base = 'https://cdn.example.org/chap/343/';
 assert.deepEqual(uniqueChapterImageUrls([
