@@ -414,7 +414,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         ? '⏳ กำลังแปล...'
         : page.translated
           ? `✅ แปลแล้ว (${page.bubbles?.length || 0} บับเบิล)`
-          : 'ยังไม่แปล';
+          : page.translationDraft ? `⚠️ เหลือ ${page.translationDraft.missing.length} กล่องคำพูด` : 'ยังไม่แปล';
 
       card.innerHTML = `
         <div class="reader-page-bar">
@@ -549,6 +549,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           glossary,
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
+          resume: force ? null : page.translationDraft,
           onProgress: (msg) => {
             if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
           }
@@ -556,11 +557,23 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
 
       if (!isCurrent()) return false;
+      if (result.draft?.missing?.length) {
+        if (!page.translated) {
+          const partial = { ...page, bubbles: result.bubbles, width: result.width || page.width,
+            height: result.height || page.height, translationDraft: result.draft };
+          await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
+          if (!isCurrent()) return false;
+          Object.assign(page, partial);
+          const canvas = document.getElementById(`readerCanvas_${idx}`);
+          if (canvas?.dataset.painted) await paintPageCanvas(canvas, page);
+        }
+        throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
+      }
       if (!Array.isArray(result.bubbles) || !result.bubbles.length
           || result.bubbles.some(b => typeof b?.thai !== 'string' || !/[\u0E00-\u0E7F]/.test(b.thai))) {
         throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
-      const updated = { ...page, bubbles: result.bubbles, translated: true,
+      const updated = { ...page, bubbles: result.bubbles, translationDraft: null, translated: true,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini ? 'gemini' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
@@ -927,7 +940,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           if (pageStatus) pageStatus.textContent = `⚠️ ${reason} • ลองใหม่ได้`;
           continue;
         }
-        const updated = { ...page, bubbles, translated: true, engineUsed: 'github_cloud' };
+        const updated = { ...page, bubbles, translationDraft: null, translated: true, engineUsed: 'github_cloud' };
         await savePage({ ...updated, imageBlob: null });
         if (!active()) return;
         Object.assign(page, updated);

@@ -523,6 +523,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     glossary = [],
     workerUrl = '',
     spaceUrl = '',
+    resume = null,
     onProgress = null
   } = options;
 
@@ -531,6 +532,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const imgH = img.naturalHeight;
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang);
+  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
+  const version = JSON.stringify([langKey,tone,cloudBase,spaceUrl,glossary.map(({source,target})=>[source,target])]);
+  if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
+    return finishThaiBubbles(resume.missing, resume.ready, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  }
+
 
   // 🚀 Free Hugging Face Space backend: strong OCR + translation in the cloud
   const space = (spaceUrl || '').trim().replace(/\/+$/, '');
@@ -610,7 +617,6 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
   const hits = new Array(detectedRegions.length);
 
@@ -673,35 +679,33 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  // Batch-translate ALL bubbles on this page in ONE fast call!
-  onProgress?.(`แปล ${ocrHits.length} บับเบิลเป็นไทย...`);
-  // Older Workers only return a transcription. Batch those together with local OCR hits.
-  const pending = ocrHits.filter(hit => !hit.thai);
-  if (pending.length) {
-    const translated = await translateBatchClient(pending.map(hit => hit.text), langKey, tone, glossary, cloudBase);
-    pending.forEach((hit, index) => { hit.thai = translated[index]; });
-  }
+  const localized = ocrHits.map(({ reg, text, thai }, i) => ({
+    id: `sb_${i}`,
+    xmin: Math.round(reg.x0 / imgW * 1000), ymin: Math.round(reg.fullY0 / imgH * 1000),
+    xmax: Math.round(reg.x1 / imgW * 1000), ymax: Math.round(reg.fullY1 / imgH * 1000),
+    original: text, thai, shape: reg.shape, bgColor: reg.bgColor, textColor: reg.textColor
+  }));
+  return finishThaiBubbles(localized, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+}
 
-  const bubbles = [];
-  for (let i = 0; i < ocrHits.length; i++) {
-    const { reg, text } = ocrHits[i];
-    const thai = ocrHits[i].thai;
-    if (typeof thai !== 'string' || !/[\u0E00-\u0E7F]/.test(thai)) {
-      throw Object.assign(new Error('แปลบทพูดบางส่วนไม่สำเร็จ'), { code: 'THAI_INCOMPLETE' });
-    }
-    bubbles.push({
-      id: `sb_${Date.now().toString(36)}_${i}`,
-      xmin: Math.round((reg.x0 / imgW) * 1000),
-      ymin: Math.round((reg.fullY0 / imgH) * 1000),
-      xmax: Math.round((reg.x1 / imgW) * 1000),
-      ymax: Math.round((reg.fullY1 / imgH) * 1000),
-      original: text,
-      thai,
-      shape: reg.shape,
-      bgColor: reg.bgColor,
-      textColor: reg.textColor
-    });
-  }
+const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
-  return { bubbles, width: imgW, height: imgH };
+async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress}) {
+  const ready = [...saved];
+  const outstanding = input.filter(b => !hasThai(b.thai));
+  // Translate repeated text just once, then fan it back out to the original region IDs.
+  const phrases = [...new Set(outstanding.map(b => b.original))];
+  onProgress?.(`แปลบทพูดที่เหลือ ${phrases.length} ข้อความ...`);
+  const translated = phrases.length
+    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase) : [];
+  const byText = new Map(phrases.map((phrase,index)=>[phrase,translated[index]]));
+  const missing = [];
+  for (const bubble of input) {
+    const thai = hasThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
+    if (hasThai(thai)) ready.push({...bubble,thai});
+    else missing.push({...bubble,thai:''});
+  }
+  ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
+  return {bubbles:ready,width:imgW,height:imgH,
+    draft:missing.length ? {version,missing,ready} : null};
 }
