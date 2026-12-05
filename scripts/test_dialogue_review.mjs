@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import worker from '../cloudflare_worker/worker.js';
+import { summarizeTranslation, verifiedPageOutcome } from '../web_app/js/translation-reliability.js';
+
+const review = async (response) => {
+  const request = new Request('https://fixture.test/ocr', { method:'POST',
+    body:JSON.stringify({ image:'YWJj', reviewDialogue:true }) });
+  return worker.fetch(request, { AI:{run:async()=> {
+    if (response instanceof Error) throw response;
+    return {response};
+  }} });
+};
+for (const [raw, expected] of [
+  ['NO_DIALOGUE','no_dialogue'], ['DIALOGUE','dialogue'], ['UNCERTAIN','uncertain'],
+  ['EMPTY','uncertain'], ['No readable text','uncertain'], ['constructor','uncertain'], ['', 'uncertain'],
+]) assert.deepEqual(await (await review(raw)).json(), {dialogueStatus:expected});
+assert.equal((await review(new Error('quota'))).status,500);
+assert.equal(verifiedPageOutcome({bubbles:[]}),null);
+assert.equal(verifiedPageOutcome({bubbles:[],outcome:'no_dialogue'}),'no_dialogue');
+assert.equal(verifiedPageOutcome({bubbles:[{thai:'สวัสดี'}],outcome:'no_dialogue'}),null);
+assert.equal(verifiedPageOutcome({bubbles:[{thai:'สวัสดี'}]}),'translated');
+assert.deepEqual(summarizeTranslation([{translated:true,translationOutcome:'no_dialogue'}, {translated:true}, {}]),
+  {checked:2,translated:1,noDialogue:1,remaining:1,total:3,complete:false});
+console.log('PASS: Worker whole-section dialogue states, strict completion and failure handling');

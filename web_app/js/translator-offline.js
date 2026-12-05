@@ -622,9 +622,22 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
+  async function resolveEmptyPage() {
+    const unresolved = { bubbles: [], width: imgW, height: imgH };
+    if (!cloudBase) return unresolved; // Empty local OCR is not evidence of silence.
+    onProgress?.('ตรวจว่าหน้านี้ไม่มีบทพูด...');
+    for (const canvas of sliceCanvases) {
+      const response = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: canvas.toDataURL('image/jpeg', 0.85), reviewDialogue: true })
+      });
+      if (response?.dialogueStatus !== 'no_dialogue') return unresolved;
+    }
+    return { ...unresolved, outcome: 'no_dialogue' };
+  }
   if (!detectedRegions.length) {
-    freeSlices();
-    return { bubbles: [], width: imgW, height: imgH };
+    try { return await resolveEmptyPage(); }
+    finally { freeSlices(); }
   }
 
   const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
@@ -681,13 +694,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   try {
     await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
+    if (!hits.some(Boolean)) return await resolveEmptyPage();
   } finally {
     freeSlices();
   }
   const ocrHits = hits.filter(Boolean);
-  if (!ocrHits.length) {
-    return { bubbles: [], width: imgW, height: imgH };
-  }
 
   const localized = ocrHits.map(({ reg, text, thai }, i) => ({
     id: `sb_${i}`,

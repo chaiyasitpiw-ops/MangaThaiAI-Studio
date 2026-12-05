@@ -101,6 +101,19 @@ async function handleOcr(request, env) {
   try { bin = atob(b64); } catch { return jsonResponse({ error: 'invalid image encoding' }, 400); }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (body.reviewDialogue === true) {
+    try {
+      const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+        image: [...bytes], max_tokens: 24,
+        prompt: 'Classify this entire comic page section. Reply with exactly one token: DIALOGUE if it contains any visible speech, story captions, or text effects; UNCERTAIN if blurry, cropped, or there are possible speech balloons or story text you cannot read; NO_DIALOGUE only if the artwork is clear and there are definitely no speech balloons, story captions, or story text effects. Ignore a plain cover title, logo, or site watermark. Never provide a transcription.'
+      });
+      const label = String(out?.response || '').trim();
+      const dialogueStatus = ({ NO_DIALOGUE: 'no_dialogue', DIALOGUE: 'dialogue' })[label];
+      return jsonResponse({ dialogueStatus: typeof dialogueStatus === 'string' ? dialogueStatus : 'uncertain' });
+    } catch (e) {
+      return jsonResponse({ error: String(e?.message || e) }, 500);
+    }
+  }
   const combined = body.translate === true && body.prompt !== 'agree';
   const transcriptionPrompt = 'Transcribe only clearly visible text inside the speech balloon or story caption in this comic crop. Copy spelling, punctuation, and digits without guessing or completing clipped words. Never invent dialogue in artwork. If the crop is artwork, a logo, a site credit, or does not contain legible story text, output EMPTY. Otherwise output only the exact text, without markdown or explanations.';
   const prompt = combined

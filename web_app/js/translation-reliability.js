@@ -1,3 +1,18 @@
+export function verifiedPageOutcome(result) {
+  if (!Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
+  if (result.outcome === 'no_dialogue') return result.bubbles.length === 0 ? 'no_dialogue' : null;
+  return result.bubbles.length > 0
+    && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai))
+    ? 'translated' : null;
+}
+
+export function pageTranslationLabel(page) {
+  if (!page.translated) return 'ยังไม่แปล';
+  return page.translationOutcome === 'no_dialogue'
+    ? '✅ ตรวจแล้ว (ไม่มีบทพูด)'
+    : `✅ แปลแล้ว (${page.bubbles?.length || 0} บับเบิล)`;
+}
+
 /** Keep a backend reply bound to the exact pages sent in its request. */
 export function createCloudPagePlan(requestPages, reply) {
   if (!Array.isArray(reply?.pages)) throw new Error('ผลแปลจากคลาวด์ไม่สมบูรณ์');
@@ -9,21 +24,22 @@ export function createCloudPagePlan(requestPages, reply) {
   }
   return requestPages.map((page, index) => {
     const result = byIndex.get(index);
-    const valid = result?.ok === true && Array.isArray(result.bubbles)
-      && result.bubbles.length > 0
-      && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai));
+    const outcome = result?.ok === true ? verifiedPageOutcome(result) : null;
     return {
       page,
-      bubbles: valid ? result.bubbles : null,
-      reason: valid ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
+      outcome,
+      bubbles: outcome ? result.bubbles : null,
+      reason: outcome ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
     };
   });
 }
 
 export function summarizeTranslation(pages) {
-  const translated = pages.filter(page => page.translated).length;
-  const remaining = pages.length - translated;
-  return { translated, remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
+  const completed = pages.filter(page => page.translated);
+  const noDialogue = completed.filter(page => page.translationOutcome === 'no_dialogue').length;
+  const remaining = pages.length - completed.length;
+  return { translated: completed.length - noDialogue, noDialogue, checked: completed.length,
+    remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
 }
 
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
