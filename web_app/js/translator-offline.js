@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout } from './translation-reliability.js';
+import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -422,9 +422,8 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
 
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
-    const res = await fetch(gtxUrl);
-    if (res.ok) {
-      const json = await res.json();
+    const json = await fetchJsonWithTimeout(gtxUrl);
+    {
       if (Array.isArray(json?.[0])) {
         const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
         if (translated) return polishThaiDialogue(applyGlossary(translated, glossary), tone);
@@ -462,58 +461,45 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
   const SEP = '\n[[[B]]]\n';
-  const joined = pendingTexts.join(SEP);
-
-  let batchOk = false;
-  if (joined.length <= 2800 && cloudBase) {
-    try {
-      const json = await fetchJsonWithTimeout(cloudBase + '/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone, glossary: glossary.map(({source,target}) => ({source,target})) })
-      });
-      {
-        if (typeof json?.translated === 'string') {
-          const parts = json.translated.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
-          if (parts.length === pendingTexts.length && parts.every(part => /[\u0E00-\u0E7F]/.test(part))) {
-            for (let k = 0; k < pendingIndices.length; k++) {
-              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
-            }
-            batchOk = true;
-          }
-        }
-      }
-    } catch {}
-  }
-
-  if (!batchOk && joined.length <= 2800) {
-    try {
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
-      const res = await fetch(gtxUrl);
-      if (res.ok) {
-        const json = await res.json();
+  const thaiText = text => typeof text === 'string' && /[\u0E00-\u0E7F]/.test(text);
+  const parse = (text, length) => {
+    if (typeof text !== 'string') return null;
+    const parts = text.split(/\[\[\[\s*B\s*\]\]\]/i).map(part => part.trim());
+    return parts.length === length && parts.every(thaiText) ? parts : null;
+  };
+  const fallback = [];
+  await mapLimited(splitTranslationBatches(pendingTexts), cloudBase ? 3 : 1, async group => {
+    if (group.length === 1) { fallback.push(group[0]); return; }
+    const joined = group.map(item => item.text).join(SEP);
+    let parts;
+    if (cloudBase) {
+      try {
+        const result = await fetchJsonWithTimeout(cloudBase + '/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone,
+            glossary: glossary.map(({ source, target }) => ({ source, target })) })
+        });
+        parts = parse(result?.translated, group.length);
+      } catch {}
+    }
+    if (!parts) {
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
+        const json = await fetchJsonWithTimeout(url);
         if (Array.isArray(json?.[0])) {
-          const fullOut = json[0].map((seg) => seg?.[0] || '').join('');
-          const parts = fullOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((s) => s.trim());
-          if (parts.length === pendingTexts.length && parts.every(part => /[\u0E00-\u0E7F]/.test(part))) {
-            for (let k = 0; k < pendingIndices.length; k++) {
-              results[pendingIndices[k]] = polishThaiDialogue(applyGlossary(parts[k], glossary), tone);
-            }
-            batchOk = true;
-          }
+          parts = parse(json[0].map(seg => seg?.[0] || '').join(''), group.length);
         }
-      }
-    } catch {}
-  }
-
-  // Fallback to parallel single translations if batch delimiter was altered
-  if (!batchOk) {
-    await Promise.all(
-      pendingIndices.map(async (origIdx, k) => {
-        results[origIdx] = await translateSingleClient(pendingTexts[k], sourceLang, tone, glossary, cloudBase);
-      })
-    );
-  }
+      } catch {}
+    }
+    if (!parts) { fallback.push(...group); return; }
+    group.forEach(({ index }, i) => {
+      results[pendingIndices[index]] = polishThaiDialogue(applyGlossary(parts[i], glossary), tone);
+    });
+  });
+  await mapLimited(fallback, cloudBase ? 4 : 2, async ({ index, text }) => {
+    results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, cloudBase);
+  });
 
   return results;
 }
@@ -667,14 +653,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     hits[i] = { reg, text: cleaned, thai: data.thai };
   }
 
-  const concurrency = cloudBase ? 3 : 1;
   try {
-    for (let i = 0; i < hits.length; i += concurrency) {
-      const batch = detectedRegions.slice(i, i + concurrency);
-      const results = await Promise.allSettled(batch.map((_, offset) => recognize(i + offset)));
-      const error = results.find(result => result.status === 'rejected');
-      if (error) throw error.reason;
-    }
+    await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
   } finally {
     freeSlices();
   }
