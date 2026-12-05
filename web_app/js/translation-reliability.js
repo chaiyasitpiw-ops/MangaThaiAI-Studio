@@ -10,8 +10,36 @@ export function hasFaithfulQuantities(source, target) {
   return [...original.matchAll(/\bnot\s+(-?\d+(?:\.\d+)?)/gi)].every(match => negatives.includes(match[1]));
 }
 
+/** Place independently discovered letters on the page, not the OCR slice.
+ * Merge only matching text at the same position; repeated lines stay separate.
+ */
+export function mergeStoryBlocks(localized, scanRows, imageHeight) {
+  const out = [...localized];
+  const normalized = text => String(text ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\p{P}\p{Z}\s]+/gu, '');
+  const matches = (a,b) => {
+    const dx = Math.max(0, Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin));
+    const dy = Math.max(0, Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin));
+    const area = r => (r.xmax-r.xmin)*(r.ymax-r.ymin);
+    const x = normalized(a.original), y = normalized(b.original);
+    return dx * dy >= 0.45 * Math.min(area(a),area(b)) && x && x === y;
+  };
+  for (const {blocks, y, h} of scanRows) {
+    for (const {text, bbox} of blocks) {
+      const [xmin,lo,xmax,hi] = bbox;
+      const ymin = Math.round((y + lo*h/1000) / imageHeight * 1000);
+      const ymax = Math.max(ymin+1, Math.round((y + hi*h/1000) / imageHeight * 1000));
+      const entry = {id:'story_'+out.length, xmin,ymin,xmax,ymax, original:text,
+        shape:'rect', bgColor:'#ffffff', textColor:'#111111'};
+      if (ymax > 1000 || out.some(old => matches(old,entry))) continue;
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
 export function verifiedPageOutcome(result) {
-  if (!Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
+  if (result?.coverageUncertain || !Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
   if (result.outcome === 'no_dialogue') return result.bubbles.length === 0 ? 'no_dialogue' : null;
   return result.bubbles.length > 0
     && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai))

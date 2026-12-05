@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { mergeStoryBlocks, hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -623,6 +623,38 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
   }
 
+  // Independent of the white/dark bubble detector: backgrounds and game overlays
+  // often contain visible text even when a normal balloon on the same page was read.
+  let storyRows = [];
+  if (cloudBase) {
+    try {
+      onProgress?.('ตรวจข้อความทั้งหน้า รวมข้อความนอกกรอบ...');
+      storyRows = await mapLimited(sliceCanvases, 2, async (canvas, index) => {
+        const response = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({ image:canvas.toDataURL('image/jpeg',0.89), scanStoryText:true })
+        }, 26000);
+        const scan = response?.storyScan;
+        if (!scan) return null; // Older Worker: keep legacy fallback during independent rollout.
+        const blocks = (Array.isArray(scan.blocks) ? scan.blocks : []).filter(row =>
+          typeof row?.text === 'string' && !isEmptyOcrText(row.text) &&
+          Array.isArray(row.bbox) && row.bbox.length === 4 &&
+          row.bbox.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) &&
+          row.bbox[0] < row.bbox[2] && row.bbox[1] < row.bbox[3]);
+        const status = blocks.length === scan.blocks?.length &&
+          ((scan.status === 'complete' && blocks.length) ||
+           (scan.status === 'no_dialogue' && !blocks.length)) ? scan.status : 'uncertain';
+        return {...slices[index], status, blocks};
+      });
+    } catch (error) {
+      sliceCanvases.forEach(c => { c.width = 0; c.height = 0; });
+      throw error;
+    }
+  }
+  const hasScan = storyRows.some(Boolean);
+  const coverageUncertain = hasScan && storyRows.some(row => !row || row.status === 'uncertain');
+  storyRows = storyRows.filter(Boolean);
+  const storyFound = storyRows.some(row => row.blocks.length);
   let checkedArtwork = null;
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
   async function resolveEmptyPage() {
@@ -638,11 +670,15 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
     return { ...unresolved, outcome: 'no_dialogue' };
   }
-  if (!detectedRegions.length) {
+  if (hasScan && !coverageUncertain && !storyFound && (!detectedRegions.length || reviewArtworkFirst)) {
+    freeSlices();
+    return {bubbles:[], width:imgW, height:imgH, outcome:'no_dialogue'};
+  }
+  if (!detectedRegions.length && !storyFound && !coverageUncertain) {
     try { return await resolveEmptyPage(); }
     finally { freeSlices(); }
   }
-  if (reviewArtworkFirst && cloudBase) {
+  if (reviewArtworkFirst && cloudBase && !hasScan) {
     // Cover artwork can produce false crop text. Check the complete image first.
     // An unavailable or uncertain reviewer does not override later OCR.
     try { checkedArtwork = await resolveEmptyPage(); } catch { /* Fall back to normal OCR. */ }
@@ -763,7 +799,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     } else {
       await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
     }
-    if (!hits.some(Boolean)) return checkedArtwork || await resolveEmptyPage();
+    if (!hits.some(Boolean) && !storyFound && !coverageUncertain) return checkedArtwork || await resolveEmptyPage();
   } finally {
     freeSlices();
   }
@@ -775,7 +811,10 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     xmax: Math.round(reg.x1 / imgW * 1000), ymax: Math.round(reg.fullY1 / imgH * 1000),
     original: text, thai, shape: reg.shape, bgColor: reg.bgColor, textColor: reg.textColor
   }));
-  return finishThaiBubbles(localized, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  const merged = mergeStoryBlocks(localized, storyRows, imgH);
+  const finished = await finishThaiBubbles(merged, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  // Never resume just a translation draft when OCR coverage itself needs retrying.
+  return coverageUncertain ? {...finished, coverageUncertain, draft:null} : finished;
 }
 
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);

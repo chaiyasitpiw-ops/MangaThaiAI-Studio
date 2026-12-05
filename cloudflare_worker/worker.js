@@ -118,6 +118,29 @@ async function handleOcr(request, env) {
   try { bin = atob(b64); } catch { return jsonResponse({ error: 'invalid image encoding' }, 400); }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (body.scanStoryText === true) {
+    try {
+      const scan = await structuredVision(env, String(body.image),
+        'Inspect the ENTIRE comic image methodically, from top to bottom. Find all visible story lettering, not just speech balloons: narration, unframed captions, game UI and plot-relevant sound effects. Ignore chapter numbers, logos, watermarks and site or scanlation credits. Transcribe literally in the source script; no Thai translation, inference or invented text. Give each independent block a tight bbox as four integers [xmin,ymin,xmax,ymax] on a 0 to 1000 scale for this image, not pixels. Return only JSON with keys blocks (array of objects with text and bbox) and status (complete, no_dialogue, or uncertain). Use no_dialogue only for unmistakably silent artwork. Use uncertain when story text is clipped, illegible, or the scan is incomplete; still return any fully legible blocks. Never put descriptions of artwork in a block.', 1600);
+      const rows = scan?.blocks;
+      const blocks = [];
+      let invalid = false;
+      for (const row of (Array.isArray(rows) ? rows.slice(0, 40) : [])) {
+        const text = normalizeOcr(row?.text);
+        const box = row?.bbox;
+        if (!text || text.length > 400 || !Array.isArray(box) || box.length !== 4 ||
+            !box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) ||
+            box[0] >= box[2] || box[1] >= box[3]) { invalid = true; continue; }
+        blocks.push({text, bbox:box});
+      }
+      const valid = Array.isArray(rows) && rows.length <= 40 && !invalid;
+      const status = valid && scan.status === 'complete' && blocks.length ? 'complete'
+        : valid && scan.status === 'no_dialogue' && !blocks.length ? 'no_dialogue' : 'uncertain';
+      return jsonResponse({storyScan:{status, blocks}});
+    } catch {
+      return jsonResponse({storyScan:{status:'uncertain', blocks:[]}});
+    }
+  }
   if (body.reviewDialogue === true) {
     try {
       const definition = 'Classify the entire comic page section. Real speech balloons, story captions or sound effects are dialogue. Ignore chapter numbers, scanlation staff credits, cover titles, logos, website notices and watermarks. If there is definitely no story lettering, choose no_dialogue. If blurry or ambiguous, choose uncertain. Never invent dialogue.';

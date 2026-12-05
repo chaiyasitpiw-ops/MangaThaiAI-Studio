@@ -569,6 +569,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         }
         throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
       }
+      if (result.coverageUncertain) throw Object.assign(
+        new Error('ยังอ่านข้อความได้ไม่ครบ ลองแปลหน้านี้ใหม่ได้'), {code:'THAI_INCOMPLETE'});
       const outcome = verifiedPageOutcome(result);
       if (!outcome) throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       if (outcome === 'no_dialogue' && (page.manuallyEdited || page.bubbles?.some(b => b.id?.startsWith('manual_')))) {
