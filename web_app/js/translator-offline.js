@@ -73,6 +73,8 @@ export function isEmptyOcrText(value) {
   const text = String(value ?? '').trim()
     .replace(/^(?:```(?:text|json)?\s*|[	*_`"'“”‘’]+)|(?:\s*```|[	*_`"'“”‘’]+)$/gi, '')
     .trim().replace(/[.!?]+$/g, '').trim();
+  if (/^(?:i(?:['’]m| am) sorry,? but )?i (?:don['’]t|do not|can['’]t|cannot) (?:see|find|read) any (?:readable )?(?:dialogue(?: text)?|text) (?:inside|in|on) (?:this|the) (?:comic )?(?:speech )?(?:bubble|crop|image)$/i.test(text)) return true;
+  if (/^it(?:['’]s| is) not possible to determine the exact dialogue text inside this comic speech bubble,? as the image is too pixelated and the text is not legible$/i.test(text)) return true;
   return !text || /^(?:empty|none|n\/a|no (?:readable |visible |legible )?(?:dialogue(?: text)?|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?|there is no (?:readable |visible |legible )?(?:dialogue|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?)$/i.test(text);
 }
 
