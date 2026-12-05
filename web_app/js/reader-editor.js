@@ -27,6 +27,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
+import { createCloudPagePlan, summarizeTranslation } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -66,11 +67,16 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     chapter: null,
     pages: [],
     imgCache: new Map(),
+    imageLoads: new Map(),
     showOriginal: false,
     currentPageIndex: 0,
     translatingSet: new Set(),
     queueRunning: false,
     cancelQueue: false,
+    readerGeneration: 0,
+    queueGeneration: 0,
+    cloudController: null,
+    restarting: false,
 
     // Live ETA & stopwatch state
     queueStartedAt: 0,
@@ -169,15 +175,21 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   // ─── OPEN / CLOSE READER ─────────────────────────────────────────────────
 
   async function openChapter(series, chapter) {
+    const generation = ++state.readerGeneration;
+    cancelCloudPolling();
+    state.restarting = false;
     stopEtaTicker();
+    const pages = await getPagesByChapter(chapter.id);
+    if (generation !== state.readerGeneration) return;
     state.series = series;
     state.chapter = chapter;
-    state.pages = await getPagesByChapter(chapter.id);
+    state.pages = pages;
     state.imgCache.clear();
+    state.imageLoads = new Map();
     state.showOriginal = false;
     state.cancelQueue = false;
     state.queueRunning = false;
-    state.translatingSet.clear();
+    state.translatingSet = new Set();
     state.currentPageIndex = Math.min(chapter.lastPageIndex || 0, Math.max(0, state.pages.length - 1));
 
     const settings = getSettings();
@@ -199,33 +211,38 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     overlay.classList.add('open');
 
     await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
+    if (generation !== state.readerGeneration) return;
     onLibraryChanged?.();
 
     await renderReaderView();
 
-    if (settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
+    if (generation === state.readerGeneration && settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
       translateAllPages(state.currentPageIndex);
     }
   }
 
   function closeReader() {
+    ++state.readerGeneration;
+    cancelCloudPolling();
     state.cancelQueue = true;
     state.queueRunning = false;
     stopEtaTicker();
     queueBar.style.display = 'none';
     overlay.classList.remove('open');
-    saveReadingProgress();
+    saveReadingProgress().catch(() => {});
     onLibraryChanged?.();
   }
 
   async function saveReadingProgress() {
     if (!state.chapter) return;
     const translatedCount = state.pages.filter((p) => p.translated).length;
-    state.chapter = await saveChapter({
+    const generation = state.readerGeneration;
+    const updatedChapter = await saveChapter({
       ...state.chapter,
       lastPageIndex: state.currentPageIndex,
       translatedCount
     });
+    if (generation === state.readerGeneration) state.chapter = updatedChapter;
   }
 
   function updateSubtitle() {
@@ -247,23 +264,37 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   // ─── IMAGE LOADING, PREFETCHING & CANVAS DRAWING ─────────────────────────
 
   async function ensurePageImage(page) {
-    if (state.imgCache.has(page.id)) return state.imgCache.get(page.id);
-
-    let blob = page.imageBlob || page._runtimeBlob;
-    if (!blob && page.imageUrl) {
-      const settings = getSettings();
-      blob = await fetchImageAsBlob(page.imageUrl, page.referer, settings.workerUrl);
-      page._runtimeBlob = blob;
+    const cache = state.imgCache;
+    const pending = state.imageLoads;
+    const generation = state.readerGeneration;
+    if (cache.has(page.id)) {
+      const img = cache.get(page.id);
+      cache.delete(page.id);
+      cache.set(page.id, img);
+      return img;
     }
+    if (pending.has(page.id)) return pending.get(page.id);
 
-    const img = await loadImageElement(blob || page.imageUrl);
-    state.imgCache.set(page.id, img);
-    // LRU cap: keep decoded images few so iOS Safari never runs out of memory
-    while (state.imgCache.size > 4) {
-      const oldest = state.imgCache.keys().next().value;
-      state.imgCache.delete(oldest);
-    }
-    return img;
+    const load = (async () => {
+      let blob = page.imageBlob || page._runtimeBlob;
+      if (!blob && page.imageUrl) {
+        blob = await fetchImageAsBlob(page.imageUrl, page.referer, getSettings().workerUrl);
+        if (generation === state.readerGeneration) page._runtimeBlob = blob;
+      }
+      const img = await loadImageElement(blob || page.imageUrl);
+      if (generation !== state.readerGeneration) return img;
+      cache.set(page.id, img);
+      while (cache.size > 4) {
+        const oldest = cache.keys().next().value;
+        cache.delete(oldest);
+        const evicted = state.pages.find(p => p.id === oldest);
+        if (evicted) delete evicted._runtimeBlob;
+      }
+      return img;
+    })();
+    pending.set(page.id, load);
+    try { return await load; }
+    finally { pending.delete(page.id); }
   }
 
   function prefetchNextPages(fromIdx, count = 2) {
@@ -404,7 +435,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
       card.querySelector('[data-action="translate"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        translateSinglePage(idx, true);
+        if (state.restarting || state.cloudController) return;
+        translateSinglePage(idx, true).catch(err => showToast(String(err.message || err), 4000));
       });
       card.querySelector('[data-action="edit"]').addEventListener('click', (e) => {
         e.stopPropagation();
@@ -469,26 +501,32 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     }
     state.currentPageIndex = next;
     renderReaderView();
-    saveReadingProgress();
+    saveReadingProgress().catch(() => {});
   }
 
   // ─── UNLIMITED TRANSLATION QUEUE (With Smart Rate-Limit Backoff) ─────────
 
   async function translateSinglePage(idx, force = false) {
     const page = state.pages[idx];
-    if (!page) return;
-    if (state.translatingSet.has(page.id)) return;
-    if (page.translated && !force) return;
+    if (!page) return false;
+    const generation = state.readerGeneration;
+    const isCurrent = () => generation === state.readerGeneration && state.pages[idx]?.id === page.id;
+    const { series, chapter } = state;
+    const translatingSet = state.translatingSet;
+    if (translatingSet.has(page.id)) return false;
+    if (page.translated && !force) return true;
 
     const settings = getSettings();
     const statusEl = document.getElementById(`pgStatus_${idx}`);
-    state.translatingSet.add(page.id);
+    translatingSet.add(page.id);
     if (statusEl) statusEl.textContent = '⏳ กำลังโหลดภาพ...';
 
     try {
       await ensurePageImage(page);
-      const glossary = await getGlossary(state.series?.id);
+      if (!isCurrent()) return false;
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
+      const glossary = await getGlossary(series?.id);
+      if (!isCurrent()) return false;
 
       let result;
       const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
@@ -496,42 +534,42 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         result = await translatePageWithGemini(src, {
           apiKey: settings.geminiApiKey,
           model: settings.geminiModel || 'gemini-2.5-flash',
-          sourceLang: state.series?.sourceLang || settings.sourceLang,
-          tone: state.series?.tone || settings.tone,
+          sourceLang: series?.sourceLang || settings.sourceLang,
+          tone: series?.tone || settings.tone,
           glossary,
           onProgress: (msg) => {
-            if (statusEl) statusEl.textContent = `⏳ ${msg}`;
+            if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
           }
         });
       } else {
         result = await translatePageOffline(src, {
-          sourceLang: state.series?.sourceLang || settings.sourceLang,
-          sourceUrl: state.chapter?.sourceUrl || '',
-          tone: state.series?.tone || settings.tone,
+          sourceLang: series?.sourceLang || settings.sourceLang,
+          sourceUrl: chapter?.sourceUrl || '',
+          tone: series?.tone || settings.tone,
           glossary,
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
           onProgress: (msg) => {
-            if (statusEl) statusEl.textContent = `⏳ ${msg}`;
+            if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
           }
         });
       }
 
-      // Never wipe a good existing translation when a re-run finds nothing
-      if ((result.bubbles || []).length || !(page.bubbles && page.bubbles.length)) {
-        page.bubbles = result.bubbles || [];
-      } else {
-        showToast('อ่านข้อความหน้านี้ไม่ได้ จึงคงคำแปลเดิมไว้');
+      if (!isCurrent()) return false;
+      if (!Array.isArray(result.bubbles) || !result.bubbles.length
+          || result.bubbles.some(b => typeof b?.thai !== 'string' || !/[\u0E00-\u0E7F]/.test(b.thai))) {
+        throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
-      page.width = result.width || page.width;
-      page.height = result.height || page.height;
-      page.translated = true;
-      page.engineUsed = useGemini ? 'gemini' : 'smart_auto';
-      // Save bubble translations (without bloated duplicate remote blobs) so unlimited chapters stay fast
-      await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
+      const updated = { ...page, bubbles: result.bubbles, translated: true,
+        width: result.width || page.width, height: result.height || page.height,
+        engineUsed: useGemini ? 'gemini' : 'smart_auto' };
+      await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
+      if (!isCurrent()) return false;
+      Object.assign(page, updated);
 
       const canvas = document.getElementById(`readerCanvas_${idx}`);
       if (canvas) await paintPageCanvas(canvas, page);
+      if (!isCurrent()) return false;
       if (statusEl) {
         statusEl.textContent = page.bubbles.length
           ? `✅ แปลแล้ว (${page.bubbles.length} บับเบิล)`
@@ -539,15 +577,24 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
       updateSubtitle();
       await saveReadingProgress();
+      return true;
     } catch (err) {
-      if (statusEl) statusEl.textContent = '⚠️ รอลองใหม่';
+      if (!isCurrent()) return false;
+      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : '⚠️ รอลองใหม่';
       throw err;
     } finally {
-      state.translatingSet.delete(page.id);
+      translatingSet.delete(page.id);
     }
   }
 
   async function translateAllPages(startIdx = 0) {
+    if (state.cloudController || state.restarting || !state.pages.length) return;
+    if (!state.queueRunning && state.translatingSet.size) {
+      return showToast('รอหน้าที่กำลังแปลให้เสร็จก่อน แล้วกดแปลต่อ');
+    }
+    const generation = state.readerGeneration;
+    const run = ++state.queueGeneration;
+    const active = () => generation === state.readerGeneration && run === state.queueGeneration;
     // Allow pausing if already running
     if (state.queueRunning) {
       state.cancelQueue = true;
@@ -580,23 +627,26 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     let consecutiveFatal = 0;
     for (let pos = 0; pos < order.length; pos++) {
       const idx = order[pos];
-      if (state.cancelQueue) break;
+      if (!active() || state.cancelQueue) break;
       if (state.pages[idx]?.translated) continue;
 
-      // Pre-fetch next 2 images in background while translating current page!
-      prefetchNextPages(idx, 2);
+      // Save radio and memory on narrow/mobile views.
+      if (!window.matchMedia('(max-width: 768px)').matches) prefetchNextPages(idx, 1);
 
       let attempt = 0;
       let done = false;
-      while (!done && !state.cancelQueue && attempt < 4) {
+      while (!done && active() && !state.cancelQueue && attempt < 4) {
         attempt++;
         try {
-          await translateSinglePage(idx, false);
+          const saved = await translateSinglePage(idx, false);
+          if (!active()) return;
+          if (!saved) break;
           done = true;
           consecutiveFatal = 0;
           state.queueDoneThisRun++;
           updateEtaDisplay();
         } catch (err) {
+          if (!active()) return;
           const msg = String(err?.message || '');
           if (/429|quota|rate|resource_exhausted/i.test(msg)) {
             const waitSec = attempt * 6;
@@ -622,16 +672,20 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
     }
 
+    if (!active()) return;
+    const summary = summarizeTranslation(state.pages);
     const wasCanceled = state.cancelQueue;
     const totalElapsed = (Date.now() - state.queueStartedAt) / 1000;
     state.queueRunning = false;
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
-    if (!wasCanceled && state.pages.every((p) => p.translated)) {
+    if (!wasCanceled && summary.complete) {
       queueBar.style.display = 'none';
       stopEtaTicker(`✅ แปลครบ ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}`);
       showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);
-    } else if (!wasCanceled) {
-      stopEtaTicker();
+    } else {
+      btnTranslateAll.textContent = '↻ ลองหน้าที่เหลือ';
+      stopEtaTicker(`แปลได้ ${summary.translated}/${summary.total} หน้า • รอลองใหม่ ${summary.remaining} หน้า`);
+      showToast(`แปลได้ ${summary.translated}/${summary.total} หน้า กดลองหน้าที่เหลือได้`);
     }
   }
 
@@ -837,43 +891,88 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const btnCloud = document.createElement('button');
   btnCloud.className = btnTranslateAll.className;
   btnCloud.textContent = '☁️ แปลบนคลาวด์ฟรี';
+  function cancelCloudPolling() {
+    state.cloudController?.abort();
+    state.cloudController = null;
+    btnCloud.disabled = false;
+    btnCloud.textContent = '☁️ แปลบนคลาวด์ฟรี';
+  }
   btnTranslateAll.insertAdjacentElement('afterend', btnCloud);
   btnCloud.addEventListener('click', async () => {
+    if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {
+      return showToast('รอการแปลที่กำลังทำงานให้เสร็จก่อน');
+    }
+    const chapter = state.chapter;
+    const generation = state.readerGeneration;
+    const requestPages = state.pages.filter(page => !page.translated);
     const settings = getSettings();
-    const urls = state.pages.map((p) => p.imageUrl);
-    if (!settings.ghToken) { showToast('ใส่ GitHub Token ในตั้งค่าก่อน (ดูวิธีใน README)'); return; }
-    if (urls.some((u) => !u)) { showToast('ตอนนี้ไม่มีลิงก์ภาพ ใช้แปลบนคลาวด์ไม่ได้'); return; }
+    if (!chapter || !requestPages.length) return showToast('ไม่มีหน้าที่รอแปล');
+    if (!settings.ghToken) return showToast('ใส่ GitHub Token ในตั้งค่าก่อน (ดูวิธีใน README)');
+    if (requestPages.some(page => !page.imageUrl)) return showToast('บางหน้าไม่มีลิงก์ภาพสำหรับคลาวด์');
+    const controller = new AbortController();
+    state.cloudController = controller;
+    const active = () => generation === state.readerGeneration && !controller.signal.aborted;
     btnCloud.disabled = true;
     try {
       const res = await runCloudTranslate({
-        token: settings.ghToken, images: urls, referer: state.chapter?.sourceUrl || '',
-        lang: inferLangFromUrl(state.chapter?.sourceUrl || '', state.series?.sourceLang || settings.sourceLang),
-        onStatus: (m) => { btnCloud.textContent = m; }
+        token: settings.ghToken, images: requestPages.map(page => page.imageUrl), referer: chapter.sourceUrl || '',
+        lang: inferLangFromUrl(chapter.sourceUrl || '', state.series?.sourceLang || settings.sourceLang),
+        onStatus: (message) => { if (active()) btnCloud.textContent = message; },
+        signal: controller.signal
       });
-      for (const pr of res.pages) {
-        const page = state.pages[pr.index];
-        if (!page || !pr.ok) continue;
-        page.bubbles = pr.bubbles; page.translated = true; page.engineUsed = 'github_cloud';
-        await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
-        const c = document.getElementById(`readerCanvas_${pr.index}`);
-        if (c) paintPageCanvas(c, page);
+      if (!active()) return;
+      for (const { page, bubbles, reason } of createCloudPagePlan(requestPages, res)) {
+        if (!active()) return;
+        const idx = state.pages.findIndex(current => current.id === page.id && current.chapterId === chapter.id);
+        if (idx < 0) continue;
+        const pageStatus = document.getElementById(`pgStatus_${idx}`);
+        if (!bubbles) {
+          if (pageStatus) pageStatus.textContent = `⚠️ ${reason} • ลองใหม่ได้`;
+          continue;
+        }
+        const updated = { ...page, bubbles, translated: true, engineUsed: 'github_cloud' };
+        await savePage({ ...updated, imageBlob: null });
+        if (!active()) return;
+        Object.assign(page, updated);
+        if (pageStatus) pageStatus.textContent = `✅ แปลแล้ว (${bubbles.length} บับเบิล)`;
+        const canvas = document.getElementById(`readerCanvas_${idx}`);
+        if (canvas?.dataset.painted) paintPageCanvas(canvas, page);
+        updateSubtitle();
       }
-      showToast('✅ แปลบนคลาวด์เสร็จทั้งตอน');
-    } catch (e) { showToast('❌ ' + e.message, 4000); }
-    btnCloud.disabled = false; btnCloud.textContent = '☁️ แปลบนคลาวด์ฟรี';
+      if (!active()) return;
+      const summary = summarizeTranslation(state.pages);
+      await saveReadingProgress();
+      if (!active()) return;
+      showToast(summary.complete ? `✅ แปลครบ ${summary.total} หน้า`
+        : `แปลได้ ${summary.translated}/${summary.total} หน้า • ลองใหม่ได้อีก ${summary.remaining} หน้า`, 4500);
+    } catch (e) {
+      if (active()) showToast('❌ ' + e.message, 4000);
+    } finally {
+      if (state.cloudController === controller) {
+        cancelCloudPolling();
+      }
+    }
   });
   document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
-    drawer.classList.remove('open');
-    state.cancelQueue = true;
-    state.queueRunning = false;
-    for (const p of state.pages) {
-      p.bubbles = [];
-      p.translated = false;
-      await savePage({ ...p, imageBlob: p.imageUrl ? null : p.imageBlob });
+    if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {
+      return showToast('รอการแปลที่กำลังทำงานให้เสร็จก่อน');
     }
-    await renderReaderView();
-    showToast('ล้างคำแปลเก่าแล้ว กำลังแปลทั้งตอนใหม่...');
-    translateAllPages(0);
+    drawer.classList.remove('open');
+    const generation = state.readerGeneration;
+    const pages = state.pages.slice();
+    state.restarting = true;
+    let checked = 0;
+    try {
+      for (let idx = 0; idx < pages.length; idx++) {
+        if (generation !== state.readerGeneration) return;
+        try { if (await translateSinglePage(idx, true)) checked++; } catch { /* Keep the previous translation. */ }
+      }
+      if (generation === state.readerGeneration) {
+        showToast(`อัปเดตคำแปล ${checked}/${pages.length} หน้า • หน้าที่แปลซ้ำไม่สำเร็จยังเก็บของเดิม`, 4500);
+      }
+    } finally {
+      if (generation === state.readerGeneration) state.restarting = false;
+    }
   });
   btnPrev.addEventListener('click', () => stepPage(-1));
   btnNext.addEventListener('click', () => stepPage(1));

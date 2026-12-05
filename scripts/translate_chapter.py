@@ -67,7 +67,8 @@ for idx, u in enumerate(urls):
         W, H = img.size
         for i, b in enumerate(ocr_image(img)):
             th = translate(b['text'])
-            if not th: continue
+            if not th or not re.search(r'[\u0e00-\u0e7f]', th):
+                raise ValueError('Thai translation incomplete on this page')
             bubbles.append({'id': f'gh_{idx}_{i}', 'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
                 'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000),
                 'original': b['text'], 'thai': th, 'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
