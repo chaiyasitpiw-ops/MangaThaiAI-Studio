@@ -26,4 +26,11 @@ out=await r.promise;assert.equal((await out.json()).translated,'ข้าไม�
 r=post(['12','20'],{q:'I want 12, not 20.'});
 out=await r.promise;assert.equal(out.status,502);
 globalThis.fetch=savedFetch;
+const ocr = await worker.fetch(new Request('https://test.example/ocr',{method:'POST',body:JSON.stringify({image:'AA==',translate:true})}), {
+  AI:{run:async (_, args) => {
+    assert.match(args.prompt,/Do not infer text/);
+    return {response:JSON.stringify({text:'Need 12, not 20',translated:'เอา 12'})};
+  }}
+});
+assert.deepEqual(await ocr.json(),{text:'Need 12, not 20',translated:''});
 console.log('Passed: safe conversational Thai, exact glossary terms, preserved digits, marker count, mixed-script rejection and fallback.');

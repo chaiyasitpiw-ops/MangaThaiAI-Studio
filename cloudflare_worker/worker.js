@@ -108,7 +108,7 @@ async function handleOcr(request, env) {
       if (typeof result?.text === 'string') {
         const source = result.text.trim();
         const thai = typeof result.translated === 'string' ? result.translated.trim() : '';
-        return jsonResponse({ text: source, translated: /[\u0E00-\u0E7F]/.test(thai) ? thai : '' });
+        return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai) ? thai : '' });
       }
       const fallback = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
         prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200
