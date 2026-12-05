@@ -436,7 +436,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       card.querySelector('[data-action="translate"]').addEventListener('click', (e) => {
         e.stopPropagation();
         if (state.restarting || state.cloudController) return;
-        translateSinglePage(idx, true).catch(err => showToast(String(err.message || err), 4000));
+        translateSinglePage(idx, Boolean(state.pages[idx]?.translated)).catch(err => showToast(String(err.message || err), 4000));
       });
       card.querySelector('[data-action="edit"]').addEventListener('click', (e) => {
         e.stopPropagation();
