@@ -108,7 +108,7 @@ async function handleOcr(request, env) {
       if (typeof result?.text === 'string') {
         const source = result.text.trim();
         const thai = typeof result.translated === 'string' ? result.translated.trim() : '';
-        return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai) ? thai : '' });
+        return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai, body.glossary) ? thai : '' });
       }
       const fallback = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
         prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200
@@ -164,12 +164,32 @@ function digitsUsed(text) {
     .match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
 }
 
-function verifiedTranslation(source, target) {
+function hasGlossaryTerm(text, term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const left = /^[a-z0-9_]/i.test(term) ? '(?:^|[^a-z0-9_])' : '';
+  const right = /[a-z0-9_]$/i.test(term) ? '(?![a-z0-9_])' : '';
+  return new RegExp(left + escaped + right, 'i').test(text);
+}
+function verifiedTranslation(source, target, glossary) {
+  const terms = (Array.isArray(glossary) ? glossary : []).slice(0, 150)
+    .filter(t => typeof t?.source === 'string' && typeof t.target === 'string')
+    .map(t => [t.source.trim(), t.target.trim()])
+    .filter(([original, desired]) => original && desired && original.length <= 120 && desired.length <= 120)
+    .sort((a, b) => b[0].length - a[0].length);
   const from = splitBubbles(source);
   const to = splitBubbles(target);
   return from.length === to.length && to.every((value, i) => {
     if (!value || /^(```|(?:Here is|Translation:)\b)/i.test(value)) return false;
     if (digitsUsed(value) !== digitsUsed(from[i])) return false;
+    for (const [term, spelling] of terms) {
+      if (hasGlossaryTerm(from[i], spelling) && !hasGlossaryTerm(value, spelling)) return false;
+      if (!hasGlossaryTerm(from[i], term)) continue;
+      // A longer matching entry can supply the spelling of a shorter nested term.
+      const covered = terms.some(([longTerm, longSpelling]) => longTerm.length > term.length
+        && hasGlossaryTerm(longTerm, term) && hasGlossaryTerm(from[i], longTerm)
+        && hasGlossaryTerm(value, longSpelling));
+      if (!covered && !hasGlossaryTerm(value, spelling)) return false;
+    }
     if (/[\u0E01-\u0E2E][A-Za-z]{2,}|[A-Za-z]{2,}[\u0E01-\u0E2E]/u.test(value)) return false;
     return /[\u0E01-\u0E59]/u.test(value) || !/[\p{L}]/u.test(from[i]);
   });
@@ -188,14 +208,14 @@ async function handleTranslate(request, env) {
         const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
           messages: [
             { role: 'system', content: THAI_TRANSLATION_RULES + translationContext({...body, q}) +
-              (attempt ? ' Double-check every number and every bubble separator before returning.' : '') },
+              (attempt ? ' Double-check every glossary spelling, number and bubble separator before returning.' : '') },
             { role: 'user', content: q }
           ],
           max_tokens: 600,
           temperature: attempt ? 0 : 0.1
         });
         const translated = String(out?.response || '').trim();
-        if (verifiedTranslation(q, translated)) return jsonResponse({ translated });
+        if (verifiedTranslation(q, translated, body.glossary)) return jsonResponse({ translated });
       } catch {
         break;
       }
@@ -213,8 +233,8 @@ async function handleTranslate(request, env) {
     const translated = Array.isArray(json?.[0])
       ? json[0].map((seg) => seg?.[0] || '').join('').trim()
       : '';
-    if (!verifiedTranslation(q, translated)) {
-      return jsonResponse({ error: 'translation needs retry; numbers or bubble formatting did not match' }, 502);
+    if (!verifiedTranslation(q, translated, body.glossary)) {
+      return jsonResponse({ error: 'translation needs retry; names, numbers or bubble formatting did not match' }, 502);
     }
     return jsonResponse({ translated });
   } catch (e) {
