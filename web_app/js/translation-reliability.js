@@ -1,3 +1,58 @@
+/** Reject unchanged numbers with a lost explicit English numeric contrast. */
+export function hasFaithfulQuantities(source, target) {
+  const normalize = text => String(text ?? '').replace(/[๐-๙]/g, c => String(c.charCodeAt(0) - 0x0e50))
+    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+  const original = normalize(source), thai = normalize(target);
+  const digits = text => (text.match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
+  if (digits(original) !== digits(thai)) return false;
+  const negatives = [...thai.matchAll(/ไม่(?:ใช่|เอา|ต้อง(?:เอา|นำ|หยิบ|ใช้)?|ถึง|เกิน)?\s*(?:จำนวน\s*)?(-?\d+(?:\.\d+)?)(?![\d.])/g)]
+    .map(match => match[1]);
+  return [...original.matchAll(/\bnot\s+(-?\d+(?:\.\d+)?)/gi)].every(match => negatives.includes(match[1]));
+}
+
+/** Place independently discovered letters on the page, not the OCR slice.
+ * Merge only matching text at the same position; repeated lines stay separate.
+ */
+export function mergeStoryBlocks(localized, scanRows, imageHeight) {
+  const out = [...localized];
+  const normalized = text => String(text ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\p{P}\p{Z}\s]+/gu, '');
+  const matches = (a,b) => {
+    const dx = Math.max(0, Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin));
+    const dy = Math.max(0, Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin));
+    const area = r => (r.xmax-r.xmin)*(r.ymax-r.ymin);
+    const x = normalized(a.original), y = normalized(b.original);
+    return dx * dy >= 0.45 * Math.min(area(a),area(b)) && x && x === y;
+  };
+  for (const {blocks, y, h} of scanRows) {
+    for (const {text, bbox} of blocks) {
+      const [xmin,lo,xmax,hi] = bbox;
+      const ymin = Math.round((y + lo*h/1000) / imageHeight * 1000);
+      const ymax = Math.max(ymin+1, Math.round((y + hi*h/1000) / imageHeight * 1000));
+      const entry = {id:'story_'+out.length, xmin,ymin,xmax,ymax, original:text,
+        shape:'rect', bgColor:'#ffffff', textColor:'#111111'};
+      if (ymax > 1000 || out.some(old => matches(old,entry))) continue;
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+export function verifiedPageOutcome(result) {
+  if (result?.coverageUncertain || !Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
+  if (result.outcome === 'no_dialogue') return result.bubbles.length === 0 ? 'no_dialogue' : null;
+  return result.bubbles.length > 0
+    && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai))
+    ? 'translated' : null;
+}
+
+export function pageTranslationLabel(page) {
+  if (!page.translated) return 'ยังไม่แปล';
+  return page.translationOutcome === 'no_dialogue'
+    ? '✅ ตรวจแล้ว (ไม่มีบทพูด)'
+    : `✅ แปลแล้ว (${page.bubbles?.length || 0} บับเบิล)`;
+}
+
 /** Keep a backend reply bound to the exact pages sent in its request. */
 export function createCloudPagePlan(requestPages, reply) {
   if (!Array.isArray(reply?.pages)) throw new Error('ผลแปลจากคลาวด์ไม่สมบูรณ์');
@@ -9,21 +64,22 @@ export function createCloudPagePlan(requestPages, reply) {
   }
   return requestPages.map((page, index) => {
     const result = byIndex.get(index);
-    const valid = result?.ok === true && Array.isArray(result.bubbles)
-      && result.bubbles.length > 0
-      && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai));
+    const outcome = result?.ok === true ? verifiedPageOutcome(result) : null;
     return {
       page,
-      bubbles: valid ? result.bubbles : null,
-      reason: valid ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
+      outcome,
+      bubbles: outcome ? result.bubbles : null,
+      reason: outcome ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
     };
   });
 }
 
 export function summarizeTranslation(pages) {
-  const translated = pages.filter(page => page.translated).length;
-  const remaining = pages.length - translated;
-  return { translated, remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
+  const completed = pages.filter(page => page.translated);
+  const noDialogue = completed.filter(page => page.translationOutcome === 'no_dialogue').length;
+  const remaining = pages.length - completed.length;
+  return { translated: completed.length - noDialogue, noDialogue, checked: completed.length,
+    remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
 }
 
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {

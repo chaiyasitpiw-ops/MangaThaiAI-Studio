@@ -81,6 +81,33 @@ function extractImagesFromHtml(html, pageUrl) {
   return { title, images: found };
 }
 
+// Normalize common non-transcriptions for both vision response modes. A model
+// clarification is not dialogue and must not be passed to the translator.
+function normalizeOcr(text) {
+  const source = String(text || '').trim();
+  const marker = source.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();
+  if (/^(?:empty|none|n\/a|no\s+(?:readable\s+|legible\s+)?(?:text|dialogue)(?:\s+(?:visible|detected|found))?|there\s+is\s+no\s+(?:(?:readable|legible)\s+)?(?:text|dialogue)(?:\s+in\s+(?:this|the)\s+image)?)[\s.!?]*$/i.test(marker)) return '';
+  if (/^(?:i(?:'m| am) sorry[, ]+(?:but[ ,]+)?i (?:cannot|can't|can’t|am not able|am unable)\b)/i.test(marker)) return '';
+  if (/^(?:(?:i(?:'m| am) not sure what you(?:'re| are) referring to|can you (?:provide more context|clarify your question)|i (?:cannot|can’t|can't|am unable to) (?:read|transcribe) (?:any |the )?text (?:in|from) (?:this|the) image)\b)/i.test(marker)) return '';
+  return source;
+}
+
+async function structuredVision(env, image, prompt, limit) {
+  const imageUrl = /^data:image\/(?:jpeg|png|webp);base64,/i.test(image)
+    ? image : 'data:image/jpeg;base64,' + image;
+  const out = await env.AI.run('@cf/google/gemma-4-26b-a4b-it', {
+    messages: [{ role:'user', content:[
+      {type:'image_url', image_url:{url:imageUrl}}, {type:'text', text:prompt}
+    ] }],
+    temperature: 0, max_completion_tokens: limit, response_format: { type:'json_object' },
+    chat_template_kwargs: { enable_thinking: false }
+  });
+  const content = out?.choices?.[0]?.message?.content ?? out?.response;
+  if (content && typeof content === 'object') return content;
+  try { return JSON.parse(String(content ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')); }
+  catch { return null; }
+}
+
 async function handleOcr(request, env) {
   if (!env.AI) return jsonResponse({ error: 'AI binding missing' }, 500);
   let body;
@@ -91,14 +118,79 @@ async function handleOcr(request, env) {
   try { bin = atob(b64); } catch { return jsonResponse({ error: 'invalid image encoding' }, 400); }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (body.scanStoryText === true) {
+    try {
+      const scan = await structuredVision(env, String(body.image),
+        'Inspect the ENTIRE comic image methodically, from top to bottom. Find all visible story lettering, not just speech balloons: narration, unframed captions, game UI and plot-relevant sound effects. Ignore chapter numbers, logos, watermarks and site or scanlation credits. Transcribe literally in the source script; no Thai translation, inference or invented text. Give each independent block a tight bbox as four integers [xmin,ymin,xmax,ymax] on a 0 to 1000 scale for this image, not pixels. Return only JSON with keys blocks (array of objects with text and bbox) and status (complete, no_dialogue, or uncertain). Use no_dialogue only for unmistakably silent artwork. Use uncertain when story text is clipped, illegible, or the scan is incomplete; still return any fully legible blocks. Never put descriptions of artwork in a block.', 1600);
+      const rows = scan?.blocks;
+      const blocks = [];
+      let invalid = false;
+      for (const row of (Array.isArray(rows) ? rows.slice(0, 40) : [])) {
+        const text = normalizeOcr(row?.text);
+        const box = row?.bbox;
+        if (!text || text.length > 400 || !Array.isArray(box) || box.length !== 4 ||
+            !box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) ||
+            box[0] >= box[2] || box[1] >= box[3]) { invalid = true; continue; }
+        blocks.push({text, bbox:box});
+      }
+      const valid = Array.isArray(rows) && rows.length <= 40 && !invalid;
+      const status = valid && scan.status === 'complete' && blocks.length ? 'complete'
+        : valid && scan.status === 'no_dialogue' && !blocks.length ? 'no_dialogue' : 'uncertain';
+      return jsonResponse({storyScan:{status, blocks}});
+    } catch {
+      return jsonResponse({storyScan:{status:'uncertain', blocks:[]}});
+    }
+  }
+  if (body.reviewDialogue === true) {
+    try {
+      const definition = 'Classify the entire comic page section. Real speech balloons, story captions or sound effects are dialogue. Ignore chapter numbers, scanlation staff credits, cover titles, logos, website notices and watermarks. If there is definitely no story lettering, choose no_dialogue. If blurry or ambiguous, choose uncertain. Never invent dialogue.';
+      let judgement;
+      try {
+        judgement = await structuredVision(env, String(body.image), definition +
+          ' Return a JSON object with one key dialogueStatus: no_dialogue, dialogue, or uncertain.', 96);
+      } catch { /* Older Worker AI bindings may not offer the multimodal model. */ }
+      const status = judgement?.dialogueStatus;
+      if (['dialogue','no_dialogue','uncertain'].includes(status)) return jsonResponse({ dialogueStatus: status });
+      const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+        image: [...bytes], max_tokens: 24, temperature: 0,
+        prompt: definition + ' Reply with exactly one token: DIALOGUE, NO_DIALOGUE, or UNCERTAIN.'
+      });
+      const label = String(out?.response || '').trim();
+      const dialogueStatus = ({ NO_DIALOGUE: 'no_dialogue', DIALOGUE: 'dialogue' })[label];
+      return jsonResponse({ dialogueStatus: typeof dialogueStatus === 'string' ? dialogueStatus : 'uncertain' });
+    } catch (e) {
+      return jsonResponse({ error: String(e?.message || e) }, 500);
+    }
+  }
+  if (Number.isInteger(body.cropCount) && body.cropCount >= 2 && body.cropCount <= 4) {
+    const count = body.cropCount;
+    try {
+      const result = await structuredVision(env, String(body.image), 'This contact sheet has ' + count +
+        ' numbered comic crops arranged left to right, then top to bottom. Ignore the large index labels. Do not merge crops. Return a JSON object with a crops array of ' + count +
+        ' entries with keys index, status and text. Index starts at 1. For clear speech/captions transcribe exactly and use dialogue. For unmistakable plain artwork or credits only, use no_dialogue and empty text. For uncertain, partial, or blurry text, use uncertain and empty text. Never invent text. Output every index once.', 640);
+      const rows = result?.crops;
+      if (!Array.isArray(rows) || rows.length !== count || new Set(rows.map(row => row?.index)).size !== count
+          || rows.some(row => !Number.isInteger(row?.index) || row.index < 1 || row.index > count)) {
+        return jsonResponse({ crops: [] });
+      }
+      return jsonResponse({ crops: rows.map(row => {
+        const text = normalizeOcr(row.text);
+        const status = row.status === 'dialogue' && text ? 'dialogue'
+          : row.status === 'no_dialogue' && !text ? 'no_dialogue' : 'uncertain';
+        return { index: row.index, status, text: status === 'dialogue' ? text : '' };
+      }) });
+    } catch (e) {
+      return jsonResponse({ error: String(e?.message || e) }, 500);
+    }
+  }
   const combined = body.translate === true && body.prompt !== 'agree';
-  const transcriptionPrompt = 'Transcribe ONLY the exact dialogue text inside this comic speech bubble. Do not add headers, labels, markdown, bullets, translations, or explanations. Output plain text only. If there is no readable text, output EMPTY.';
+  const transcriptionPrompt = 'Transcribe only clearly visible text inside the speech balloon or story caption in this comic crop. Copy spelling, punctuation, and digits without guessing or completing clipped words. Never invent dialogue in artwork. If the crop is artwork, a logo, a site credit, or does not contain legible story text, output EMPTY. Otherwise output only the exact text, without markdown or explanations.';
   const prompt = combined
-    ? 'Read this comic crop and translate its dialogue into Thai. Return only JSON with string fields text (exact transcription) and translated (Thai). If no dialogue is readable return both fields empty.' + translationContext(body)
+    ? 'Read the clearly visible dialogue or story caption in this crop and translate it into Thai. Preserve meaning, speaker, names and numbers. Do not infer text from characters or artwork, guess clipped words, or translate logos and site credits. Return only JSON with string fields text (exact transcription) and translated (Thai). If no story text is legible return both fields empty.' + translationContext(body)
     : body.prompt === 'agree' ? 'agree' : transcriptionPrompt;
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-      prompt, image: [...bytes], max_tokens: combined ? 400 : 200
+      prompt, image: [...bytes], max_tokens: combined ? 400 : 200, temperature: 0
     });
     let text = String(out.response || '').trim();
     if (combined) {
@@ -106,12 +198,12 @@ async function handleOcr(request, env) {
       try { result = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
       catch { /* Gracefully fall back when the model did not return JSON. */ }
       if (typeof result?.text === 'string') {
-        const source = result.text.trim();
+        const source = normalizeOcr(result.text);
         const thai = typeof result.translated === 'string' ? result.translated.trim() : '';
-        return jsonResponse({ text: source, translated: /[\u0E00-\u0E7F]/.test(thai) ? thai : '' });
+        return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai, body.glossary) ? thai : '' });
       }
       const fallback = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-        prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200
+        prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200, temperature: 0
       });
       text = String(fallback.response || '').trim();
     }
@@ -121,10 +213,7 @@ async function handleOcr(request, env) {
       .replace(/^\s*[-*•]\s+/gm, '')
       .replace(/^["'“”`]+|["'“”`]+$/g, '')
       .trim();
-    if (/^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(text)) {
-      text = '';
-    }
-    return jsonResponse({ text });
+    return jsonResponse({ text: normalizeOcr(text) });
   } catch (e) {
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
@@ -137,10 +226,71 @@ function translationContext(body) {
   };
   const terms = (Array.isArray(body.glossary) ? body.glossary : [])
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
-    .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
+    .filter(term => term.source && term.target && (!body.q || body.q.toLowerCase().includes(term.source.toLowerCase()) || body.q.includes(term.target)))
     .map(term => [term.source.slice(0,120), term.target.slice(0,120)]);
-  return ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
-    ' tone. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+  return ' Keep the original speaker, listener, social rank, politeness and emotion. Use a ' + (tones[body.tone] || 'natural conversational') +
+    ' style only where it fits the source. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+}
+
+const THAI_TRANSLATION_RULES = [
+  'Translate the original comic text into concise, idiomatic modern Thai.',
+  'Preserve meaning: do not omit or add details, objects, qualifiers, or negation.',
+  'Preserve every digit-based number and quantity, as written; do not invent numbers.',
+  'Use approved glossary spellings for names and terms; transliterate other names consistently.',
+  'Use natural Thai word order and honorifics; do not force rude or gendered pronouns.',
+  'ถอดเป็นภาษาไทยที่คนพูดจริง ไม่ใช้สำนวนแปลตรงตัว เลือกคำกริยาและลักษณนามให้ตรงสิ่งของ รักษาคำปฏิเสธ น้ำเสียงและความสัมพันธ์ตามต้นฉบับ',
+  'Translate each bubble separately in its original order. ' +
+    'Copy [[[B]]] exactly once between neighboring bubbles, never before the first or after the last.',
+  'Return only the translation without Markdown or commentary.'
+].join(' ');
+
+function splitBubbles(text) {
+  return String(text).split(/\[\[\[\s*B\s*\]\]\]/g).map(s => s.trim());
+}
+
+function normalizedNumbers(text) {
+  return text.replace(/[๐-๙]/g, x => String(x.charCodeAt(0) - 0x0e50))
+    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+}
+
+function digitsUsed(text) {
+  return (normalizedNumbers(text).match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
+}
+
+function hasGlossaryTerm(text, term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const left = /^[a-z0-9_]/i.test(term) ? '(?:^|[^a-z0-9_])' : '';
+  const right = /[a-z0-9_]$/i.test(term) ? '(?![a-z0-9_])' : '';
+  return new RegExp(left + escaped + right, 'i').test(text);
+}
+function verifiedTranslation(source, target, glossary) {
+  const terms = (Array.isArray(glossary) ? glossary : []).slice(0, 150)
+    .filter(t => typeof t?.source === 'string' && typeof t.target === 'string')
+    .map(t => [t.source.trim(), t.target.trim()])
+    .filter(([original, desired]) => original && desired && original.length <= 120 && desired.length <= 120)
+    .sort((a, b) => b[0].length - a[0].length);
+  const from = splitBubbles(source);
+  const to = splitBubbles(target);
+  return from.length === to.length && to.every((value, i) => {
+    if (!value || /^(```|(?:Here is|Translation:)\b)/i.test(value)) return false;
+    if (digitsUsed(value) !== digitsUsed(from[i])) return false;
+    // A contrast like "12, not 20" is not preserved just because both digits survived.
+    for (const [, excluded] of normalizedNumbers(from[i]).matchAll(/\bnot\s+(-?\d+(?:\.\d+)?)/gi)) {
+      const tail = normalizedNumbers(value).match(/ไม่(?:ใช่|เอา|ต้อง(?:เอา|นำ|หยิบ|ใช้)?|ถึง|เกิน)?\s*(?:จำนวน\s*)?(-?\d+(?:\.\d+)?)(?![\d.])/g) || [];
+      if (!tail.some(phrase => digitsUsed(phrase) === excluded)) return false;
+    }
+    for (const [term, spelling] of terms) {
+      if (hasGlossaryTerm(from[i], spelling) && !hasGlossaryTerm(value, spelling)) return false;
+      if (!hasGlossaryTerm(from[i], term)) continue;
+      // A longer matching entry can supply the spelling of a shorter nested term.
+      const covered = terms.some(([longTerm, longSpelling]) => longTerm.length > term.length
+        && hasGlossaryTerm(longTerm, term) && hasGlossaryTerm(from[i], longTerm)
+        && hasGlossaryTerm(value, longSpelling));
+      if (!covered && !hasGlossaryTerm(value, spelling)) return false;
+    }
+    if (/[\u0E01-\u0E2E][A-Za-z]{2,}|[A-Za-z]{2,}[\u0E01-\u0E2E]/u.test(value)) return false;
+    return /[\u0E01-\u0E59]/u.test(value) || !/[\p{L}]/u.test(from[i]);
+  });
 }
 
 async function handleTranslate(request, env) {
@@ -151,36 +301,70 @@ async function handleTranslate(request, env) {
 
   // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
   if (env.AI) {
-    try {
-      const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.' + translationContext({...body, q})
-          },
-          { role: 'user', content: q }
-        ],
-        max_tokens: 600
-      });
-      const translated = String(out?.response || '').trim();
-      if (translated) return jsonResponse({ translated });
-    } catch {}
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const model = attempt === 0 ? '@cf/aisingapore/gemma-sea-lion-v4-27b-it' : '@cf/meta/llama-3.1-8b-instruct-fast';
+        const out = await env.AI.run(model, {
+          messages: [
+            { role: 'system', content: THAI_TRANSLATION_RULES + translationContext({...body, q}) +
+              (attempt ? ' Double-check every glossary spelling, number and bubble separator before returning.' : '') },
+            { role: 'user', content: q }
+          ],
+          max_tokens: 600,
+          temperature: attempt ? 0 : 0.1
+        });
+        const translated = String(out?.response || '').trim();
+        if (verifiedTranslation(q, translated, body.glossary)) return jsonResponse({ translated });
+      } catch { /* If the preferred model is unavailable, try the existing one. */ }
+    }
   }
 
-  // 2. Fallback to Google GTX
+  // Translate fallback bubbles separately so the provider cannot alter or merge separators.
   const sl = String(body.sl || 'auto').trim() || 'auto';
   const tl = String(body.tl || 'th').trim() || 'th';
+  const pieces = splitBubbles(q);
+  if (pieces.length > 12) return jsonResponse({ error: 'too many bubbles' }, 400);
   try {
-    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
-    const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!res.ok) return jsonResponse({ error: `gtx ${res.status}` }, 502);
-    const json = await res.json();
-    const translated = Array.isArray(json?.[0])
-      ? json[0].map((seg) => seg?.[0] || '').join('').trim()
-      : '';
-    return jsonResponse({ translated });
+    const terms = (Array.isArray(body.glossary) ? body.glossary : []).slice(0, 150)
+      .filter(t => typeof t?.source === 'string' && typeof t.target === 'string')
+      .map(t => [t.source.trim(), t.target.trim()])
+      .filter(([original, desired]) => original && desired && original.length <= 120 && desired.length <= 120)
+      .sort((a, b) => b[0].length - a[0].length);
+
+    function withGlossary(text) {
+      const output = [];
+      for (let i = 0; i < text.length;) {
+        const term = terms.find(([source]) => {
+          const candidate = text.slice(i, i + source.length);
+          if (candidate.toLowerCase() !== source.toLowerCase()) return false;
+          if (/^[a-z0-9_]/i.test(source) && /[a-z0-9_]/i.test(text[i - 1] || '')) return false;
+          return !/[a-z0-9_]$/i.test(source) || !/[a-z0-9_]/i.test(text[i + source.length] || '');
+        });
+        if (term) { output.push(term[1]); i += term[0].length; }
+        else output.push(text[i++]);
+      }
+      return output.join('');
+    }
+
+    const translated = [];
+    for (let i = 0; i < pieces.length; i += 3) {
+      translated.push(...await Promise.all(pieces.slice(i, i + 3).map(async(piece) => {
+        const url = new URL('https://translate.googleapis.com/translate_a/single');
+        url.search = new URLSearchParams({ client: 'gtx', sl, tl, dt: 't', q: withGlossary(piece) }).toString();
+        const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (!res.ok) throw new Error('gtx ' + res.status);
+        const json = await res.json();
+        const value = Array.isArray(json?.[0]) ? json[0].map(seg => seg?.[0] || '').join('').trim() : '';
+        return withGlossary(value);
+      })));
+    }
+    const joined = translated.join('\n[[[B]]]\n');
+    if (!verifiedTranslation(q, joined, body.glossary)) {
+      return jsonResponse({ error: 'translation needs retry; glossary, quantities, or bubble formatting did not match' }, 502);
+    }
+    return jsonResponse({ translated: joined });
   } catch (e) {
-    return jsonResponse({ error: String(e && e.message || e) }, 500);
+    return jsonResponse({ error: String(e?.message || e) }, 502);
   }
 }
 
