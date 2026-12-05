@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const { noText, dialogue } = JSON.parse(readFileSync(
+const { noText, coverArtwork, dialogue } = JSON.parse(readFileSync(
   new URL('./worker_quality_fixtures.json', import.meta.url), 'utf8'
 ));
 const endpoint = process.argv[2];
@@ -30,6 +30,12 @@ const clean = raw => String(raw ?? '').normalize('NFKC')
 const digits = raw => (String(raw).replace(/[๐-๙]/g,c=>String(c.charCodeAt(0)-0xe50))
   .match(/\d+/g)||[]).sort();
 const glossary = [{source:'Irene',target:'ไอรีน'}];
+function assertThaiQuantity(value, label) {
+  const thai = String(value).replace(/[๐-๙]/g,c=>String(c.charCodeAt(0)-0xe50));
+  assert.match(thai, /[ก-๙]/, label + ': missing Thai');
+  assert.deepEqual(digits(thai), ['12','20'], label + ': quantities changed');
+  assert.match(thai, /(?:^|[^0-9])12(?![0-9])[^0-9]{0,70}(?:ไม่ใช่|ไม่เอา|ไม่ต้อง(?:เอา|นำ|หยิบ|ใช้)?|ไม่ใช่ว่าเอา)\s*(?:จำนวน\s*)?20(?![0-9])/, label + ': expected 12, explicitly not 20');
+}
 const cases = {
   'No invented dialogue on a blank balloon': async () => {
     const r = await call('/ocr',{image:noText,translate:true});
@@ -37,9 +43,15 @@ const cases = {
       'OCR did not return an empty marker: ' + JSON.stringify(r.text));
     assert.equal(String(r.translated ?? '').trim(),'','OCR translated a blank balloon');
   },
-  'Literal OCR with distinct numbers': async () => {
+  'No invented dialogue on artwork without lettering': async () => {
+    const r = await call('/ocr',{image:coverArtwork,translate:true});
+    assert.equal(clean(r.text),'','artwork should have an empty transcription');
+    assert.equal(String(r.translated ?? '').trim(),'','artwork should have no translation');
+  },
+  'Literal OCR and Thai with distinct quantities': async () => {
     const r = await call('/ocr',{image:dialogue,translate:true});
     assert.equal(clean(r.text),'BRING 12 POTIONS NOT 20','OCR text does not match the rendered fixture');
+    assertThaiQuantity(r.translated ?? '', 'combined OCR translation');
   },
   'Preserved glossary, numbers and marker in Thai': async () => {
     const q='Please tell Lady Irene to bring 12 healing potions, not 20.\n[[[B]]]\nI will return in 3 days.';
@@ -48,8 +60,7 @@ const cases = {
     assert.equal(parts.length,2,'separators changed');
     assert.ok(parts.every(s=>/[ก-๙]/.test(s)),'missing Thai');
     assert.match(parts[0],/ไอรีน/,'glossary name missing');
-    assert.deepEqual(digits(parts[0]),['12','20'],'first line numbers changed');
-    assert.match(parts[0],/ไม่/,'first line lost its negation');
+    assertThaiQuantity(parts[0], 'first bubble');
     assert.deepEqual(digits(parts[1]),['3'],'second line number changed');
   }
 };

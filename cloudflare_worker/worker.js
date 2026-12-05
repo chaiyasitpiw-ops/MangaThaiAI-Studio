@@ -81,6 +81,16 @@ function extractImagesFromHtml(html, pageUrl) {
   return { title, images: found };
 }
 
+// Normalize common non-transcriptions for both vision response modes. A model
+// clarification is not dialogue and must not be passed to the translator.
+function normalizeOcr(text) {
+  const source = String(text || '').trim();
+  const marker = source.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();
+  if (/^(?:empty|none|n\/a|no\s+(?:readable\s+|legible\s+)?(?:text|dialogue)(?:\s+(?:visible|detected|found))?|there\s+is\s+no\s+(?:(?:readable|legible)\s+)?(?:text|dialogue)(?:\s+in\s+(?:this|the)\s+image)?)[\s.!?]*$/i.test(marker)) return '';
+  if (/^(?:(?:i(?:'m| am) not sure what you(?:'re| are) referring to|can you (?:provide more context|clarify your question)|i (?:cannot|can’t|can't|am unable to) (?:read|transcribe) (?:any |the )?text (?:in|from) (?:this|the) image)\b)/i.test(marker)) return '';
+  return source;
+}
+
 async function handleOcr(request, env) {
   if (!env.AI) return jsonResponse({ error: 'AI binding missing' }, 500);
   let body;
@@ -106,7 +116,7 @@ async function handleOcr(request, env) {
       try { result = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
       catch { /* Gracefully fall back when the model did not return JSON. */ }
       if (typeof result?.text === 'string') {
-        const source = result.text.trim();
+        const source = normalizeOcr(result.text);
         const thai = typeof result.translated === 'string' ? result.translated.trim() : '';
         return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai, body.glossary) ? thai : '' });
       }
@@ -121,10 +131,7 @@ async function handleOcr(request, env) {
       .replace(/^\s*[-*•]\s+/gm, '')
       .replace(/^["'“”`]+|["'“”`]+$/g, '')
       .trim();
-    if (/^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(text)) {
-      text = '';
-    }
-    return jsonResponse({ text });
+    return jsonResponse({ text: normalizeOcr(text) });
   } catch (e) {
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
