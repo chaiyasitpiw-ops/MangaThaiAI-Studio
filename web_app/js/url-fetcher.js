@@ -309,5 +309,5 @@ export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
     } catch {}
   }
 
-  throw new Error('โหลดภาพผ่าน CORS ไม่สำเร็จ');
+  throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });
 }

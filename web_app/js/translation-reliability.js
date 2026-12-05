@@ -31,10 +31,13 @@ export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
+    if (!response.ok) {
+      const delay = Number(response.headers.get('Retry-After'));
+      throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, retryAfter: delay || 0 });
+    }
     return await response.json();
   } catch (err) {
-    if (controller.signal.aborted) throw new Error('เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด');
+    if (controller.signal.aborted) throw Object.assign(new Error('เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด'), { code: 'TIMEOUT' });
     throw err;
   } finally {
     clearTimeout(timer);
@@ -91,4 +94,11 @@ export function splitTranslationBatches(texts, maxItems = 6, maxChars = 950) {
   }
   if (current.length) batches.push(current);
   return batches;
+}
+
+
+export function retryableTranslationError(error) {
+  return [408, 425, 429, 500, 502, 503, 504].includes(error?.status)
+    || ['TIMEOUT', 'IMAGE_UNAVAILABLE', 'THAI_INCOMPLETE'].includes(error?.code)
+    || (error instanceof TypeError && /failed to fetch|network/i.test(error.message));
 }

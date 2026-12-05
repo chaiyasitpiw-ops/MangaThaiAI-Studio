@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches } from './translation-reliability.js';
+import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -624,11 +624,21 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       if (cloudBase) {
         // Cloud OCR (Cloudflare Workers AI): phone only sends a small crop
         const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
-        const j = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+        const ocrRequest = () => fetchJsonWithTimeout(cloudBase + '/ocr', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl, translate: true, tone, glossary: glossary.map(({source,target}) => ({source,target})) })
+          body: JSON.stringify({ image: dataUrl, translate: true, tone,
+            glossary: glossary.map(({ source, target }) => ({ source, target })) })
         });
+        let j;
+        try { j = await ocrRequest(); }
+        catch (error) {
+          // Retry only transient crop failures so one timeout does not throw away the whole page.
+          // A provider quota applies across the pool: let the chapter queue defer that page instead.
+          if (!retryableTranslationError(error) || error.status === 429) throw error;
+          await new Promise(resolve => setTimeout(resolve, 500 + Math.random() * 300));
+          j = await ocrRequest();
+        }
         if (typeof j?.text !== 'string') throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งผล OCR');
         const t = j.text.trim();
         const isEmpty = !t || /^(?:empty|none|n\/a|no\s+(?:readable\s+)?text.*|there\s+is\s+no\s+(?:readable\s+)?text.*)[\s.!?]*$/i.test(t);
@@ -677,7 +687,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     const { reg, text } = ocrHits[i];
     const thai = ocrHits[i].thai;
     if (typeof thai !== 'string' || !/[\u0E00-\u0E7F]/.test(thai)) {
-      throw new Error('แปลบทพูดบางส่วนไม่สำเร็จ กรุณาลองหน้านี้ใหม่');
+      throw Object.assign(new Error('แปลบทพูดบางส่วนไม่สำเร็จ'), { code: 'THAI_INCOMPLETE' });
     }
     bubbles.push({
       id: `sb_${Date.now().toString(36)}_${i}`,

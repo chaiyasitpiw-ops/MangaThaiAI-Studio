@@ -27,7 +27,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
-import { createCloudPagePlan, summarizeTranslation } from './translation-reliability.js';
+import { createCloudPagePlan, summarizeTranslation, retryableTranslationError } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -580,7 +580,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       return true;
     } catch (err) {
       if (!isCurrent()) return false;
-      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : '⚠️ รอลองใหม่';
+      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : `⚠️ ${err?.message || 'รอลองใหม่'}`;
       throw err;
     } finally {
       translatingSet.delete(page.id);
@@ -624,51 +624,48 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     btnTranslateAll.textContent = '⏸ หยุดแปล';
     startEtaTicker(order.length);
 
-    let consecutiveFatal = 0;
-    for (let pos = 0; pos < order.length; pos++) {
-      const idx = order[pos];
-      if (!active() || state.cancelQueue) break;
-      if (state.pages[idx]?.translated) continue;
-
-      // Save radio and memory on narrow/mobile views.
+    const retryPages = [];
+    async function runPage(idx, pass) {
+      if (!active() || state.cancelQueue) return;
+      if (state.pages[idx]?.translated) return;
       if (!window.matchMedia('(max-width: 768px)').matches) prefetchNextPages(idx, 1);
-
-      let attempt = 0;
-      let done = false;
-      while (!done && active() && !state.cancelQueue && attempt < 4) {
-        attempt++;
-        try {
-          const saved = await translateSinglePage(idx, false);
-          if (!active()) return;
-          if (!saved) break;
-          done = true;
-          consecutiveFatal = 0;
-          state.queueDoneThisRun++;
-          updateEtaDisplay();
-        } catch (err) {
-          if (!active()) return;
-          const msg = String(err?.message || '');
-          if (/429|quota|rate|resource_exhausted/i.test(msg)) {
-            const waitSec = attempt * 6;
-            const statusEl = document.getElementById(`pgStatus_${idx}`);
-            if (statusEl) statusEl.textContent = `⏳ รอโควต้า ${waitSec} วิ...`;
-            await sleep(waitSec * 1000);
-          } else if (/API_KEY_INVALID|401|403/i.test(msg)) {
-            showToast(msg, 4200);
-            state.cancelQueue = true;
-            break;
-          } else {
-            consecutiveFatal++;
-            state.queueDoneThisRun++;
-            updateEtaDisplay();
-            break;
+      try {
+        await translateSinglePage(idx, false);
+      } catch (err) {
+        if (!active()) return;
+        const message = String(err?.message || '');
+        if (/API_KEY_INVALID/i.test(message)) {
+          // Only an explicit invalid global credential makes every remaining page impossible.
+          state.cancelQueue = true;
+          showToast(message, 4200);
+          return;
+        }
+        if (pass === 0 && retryableTranslationError(err)) {
+          retryPages.push(idx);
+          const el = document.getElementById(`pgStatus_${idx}`);
+          if (el) el.textContent = '⏳ จะลองหน้านี้ใหม่หลังจบคิว';
+          if (err.status === 429) {
+            const wait = Math.min(30, Math.max(4, err.retryAfter || 0));
+            await sleep(wait * 1000);
           }
         }
       }
+      if (active()) {
+        state.queueDoneThisRun++;
+        updateEtaDisplay();
+      }
+    }
 
-      if (consecutiveFatal >= 5) {
-        showToast('บางภาพโหลดไม่ได้ต่อเนื่อง หยุดชั่วคราวเพื่อตรวจสอบ', 3500);
-        break;
+    for (const idx of order) {
+      if (!active() || state.cancelQueue) break;
+      await runPage(idx, 0);
+    }
+    // A single broken page must not prevent later pages from saving.
+    if (active() && !state.cancelQueue && retryPages.length) {
+      state.queueTotalThisRun += retryPages.length;
+      for (const idx of retryPages) {
+        if (!active() || state.cancelQueue) break;
+        await runPage(idx, 1);
       }
     }
 
