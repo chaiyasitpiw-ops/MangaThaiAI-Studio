@@ -87,6 +87,7 @@ function normalizeOcr(text) {
   const source = String(text || '').trim();
   const marker = source.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();
   if (/^(?:empty|none|n\/a|no\s+(?:readable\s+|legible\s+)?(?:text|dialogue)(?:\s+(?:visible|detected|found))?|there\s+is\s+no\s+(?:(?:readable|legible)\s+)?(?:text|dialogue)(?:\s+in\s+(?:this|the)\s+image)?)[\s.!?]*$/i.test(marker)) return '';
+  if (/^(?:i(?:'m| am) sorry[, ]+(?:but[ ,]+)?i (?:cannot|can't|can’t|am not able|am unable)\b)/i.test(marker)) return '';
   if (/^(?:(?:i(?:'m| am) not sure what you(?:'re| are) referring to|can you (?:provide more context|clarify your question)|i (?:cannot|can’t|can't|am unable to) (?:read|transcribe) (?:any |the )?text (?:in|from) (?:this|the) image)\b)/i.test(marker)) return '';
   return source;
 }
@@ -104,7 +105,7 @@ async function handleOcr(request, env) {
   if (body.reviewDialogue === true) {
     try {
       const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-        image: [...bytes], max_tokens: 24,
+        image: [...bytes], max_tokens: 24, temperature: 0,
         prompt: 'Classify this entire comic page section. Reply with exactly one token: DIALOGUE if it contains any visible speech, story captions, or text effects; UNCERTAIN if blurry, cropped, or there are possible speech balloons or story text you cannot read; NO_DIALOGUE only if the artwork is clear and there are definitely no speech balloons, story captions, or story text effects. Ignore a plain cover title, logo, or site watermark. Never provide a transcription.'
       });
       const label = String(out?.response || '').trim();
@@ -121,7 +122,7 @@ async function handleOcr(request, env) {
     : body.prompt === 'agree' ? 'agree' : transcriptionPrompt;
   try {
     const out = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-      prompt, image: [...bytes], max_tokens: combined ? 400 : 200
+      prompt, image: [...bytes], max_tokens: combined ? 400 : 200, temperature: 0
     });
     let text = String(out.response || '').trim();
     if (combined) {
@@ -134,7 +135,7 @@ async function handleOcr(request, env) {
         return jsonResponse({ text: source, translated: source && verifiedTranslation(source, thai, body.glossary) ? thai : '' });
       }
       const fallback = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-        prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200
+        prompt: transcriptionPrompt, image: [...bytes], max_tokens: 200, temperature: 0
       });
       text = String(fallback.response || '').trim();
     }
@@ -178,10 +179,13 @@ function splitBubbles(text) {
   return String(text).split(/\[\[\[\s*B\s*\]\]\]/g).map(s => s.trim());
 }
 
+function normalizedNumbers(text) {
+  return text.replace(/[๐-๙]/g, x => String(x.charCodeAt(0) - 0x0e50))
+    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+}
+
 function digitsUsed(text) {
-  return (text.replace(/[๐-๙]/g, x => String(x.charCodeAt(0) - 0x0e50))
-    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '')
-    .match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
+  return (normalizedNumbers(text).match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
 }
 
 function hasGlossaryTerm(text, term) {
@@ -201,6 +205,11 @@ function verifiedTranslation(source, target, glossary) {
   return from.length === to.length && to.every((value, i) => {
     if (!value || /^(```|(?:Here is|Translation:)\b)/i.test(value)) return false;
     if (digitsUsed(value) !== digitsUsed(from[i])) return false;
+    // A contrast like "12, not 20" is not preserved just because both digits survived.
+    for (const [, excluded] of normalizedNumbers(from[i]).matchAll(/\bnot\s+(-?\d+(?:\.\d+)?)/gi)) {
+      const tail = normalizedNumbers(value).match(/ไม่(?:ใช่|เอา|ต้อง(?:เอา|นำ|หยิบ|ใช้)?|ถึง|เกิน)?\s*(?:จำนวน\s*)?(-?\d+(?:\.\d+)?)(?![\d.])/g) || [];
+      if (!tail.some(phrase => digitsUsed(phrase) === excluded)) return false;
+    }
     for (const [term, spelling] of terms) {
       if (hasGlossaryTerm(from[i], spelling) && !hasGlossaryTerm(value, spelling)) return false;
       if (!hasGlossaryTerm(from[i], term)) continue;
@@ -242,23 +251,52 @@ async function handleTranslate(request, env) {
     }
   }
 
-  // 2. Fallback to Google GTX
+  // Translate fallback bubbles separately so the provider cannot alter or merge separators.
   const sl = String(body.sl || 'auto').trim() || 'auto';
   const tl = String(body.tl || 'th').trim() || 'th';
+  const pieces = splitBubbles(q);
+  if (pieces.length > 12) return jsonResponse({ error: 'too many bubbles' }, 400);
   try {
-    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
-    const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!res.ok) return jsonResponse({ error: `gtx ${res.status}` }, 502);
-    const json = await res.json();
-    const translated = Array.isArray(json?.[0])
-      ? json[0].map((seg) => seg?.[0] || '').join('').trim()
-      : '';
-    if (!verifiedTranslation(q, translated, body.glossary)) {
-      return jsonResponse({ error: 'translation needs retry; names, numbers or bubble formatting did not match' }, 502);
+    const terms = (Array.isArray(body.glossary) ? body.glossary : []).slice(0, 150)
+      .filter(t => typeof t?.source === 'string' && typeof t.target === 'string')
+      .map(t => [t.source.trim(), t.target.trim()])
+      .filter(([original, desired]) => original && desired && original.length <= 120 && desired.length <= 120)
+      .sort((a, b) => b[0].length - a[0].length);
+
+    function withGlossary(text) {
+      const output = [];
+      for (let i = 0; i < text.length;) {
+        const term = terms.find(([source]) => {
+          const candidate = text.slice(i, i + source.length);
+          if (candidate.toLowerCase() !== source.toLowerCase()) return false;
+          if (/^[a-z0-9_]/i.test(source) && /[a-z0-9_]/i.test(text[i - 1] || '')) return false;
+          return !/[a-z0-9_]$/i.test(source) || !/[a-z0-9_]/i.test(text[i + source.length] || '');
+        });
+        if (term) { output.push(term[1]); i += term[0].length; }
+        else output.push(text[i++]);
+      }
+      return output.join('');
     }
-    return jsonResponse({ translated });
+
+    const translated = [];
+    for (let i = 0; i < pieces.length; i += 3) {
+      translated.push(...await Promise.all(pieces.slice(i, i + 3).map(async(piece) => {
+        const url = new URL('https://translate.googleapis.com/translate_a/single');
+        url.search = new URLSearchParams({ client: 'gtx', sl, tl, dt: 't', q: withGlossary(piece) });
+        const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (!res.ok) throw new Error('gtx ' + res.status);
+        const json = await res.json();
+        const value = Array.isArray(json?.[0]) ? json[0].map(seg => seg?.[0] || '').join('').trim() : '';
+        return withGlossary(value);
+      })));
+    }
+    const joined = translated.join('\n[[[B]]]\n');
+    if (!verifiedTranslation(q, joined, body.glossary)) {
+      return jsonResponse({ error: 'translation needs retry; glossary, quantities, or bubble formatting did not match' }, 502);
+    }
+    return jsonResponse({ translated: joined });
   } catch (e) {
-    return jsonResponse({ error: String(e && e.message || e) }, 500);
+    return jsonResponse({ error: String(e?.message || e) }, 502);
   }
 }
 

@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -412,7 +412,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
   const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary);
   if (slangHit) return applyGlossary(slangHit, glossary);
-  if (!navigator.onLine) return preGlossary;
+  if (!navigator.onLine) return '';
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
@@ -441,7 +441,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
     }
   } catch {}
 
-  return preGlossary;
+  return '';
 }
 
 /**
@@ -459,7 +459,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     if (slangHit) {
       results[i] = applyGlossary(slangHit, glossary);
     } else if (!navigator.onLine) {
-      results[i] = preGlossary;
+      results[i] = '';
     } else {
       pendingIndices.push(i);
       pendingTexts.push(preGlossary);
@@ -534,6 +534,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     workerUrl = '',
     spaceUrl = '',
     resume = null,
+    reviewArtworkFirst = false,
     onProgress = null
   } = options;
 
@@ -621,6 +622,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
   }
 
+  let checkedArtwork = null;
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
   async function resolveEmptyPage() {
     const unresolved = { bubbles: [], width: imgW, height: imgH };
@@ -638,6 +640,15 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   if (!detectedRegions.length) {
     try { return await resolveEmptyPage(); }
     finally { freeSlices(); }
+  }
+  if (reviewArtworkFirst && cloudBase) {
+    // Cover artwork can produce false crop text. Check the complete image first.
+    // An unavailable or uncertain reviewer does not override later OCR.
+    try { checkedArtwork = await resolveEmptyPage(); } catch { /* Fall back to normal OCR. */ }
+    if (checkedArtwork?.outcome === 'no_dialogue') {
+      freeSlices();
+      return checkedArtwork;
+    }
   }
 
   const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
@@ -694,7 +705,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   try {
     await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
-    if (!hits.some(Boolean)) return await resolveEmptyPage();
+    if (!hits.some(Boolean)) return checkedArtwork || await resolveEmptyPage();
   } finally {
     freeSlices();
   }
@@ -712,9 +723,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
 async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress}) {
-  const ready = saved.filter(b => !isEmptyOcrText(b.original));
-  input = input.filter(b => !isEmptyOcrText(b.original));
-  const outstanding = input.filter(b => !hasThai(b.thai));
+  const ready = saved.filter(b => !isEmptyOcrText(b.original) && hasFaithfulQuantities(b.original, b.thai));
+  input = [...input, ...saved.filter(b => !hasFaithfulQuantities(b.original, b.thai))]
+    .filter(b => !isEmptyOcrText(b.original));
+  const verified = b => hasThai(b.thai) && hasFaithfulQuantities(b.original, b.thai);
+  const outstanding = input.filter(b => !verified(b));
   // Translate repeated text just once, then fan it back out to the original region IDs.
   const phrases = [...new Set(outstanding.map(b => b.original))];
   onProgress?.(`แปลบทพูดที่เหลือ ${phrases.length} ข้อความ...`);
@@ -723,8 +736,8 @@ async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,
   const byText = new Map(phrases.map((phrase,index)=>[phrase,translated[index]]));
   const missing = [];
   for (const bubble of input) {
-    const thai = hasThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
-    if (hasThai(thai)) ready.push({...bubble,thai});
+    const thai = verified(bubble) ? bubble.thai : byText.get(bubble.original);
+    if (hasThai(thai) && hasFaithfulQuantities(bubble.original, thai)) ready.push({...bubble,thai});
     else missing.push({...bubble,thai:''});
   }
   ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);

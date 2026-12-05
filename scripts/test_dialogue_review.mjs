@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import worker from '../cloudflare_worker/worker.js';
-import { summarizeTranslation, verifiedPageOutcome } from '../web_app/js/translation-reliability.js';
+import { summarizeTranslation, verifiedPageOutcome, hasFaithfulQuantities } from '../web_app/js/translation-reliability.js';
 
 const review = async (response) => {
   const request = new Request('https://fixture.test/ocr', { method:'POST',
@@ -21,4 +21,7 @@ assert.equal(verifiedPageOutcome({bubbles:[{thai:'สวัสดี'}],outcome:
 assert.equal(verifiedPageOutcome({bubbles:[{thai:'สวัสดี'}]}),'translated');
 assert.deepEqual(summarizeTranslation([{translated:true,translationOutcome:'no_dialogue'}, {translated:true}, {}]),
   {checked:2,translated:1,noDialogue:1,remaining:1,total:3,complete:false});
+assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา ๑๒ ไม่ใช่ ๒๐'), true);
+assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา 12 และ 20'), false);
+assert.equal(hasFaithfulQuantities('Bring 12 not 20', 'นำมา 20 ไม่ใช่ 12'), false);
 console.log('PASS: Worker whole-section dialogue states, strict completion and failure handling');

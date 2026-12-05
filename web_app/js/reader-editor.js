@@ -549,6 +549,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
           resume: force ? null : page.translationDraft,
+          reviewArtworkFirst: (page.index ?? idx) === 0,
           onProgress: (msg) => {
             if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
           }

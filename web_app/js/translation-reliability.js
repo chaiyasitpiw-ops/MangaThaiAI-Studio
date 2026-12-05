@@ -1,3 +1,15 @@
+/** Reject unchanged numbers with a lost explicit English numeric contrast. */
+export function hasFaithfulQuantities(source, target) {
+  const normalize = text => String(text ?? '').replace(/[๐-๙]/g, c => String(c.charCodeAt(0) - 0x0e50))
+    .replace(/[−–]/g, '-').replace(/(?<=\d),(?=\d{3}\b)/g, '');
+  const original = normalize(source), thai = normalize(target);
+  const digits = text => (text.match(/-?\d+(?:\.\d+)?/g) || []).sort().join('|');
+  if (digits(original) !== digits(thai)) return false;
+  const negatives = [...thai.matchAll(/ไม่(?:ใช่|เอา|ต้อง(?:เอา|นำ|หยิบ|ใช้)?|ถึง|เกิน)?\s*(?:จำนวน\s*)?(-?\d+(?:\.\d+)?)(?![\d.])/g)]
+    .map(match => match[1]);
+  return [...original.matchAll(/\bnot\s+(-?\d+(?:\.\d+)?)/gi)].every(match => negatives.includes(match[1]));
+}
+
 export function verifiedPageOutcome(result) {
   if (!Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
   if (result.outcome === 'no_dialogue') return result.bubbles.length === 0 ? 'no_dialogue' : null;
