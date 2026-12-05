@@ -1,8 +1,8 @@
 /**
  * MangaThai X — Universal Zero-Host Link Fetcher (v2.1)
- * Automatically tries multiple zero-config layers so almost any pasted link works immediately:
+ * Tries multiple import routes for public chapter pages:
  *  Layer 1: Direct single or multi-line image URLs
- *  Layer 2: User's own Free Cloudflare Worker (best for ALL sites including MangaDex & Referer-locked CDNs)
+ *  Layer 2: User's own Free Cloudflare Worker (site and CDN support varies)
  *  Layer 3: Built-in Zero-Config Engine:
  *           - MangaDex public API
  *           - Jina Reader HTML fetcher (r.jina.ai, CORS-enabled, 24/7 free, zero setup!)
@@ -67,22 +67,9 @@ export function extractImagesFromHtml(html, pageUrl) {
     throw cfErr;
   }
 
-  // Prefer dedicated manga reader container when present (avoids sidebar covers & recommendations!)
-  let scopeHtml = html;
-  const containerPatterns = [
-    /id=["']_imageList["'][^>]*>([\s\S]*?)<\/div>/i,                    // Webtoons
-    /class=["'][^"']*reading-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i, // Madara WordPress
-    /id=["']readerarea["'][^>]*>([\s\S]*?)<\/div>/i,                    // MangaStream / Themesia
-    /class=["'][^"']*chapter-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-    /class=["'][^"']*container-chapter-reader[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
-  ];
-  for (const pat of containerPatterns) {
-    const m = html.match(pat);
-    if (m && m[1] && m[1].length > 200) {
-      scopeHtml = m[1];
-      break;
-    }
-  }
+  // Real reader markup often wraps each lazy image in its own nested div.
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const container = document.querySelector('#_imageList, .reading-content, #readerarea, .chapter-content, .container-chapter-reader');
 
   const found = [];
   const seen = new Set();
@@ -96,22 +83,23 @@ export function extractImagesFromHtml(html, pageUrl) {
     }
   };
 
-  // 1. Extract img attributes in DOM order (prioritizing lazy attributes first)
-  const imgTagRe = /<img\b[^>]*>/gi;
-  let tagMatch;
-  while ((tagMatch = imgTagRe.exec(scopeHtml)) !== null) {
-    const tag = tagMatch[0];
-    const lazyMatch = tag.match(/(?:data-url|data-src|data-lazy-src|data-original|data-cfsrc)\s*=\s*["']([^"']+)["']/i);
-    if (lazyMatch) {
-      add(lazyMatch[1]);
-    } else {
-      const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
-      if (srcMatch) add(srcMatch[1]);
+  function scanImages(scope) {
+    for (const image of scope.querySelectorAll('img')) {
+      for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
+        const before = found.length;
+        const value = image.getAttribute(attr);
+        if (value) add(value);
+        if (found.length > before) break;
+        // A repeated primary image must not add its lower-resolution placeholder.
+        if (value && seen.has(resolveUrl(value, pageUrl))) break;
+      }
     }
   }
+  scanImages(container || document);
 
-  // 2. If container yielded < 2 images, scan full document attributes + JSON-embedded image arrays
-  if (found.length < 2) {
+  // Only fall back when the reader itself supplied no pages.
+  if (container && !found.length) scanImages(document);
+  if (!found.length) {
     const attrRe = /(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/gi;
     let m;
     while ((m = attrRe.exec(html)) !== null) add(m[1]);
@@ -128,7 +116,7 @@ export function extractImagesFromHtml(html, pageUrl) {
 }
 
 /**
- * Fetch chapter image list from ANY pasted link (or multi-line image links) with automatic fallbacks.
+ * Import a public chapter link or a list of image links, with fallbacks.
  */
 export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   const input = (rawInput || '').trim();
@@ -150,34 +138,53 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   let url = lines[0];
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
 
+  let source;
+  try { source = new URL(url); } catch { throw new Error('ลิงก์ตอนมังงะไม่ถูกต้อง'); }
+  if (source.username || source.password) throw new Error('ไม่รองรับลิงก์ที่ฝังรหัสผ่าน');
+  const importResult = (data) => ({
+    seriesTitle: data.seriesTitle || data.title || source.hostname,
+    title: data.title || source.hostname,
+    sourceUrl: url,
+    images: data.images,
+    referer: url
+  });
   const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
-
-  // Layer 2: User's own Free Cloudflare Worker (works cleanly for MangaDex & arbitrary sites)
+  let workerUnavailable = false;
   if (cleanWorker) {
-    const res = await fetch(`${cleanWorker}/extract?url=${encodeURIComponent(url)}`);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = data?.error || `HTTP ${res.status}`;
-      if (res.status === 403 || res.status === 502 || /403|cloudflare|challenge/i.test(msg)) {
-        const cfErr = new Error(
-          'เว็บนี้เปิดระบบตรวจสอบ Cloudflare (HTTP 403) จึงไม่อนุญาตให้ดึงหน้าเว็บอัตโนมัติ\n\nวิธีเปิดอ่านบน iPhone: เปิดลิงก์นี้ใน Safari ตามปกติก่อน แล้วแตะบุ๊กมาร์ก "ส่งเข้า MangaThai X" ในแท็บ ตั้งค่า เพื่อส่งทุกหน้าเข้ามาแปลได้ไม่จำกัดหน้าครับ'
-        );
-        cfErr.isCorsOrCloudflare = true;
-        throw cfErr;
+    try {
+      const data = await fetchWithTimeout(`${cleanWorker}/extract?url=${encodeURIComponent(url)}`, {}, 12000, async res => {
+        const payload = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403 || /HTTP (401|403)|cloudflare|challenge/i.test(payload?.error || '')) {
+          const err = new Error('เว็บต้นทางไม่อนุญาตให้นำเข้าลิงก์อัตโนมัติ เปิดตอนใน Safari ตามปกติแล้วลองใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า');
+          err.isCorsOrCloudflare = true;
+          throw err;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return payload;
+      });
+      const images = Array.isArray(data.images)
+        ? [...new Set(data.images.filter(value => typeof value === 'string' && /^https?:\/\//i.test(value)))]
+        : [];
+      if (images.length) return importResult({ ...data, images });
+    } catch (error) {
+      if (error?.isCorsOrCloudflare) throw error;
+      workerUnavailable = true;
+    }
+  }
+
+  // Try the public source directly before sending the link to any fallback service.
+  try {
+    const extracted = await fetchWithTimeout(url, {}, 8500, async res => {
+      if (res.status === 401 || res.status === 403) {
+        const error = new Error('เว็บต้นทางปฏิเสธการเข้าถึง เปิดตอนใน Safari ตามปกติก่อน แล้วใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า');
+        error.isCorsOrCloudflare = true;
+        throw error;
       }
-      throw new Error(`ดึงหน้าเว็บผ่าน Worker ไม่สำเร็จ (${msg})`);
-    }
-    if (!data.images || !data.images.length) {
-      throw new Error(data.error || 'ไม่พบรูปภาพมังงะในลิงก์นี้');
-    }
-    const host = new URL(url).hostname.replace(/^www\./, '');
-    return {
-      seriesTitle: data.seriesTitle || data.title || host,
-      title: data.title || host,
-      sourceUrl: url,
-      images: data.images,
-      referer: url
-    };
+      return res.ok ? extractImagesFromHtml(await res.text(), url) : null;
+    });
+    if (extracted?.images.length) return importResult(extracted);
+  } catch (err) {
+    if (err?.isCorsOrCloudflare) throw err;
   }
 
   // Layer 3A: Direct MangaDex Public API
@@ -224,31 +231,10 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
 
   // Layer 3B: Zero-Config Universal Webpage Fetch via Jina Reader HTML (CORS-enabled 24/7 free!)
   try {
-    const jinaRes = await fetch(`https://r.jina.ai/${url}`, {
+    const html = await fetchWithTimeout(`https://r.jina.ai/${url}`, {
       headers: { 'X-Return-Format': 'html' }
-    });
-    if (jinaRes.ok) {
-      const html = await jinaRes.text();
-      const extracted = extractImagesFromHtml(html, url);
-      if (extracted.images.length > 0) {
-        return {
-          seriesTitle: extracted.seriesTitle,
-          title: extracted.title,
-          sourceUrl: url,
-          images: extracted.images,
-          referer: url
-        };
-      }
-    }
-  } catch (err) {
-    if (err?.isCorsOrCloudflare) throw err;
-  }
-
-  // Layer 3C: Direct browser fetch (succeeds on CORS-open sites)
-  try {
-    const directRes = await fetch(url);
-    if (directRes.ok) {
-      const html = await directRes.text();
+    }, 12000, res => res.ok ? res.text() : null);
+    if (html) {
       const extracted = extractImagesFromHtml(html, url);
       if (extracted.images.length > 0) {
         return {
@@ -266,7 +252,8 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
 
   // Layer 4: Clear guidance for protected/JS-only sites
   const fallbackErr = new Error(
-    'ไม่สามารถดึงภาพจากลิงก์นี้ได้โดยตรง (อาจติดระบบป้องกัน Cloudflare หรือต้องเปิดผ่านเบราว์เซอร์)\n\nวิธีเปิดอ่านจากเว็บนี้บน iPhone ได้ 100%:\n1. เปิดลิงก์นี้ใน Safari ตามปกติจนเห็นรูปการ์ตูน\n2. แตะบุ๊กมาร์ก "ส่งเข้า MangaThai X" (คัดลอกได้ในแท็บ ตั้งค่า) เพื่อดึงทุกหน้าเข้ามาแปลไม่จำกัดหน้าทันที'
+    (workerUnavailable ? 'เซิร์ฟเวอร์นำเข้าไม่ตอบ และวิธีสำรองยังโหลดภาพไม่ได้' : 'ยังดึงภาพจากลิงก์นี้ไม่ได้') +
+    '\nลองเปิดตอนใน Safari จนเห็นรูป แล้วใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า เว็บที่จำกัดการเข้าถึงบางแห่งอาจยังนำเข้าไม่ได้'
   );
   fallbackErr.isCorsOrCloudflare = true;
   throw fallbackErr;

@@ -36,8 +36,8 @@ async function main() {
     });
     await page.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
     await page.evaluate(async () => {
-      const db = await import('/js/db.js');
-      const { createReaderEditor } = await import('/js/reader-editor.js');
+      const db = await import(new URL('js/db.js', location.href));
+      const { createReaderEditor } = await import(new URL('js/reader-editor.js', location.href));
       db.saveSettings({ ghToken: 'fixture-not-a-real-token', readingMode: 'manga_ltr' });
       window.toasts = [];
       window.chapters = {};
@@ -47,7 +47,7 @@ async function main() {
         window.chapters[id] = await db.saveChapter({ id, seriesId: series.id, title: id, pageCount });
         for (let i = 0; i < pageCount; i++) {
           await db.savePage({ id: id + i, chapterId: id, index: i,
-            imageUrl: location.origin + '/assets/demo_page_1.jpg?' + id + i });
+            imageUrl: new URL('assets/demo_page_1.jpg?' + id + i, location.href).href });
         }
       }
       const reader = createReaderEditor({ showToast: message => window.toasts.push(message) });
@@ -87,6 +87,44 @@ async function main() {
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลครบ 3 หน้า')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, true, true]);
     assert.deepEqual(errors, []);
+    const importPage = await browser.newPage({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
+    });
+    const appUrl = process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
+    const imageOrigin = 'https://fixture-images.test';
+    const chapterUrl = 'https://fixture-chapter.test/chapter/42';
+    const requestedImages = [];
+    await importPage.route(/^https:\/\/fonts\./, route => route.abort());
+    await importPage.route('https://**.workers.dev/extract?*', route => route.fulfill({
+      status: 503, json: { error: 'temporarily unavailable' }, headers: { 'Access-Control-Allow-Origin': '*' }
+    }));
+    await importPage.route(chapterUrl, route => route.fulfill({
+      contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' },
+      body: `<title>Fixture chapter 42</title><img src="${imageOrigin}/other.jpg"><div class="reading-content">
+        <div><img src="/loading.gif" data-src="${imageOrigin}/page-1.jpg"></div>
+        <div><img data-src="${imageOrigin}/page-2.jpg"></div>
+        <div><img data-src="${imageOrigin}/page-3.jpg"></div>
+      </div>`
+    }));
+    await importPage.route(imageOrigin + '/**', async route => {
+      requestedImages.push(route.request().url());
+      return route.fulfill({ path: 'web_app/assets/demo_page_1.jpg', headers: { 'Access-Control-Allow-Origin': '*' } });
+    });
+    await importPage.goto(appUrl);
+    await importPage.locator('#homeUrlInput').fill(chapterUrl);
+    await importPage.locator('#btnFetchUrl').click();
+    await importPage.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('0/3'));
+    const savedChapter = await importPage.evaluate(async () => {
+      const db = await import(new URL('js/db.js', location.href));
+      const series = (await db.getAllSeries()).find(s => s.title === 'Fixture chapter 42');
+      const chapter = await db.getChapter(series.lastChapterId);
+      const pages = await db.getPagesByChapter(chapter.id);
+      return { ordered: pages.map(p => p.imageUrl), translated: pages.some(p => p.translated) };
+    });
+    assert.deepEqual(savedChapter.ordered, [1, 2, 3].map(i => `${imageOrigin}/page-${i}.jpg`));
+    assert.equal(savedChapter.translated, false);
+    assert.ok(requestedImages.some(url => url.endsWith('/page-1.jpg')));
+    console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; no automatic translation');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {
     await browser.close();
