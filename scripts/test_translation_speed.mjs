@@ -3,6 +3,7 @@ import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableT
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions } from '../web_app/js/ocr-paddle.js';
 import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
+import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
 import worker from '../cloudflare_worker/worker.js';
 
 for (const empty of ['EMPTY', '*no text*', '**Empty**', '"No visible text in the image."', '```text\nEMPTY\n```']) {
@@ -78,10 +79,10 @@ try {
   globalThis.fetch = origFetch;
 }
 
-// 2. Worker POST /translate items: Qwen3 <think> stripping + Llama fallback
+// 2. Worker POST /translate items: Gemma-4 <think> stripping + GLM-4.7-flash reasoning_content fallback
 {
   const modelsCalled = [];
-  const qwenRes = await worker.fetch(new Request('https://example.org/translate', {
+  const gemmaRes = await worker.fetch(new Request('https://example.org/translate', {
     method: 'POST',
     body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
   }), {
@@ -92,30 +93,34 @@ try {
       }
     }
   });
-  assert.deepEqual(await qwenRes.json(), {
+  assert.deepEqual(await gemmaRes.json(), {
     translations: ['หวัดดี', 'ขอบคุณ'],
-    model: '@cf/qwen/qwen3-30b-a3b-fp8'
+    model: '@cf/google/gemma-4-26b-a4b-it'
   });
-  assert.deepEqual(modelsCalled, ['@cf/qwen/qwen3-30b-a3b-fp8']);
+  assert.deepEqual(modelsCalled, ['@cf/google/gemma-4-26b-a4b-it']);
 
   const fallbackModels = [];
-  const llamaRes = await worker.fetch(new Request('https://example.org/translate', {
+  const glmRes = await worker.fetch(new Request('https://example.org/translate', {
     method: 'POST',
     body: JSON.stringify({ items: ['Hello', 'Thank you'], sl: 'en', tl: 'th' })
   }), {
     AI: {
       run: async (modelId) => {
         fallbackModels.push(modelId);
-        if (modelId.includes('qwen3')) return { response: 'not valid json output' };
-        return { response: '["สวัสดี","ขอบคุณนะ"]' };
+        if (modelId.includes('gemma-4') || modelId.includes('sea-lion')) return { response: 'not valid json output' };
+        return { choices: [{ message: { content: '', reasoning_content: '["สวัสดี","ขอบคุณนะ"]' } }] };
       }
     }
   });
-  assert.deepEqual(await llamaRes.json(), {
+  assert.deepEqual(await glmRes.json(), {
     translations: ['สวัสดี', 'ขอบคุณนะ'],
-    model: '@cf/meta/llama-3.1-8b-instruct-fast'
+    model: '@cf/zai-org/glm-4.7-flash'
   });
-  assert.deepEqual(fallbackModels, ['@cf/qwen/qwen3-30b-a3b-fp8', '@cf/meta/llama-3.1-8b-instruct-fast']);
+  assert.deepEqual(fallbackModels, [
+    '@cf/google/gemma-4-26b-a4b-it',
+    '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
+    '@cf/zai-org/glm-4.7-flash'
+  ]);
 }
 
 // 3. inferLangFromUrl Hangul titleHint & cleanAndValidateOcrText 1-char Hangul
@@ -193,8 +198,17 @@ assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส�
     const leakRes = await (await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST', body: JSON.stringify({ items: ['우산 꼭 챙겨.'], sl: 'ko', tl: 'th' })
     }), mockEnv)).json();
-    assert.deepEqual(calledModels, ['@cf/qwen/qwen3-30b-a3b-fp8'], 'Expected CJK path to skip Llama fallback');
-    assert.deepEqual(leakRes, { translations: ['เอาร่มไปด้วยนะ'], quotaFallback: false, model: 'gtx' });
+    assert.deepEqual(calledModels, [
+      '@cf/google/gemma-4-26b-a4b-it',
+      '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
+      '@cf/zai-org/glm-4.7-flash',
+      '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+    ], 'Expected CJK leak to cascade through active AI models before GTX fallback');
+    assert.deepEqual(leakRes.translations, ['เอาร่มไปด้วยนะ']);
+    assert.equal(leakRes.quotaFallback, false);
+    assert.equal(leakRes.model, 'gtx');
+    assert.equal(Array.isArray(leakRes.aiErrors), true);
+    assert.equal(leakRes.aiErrors.length, 4);
 
     const forbiddenModel = await worker.fetch(new Request('https://example.org/model?url=' + encodeURIComponent('https://evil.example/model.onnx')), {});
     assert.equal(forbiddenModel.status, 403);
@@ -224,17 +238,85 @@ assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
     const first = await (await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
     }), mockEnv)).json();
-    assert.deepEqual(first, { translations: ['สวัสดี'], quotaFallback: true, model: 'gtx' });
+    assert.deepEqual(first.translations, ['สวัสดี']);
+    assert.equal(first.quotaFallback, true);
+    assert.equal(first.model, 'gtx');
     assert.equal(aiRunCalls, 1);
 
     const second = await (await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
     }), mockEnv)).json();
-    assert.deepEqual(second, { translations: ['สวัสดี'], quotaFallback: true, model: 'gtx' });
+    assert.deepEqual(second.translations, ['สวัสดี']);
+    assert.equal(second.quotaFallback, true);
+    assert.equal(second.model, 'gtx');
     assert.equal(aiRunCalls, 1, 'Expected Worker cooldown to skip second env.AI.run call');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items + script-leak & /model guard + quota cooldown, Hangul heuristics, PaddleOCR borderless recall, OCR_RETRYABLE, and slang polish');
+// 8. v6.0 polishThaiDialogue isLlmOutput, classifyOmniboxInput, /search, /browse & SSRF guard
+assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', true), 'ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย ห้อง 3');
+assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', false), 'ไม่รู้สิว่าแกจะทำยังไงกับนาย ห้อง 3');
+
+assert.deepEqual(classifyOmniboxInput('newxtoon solo leveling'), { kind: 'search', query: 'newxtoon solo leveling' });
+assert.deepEqual(classifyOmniboxInput('newxtoon5.com'), { kind: 'browse', url: 'https://newxtoon5.com/' });
+assert.deepEqual(classifyOmniboxInput('https://newxtoon5.com/comics/17973/chapters/1061258'), {
+  kind: 'chapter', url: 'https://newxtoon5.com/comics/17973/chapters/1061258'
+});
+assert.deepEqual(classifyOmniboxInput('https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42'), {
+  kind: 'chapter', url: 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42'
+});
+assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42'), {
+  kind: 'chapter', url: 'https://fixture-chapter.test/chapter/42'
+});
+
+{
+  const ssrfBrowse = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('http://127.0.0.1/admin')), {});
+  assert.equal(ssrfBrowse.status, 403);
+  const ssrfExtract = await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('http://169.254.169.254/latest/meta-data/')), {});
+  assert.equal(ssrfExtract.status, 403);
+
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('duckduckgo.com')) {
+        return new Response(
+          '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fcomic.example%2Fmanga%2Fsolo">Solo Web</a><a class="result__snippet">Read Solo Leveling online</a></div>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      if (s.includes('api.mangadex.org/manga')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: '11111111-1111-1111-1111-111111111111', attributes: { title: { en: 'Solo Leveling' }, description: { en: 'Dungeon hunter story' } } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (s === 'https://comic.example/') {
+        return new Response(
+          '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="frame-ancestors none"><title>Comic Site</title></head><body><a href="/comics/1">Ch 1</a><img data-src="/p1.webp"></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      throw new Error('Unexpected fetch: ' + s);
+    };
+
+    const searchData = await (await worker.fetch(new Request('https://example.org/search?q=solo'), {})).json();
+    assert.equal(searchData.status, 'ok');
+    assert.equal(searchData.results[0].url, 'https://comic.example/manga/solo');
+    assert.ok(searchData.results.some((r) => r.source === 'mangadex' && r.url.includes('11111111')));
+
+    const browseRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://comic.example/')), {});
+    assert.equal(browseRes.status, 200);
+    const browseHtml = await browseRes.text();
+    assert.ok(browseHtml.includes('<base href="https://comic.example/">'));
+    assert.ok(browseHtml.includes('data-mangax-bridge="1"'));
+    assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
+    assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');

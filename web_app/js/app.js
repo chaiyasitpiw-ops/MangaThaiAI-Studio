@@ -22,6 +22,7 @@ import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob } from './url-fetcher.js';
 import { createReaderEditor } from './reader-editor.js';
+import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
@@ -29,6 +30,12 @@ const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8de
 let deferredInstallPrompt = null;
 let activeModalSeries = null;
 let heroTarget = null;
+
+function syncOverlayBodyLock() {
+  const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
+  const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
+  document.body.classList.toggle('overlay-active', readerOpen || browserOpen);
+}
 
 // ─── TOAST & PROGRESS ────────────────────────────────────────────────────────
 
@@ -73,6 +80,8 @@ function showUrlNotice(message = '') {
   });
 }
 
+let browserTabs = null;
+
 const readerEditor = createReaderEditor({
   showToast,
   onLibraryChanged: () => {
@@ -89,7 +98,24 @@ const readerEditor = createReaderEditor({
   },
   onOpenGlossary: () => {
     switchTab('glossary');
-  }
+  },
+  onOpenBrowserUrl: (url) => {
+    browserTabs?.openUrl(url);
+  },
+  onOpenTabsSwitcher: () => {
+    browserTabs?.openTabsSwitcher();
+  },
+  onOverlayVisibilityChanged: syncOverlayBodyLock
+});
+
+browserTabs = createBrowserTabs({
+  showToast,
+  onOpenChapterImages: (data) => openChapterFromImageList(data),
+  onOpenChapterUrl: (url) => {
+    document.getElementById('homeUrlInput').value = url;
+    handleFetchUrl(null);
+  },
+  onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
 // ─── BUILT-IN DEMO CHAPTER SEEDER ────────────────────────────────────────────
@@ -729,7 +755,13 @@ function escapeHtml(str) {
 // ─── WIRE GLOBAL EVENTS & BOOTSTRAP ──────────────────────────────────────────
 
 document.querySelectorAll('.nav-item').forEach((btn) => {
-  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  btn.addEventListener('click', () => {
+    if (btn.dataset.tab === 'browser') {
+      browserTabs?.openBrowser();
+      return;
+    }
+    switchTab(btn.dataset.tab);
+  });
 });
 
 document.getElementById('engineStatusChip').addEventListener('click', () => switchTab('settings'));
@@ -754,9 +786,28 @@ document.getElementById('btnToggleTheme').addEventListener('click', () => {
   readerEditor.syncFromSettings?.();
 });
 
-document.getElementById('btnFetchUrl').addEventListener('click', () => handleFetchUrl(null));
+function handleHomeOmniboxSubmit() {
+  const input = document.getElementById('homeUrlInput');
+  const raw = input?.value || '';
+  const cls = classifyOmniboxInput(raw);
+  if (cls.kind === 'search') {
+    browserTabs?.openSearch(cls.query);
+    return;
+  }
+  if (cls.kind === 'browse') {
+    browserTabs?.openUrl(cls.url);
+    return;
+  }
+  handleFetchUrl(null);
+}
+
+document.getElementById('btnFetchUrl').addEventListener('click', handleHomeOmniboxSubmit);
+document.getElementById('btnOpenInBrowser')?.addEventListener('click', () => {
+  const raw = document.getElementById('homeUrlInput')?.value || '';
+  browserTabs?.openOmnibox(raw, { forceBrowse: true });
+});
 document.getElementById('homeUrlInput').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleFetchUrl(null);
+  if (e.key === 'Enter') handleHomeOmniboxSubmit();
 });
 
 document.getElementById('btnPasteUrl').addEventListener('click', async () => {

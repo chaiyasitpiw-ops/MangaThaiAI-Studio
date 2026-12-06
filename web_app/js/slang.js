@@ -210,38 +210,24 @@ export const SLANG_MAP = {
   '살려줘': 'ช่วยด้วย!',
   '가자': 'ไปกันเลย!',
   '죽어': 'ไปตายซะ!',
-  // English comic phrases
-  'what the hell': 'มันเรื่องบ้าอะไรวะเนี่ย!',
-  'what the heck': 'อะไรกันเนี่ย!',
-  'what is this': 'นี่มันอะไรกันเนี่ย?!',
-  'what?': 'หา?! อะไรนะ?!',
-  'no way': 'ไม่มีทางน่า...!',
-  'impossible': 'เป็นไปไม่ได้น่า...!',
-  'damn it': 'โธ่เว้ย!',
-  'dammit': 'บัดซบเอ๊ย!',
-  'get out of here': 'ไสหัวไปให้พ้น!',
-  'bring it on': 'เข้ามาเลย!',
-  "let's go": 'ลุยกันเลย!',
-  'are you kidding me': 'ล้อกันเล่นใช่ไหมเนี่ย...!',
-  'shut up': 'หุบปากไปซะ!',
-  'hold on': 'เดี๋ยวก่อนสิ!',
-  'wait a minute': 'เดี๋ยวก่อน!',
-  'wait a second': 'เดี๋ยวก่อนสิ!',
-  'you bastard': 'ไอ้สารเลวเอ๊ย!',
-  "i don't care": 'ใครสนกันล่ะ!',
-  'huh?': 'หา?!',
-  'sigh': 'เฮ้อ...',
-  'hahaha': 'ฮ่าๆๆๆ!',
-  'hehe': 'หึหึ...',
-  'tch': 'ชิ...!',
-  'ugh': 'อึก...!',
-  'argh': 'อ๊ากกก!',
-  'whoa': 'เฮ้ย...!',
-  'really?': 'จริงเหรอเนี่ย?!',
-  'of course': 'แน่นอนอยู่แล้ว!',
-  'leave it to me': 'ปล่อยเป็นหน้าที่ฉันเอง!',
-  'thank you': 'ขอบใจนะ',
-  'sorry': 'โทษทีนะ'
+  '휘익': 'ฟิ้ว',
+  '부스럭': 'สวบสาบ',
+  '주욱': 'รูด...',
+  '주우욱': 'รูด...',
+  '우욱': 'อึก...',
+  '바들': 'สั่นเทิ้ม',
+  '바들바들': 'สั่นเทิ้ม...',
+  '흠칫': 'สะดุ้ง!',
+  '흐읏': 'อื้อ...',
+  '하아..': 'อ่า...',
+  '아앗': 'อ๊ะ...!',
+  '아앗~': 'อ๊า~',
+  '쪽': 'จุ๊บ',
+  '덥석': 'หมับ!',
+  '철컥': 'แกร๊ก',
+  '탁': 'ตึง',
+  '쿵': 'ตุ้บ',
+  '번쩍': 'วูบ!'
 };
 
 // Post-translation natural Thai manga polish rules (fixes stiff machine-translation phrasing!)
@@ -332,11 +318,15 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
   });
 }
 
-export function polishThaiDialogue(text, tone = 'shonen') {
+export function polishThaiDialogue(text, tone = 'shonen', isLlmOutput = false) {
   if (!text) return '';
-  let t = String(text).trim();
+  let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
-  // Apply natural Thai manga phrasing rules
+  if (isLlmOutput) {
+    return stripUnbalancedOuterQuotes(t.replace(/\s+/g, ' ').trim());
+  }
+
+  // Apply natural Thai manga phrasing rules for raw machine translations
   for (const [pattern, replacement] of NATURAL_THAI_RULES) {
     t = t.replace(pattern, replacement);
   }

@@ -83,10 +83,10 @@
       </section>
 
       <!-- MangaX Glowing Translate Action Card -->
-      <section class="panel translate-card" aria-label="วางลิงก์เพื่อแปลมังงะ">
+      <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
         <div class="url-box-shell">
-          <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <input id="homeUrlInput" type="url" class="url-box-input" placeholder="วางลิงก์ตอนมังงะ หรือเว็บตูน...">
+          <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหามังงะเหมือน Google หรือวางลิงก์เว็บ / ตอน...">
           <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">📋 วาง</button>
         </div>
 
@@ -108,9 +108,14 @@
               <option value="comedy">😂 ตลก</option>
             </select>
           </div>
-          <button id="btnFetchUrl" class="btn-translate-cta">
-            ✨ แปล
-          </button>
+          <div class="mangax-cta-pair">
+            <button id="btnOpenInBrowser" type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
+              🌐 เข้าเว็บ
+            </button>
+            <button id="btnFetchUrl" type="button" class="btn-translate-cta">
+              ✨ แปล
+            </button>
+          </div>
         </div>
 
         <div class="quick-links">
@@ -333,6 +338,12 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>หน้าแรก</span>
       </button>
+      <button class="nav-item" data-tab="browser">
+        <span class="nav-dot"></span>
+        <span id="navBrowserTabBadge" class="nav-tab-badge">1</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <span>เบราว์เซอร์</span>
+      </button>
       <button class="nav-item" data-tab="library">
         <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -482,12 +493,15 @@
       </div>
 
       <div class="reader-address-strip">
-        <div id="readerHostPill" class="reader-host-pill">
+        <div id="readerHostPill" class="reader-host-pill" title="แตะเพื่อเปิดเว็บนี้ในเบราว์เซอร์">
           <span class="host-lock">🔒</span>
           <span id="readerDomainText" class="host-domain">mangathai-x</span>
           <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
         </div>
-        <button id="btnReaderAutoScroll" class="mini-btn" type="button">▶ เลื่อนทีละหน้า</button>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button id="btnReaderTabs" class="mini-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
+          <button id="btnReaderAutoScroll" class="mini-btn" type="button">▶ เลื่อนทีละหน้า</button>
+        </div>
       </div>
 
       <div class="reader-bottom-row">
@@ -782,6 +796,67 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- MULTI-TAB IN-APP WEB BROWSER & GOOGLE-STYLE SEARCH OVERLAY         -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหาและอ่านเว็บ">
+    <div class="browser-topbar">
+      <button id="btnBrowserBack" type="button" class="browser-icon-btn" title="ย้อนกลับ" aria-label="ย้อนกลับ">◀</button>
+      <button id="btnBrowserForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า" aria-label="ไปข้างหน้า">▶</button>
+      <form id="browserAddressForm" class="browser-address-form">
+        <span class="browser-lock">🔎</span>
+        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาหรือพิมพ์ URL เว็บมังงะ...">
+      </form>
+      <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
+      <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
+    </div>
+    <div id="browserProgressBar" class="browser-progress"><div id="browserProgressFill" class="browser-progress-fill"></div></div>
+
+    <div class="browser-body">
+      <div id="browserStartView" class="browser-start-view"></div>
+      <div id="browserSearchView" class="browser-search-view" style="display:none;">
+        <div id="browserSearchMeta" class="browser-search-meta"></div>
+        <div id="browserSearchResults" class="browser-search-results"></div>
+      </div>
+      <div id="browserWebView" class="browser-web-view" style="display:none;"></div>
+
+      <div id="browserChapterBanner" class="browser-chapter-banner" style="display:none;">
+        <span id="browserChapterBannerText">พบตอนมังงะ • กดเพื่อแปลเป็นไทยทั้งตอน</span>
+        <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งตอน</button>
+      </div>
+    </div>
+
+    <div class="browser-bottom-bar">
+      <div style="display:flex; gap:6px; align-items:center;">
+        <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ">◀</button>
+        <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า">▶</button>
+        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าเริ่ม Browser">🏠</button>
+      </div>
+      <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลหน้านี้</button>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด">🗂️ <span id="browserTabCount">1</span></button>
+        <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่">+</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MULTI-TAB SWITCHER MODAL -->
+  <div id="browserTabsModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet browser-tabs-sheet" role="dialog" aria-label="แท็บที่เปิดอยู่">
+      <div class="modal-header">
+        <h3>🗂️ แท็บที่เปิดอยู่</h3>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button id="btnBrowserModalNewTab" type="button" class="btn btn-primary btn-sm">+ แท็บใหม่</button>
+          <button id="btnCloseBrowserTabsModal" type="button" class="mini-btn">✕ ปิด</button>
+        </div>
+      </div>
+      <div id="browserTabsGrid" class="browser-tabs-grid"></div>
+      <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+        <button id="btnBrowserCloseAllTabs" type="button" class="btn btn-secondary btn-sm">🧹 ปิดทุกแท็บ</button>
       </div>
     </div>
   </div>

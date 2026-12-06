@@ -66,6 +66,47 @@ function resolveUrl(raw, baseUrl) {
   }
 }
 
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+
+function isSafePublicHttpUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '[::1]') return false;
+    if (/\.(?:local|internal|localhost)$/i.test(h)) return false;
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
+    if (/^\[?(?:fc|fd|fe80|::ffff:(?:127\.|10\.|192\.168\.))/i.test(h)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlText(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function cleanGtxScriptLeaks(text) {
+  return String(text || '')
+    .replace(/(\d+)\s*반/g, 'ห้อง $1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function decodeHtmlEntities(str) {
   return String(str || '')
     .replace(/&amp;/gi, '&')
@@ -350,27 +391,40 @@ async function handleOcr(request, env) {
 
 function translationContext(body) {
   const tones = {
-    shonen: 'energetic action', adult_18: 'intimate adult dialogue', comedy: 'playful comic timing',
-    shojo: 'gentle romantic', seinen: 'grounded mature', fantasy: 'fantasy adventure'
+    shonen: 'energetic punchy action dialogue',
+    adult_18: 'intimate sensual adult webtoon dialogue',
+    comedy: 'playful comedic snappy timing',
+    shojo: 'gentle warm romantic dialogue',
+    seinen: 'grounded mature serious dialogue',
+    fantasy: 'fantasy adventure dialogue'
   };
   const terms = (Array.isArray(body.glossary) ? body.glossary : [])
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
     .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
-    .map(term => [term.source.slice(0,120), term.target.slice(0,120)]);
-  let ctx = ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
-    ' tone. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+    .map(term => [term.source.slice(0, 120), term.target.slice(0, 120)]);
+  let ctx = ' Maintain consistent speaker pronouns, relationships, and a ' + (tones[body.tone] || 'natural conversational') +
+    ' tone. Use these source/Thai glossary pairs verbatim: ' + JSON.stringify(terms).slice(0, 6000) + '.';
+  if (body.seriesTitle || body.chapterTitle) {
+    ctx += ' Series/Chapter metadata: ' + JSON.stringify({
+      series: String(body.seriesTitle || '').slice(0, 120),
+      chapter: String(body.chapterTitle || '').slice(0, 120)
+    }) + '.';
+  }
   const prevLines = (Array.isArray(body.prevContext) ? body.prevContext : [])
-    .map(line => String(line || '').replace(/\s+/g, ' ').trim().slice(0, 120))
+    .map(line => String(line || '').replace(/\s+/g, ' ').trim().slice(0, 140))
     .filter(Boolean)
-    .slice(-4);
+    .slice(-8);
   if (prevLines.length) {
-    ctx += ' Recent previous-page dialogue (context only, do not re-translate): ' + JSON.stringify(prevLines);
+    ctx += ' Preceding dialogue history (for scene continuity and pronoun consistency ONLY; do NOT re-translate or include in output): ' + JSON.stringify(prevLines) + '.';
   }
   return ctx;
 }
 
 function extractAiText(out) {
-  const raw = out?.choices?.[0]?.message?.content ?? out?.response ?? '';
+  let raw = out?.choices?.[0]?.message?.content ?? out?.response ?? '';
+  if (!raw || (typeof raw === 'string' && !raw.trim())) {
+    raw = out?.choices?.[0]?.message?.reasoning_content ?? out?.choices?.[0]?.message?.reasoning ?? '';
+  }
   return String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }
 
@@ -400,9 +454,10 @@ async function translateGtxSingle(text, sl, tl) {
   const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
   if (!res.ok) throw new Error(`gtx ${res.status}`);
   const json = await res.json();
-  return Array.isArray(json?.[0])
+  const raw = Array.isArray(json?.[0])
     ? json[0].map((seg) => seg?.[0] || '').join('').trim()
     : '';
+  return cleanGtxScriptLeaks(raw);
 }
 
 function hasSourceScriptLeak(text, sl = 'auto') {
@@ -413,7 +468,12 @@ function hasSourceScriptLeak(text, sl = 'auto') {
   return false;
 }
 
-const CJK_OR_AUTO_SL = new Set(['ko', 'kr', 'ja', 'jp', 'zh', 'cn', 'auto']);
+const TRANSLATION_AI_MODELS = [
+  { id: '@cf/google/gemma-4-26b-a4b-it', extra: { temperature: 0.25, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
+  { id: '@cf/aisingapore/gemma-sea-lion-v4-27b-it', extra: { temperature: 0.25, max_tokens: 1400 } },
+  { id: '@cf/zai-org/glm-4.7-flash', extra: { temperature: 0.25, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
+  { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', extra: { temperature: 0.25, max_tokens: 1400 } }
+];
 
 async function handleTranslateItems(body, env) {
   const items = body.items.map((s) => String(s ?? '').trim());
@@ -424,11 +484,15 @@ async function handleTranslateItems(body, env) {
   const tl = String(body.tl || 'th').trim() || 'th';
   const joinedForCtx = items.join('\n');
   const systemPrompt =
-    'You are a professional Thai manga/manhwa translator (MangaX style). ' +
-    'Given a JSON array of dialogue/narration strings in reading order from one comic page, ' +
-    'translate EVERY item into natural, colloquial spoken Thai manga dialogue. ' +
-    'Silently fix minor OCR character typos from context (e.g. 내해->대해, 색스해->섹스해, 결지도->걸지도, 지진->지친). ' +
-    'Return ONLY a valid JSON array of Thai strings with the EXACT same length and order as the input array. No markdown, no explanations.' +
+    'You are an expert Thai manga/manhwa localization team (MangaX style). ' +
+    'Given a JSON array of Korean/Japanese/English/Chinese dialogue lines and SFX in reading order from one comic page, ' +
+    'translate EVERY item into natural, emotionally accurate spoken Thai matching the scene and relationship between speakers. ' +
+    'CRITICAL RULES: ' +
+    '1) School & Korean/Japanese honorifics: always translate numbers+반 like "3반" as "ห้อง 3" (NEVER leave Hangul like 3반 untranslated!), "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
+    '2) Sound Effects (SFX / Onomatopoeia): translate meaningfully as expressive Thai comic SFX (e.g., 주욱/스윽 -> "รูด..." or "ฟุ่บ...", 두근 -> "ตึกตัก", 우욱 -> "อึก...", 바들 -> "สั่นเทิ้ม", 흠칫 -> "สะดุ้ง!", 흐읏 -> "อื้อ...", 쪽 -> "จุ๊บ"), NEVER meaningless phonetic gibberish like "วูวุค จู". ' +
+    '3) Silently repair minor OCR typos using surrounding context (e.g., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). ' +
+    '4) Every single output string MUST be pure natural Thai with ZERO Korean Hangul, Japanese Kana, or Chinese Hanzi characters left behind. ' +
+    '5) Return ONLY a valid JSON array of Thai strings with the EXACT same length and order as the input array. No markdown, no explanations.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
@@ -438,20 +502,9 @@ async function handleTranslateItems(body, env) {
     arr.length === items.length &&
     arr.every((t, idx) => !items[idx] || (typeof t === 'string' && hasThai(t) && !hasSourceScriptLeak(t, sl)));
 
+  const aiErrors = [];
   if (env.AI && isAiQuotaAvailable()) {
-    const models = [
-      {
-        id: '@cf/qwen/qwen3-30b-a3b-fp8',
-        extra: { temperature: 0.25, chat_template_kwargs: { enable_thinking: false } }
-      }
-    ];
-    if (!CJK_OR_AUTO_SL.has(sl.toLowerCase())) {
-      models.push({
-        id: '@cf/meta/llama-3.1-8b-instruct-fast',
-        extra: { temperature: 0.25 }
-      });
-    }
-    for (const model of models) {
+    for (const model of TRANSLATION_AI_MODELS) {
       if (quotaHit) break;
       try {
         const out = await env.AI.run(model.id, {
@@ -459,14 +512,21 @@ async function handleTranslateItems(body, env) {
             { role: 'system', content: systemPrompt },
             { role: 'user', content: JSON.stringify(items) }
           ],
-          max_tokens: 1800,
           ...model.extra
         });
-        const parsed = parseJsonStringArray(extractAiText(out), items.length);
+        const rawText = extractAiText(out);
+        const parsed = parseJsonStringArray(rawText, items.length);
         if (validResult(parsed)) {
-          return jsonResponse({ translations: parsed, model: model.id });
+          return jsonResponse({
+            translations: parsed,
+            model: model.id,
+            ...(body.debug && aiErrors.length ? { aiErrors } : {})
+          });
         }
+        aiErrors.push(`${model.id}: invalid/leak (${String(rawText || '').slice(0, 80)})`);
       } catch (e) {
+        const msg = String(e && e.message || e);
+        aiErrors.push(`${model.id}: ${msg.slice(0, 120)}`);
         if (isQuotaError(e)) {
           quotaHit = true;
           markAiQuotaExhausted();
@@ -490,10 +550,15 @@ async function handleTranslateItems(body, env) {
     if (nonEmptyTexts.length > 1) {
       try {
         const batchOut = await translateGtxSingle(nonEmptyTexts.join(SEP), sl, tl);
-        const parts = batchOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((p) => p.trim());
+        const parts = batchOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((p) => cleanGtxScriptLeaks(p));
         if (parts.length === nonEmptyTexts.length && parts.every(hasThai)) {
           nonEmptyIdx.forEach((origIdx, k) => { outArr[origIdx] = parts[k]; });
-          return jsonResponse({ translations: outArr, quotaFallback: quotaHit, model: 'gtx' });
+          return jsonResponse({
+            translations: outArr,
+            quotaFallback: quotaHit,
+            model: 'gtx',
+            ...(aiErrors.length ? { aiErrors } : {})
+          });
         }
       } catch {}
     }
@@ -503,10 +568,15 @@ async function handleTranslateItems(body, env) {
       } catch {}
     }));
     if (nonEmptyIdx.some((i) => hasThai(outArr[i]))) {
-      return jsonResponse({ translations: outArr, quotaFallback: quotaHit, model: 'gtx' });
+      return jsonResponse({
+        translations: outArr,
+        quotaFallback: quotaHit,
+        model: 'gtx',
+        ...(aiErrors.length ? { aiErrors } : {})
+      });
     }
     if (quotaHit) return quotaExceededResponse();
-    return jsonResponse({ error: 'translation failed' }, 502);
+    return jsonResponse({ error: 'translation failed', ...(aiErrors.length ? { aiErrors } : {}) }, 502);
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
     return jsonResponse({ error: String(e && e.message || e) }, 500);
@@ -526,47 +596,324 @@ async function handleTranslate(request, env) {
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
   let quotaHit = !isAiQuotaAvailable();
 
-  // 1. Prefer Cloudflare Workers AI only for non-CJK (Llama-8B corrupts CJK scripts)
-  if (env.AI && isAiQuotaAvailable() && !CJK_OR_AUTO_SL.has(sl.toLowerCase())) {
-    try {
-      const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue. Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation, no explanations or notes.' + translationContext({...body, q})
-          },
-          { role: 'user', content: q }
-        ],
-        max_tokens: 600
-      });
-      const translated = String(out?.response || '').trim();
-      if (translated && hasThai(translated) && !hasSourceScriptLeak(translated, sl)) {
-        return jsonResponse({ translated });
-      }
-    } catch (e) {
-      if (isQuotaError(e)) {
-        quotaHit = true;
-        markAiQuotaExhausted();
+  if (env.AI && isAiQuotaAvailable()) {
+    for (const model of TRANSLATION_AI_MODELS.slice(0, 2)) {
+      if (quotaHit) break;
+      try {
+        const out = await env.AI.run(model.id, {
+          messages: [
+            {
+              role: 'system',
+              content: 'You are an expert Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue (e.g. 3반 -> ห้อง 3, translate SFX meaningfully). Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation with zero Hangul/Kana/Hanzi left.' + translationContext({ ...body, q })
+            },
+            { role: 'user', content: q }
+          ],
+          ...model.extra
+        });
+        const translated = extractAiText(out);
+        if (translated && hasThai(translated) && !hasSourceScriptLeak(translated, sl)) {
+          return jsonResponse({ translated, model: model.id });
+        }
+      } catch (e) {
+        if (isQuotaError(e)) {
+          quotaHit = true;
+          markAiQuotaExhausted();
+        }
       }
     }
   }
 
   // 2. Fallback to Google GTX
   try {
-    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
-    const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!res.ok) {
-      if (quotaHit) return quotaExceededResponse();
-      return jsonResponse({ error: `gtx ${res.status}` }, 502);
-    }
-    const json = await res.json();
-    const translated = Array.isArray(json?.[0])
-      ? json[0].map((seg) => seg?.[0] || '').join('').trim()
-      : '';
-    return jsonResponse({ translated, quotaFallback: quotaHit });
+    const translated = await translateGtxSingle(q, sl, tl);
+    return jsonResponse({ translated, quotaFallback: quotaHit, model: 'gtx' });
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
     return jsonResponse({ error: String(e && e.message || e) }, 500);
+  }
+}
+
+function unwrapSearchHref(rawHref) {
+  const dec = decodeHtmlEntities(rawHref || '');
+  if (!dec) return '';
+  if (/^\/\/duckduckgo\.com\/l\//i.test(dec) || /^https?:\/\/(?:www\.)?duckduckgo\.com\/l\//i.test(dec)) {
+    try {
+      const u = new URL(dec.startsWith('//') ? 'https:' + dec : dec);
+      return u.searchParams.get('uddg') || '';
+    } catch {
+      return '';
+    }
+  }
+  if (dec.startsWith('//')) return 'https:' + dec;
+  return dec;
+}
+
+async function handleSearch(reqUrl) {
+  const q = (reqUrl.searchParams.get('q') || '').trim();
+  if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
+
+  const ddgTask = (async () => {
+    try {
+      const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, {
+        headers: {
+          'User-Agent': IPHONE_UA,
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': 'th,en;q=0.9'
+        },
+        redirect: 'follow'
+      });
+      if (!res.ok) return [];
+      const html = await res.text();
+      const hits = [];
+      const linkRe = /<a\b([^>]*class=["'][^"']*\bresult__a\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi;
+      const matches = [];
+      let m;
+      while ((m = linkRe.exec(html)) !== null) {
+        matches.push({ attrs: m[1], title: decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')), endIdx: linkRe.lastIndex });
+      }
+      for (let i = 0; i < matches.length; i++) {
+        const cur = matches[i];
+        const hrefMatch = cur.attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+        if (!hrefMatch) continue;
+        const cleanUrl = unwrapSearchHref(hrefMatch[1]);
+        if (!isSafePublicHttpUrl(cleanUrl)) continue;
+        let domain = '';
+        try {
+          domain = new URL(cleanUrl).hostname.replace(/^www\./, '').toLowerCase();
+        } catch { continue; }
+        if (!domain || domain === 'duckduckgo.com') continue;
+
+        const nextStart = i + 1 < matches.length ? matches[i + 1].endIdx : html.length;
+        const slice = html.slice(cur.endIdx, Math.min(nextStart, cur.endIdx + 1400));
+        const snipMatch = slice.match(/<(?:a|div)\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+        const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1].replace(/<[^>]+>/g, ' ')) : '';
+        hits.push({
+          title: cur.title || domain,
+          url: cleanUrl,
+          snippet,
+          domain,
+          source: 'web'
+        });
+      }
+      return hits;
+    } catch {
+      return [];
+    }
+  })();
+
+  const mdTask = (async () => {
+    try {
+      const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(q)}&limit=3`, {
+        headers: { 'User-Agent': 'MangaThaiX/6.0' }
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (Array.isArray(data?.data) ? data.data : []).map((m) => {
+        const titles = m?.attributes?.title || {};
+        const title = titles.th || titles.en || Object.values(titles)[0] || 'MangaDex';
+        const descMap = m?.attributes?.description || {};
+        const rawDesc = descMap.th || descMap.en || '';
+        return {
+          title: `${title} — MangaDex`,
+          url: `https://mangadex.org/title/${m.id}`,
+          snippet: String(rawDesc).replace(/\s+/g, ' ').trim().slice(0, 140),
+          domain: 'mangadex.org',
+          source: 'mangadex'
+        };
+      });
+    } catch {
+      return [];
+    }
+  })();
+
+  const [ddgRes, mdRes] = await Promise.all([ddgTask, mdTask]);
+  const merged = [];
+  const seen = new Set();
+  for (const item of [...ddgRes, ...mdRes]) {
+    if (!item?.url || seen.has(item.url)) continue;
+    seen.add(item.url);
+    merged.push(item);
+    if (merged.length >= 15) break;
+  }
+
+  return jsonResponse({ status: 'ok', query: q, results: merged });
+}
+
+function blockedBrowseHtml(targetUrl, status = 403) {
+  const safeUrl = escapeHtmlAttr(targetUrl);
+  const safeUrlJson = JSON.stringify(String(targetUrl || ''));
+  return new Response(
+    `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<style>body{margin:0;background:#0a0910;color:#f1f5f9;font-family:-apple-system,Prompt,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}` +
+    `.box{max-width:360px;background:#15141f;border:1px solid rgba(168,85,247,.35);border-radius:18px;padding:22px;text-align:center;box-shadow:0 14px 36px rgba(0,0,0,.5)}` +
+    `h3{margin:0 0 8px;font-size:16px}p{margin:0 0 16px;font-size:13px;color:#94a3b8;line-height:1.5}` +
+    `a{display:inline-block;padding:10px 16px;border-radius:12px;background:linear-gradient(135deg,#b86eff,#7c3aed);color:#fff;text-decoration:none;font-weight:700;font-size:13px}</style>` +
+    `</head><body><div class="box"><h3>🔒 เว็บนี้ติดระบบป้องกัน (HTTP ${Number(status) || 403})</h3>` +
+    `<p>เว็บต้นทางมีระบบตรวจสอบ Cloudflare/กันบอท จึงไม่สามารถเปิดภายในกรอบเว็บโดยตรงได้</p>` +
+    `<a href="${safeUrl}" target="_blank" rel="noopener">เปิดเว็บนี้ใน Safari โดยตรง ↗</a></div>` +
+    `<script>try{window.parent.postMessage({type:'mangax:blocked',url:${safeUrlJson}},'*');}catch(_e){}<\/script></body></html>`,
+    {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS }
+    }
+  );
+}
+
+function buildBrowseBridgeScript(pageUrl, workerOrigin) {
+  const pJson = JSON.stringify(String(pageUrl || ''));
+  const wJson = JSON.stringify(String(workerOrigin || ''));
+  const blockJson = JSON.stringify(BLOCKED_KEYWORDS);
+  return `<script data-mangax-bridge="1">(function(){` +
+    `if(window.__MANGAX_BRIDGE__)return;window.__MANGAX_BRIDGE__=true;` +
+    `var PAGE_URL=${pJson},WORKER_ORIGIN=${wJson},BLOCK=${blockJson};` +
+    `function unwrap(u){try{var s=String(u||'');if(s.indexOf('/image?')>=0){var pu=new URL(s,WORKER_ORIGIN);var o=pu.searchParams.get('url');if(o)return o;}return s;}catch(_e){return String(u||'');}}` +
+    `function validImg(u){var lo=String(u||'').toLowerCase();if(!/^https?:\\/\\//.test(lo))return false;for(var i=0;i<BLOCK.length;i++){if(lo.indexOf(BLOCK[i])>=0)return false;}return /\\.(jpg|jpeg|png|webp|avif)(\\?.*)?$/i.test(lo)||/[?&](format|type)=(webp|jpg|jpeg|png)/i.test(lo);}` +
+    `document.addEventListener('click',function(e){` +
+    `var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;` +
+    `var raw=(a.getAttribute('href')||'').trim();` +
+    `if(!raw||raw.charAt(0)==='#'||/^(?:javascript|mailto|tel):/i.test(raw))return;` +
+    `var abs='';try{abs=new URL(raw,PAGE_URL).href;}catch(_e){return;}` +
+    `e.preventDefault();e.stopPropagation();` +
+    `var nt=a.target==='_blank'||e.metaKey||e.ctrlKey||e.shiftKey;` +
+    `window.parent.postMessage({type:'mangax:navigate',url:abs,newTab:Boolean(nt)},'*');` +
+    `},true);` +
+    `document.addEventListener('submit',function(e){` +
+    `var f=e.target;if(!f||!f.tagName||f.tagName.toUpperCase()!=='FORM')return;` +
+    `if((f.getAttribute('method')||'GET').toUpperCase()!=='GET')return;` +
+    `e.preventDefault();e.stopPropagation();` +
+    `try{var u=new URL(f.getAttribute('action')||PAGE_URL,PAGE_URL);var fd=new FormData(f);` +
+    `fd.forEach(function(v,k){if(typeof v==='string')u.searchParams.set(k,v);});` +
+    `window.parent.postMessage({type:'mangax:navigate',url:u.href,newTab:false},'*');}catch(_e){}` +
+    `},true);` +
+    `window.open=function(url){if(url){try{window.parent.postMessage({type:'mangax:navigate',url:new URL(String(url),PAGE_URL).href,newTab:true},'*');}catch(_e){}}return null;};` +
+    `function collect(){` +
+    `var imgs=[],seen={};` +
+    `function add(raw){if(!raw||String(raw).indexOf('data:')===0)return;var u=unwrap(raw);try{u=new URL(u,PAGE_URL).href;}catch(_e){return;}if(validImg(u)&&!seen[u]){seen[u]=1;imgs.push(u);}}` +
+    `var scopes=document.querySelectorAll('[data-reader-page],.reader-page-frame,#_imageList,.reading-content,#readerarea,.chapter-content,.container-chapter-reader');` +
+    `if(scopes.length){scopes.forEach(function(sc){sc.querySelectorAll('img').forEach(function(im){var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});});}` +
+    `else{document.querySelectorAll('img').forEach(function(im){if(im.complete&&im.naturalWidth>0&&im.naturalWidth<220)return;var at=['data-url','data-src','data-lazy-src','data-original','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});}` +
+    `var nextU='',prevU='';` +
+    `document.querySelectorAll('a[href]').forEach(function(a){` +
+    `var rh=(a.getAttribute('href')||'').trim();if(!rh||rh.charAt(0)==='#'||/^javascript:/i.test(rh))return;` +
+    `var ah='';try{ah=new URL(rh,PAGE_URL).href;}catch(_e){return;}if(ah===PAGE_URL)return;` +
+    `var lb=((a.textContent||'')+' '+(a.getAttribute('title')||'')+' '+(a.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim();` +
+    `var rl=(a.getAttribute('rel')||'').toLowerCase();` +
+    `if(!nextU&&(/\\bnext\\b/.test(rl)||/(?:다음화|다음\\s*화|next\\s*(?:chapter|ep|episode)|^\\s*next\\s*$)/i.test(lb)))nextU=ah;` +
+    `else if(!prevU&&(/\\bprev(?:ious)?\\b/.test(rl)||/(?:이전화|이전\\s*화|prev(?:ious)?\\s*(?:chapter|ep|episode)|^\\s*prev(?:ious)?\\s*$)/i.test(lb)))prevU=ah;` +
+    `});` +
+    `window.parent.postMessage({type:'mangax:pageinfo',url:PAGE_URL,title:document.title||'',images:imgs,imageCount:imgs.length,nextChapterUrl:nextU,prevChapterUrl:prevU},'*');` +
+    `}` +
+    `if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){collect();setTimeout(collect,900);});}else{collect();setTimeout(collect,900);}` +
+    `window.addEventListener('message',function(e){if(e.data&&e.data.type==='mangax:extract')collect();});` +
+    `})();<\/script>`;
+}
+
+function rewriteHtmlForBrowse(html, finalUrl, workerOrigin) {
+  let out = String(html || '')
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options)\b[^>]*>/gi, '')
+    .replace(/<base\b[^>]*>/gi, '');
+
+  const makeProxy = (rawVal) => {
+    const clean = decodeHtmlEntities(String(rawVal || '').replace(/\\\//g, '/'));
+    if (!clean || /^data:/i.test(clean) || clean.includes('/image?url=')) return null;
+    const abs = resolveUrl(clean, finalUrl);
+    if (!abs || !isSafePublicHttpUrl(abs)) return null;
+    return `${workerOrigin}/image?url=${encodeURIComponent(abs)}&referer=${encodeURIComponent(finalUrl)}`;
+  };
+
+  out = out.replace(/<img\b([^>]*)>/gi, (full, attrs) => {
+    let newAttrs = attrs;
+    let lazyProxied = '';
+    for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original']) {
+      const re = new RegExp(`(\\b${attr}\\s*=\\s*)(["'])([^"']*)\\2`, 'i');
+      newAttrs = newAttrs.replace(re, (m, pre, q, val) => {
+        const px = makeProxy(val);
+        if (px) {
+          if (!lazyProxied) lazyProxied = px;
+          return `${pre}${q}${escapeHtmlAttr(px)}${q}`;
+        }
+        return m;
+      });
+    }
+    let hasRealSrc = false;
+    newAttrs = newAttrs.replace(/(\bsrc\s*=\s*)(["'])([^"']*)\2/i, (m, pre, q, val) => {
+      const isDummy = !val || /^data:/i.test(val) || /(?:blank\.gif|spacer|placeholder|loading)/i.test(val);
+      if (isDummy && lazyProxied) {
+        hasRealSrc = true;
+        return `${pre}${q}${escapeHtmlAttr(lazyProxied)}${q}`;
+      }
+      const px = makeProxy(val);
+      if (px) {
+        hasRealSrc = true;
+        return `${pre}${q}${escapeHtmlAttr(px)}${q}`;
+      }
+      hasRealSrc = Boolean(val);
+      return m;
+    });
+    if (!hasRealSrc && lazyProxied) {
+      newAttrs = ` src="${escapeHtmlAttr(lazyProxied)}"${newAttrs}`;
+    }
+    return `<img${newAttrs}>`;
+  });
+
+  const headInject = `<base href="${escapeHtmlAttr(finalUrl)}">\n${buildBrowseBridgeScript(finalUrl, workerOrigin)}`;
+  if (/<head\b[^>]*>/i.test(out)) {
+    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}\n${headInject}`);
+  } else {
+    out = `${headInject}\n${out}`;
+  }
+  return out;
+}
+
+async function handleBrowse(reqUrl) {
+  const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
+  if (!isSafePublicHttpUrl(targetUrl)) {
+    return jsonResponse({ error: 'Forbidden or invalid URL' }, 403);
+  }
+  try {
+    const res = await fetch(targetUrl, {
+      headers: {
+        'User-Agent': IPHONE_UA,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
+        'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,th;q=0.6'
+      },
+      redirect: 'follow'
+    });
+    const finalUrl = res.url || targetUrl;
+    if (!isSafePublicHttpUrl(finalUrl)) {
+      return jsonResponse({ error: 'Forbidden redirect target' }, 403);
+    }
+    const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+    if (ctype.startsWith('image/')) {
+      const proxySrc = `${reqUrl.origin}/image?url=${encodeURIComponent(finalUrl)}&referer=${encodeURIComponent(finalUrl)}`;
+      return new Response(
+        `<!doctype html><html><body style="margin:0;background:#0a0910;display:flex;justify-content:center;"><img src="${escapeHtmlAttr(proxySrc)}" style="max-width:100%;height:auto;"></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS } }
+      );
+    }
+    const html = await res.text();
+    const headLower = html.slice(0, 6000).toLowerCase();
+    const isCf = res.status === 403 || res.status === 503 ||
+      headLower.includes('cf-browser-verification') ||
+      headLower.includes('challenges.cloudflare.com') ||
+      headLower.includes('just a moment...');
+    if (isCf) {
+      return blockedBrowseHtml(finalUrl, res.status);
+    }
+    if (!res.ok) {
+      return blockedBrowseHtml(finalUrl, res.status);
+    }
+    const rewritten = rewriteHtmlForBrowse(html, finalUrl, reqUrl.origin);
+    return new Response(rewritten, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS
+      }
+    });
+  } catch (err) {
+    return jsonResponse({ error: String(err && err.message || err) }, 502);
   }
 }
 
@@ -580,6 +927,14 @@ export default {
 
     if (reqUrl.pathname === '/health' || reqUrl.pathname === '/') {
       return jsonResponse({ status: 'online', service: 'MangaThai X Edge Worker' });
+    }
+
+    if (reqUrl.pathname === '/search' && request.method === 'GET') {
+      return handleSearch(reqUrl);
+    }
+
+    if (reqUrl.pathname === '/browse' && request.method === 'GET') {
+      return handleBrowse(reqUrl);
     }
 
     if (reqUrl.pathname === '/ocr' && request.method === 'POST') {
@@ -630,6 +985,7 @@ export default {
     if (reqUrl.pathname === '/extract') {
       const targetUrl = reqUrl.searchParams.get('url');
       if (!targetUrl) return jsonResponse({ error: 'Missing url parameter' }, 400);
+      if (!isSafePublicHttpUrl(targetUrl)) return jsonResponse({ error: 'Forbidden URL' }, 403);
 
       // Native MangaDex public API support (works from any production origin with CORS)
       const mdMatch = targetUrl.match(/mangadex\.org\/chapter\/([0-9a-f-]{36})/i);
@@ -665,7 +1021,7 @@ export default {
       try {
         const res = await fetch(targetUrl, {
           headers: {
-            'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+            'User-Agent': IPHONE_UA,
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,th;q=0.6'
           },
@@ -697,10 +1053,11 @@ export default {
       const imgUrl = reqUrl.searchParams.get('url');
       const referer = reqUrl.searchParams.get('referer') || '';
       if (!imgUrl) return new Response('Missing url', { status: 400, headers: CORS_HEADERS });
+      if (!isSafePublicHttpUrl(imgUrl)) return new Response('Forbidden url', { status: 403, headers: CORS_HEADERS });
 
       try {
         const headers = {
-          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+          'User-Agent': IPHONE_UA,
           'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
         };
         if (referer) headers['Referer'] = referer;

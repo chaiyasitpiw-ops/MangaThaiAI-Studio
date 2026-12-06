@@ -395,7 +395,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
     const interpR = new Float32Array(bw * bh);
     const interpG = new Float32Array(bw * bh);
     const interpB = new Float32Array(bw * bh);
-    const isBusyArt = edgeStdDev > 42;
+    const isBusyArt = edgeStdDev > 24;
     const inkMask = isBusyArt ? new Uint8Array(bw * bh) : null;
 
     for (let iy = 0; iy < bh; iy++) {
@@ -432,7 +432,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
         if (isBusyArt) {
           const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
           const dist = Math.abs(data[idx] - ir) + Math.abs(data[idx + 1] - ig) + Math.abs(data[idx + 2] - ib);
-          if (dist > 90) inkMask[k] = 1;
+          if (dist > 82) inkMask[k] = 1;
         }
       }
     }
@@ -460,7 +460,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
         const smoothAlpha = t * t * (3 - 2 * t);
         const k = iy * bw + ix;
         const blend = isBusyArt
-          ? smoothAlpha * (dilatedMask[k] ? 0.94 : 0.20)
+          ? smoothAlpha * (dilatedMask[k] ? 0.94 : 0.06)
           : smoothAlpha;
         const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
         data[idx] = Math.round(data[idx] * (1 - blend) + interpR[k] * blend);

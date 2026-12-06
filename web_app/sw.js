@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v5.0 (Seamless Pixel Erasure + Step Auto-Scroll + MangaX UI)
-const CACHE_NAME = 'mangathai-x-v5.0.0';
+// MangaThai X — Offline-First Service Worker v6.0 (Gemma 4 AI + SFX Blend + Multi-Tab Browser)
+const CACHE_NAME = 'mangathai-x-v6.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const CORE_ASSETS = [
   './js/ocr-paddle.js',
   './js/translator-offline.js',
   './js/url-fetcher.js',
+  './js/browser-tabs.js',
   './js/reader-editor.js',
   './js/app.js',
   './assets/icon-192.png',

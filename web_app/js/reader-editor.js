@@ -63,7 +63,16 @@ function formatClock(totalSec) {
   return `${m}:${rem}`;
 }
 
-export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl, onSettingsChanged, onOpenGlossary }) {
+export function createReaderEditor({
+  showToast,
+  onLibraryChanged,
+  onOpenNextUrl,
+  onSettingsChanged,
+  onOpenGlossary,
+  onOpenBrowserUrl,
+  onOpenTabsSwitcher,
+  onOverlayVisibilityChanged
+}) {
   const state = {
     series: null,
     chapter: null,
@@ -140,10 +149,12 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl,
   const btnAutoScrollFaster = document.getElementById('btnAutoScrollFaster');
   const btnAutoScrollStop = document.getElementById('btnAutoScrollStop');
 
+  const readerHostPill = document.getElementById('readerHostPill');
   const readerDomainText = document.getElementById('readerDomainText');
   const effectsDomainLabel = document.getElementById('effectsDomainLabel');
   const btnReaderDomainRecheck = document.getElementById('btnReaderDomainRecheck');
   const btnReaderAutoScroll = document.getElementById('btnReaderAutoScroll');
+  const btnReaderTabs = document.getElementById('btnReaderTabs');
   const btnReaderEffectsBtn = document.getElementById('btnReaderEffectsBtn');
 
   const readerMascot = document.getElementById('readerMascot');
@@ -707,6 +718,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl,
     drawer.classList.remove('open');
     overlay.classList.remove('chrome-hidden');
     overlay.classList.add('open');
+    document.body.classList.add('overlay-active');
+    onOverlayVisibilityChanged?.();
 
     await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
     if (generation !== state.readerGeneration) return;
@@ -739,6 +752,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl,
     stopEtaTicker();
     queueBar.style.display = 'none';
     overlay.classList.remove('open');
+    document.body.classList.remove('overlay-active');
+    onOverlayVisibilityChanged?.();
     saveReadingProgress().catch(() => {});
     onLibraryChanged?.();
   }
@@ -1165,18 +1180,25 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl,
           }
         });
       } else {
-        const prevPage = idx > 0 ? state.pages[idx - 1] : null;
-        const prevContext = (prevPage?.bubbles || [])
-          .map((b) => (b.thai || '').trim())
-          .filter(Boolean)
-          .slice(-4);
+        const prevContext = [];
+        for (let pIdx = Math.max(0, idx - 3); pIdx < idx; pIdx++) {
+          for (const b of (state.pages[pIdx]?.bubbles || [])) {
+            const orig = (b?.original || '').replace(/\s+/g, ' ').trim();
+            const thai = (b?.thai || '').replace(/\s+/g, ' ').trim();
+            if (thai) {
+              prevContext.push(orig ? `${orig} => ${thai}` : thai);
+            }
+          }
+        }
         result = await translatePageOffline(src, {
           sourceLang: series?.sourceLang || settings.sourceLang,
           sourceUrl: chapter?.sourceUrl || '',
           titleHint: `${series?.title || ''} ${chapter?.title || ''}`.trim(),
+          seriesTitle: series?.title || '',
+          chapterTitle: chapter?.title || '',
           tone: series?.tone || settings.tone,
           glossary,
-          prevContext,
+          prevContext: prevContext.slice(-8),
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
           ocrEngine: settings.ocrEngine || 'paddle',
@@ -1729,7 +1751,21 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl,
   }
 
   document.getElementById('btnReaderRecheckMissing')?.addEventListener('click', runRecheckMissing);
-  btnReaderDomainRecheck?.addEventListener('click', runRecheckMissing);
+  btnReaderDomainRecheck?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    runRecheckMissing();
+  });
+  readerHostPill?.addEventListener('click', (e) => {
+    if (e.target?.closest?.('#btnReaderDomainRecheck')) return;
+    const url = state.chapter?.sourceUrl || '';
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    closeReader();
+    onOpenBrowserUrl?.(url);
+  });
+  btnReaderTabs?.addEventListener('click', () => {
+    closeReader();
+    onOpenTabsSwitcher?.();
+  });
   effRunRecheckBtn?.addEventListener('click', runRecheckMissing);
   btnModalRecheckMissing?.addEventListener('click', runRecheckMissing);
 

@@ -1,0 +1,892 @@
+/**
+ * MangaThai X v6.0 — Interactive Multi-Tab In-App Web Browser & Google-Style Search
+ */
+
+import { getSettings } from './db.js';
+
+const STORAGE_TABS_KEY = 'mangathai_x_browser_tabs_v1';
+const STORAGE_HISTORY_KEY = 'mangathai_x_browser_history_v1';
+const MAX_TABS = 15;
+const MAX_MOUNTED_IFRAMES = 4;
+const MAX_TAB_HISTORY = 25;
+const MAX_RECENT_HISTORY = 12;
+
+const QUICK_SITES = [
+  { name: 'Newxtoon5', desc: 'มันฮวา / เว็บตูนยอดฮิต', url: 'https://newxtoon5.com/', badge: 'NX', color: '#7c3aed' },
+  { name: 'MangaDex', desc: 'คลังมังงะนานาชาติ', url: 'https://mangadex.org/', badge: 'MD', color: '#ea580c' },
+  { name: 'Webtoons', desc: 'การ์ตูนแนวตั้งทางการ', url: 'https://www.webtoons.com/', badge: 'WT', color: '#16a34a' },
+  { name: 'MangaPlus', desc: 'มังงะโชเน็นลิขสิทธิ์แท้', url: 'https://mangaplus.shueisha.co.jp/', badge: 'MP', color: '#dc2626' }
+];
+
+const QUICK_SEARCHES = [
+  'newxtoon',
+  'Solo Leveling manga',
+  'Lookism manhwa',
+  'Omniscient Reader'
+];
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function makeId(prefix = 'tab') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getHostname(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+export function classifyOmniboxInput(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { kind: 'empty', query: '' };
+
+  let urlCandidate = '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    urlCandidate = trimmed;
+  } else if (!/\s/.test(trimmed) && /^([a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost|127\.0\.0\.1)(?::\d+)?(?:[\/?#].*)?$/i.test(trimmed)) {
+    urlCandidate = /^(?:localhost|127\.0\.0\.1)\b/i.test(trimmed) ? `http://${trimmed}` : `https://${trimmed}`;
+  } else {
+    return { kind: 'search', query: trimmed };
+  }
+
+  try {
+    const u = new URL(urlCandidate);
+    const path = u.pathname.toLowerCase();
+    const isMangaDexChapter = /(?:^|\.)mangadex\.org$/i.test(u.hostname) && /^\/chapter\//i.test(path);
+    const isChapterPath = /\/chapters?(?:\/|$)|\/ch(?:ap(?:ter)?)?[-_.]?\d+|\/ep(?:isode)?[-_\/.]?\d+|\/read\/|\/view\/|\.html?$/i.test(path);
+    if (isMangaDexChapter || isChapterPath) {
+      return { kind: 'chapter', url: u.href };
+    }
+    return { kind: 'browse', url: u.href };
+  } catch {
+    return { kind: 'search', query: trimmed };
+  }
+}
+
+function normalizeBrowserOmnibox(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { kind: 'empty' };
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return { kind: 'url', url: new URL(trimmed).href };
+    } catch {
+      return { kind: 'search', query: trimmed };
+    }
+  }
+  if (!/\s/.test(trimmed) && /^([a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost|127\.0\.0\.1)(?::\d+)?(?:[\/?#].*)?$/i.test(trimmed)) {
+    const proto = /^(?:localhost|127\.0\.0\.1)\b/i.test(trimmed) ? 'http://' : 'https://';
+    try {
+      return { kind: 'url', url: new URL(proto + trimmed).href };
+    } catch {
+      return { kind: 'search', query: trimmed };
+    }
+  }
+  return { kind: 'search', query: trimmed };
+}
+
+function createFreshTab(overrides = {}) {
+  return {
+    id: makeId('tab'),
+    mode: 'home',
+    title: 'แท็บใหม่',
+    url: '',
+    query: '',
+    history: [],
+    historyIndex: -1,
+    searchResults: [],
+    detectedImages: [],
+    detectedNextUrl: '',
+    detectedPrevUrl: '',
+    blocked: false,
+    updatedAt: Date.now(),
+    ...overrides
+  };
+}
+
+export function createBrowserTabs({
+  showToast,
+  onOpenChapterImages,
+  onOpenChapterUrl,
+  onOverlayVisibilityChanged
+}) {
+  const overlay = document.getElementById('browserOverlay');
+  const progressBar = document.getElementById('browserProgressBar');
+  const progressFill = document.getElementById('browserProgressFill');
+  const btnBack = document.getElementById('btnBrowserBack');
+  const btnForward = document.getElementById('btnBrowserForward');
+  const addressForm = document.getElementById('browserAddressForm');
+  const addressInput = document.getElementById('browserAddressInput');
+  const btnReload = document.getElementById('btnBrowserReload');
+  const btnClose = document.getElementById('btnBrowserClose');
+
+  const startView = document.getElementById('browserStartView');
+  const searchView = document.getElementById('browserSearchView');
+  const searchMeta = document.getElementById('browserSearchMeta');
+  const searchResultsEl = document.getElementById('browserSearchResults');
+  const webView = document.getElementById('browserWebView');
+
+  const chapterBanner = document.getElementById('browserChapterBanner');
+  const chapterBannerText = document.getElementById('browserChapterBannerText');
+  const btnTranslateBanner = document.getElementById('btnBrowserTranslateBanner');
+
+  const btnBottomBack = document.getElementById('btnBrowserBottomBack');
+  const btnBottomForward = document.getElementById('btnBrowserBottomForward');
+  const btnHome = document.getElementById('btnBrowserHome');
+  const btnTranslatePage = document.getElementById('btnBrowserTranslatePage');
+  const btnTabsToggle = document.getElementById('btnBrowserTabsToggle');
+  const browserTabCount = document.getElementById('browserTabCount');
+  const btnNewTab = document.getElementById('btnBrowserNewTab');
+
+  const tabsModal = document.getElementById('browserTabsModal');
+  const btnCloseTabsModal = document.getElementById('btnCloseBrowserTabsModal');
+  const btnModalNewTab = document.getElementById('btnBrowserModalNewTab');
+  const btnCloseAllTabs = document.getElementById('btnBrowserCloseAllTabs');
+  const tabsGrid = document.getElementById('browserTabsGrid');
+
+  const navBadge = document.getElementById('navBrowserTabBadge');
+  const readerTabCount = document.getElementById('readerTabCount');
+
+  let state = loadPersistedState();
+  let recentHistory = loadRecentHistory();
+  let searchSeq = 0;
+
+  function loadPersistedState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_TABS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.tabs) && parsed.tabs.length) {
+          const tabs = parsed.tabs.slice(0, MAX_TABS).map((t) => createFreshTab({
+            ...t,
+            detectedImages: [],
+            detectedNextUrl: '',
+            detectedPrevUrl: '',
+            blocked: false
+          }));
+          const activeId = tabs.some((t) => t.id === parsed.activeTabId) ? parsed.activeTabId : tabs[0].id;
+          return { tabs, activeTabId: activeId };
+        }
+      }
+    } catch {}
+    const initial = createFreshTab();
+    return { tabs: [initial], activeTabId: initial.id };
+  }
+
+  function saveState() {
+    try {
+      const compactTabs = state.tabs.slice(0, MAX_TABS).map((t) => ({
+        id: t.id,
+        mode: t.mode,
+        title: (t.title || 'แท็บใหม่').slice(0, 120),
+        url: t.url || '',
+        query: t.query || '',
+        history: Array.isArray(t.history) ? t.history.slice(-MAX_TAB_HISTORY) : [],
+        historyIndex: Number.isFinite(t.historyIndex) ? t.historyIndex : -1,
+        searchResults: Array.isArray(t.searchResults) ? t.searchResults.slice(0, 15) : [],
+        updatedAt: t.updatedAt || Date.now()
+      }));
+      localStorage.setItem(STORAGE_TABS_KEY, JSON.stringify({
+        activeTabId: state.activeTabId,
+        tabs: compactTabs
+      }));
+    } catch {}
+  }
+
+  function loadRecentHistory() {
+    try {
+      const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_HISTORY) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function pushRecentHistory(entry) {
+    if (!entry?.label) return;
+    recentHistory = [
+      { ...entry, ts: Date.now() },
+      ...recentHistory.filter((item) => item.value !== entry.value || item.kind !== entry.kind)
+    ].slice(0, MAX_RECENT_HISTORY);
+    try {
+      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(recentHistory));
+    } catch {}
+  }
+
+  function getActiveTab() {
+    return state.tabs.find((t) => t.id === state.activeTabId) || state.tabs[0];
+  }
+
+  function getWorkerBase() {
+    const w = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+    return w;
+  }
+
+  function getBrowseProxyUrl(targetUrl) {
+    const workerBase = getWorkerBase();
+    if (!workerBase) return targetUrl;
+    return `${workerBase}/browse?url=${encodeURIComponent(targetUrl)}`;
+  }
+
+  function setLoadingProgress(active, pct = 65) {
+    if (!progressBar || !progressFill) return;
+    progressBar.classList.toggle('active', Boolean(active));
+    progressFill.style.width = active ? `${Math.min(98, Math.max(10, pct))}%` : '0%';
+  }
+
+  function updateTabCountBadges() {
+    const countText = String(state.tabs.length);
+    if (browserTabCount) browserTabCount.textContent = countText;
+    if (navBadge) {
+      navBadge.textContent = countText;
+      navBadge.style.display = state.tabs.length > 0 ? 'inline-flex' : 'none';
+    }
+    if (readerTabCount) readerTabCount.textContent = countText;
+  }
+
+  function syncNavButtons(tab) {
+    const canBack = Boolean(tab && tab.historyIndex > 0);
+    const canForward = Boolean(tab && tab.historyIndex >= 0 && tab.historyIndex < tab.history.length - 1);
+    if (btnBack) btnBack.disabled = !canBack;
+    if (btnForward) btnForward.disabled = !canForward;
+    if (btnBottomBack) btnBottomBack.disabled = !canBack;
+    if (btnBottomForward) btnBottomForward.disabled = !canForward;
+    if (btnReload) btnReload.disabled = !tab || tab.mode === 'home';
+    if (btnTranslatePage) btnTranslatePage.disabled = !tab || tab.mode !== 'web' || !tab.url;
+  }
+
+  function syncChapterBanner(tab) {
+    if (!chapterBanner || !chapterBannerText) return;
+    const count = tab?.mode === 'web' && !tab.blocked ? (tab.detectedImages?.length || 0) : 0;
+    if (count >= 2) {
+      chapterBannerText.textContent = `พบ ${count} รูปมังงะในหน้านี้ • กดเพื่อแปลเป็นไทยทั้งตอน`;
+      chapterBanner.style.display = 'flex';
+    } else {
+      chapterBanner.style.display = 'none';
+    }
+  }
+
+  function renderStartView() {
+    if (!startView) return;
+    const quickHtml = QUICK_SITES.map((s) => `
+      <button type="button" class="browser-site-card" data-browse-url="${escapeHtml(s.url)}">
+        <span class="browser-site-badge" style="background:${s.color};">${escapeHtml(s.badge)}</span>
+        <span class="browser-site-meta">
+          <strong>${escapeHtml(s.name)}</strong>
+          <span>${escapeHtml(s.desc)}</span>
+        </span>
+      </button>
+    `).join('');
+
+    const chipsHtml = QUICK_SEARCHES.map((q) => `
+      <button type="button" class="link-pill browser-search-chip" data-search-q="${escapeHtml(q)}">🔎 ${escapeHtml(q)}</button>
+    `).join('');
+
+    const historyHtml = recentHistory.length
+      ? recentHistory.map((h) => `
+        <button type="button" class="browser-history-item" data-hist-kind="${escapeHtml(h.kind)}" data-hist-val="${escapeHtml(h.value)}">
+          <span>${h.kind === 'search' ? '🔎' : '🌐'}</span>
+          <span class="browser-history-label">${escapeHtml(h.label)}</span>
+          <span class="browser-history-sub">${escapeHtml(h.sub || '')}</span>
+        </button>
+      `).join('')
+      : '<div class="empty-hint" style="padding:10px 0;">ยังไม่มีประวัติค้นหาหรือเข้าชมเว็บ</div>';
+
+    startView.innerHTML = `
+      <div class="browser-start-hero">
+        <div class="browser-start-logo"><span>MANGA</span><b>X</b></div>
+        <p>ค้นหาเหมือน Google หรือเปิดเว็บมังงะหลายแท็บพร้อมกัน แล้วแตะแปลทั้งตอนได้ทันที</p>
+      </div>
+      <div class="browser-section-label">เว็บยอดนิยม</div>
+      <div class="browser-site-grid">${quickHtml}</div>
+      <div class="browser-section-label" style="margin-top:16px;">ค้นหาด่วน</div>
+      <div class="quick-links" style="margin-top:6px;">${chipsHtml}</div>
+      <div class="browser-section-label" style="margin-top:16px;">ล่าสุด</div>
+      <div class="browser-history-list">${historyHtml}</div>
+    `;
+
+    startView.querySelectorAll('[data-browse-url]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        navigateActiveToUrl(btn.dataset.browseUrl);
+      });
+    });
+    startView.querySelectorAll('[data-search-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        navigateActiveToSearch(btn.dataset.searchQ);
+      });
+    });
+    startView.querySelectorAll('[data-hist-val]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.histKind === 'search') navigateActiveToSearch(btn.dataset.histVal);
+        else navigateActiveToUrl(btn.dataset.histVal);
+      });
+    });
+  }
+
+  function renderSearchView(tab, loading = false, errorMsg = '') {
+    if (!searchView || !searchMeta || !searchResultsEl) return;
+    if (loading) {
+      searchMeta.textContent = `กำลังค้นหา "${tab.query}"...`;
+      searchResultsEl.innerHTML = `
+        <div class="browser-search-skeleton"></div>
+        <div class="browser-search-skeleton"></div>
+        <div class="browser-search-skeleton"></div>
+      `;
+      return;
+    }
+    if (errorMsg) {
+      searchMeta.textContent = `ค้นหา "${tab.query}"`;
+      searchResultsEl.innerHTML = `<div class="notice-box" style="display:block;">${escapeHtml(errorMsg)}</div>`;
+      return;
+    }
+    const items = Array.isArray(tab.searchResults) ? tab.searchResults : [];
+    searchMeta.textContent = `ผลการค้นหา "${tab.query}" (${items.length} รายการ)`;
+    if (!items.length) {
+      searchResultsEl.innerHTML = `<div class="empty-hint" style="padding:24px 0;">ไม่พบผลลัพธ์ ลองค้นคำอื่นหรือวาง URL เว็บโดยตรง</div>`;
+      return;
+    }
+    searchResultsEl.innerHTML = items.map((item) => `
+      <article class="browser-result-card">
+        <div class="browser-result-domain">
+          <span class="browser-result-badge ${item.source === 'mangadex' ? 'md' : ''}">${item.source === 'mangadex' ? 'MangaDex' : escapeHtml(item.domain || 'Web')}</span>
+        </div>
+        <button type="button" class="browser-result-title" data-open-url="${escapeHtml(item.url)}">${escapeHtml(item.title || item.url)}</button>
+        ${item.snippet ? `<p class="browser-result-snippet">${escapeHtml(item.snippet)}</p>` : ''}
+        <div class="browser-result-url">${escapeHtml(item.url)}</div>
+        <div class="browser-result-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-open-url="${escapeHtml(item.url)}">เปิดในแท็บนี้</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-newtab-url="${escapeHtml(item.url)}">↗ เปิดแท็บใหม่</button>
+        </div>
+      </article>
+    `).join('');
+
+    searchResultsEl.querySelectorAll('[data-open-url]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateActiveToUrl(btn.dataset.openUrl));
+    });
+    searchResultsEl.querySelectorAll('[data-newtab-url]').forEach((btn) => {
+      btn.addEventListener('click', () => openUrl(btn.dataset.newtabUrl, { newTab: true }));
+    });
+  }
+
+  function pruneStaleIframes() {
+    if (!webView) return;
+    const frames = [...webView.querySelectorAll('iframe.browser-frame')];
+    const validIds = new Set(state.tabs.filter((t) => t.mode === 'web').map((t) => t.id));
+    for (const f of frames) {
+      if (!validIds.has(f.dataset.tabId)) f.remove();
+    }
+    const remaining = [...webView.querySelectorAll('iframe.browser-frame')];
+    if (remaining.length <= MAX_MOUNTED_IFRAMES) return;
+    const byRecency = [...state.tabs]
+      .filter((t) => t.mode === 'web')
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const keepIds = new Set(byRecency.slice(0, MAX_MOUNTED_IFRAMES).map((t) => t.id));
+    keepIds.add(state.activeTabId);
+    for (const f of remaining) {
+      if (!keepIds.has(f.dataset.tabId)) f.remove();
+    }
+  }
+
+  function ensureTabIframe(tab, forceReload = false) {
+    if (!webView || !tab?.url) return null;
+    let frame = webView.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tab.id)}"]`);
+    const targetSrc = getBrowseProxyUrl(tab.url);
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.className = 'browser-frame';
+      frame.dataset.tabId = tab.id;
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin allow-popups');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.addEventListener('load', () => {
+        if (tab.id === state.activeTabId) setLoadingProgress(false);
+        try {
+          frame.contentWindow?.postMessage({ type: 'mangax:extract' }, '*');
+        } catch {}
+      });
+      webView.appendChild(frame);
+      pruneStaleIframes();
+    }
+    if (forceReload || frame.dataset.targetUrl !== tab.url) {
+      frame.dataset.targetUrl = tab.url;
+      setLoadingProgress(true, 62);
+      frame.src = targetSrc;
+    }
+    return frame;
+  }
+
+  function syncActiveView() {
+    const tab = getActiveTab();
+    if (!tab) return;
+    updateTabCountBadges();
+    syncNavButtons(tab);
+    syncChapterBanner(tab);
+
+    if (addressInput) {
+      addressInput.value = tab.mode === 'search' ? tab.query : tab.mode === 'web' ? tab.url : '';
+    }
+
+    if (startView) startView.style.display = tab.mode === 'home' ? 'block' : 'none';
+    if (searchView) searchView.style.display = tab.mode === 'search' ? 'block' : 'none';
+    if (webView) webView.style.display = tab.mode === 'web' ? 'block' : 'none';
+
+    if (tab.mode === 'home') {
+      setLoadingProgress(false);
+      renderStartView();
+    } else if (tab.mode === 'search') {
+      setLoadingProgress(false);
+      renderSearchView(tab);
+    } else if (tab.mode === 'web') {
+      const frame = ensureTabIframe(tab);
+      webView.querySelectorAll('iframe.browser-frame').forEach((f) => {
+        f.style.display = f === frame ? 'block' : 'none';
+      });
+    }
+    renderTabsModal();
+  }
+
+  function pushTabHistoryEntry(tab, entry) {
+    if (!tab) return;
+    const base = Array.isArray(tab.history) ? tab.history.slice(0, tab.historyIndex + 1) : [];
+    const last = base[base.length - 1];
+    if (last && last.mode === entry.mode && last.url === entry.url && last.query === entry.query) {
+      tab.historyIndex = base.length - 1;
+      tab.history = base;
+      return;
+    }
+    base.push({ mode: entry.mode, url: entry.url || '', query: entry.query || '' });
+    if (base.length > MAX_TAB_HISTORY) base.shift();
+    tab.history = base;
+    tab.historyIndex = base.length - 1;
+  }
+
+  async function runSearchOnTab(tab, query, pushHist = true) {
+    const q = String(query || '').trim();
+    if (!q || !tab) return;
+    tab.mode = 'search';
+    tab.query = q;
+    tab.url = '';
+    tab.title = `ค้นหา: ${q}`;
+    tab.detectedImages = [];
+    tab.detectedNextUrl = '';
+    tab.detectedPrevUrl = '';
+    tab.blocked = false;
+    tab.updatedAt = Date.now();
+    if (pushHist) pushTabHistoryEntry(tab, { mode: 'search', query: q });
+    pushRecentHistory({ kind: 'search', value: q, label: q, sub: 'ค้นหาเว็บ' });
+    saveState();
+
+    const seq = ++searchSeq;
+    if (tab.id === state.activeTabId) {
+      syncActiveView();
+      renderSearchView(tab, true);
+      setLoadingProgress(true, 55);
+    }
+
+    const workerBase = getWorkerBase();
+    if (!workerBase) {
+      if (tab.id === state.activeTabId) {
+        setLoadingProgress(false);
+        renderSearchView(tab, false, 'กรุณาตั้งค่า Cloudflare Worker URL ในหน้าตั้งค่าก่อนใช้ค้นหา');
+      }
+      return;
+    }
+
+    try {
+      const res = await fetch(`${workerBase}/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
+      const data = await res.json();
+      if (seq !== searchSeq && tab.id === state.activeTabId) return;
+      tab.searchResults = Array.isArray(data?.results) ? data.results : [];
+      tab.updatedAt = Date.now();
+      saveState();
+      if (tab.id === state.activeTabId) {
+        setLoadingProgress(false);
+        renderSearchView(tab, false);
+      }
+    } catch (err) {
+      if (tab.id === state.activeTabId) {
+        setLoadingProgress(false);
+        renderSearchView(tab, false, `ค้นหาไม่สำเร็จ: ${err?.message || err}`);
+      }
+    }
+  }
+
+  function loadUrlOnTab(tab, url, { pushHist = true, forceReload = false } = {}) {
+    if (!tab || !url) return;
+    let cleanUrl = String(url).trim();
+    try {
+      cleanUrl = new URL(cleanUrl).href;
+    } catch {
+      return;
+    }
+    const host = getHostname(cleanUrl) || cleanUrl;
+    tab.mode = 'web';
+    tab.url = cleanUrl;
+    tab.query = '';
+    tab.title = tab.url === cleanUrl && tab.title && tab.title !== 'แท็บใหม่' ? tab.title : host;
+    tab.detectedImages = [];
+    tab.detectedNextUrl = '';
+    tab.detectedPrevUrl = '';
+    tab.blocked = false;
+    tab.updatedAt = Date.now();
+    if (pushHist) pushTabHistoryEntry(tab, { mode: 'web', url: cleanUrl });
+    pushRecentHistory({ kind: 'url', value: cleanUrl, label: host, sub: cleanUrl.slice(0, 60) });
+    saveState();
+    if (tab.id === state.activeTabId) {
+      syncActiveView();
+      if (forceReload) ensureTabIframe(tab, true);
+    }
+  }
+
+  function navigateActiveToUrl(url) {
+    const tab = getActiveTab();
+    loadUrlOnTab(tab, url, { pushHist: true });
+  }
+
+  function navigateActiveToSearch(query) {
+    const tab = getActiveTab();
+    runSearchOnTab(tab, query, true);
+  }
+
+  function addTab({ makeActive = true, mode = 'home' } = {}) {
+    if (state.tabs.length >= MAX_TABS) {
+      const nonActive = state.tabs.filter((t) => t.id !== state.activeTabId).sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+      if (nonActive.length) closeTabById(nonActive[0].id);
+    }
+    const tab = createFreshTab({ mode });
+    state.tabs.push(tab);
+    if (makeActive) state.activeTabId = tab.id;
+    saveState();
+    syncActiveView();
+    return tab;
+  }
+
+  function switchToTab(tabId) {
+    if (!state.tabs.some((t) => t.id === tabId)) return;
+    state.activeTabId = tabId;
+    const tab = getActiveTab();
+    if (tab) tab.updatedAt = Date.now();
+    saveState();
+    syncActiveView();
+  }
+
+  function closeTabById(tabId) {
+    const frame = webView?.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tabId)}"]`);
+    if (frame) frame.remove();
+    const idx = state.tabs.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    state.tabs.splice(idx, 1);
+    if (!state.tabs.length) {
+      const fresh = createFreshTab();
+      state.tabs.push(fresh);
+      state.activeTabId = fresh.id;
+    } else if (state.activeTabId === tabId) {
+      const next = state.tabs[Math.min(idx, state.tabs.length - 1)];
+      state.activeTabId = next.id;
+    }
+    saveState();
+    syncActiveView();
+  }
+
+  function closeAllTabs() {
+    webView?.querySelectorAll('iframe.browser-frame').forEach((f) => f.remove());
+    const fresh = createFreshTab();
+    state.tabs = [fresh];
+    state.activeTabId = fresh.id;
+    saveState();
+    syncActiveView();
+  }
+
+  function renderTabsModal() {
+    if (!tabsGrid) return;
+    tabsGrid.innerHTML = state.tabs.map((t) => {
+      const active = t.id === state.activeTabId;
+      const icon = t.mode === 'search' ? '🔎' : t.mode === 'web' ? '🌐' : '🏠';
+      const sub = t.mode === 'search' ? t.query : t.mode === 'web' ? t.url : 'หน้าเริ่มต้น Browser';
+      const imgCount = t.detectedImages?.length || 0;
+      return `
+        <div class="browser-tab-card ${active ? 'active' : ''}" data-select-tab="${escapeHtml(t.id)}">
+          <div class="browser-tab-card-head">
+            <span class="browser-tab-icon">${icon}</span>
+            <span class="browser-tab-title">${escapeHtml(t.title || 'แท็บใหม่')}</span>
+            <button type="button" class="browser-tab-close" data-close-tab="${escapeHtml(t.id)}" aria-label="ปิดแท็บ">✕</button>
+          </div>
+          <div class="browser-tab-url">${escapeHtml(sub)}</div>
+          ${imgCount >= 2 ? `<div class="browser-tab-img-badge">📸 ${imgCount} หน้า</div>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    tabsGrid.querySelectorAll('[data-select-tab]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target?.closest?.('[data-close-tab]')) return;
+        switchToTab(card.dataset.selectTab);
+        closeTabsModal();
+        openOverlayOnly();
+      });
+    });
+    tabsGrid.querySelectorAll('[data-close-tab]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeTabById(btn.dataset.closeTab);
+      });
+    });
+  }
+
+  function openOverlayOnly() {
+    if (!overlay) return;
+    overlay.classList.add('open');
+    document.body.classList.add('overlay-active');
+    onOverlayVisibilityChanged?.();
+    syncActiveView();
+  }
+
+  function closeBrowser() {
+    closeTabsModal();
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    onOverlayVisibilityChanged?.();
+  }
+
+  function openTabsModal() {
+    renderTabsModal();
+    if (tabsModal) {
+      tabsModal.classList.add('open');
+      tabsModal.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeTabsModal() {
+    if (!tabsModal) return;
+    tabsModal.classList.remove('open');
+    tabsModal.setAttribute('aria-hidden', 'true');
+  }
+
+  function stepHistory(delta) {
+    const tab = getActiveTab();
+    if (!tab || !Array.isArray(tab.history)) return;
+    const nextIdx = tab.historyIndex + delta;
+    if (nextIdx < 0 || nextIdx >= tab.history.length) return;
+    tab.historyIndex = nextIdx;
+    const entry = tab.history[nextIdx];
+    if (entry.mode === 'search') {
+      runSearchOnTab(tab, entry.query, false);
+    } else if (entry.mode === 'web') {
+      loadUrlOnTab(tab, entry.url, { pushHist: false });
+    } else {
+      tab.mode = 'home';
+      tab.title = 'แท็บใหม่';
+      tab.url = '';
+      tab.query = '';
+      saveState();
+      syncActiveView();
+    }
+  }
+
+  function translateCurrentTab() {
+    const tab = getActiveTab();
+    if (!tab || tab.mode !== 'web' || !tab.url) {
+      showToast('กรุณาเปิดหน้าเว็บหรือตอนมังงะก่อนกดแปล');
+      return;
+    }
+    const imgs = Array.isArray(tab.detectedImages) ? tab.detectedImages : [];
+    closeBrowser();
+    if (imgs.length >= 2 && typeof onOpenChapterImages === 'function') {
+      onOpenChapterImages({
+        seriesTitle: tab.title || getHostname(tab.url) || 'จากเบราว์เซอร์',
+        title: tab.title || 'ตอนจากเบราว์เซอร์',
+        coverUrl: imgs[0],
+        nextChapterUrl: tab.detectedNextUrl || '',
+        prevChapterUrl: tab.detectedPrevUrl || '',
+        sourceUrl: tab.url,
+        images: imgs,
+        referer: tab.url
+      });
+    } else {
+      onOpenChapterUrl?.(tab.url);
+    }
+  }
+
+  function openUrl(url, { newTab = false } = {}) {
+    openOverlayOnly();
+    if (newTab) {
+      const cur = getActiveTab();
+      const targetTab = cur?.mode === 'home' ? cur : addTab({ makeActive: true, mode: 'web' });
+      state.activeTabId = targetTab.id;
+      loadUrlOnTab(targetTab, url, { pushHist: true });
+    } else {
+      navigateActiveToUrl(url);
+    }
+  }
+
+  function openSearch(query, { newTab = false } = {}) {
+    openOverlayOnly();
+    if (newTab) {
+      const cur = getActiveTab();
+      const targetTab = cur?.mode === 'home' ? cur : addTab({ makeActive: true, mode: 'search' });
+      state.activeTabId = targetTab.id;
+      runSearchOnTab(targetTab, query, true);
+    } else {
+      navigateActiveToSearch(query);
+    }
+  }
+
+  function openOmnibox(raw, { newTab = false, forceBrowse = false } = {}) {
+    const norm = normalizeBrowserOmnibox(raw);
+    if (norm.kind === 'empty') {
+      openOverlayOnly();
+      addressInput?.focus();
+      return;
+    }
+    if (norm.kind === 'url') {
+      if (!forceBrowse) {
+        const cls = classifyOmniboxInput(norm.url);
+        if (cls.kind === 'chapter') {
+          onOpenChapterUrl?.(cls.url);
+          return;
+        }
+      }
+      openUrl(norm.url, { newTab });
+    } else {
+      openSearch(norm.query, { newTab });
+    }
+  }
+
+  // ─── Event Wiring ────────────────────────────────────────────────────────
+
+  addressForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = addressInput?.value || '';
+    const norm = normalizeBrowserOmnibox(raw);
+    if (norm.kind === 'url') navigateActiveToUrl(norm.url);
+    else if (norm.kind === 'search') navigateActiveToSearch(norm.query);
+    addressInput?.blur();
+  });
+
+  btnBack?.addEventListener('click', () => stepHistory(-1));
+  btnForward?.addEventListener('click', () => stepHistory(1));
+  btnBottomBack?.addEventListener('click', () => stepHistory(-1));
+  btnBottomForward?.addEventListener('click', () => stepHistory(1));
+
+  btnReload?.addEventListener('click', () => {
+    const tab = getActiveTab();
+    if (!tab) return;
+    if (tab.mode === 'search') runSearchOnTab(tab, tab.query, false);
+    else if (tab.mode === 'web' && tab.url) loadUrlOnTab(tab, tab.url, { pushHist: false, forceReload: true });
+  });
+
+  btnHome?.addEventListener('click', () => {
+    const tab = getActiveTab();
+    if (!tab) return;
+    tab.mode = 'home';
+    tab.title = 'แท็บใหม่';
+    tab.url = '';
+    tab.query = '';
+    tab.detectedImages = [];
+    tab.blocked = false;
+    pushTabHistoryEntry(tab, { mode: 'home' });
+    saveState();
+    syncActiveView();
+  });
+
+  btnClose?.addEventListener('click', closeBrowser);
+  btnTranslatePage?.addEventListener('click', translateCurrentTab);
+  btnTranslateBanner?.addEventListener('click', translateCurrentTab);
+  btnNewTab?.addEventListener('click', () => {
+    addTab({ makeActive: true, mode: 'home' });
+    addressInput?.focus();
+  });
+  btnTabsToggle?.addEventListener('click', openTabsModal);
+  btnCloseTabsModal?.addEventListener('click', closeTabsModal);
+  tabsModal?.addEventListener('click', (e) => {
+    if (e.target === tabsModal) closeTabsModal();
+  });
+  btnModalNewTab?.addEventListener('click', () => {
+    addTab({ makeActive: true, mode: 'home' });
+    closeTabsModal();
+    openOverlayOnly();
+    addressInput?.focus();
+  });
+  btnCloseAllTabs?.addEventListener('click', () => {
+    closeAllTabs();
+  });
+
+  // Listen to bridge postMessage events from proxied iframes
+  window.addEventListener('message', (event) => {
+    const data = event?.data;
+    if (!data || typeof data !== 'object' || typeof data.type !== 'string' || !data.type.startsWith('mangax:')) return;
+    const workerBase = getWorkerBase();
+    let workerOrigin = '';
+    try {
+      if (workerBase) workerOrigin = new URL(workerBase).origin;
+    } catch {}
+    if (event.origin !== workerOrigin && event.origin !== window.location.origin) return;
+
+    let senderTab = null;
+    if (webView) {
+      for (const frame of webView.querySelectorAll('iframe.browser-frame')) {
+        if (frame.contentWindow === event.source) {
+          senderTab = state.tabs.find((t) => t.id === frame.dataset.tabId) || null;
+          break;
+        }
+      }
+    }
+    const targetTab = senderTab || getActiveTab();
+    if (!targetTab) return;
+
+    if (data.type === 'mangax:navigate' && data.url) {
+      if (data.newTab) {
+        openUrl(data.url, { newTab: true });
+      } else {
+        loadUrlOnTab(targetTab, data.url, { pushHist: true });
+      }
+    } else if (data.type === 'mangax:pageinfo') {
+      if (data.url && targetTab.url !== data.url) {
+        targetTab.url = data.url;
+        pushTabHistoryEntry(targetTab, { mode: 'web', url: data.url });
+      }
+      if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);
+      targetTab.detectedImages = Array.isArray(data.images) ? data.images : [];
+      targetTab.detectedNextUrl = data.nextChapterUrl || '';
+      targetTab.detectedPrevUrl = data.prevChapterUrl || '';
+      targetTab.blocked = false;
+      saveState();
+      if (targetTab.id === state.activeTabId) {
+        if (addressInput && targetTab.url) addressInput.value = targetTab.url;
+        syncChapterBanner(targetTab);
+        syncNavButtons(targetTab);
+      }
+      renderTabsModal();
+    } else if (data.type === 'mangax:blocked') {
+      targetTab.blocked = true;
+      targetTab.detectedImages = [];
+      if (targetTab.id === state.activeTabId) {
+        setLoadingProgress(false);
+        syncChapterBanner(targetTab);
+      }
+    }
+  });
+
+  updateTabCountBadges();
+
+  return {
+    openBrowser: openOverlayOnly,
+    closeBrowser,
+    openUrl,
+    openSearch,
+    openOmnibox,
+    openTabsSwitcher: openTabsModal,
+    addTab,
+    getTabCount: () => state.tabs.length,
+    isOpen: () => Boolean(overlay?.classList.contains('open'))
+  };
+}
