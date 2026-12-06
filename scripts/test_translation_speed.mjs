@@ -212,6 +212,31 @@ assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส�
 
     const forbiddenModel = await worker.fetch(new Request('https://example.org/model?url=' + encodeURIComponent('https://evil.example/model.onnx')), {});
     assert.equal(forbiddenModel.status, 403);
+
+    // 6b. Non-word acronyms/logos kept by primary Gemma-4 without cascading + filterOcrLines logo removal
+    const nonWordModels = [];
+    const atoonRes = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['ATOON', '그리고 나도, 내가 정말 그런 사람인 줄 알았다'], sl: 'ko', tl: 'th' })
+    }), {
+      AI: {
+        run: async (modelId) => {
+          nonWordModels.push(modelId);
+          return { response: JSON.stringify(['ATOON', 'แล้วฉันก็เคยคิดว่าตัวเองเป็นคนแบบนั้นจริงๆ']) };
+        }
+      }
+    })).json();
+    assert.deepEqual(nonWordModels, ['@cf/google/gemma-4-26b-a4b-it']);
+    assert.equal(atoonRes.model, '@cf/google/gemma-4-26b-a4b-it');
+    assert.deepEqual(atoonRes.translations, ['ATOON', 'แล้วฉันก็เคยคิดว่าตัวเองเป็นคนแบบนั้นจริงๆ']);
+
+    const logoFiltered = filterOcrLines([
+      { x0: 10, y0: 20, x1: 120, y1: 50, text: 'ATOON', conf: 0.99 },
+      { x0: 10, y0: 60, x1: 120, y1: 90, text: 'ETOON', conf: 0.99 },
+      { x0: 10, y0: 100, x1: 160, y1: 130, text: 'NEWXTOON5', conf: 0.99 },
+      { x0: 200, y0: 400, x1: 380, y1: 440, text: '안녕?', conf: 0.96, inBubble: true }
+    ], 720, 2500, 'kr');
+    assert.deepEqual(logoFiltered.map((l) => l.text), ['안녕?']);
   } finally {
     globalThis.fetch = prevFetch;
   }

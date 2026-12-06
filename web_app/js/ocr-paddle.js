@@ -284,8 +284,9 @@ function isWatermarkText(text) {
   const compact = clean.replace(/\s+/g, '');
   if (!compact) return false;
   if (WATERMARK_RE.test(compact) || WATERMARK_DOMAIN_RE.test(compact)) return true;
-  // Partial logo strings like "TOON 뉴엑스툰", "CA TOON", "ATOON", "ETOON", "TRON"
-  if (/(?:^|\b)(?:ca|a|e)?toon(?:\b|$)/i.test(clean) && compact.length <= 14) return true;
+  // Partial logo strings like "TOON 뉴엑스툰", "CA TOON", "ATOON", "ETOON", "NEWXTOON5", "TOONKOR"
+  if (/(?:^|\b)(?:new|ca|a|e|x)?toon\d*(?:\b|$)/i.test(clean) && compact.length <= 18) return true;
+  if (/^(?:newxtoon|xtoon|newtoon|toonkor|blacktoon|mangat)\d*$/i.test(compact)) return true;
   if (/뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰/.test(compact)) return true;
   return false;
 }

@@ -468,6 +468,16 @@ function hasSourceScriptLeak(text, sl = 'auto') {
   return false;
 }
 
+function needsThaiTranslation(src) {
+  const s = String(src || '').trim();
+  if (!s) return false;
+  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
+  const letters = s.match(/[a-zA-Z]/g) || [];
+  if (letters.length < 3) return false;
+  if (/^[A-Z0-9._\-\s]{2,14}$/.test(s) && !/\s/.test(s)) return false;
+  return true;
+}
+
 const TRANSLATION_AI_MODELS = [
   { id: '@cf/google/gemma-4-26b-a4b-it', extra: { temperature: 0.25, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
   { id: '@cf/aisingapore/gemma-sea-lion-v4-27b-it', extra: { temperature: 0.25, max_tokens: 1400 } },
@@ -484,15 +494,15 @@ async function handleTranslateItems(body, env) {
   const tl = String(body.tl || 'th').trim() || 'th';
   const joinedForCtx = items.join('\n');
   const systemPrompt =
-    'You are an expert Thai manga/manhwa localization team (MangaX style). ' +
-    'Given a JSON array of Korean/Japanese/English/Chinese dialogue lines and SFX in reading order from one comic page, ' +
-    'translate EVERY item into natural, emotionally accurate spoken Thai matching the scene and relationship between speakers. ' +
+    'You are an expert Thai manga/manhwa localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
+    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai that reads naturally on first glance (rewrite stiff/literal structures rather than translating word-for-word). ' +
     'CRITICAL RULES: ' +
-    '1) School & Korean/Japanese honorifics: always translate numbers+반 like "3반" as "ห้อง 3" (NEVER leave Hangul like 3반 untranslated!), "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
-    '2) Sound Effects (SFX / Onomatopoeia): translate meaningfully as expressive Thai comic SFX (e.g., 주욱/스윽 -> "รูด..." or "ฟุ่บ...", 두근 -> "ตึกตัก", 우욱 -> "อึก...", 바들 -> "สั่นเทิ้ม", 흠칫 -> "สะดุ้ง!", 흐읏 -> "อื้อ...", 쪽 -> "จุ๊บ"), NEVER meaningless phonetic gibberish like "วูวุค จู". ' +
-    '3) Silently repair minor OCR typos using surrounding context (e.g., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). ' +
-    '4) Every single output string MUST be pure natural Thai with ZERO Korean Hangul, Japanese Kana, or Chinese Hanzi characters left behind. ' +
-    '5) Return ONLY a valid JSON array of Thai strings with the EXACT same length and order as the input array. No markdown, no explanations.' +
+    '1) Korean name & school particles: ALWAYS strip attached particles (은/는/이/가/을/를/야/아/이는/이가/한테/에게) before transliterating names (e.g. "도현이는" -> "โดฮยอน", NEVER "โดฮยอนนี่"; "지원아" -> "จีวอน"). Translate "3반" as "ห้อง 3", "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
+    '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?"). Use "ครับ/ค่ะ" ONLY for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
+    '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
+    '4) Expressive comic SFX (NEVER phonetic gibberish): "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "흐읏"->"อื้อ...", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!". ' +
+    '5) Silently repair minor OCR typos using surrounding context (하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). ' +
+    '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, or Chinese Hanzi left behind. Return ONLY a valid JSON array of strings matching exact input length & order.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
@@ -500,7 +510,12 @@ async function handleTranslateItems(body, env) {
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
-    arr.every((t, idx) => !items[idx] || (typeof t === 'string' && hasThai(t) && !hasSourceScriptLeak(t, sl)));
+    arr.every((t, idx) => {
+      const src = items[idx];
+      if (!src) return true;
+      if (typeof t !== 'string' || !t.trim() || hasSourceScriptLeak(t, sl)) return false;
+      return needsThaiTranslation(src) ? hasThai(t) : true;
+    });
 
   const aiErrors = [];
   if (env.AI && isAiQuotaAvailable()) {
@@ -604,14 +619,14 @@ async function handleTranslate(request, env) {
           messages: [
             {
               role: 'system',
-              content: 'You are an expert Thai manga/webtoon translator. Translate the user text into natural, concise Thai manga dialogue (e.g. 3반 -> ห้อง 3, translate SFX meaningfully). Keep any [[[B]]] separator lines intact and in the exact same count. Output ONLY the Thai translation with zero Hangul/Kana/Hanzi left.' + translationContext({ ...body, q })
+              content: 'You are an expert Thai manga/webtoon localization team (Line/Kakao Webtoon quality). Translate into effortless, crystal-clear spoken Thai matching the scene and formality: strip Korean name particles (은/는/이/가/야/아/이는 -> just the name like 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue, translate SFX by meaning (두근->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ...), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi.' + translationContext({ ...body, q })
             },
             { role: 'user', content: q }
           ],
           ...model.extra
         });
         const translated = extractAiText(out);
-        if (translated && hasThai(translated) && !hasSourceScriptLeak(translated, sl)) {
+        if (translated && !hasSourceScriptLeak(translated, sl) && (!needsThaiTranslation(q) || hasThai(translated))) {
           return jsonResponse({ translated, model: model.id });
         }
       } catch (e) {

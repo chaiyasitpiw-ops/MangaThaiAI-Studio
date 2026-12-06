@@ -3189,4 +3189,182 @@ body.overlay-active .bottom-nav {
   color: #86efac;
 }
 
+/* ─── MangaThai X v6.1 — Reader Top Progress + 5-Col Dock + Zero FAB Overlap ─── */
+
+.reader-top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: calc(8px + var(--safe-top)) 12px 0;
+}
+
+.reader-top-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reader-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.reader-progress-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background: rgba(168, 85, 247, 0.12);
+  border: 1px solid rgba(168, 85, 247, 0.24);
+  min-height: 24px;
+}
+
+.reader-progress-summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e9d5ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.reader-eta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fbbf24;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+.reader-queue-bar {
+  position: relative;
+  left: -12px;
+  width: calc(100% + 24px);
+  height: 3.5px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.reader-queue-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #a855f7, #ec4899);
+  transition: width 0.25s ease;
+}
+
+.reader-mini-progress {
+  position: fixed;
+  top: calc(10px + var(--safe-top));
+  left: 12px;
+  z-index: 118;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(14, 13, 22, 0.9);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #f3e8ff;
+  font-size: 11.5px;
+  font-weight: 700;
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.reader-overlay.chrome-hidden .reader-mini-progress.active {
+  opacity: 1;
+}
+
+.autoscroll-pill {
+  top: calc(102px + var(--safe-top));
+}
+
+.reader-overlay.chrome-hidden .autoscroll-pill {
+  top: calc(14px + var(--safe-top));
+}
+
+.reader-bottom {
+  padding: 8px 12px calc(8px + var(--safe-bottom));
+  gap: 7px;
+}
+
+.reader-paged-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reader-tabs-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.reader-bottom-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  overflow: visible;
+}
+
+.reader-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 44px;
+  padding: 4px 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #e5e7eb;
+  min-width: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.reader-dock-btn .rd-ico {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.reader-dock-btn .rd-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.reader-dock-btn.accent {
+  background: rgba(168, 85, 247, 0.24);
+  border-color: rgba(184, 110, 255, 0.68);
+  color: #f5f3ff;
+}
+
+.reader-fab-wrap,
+.reader-mascot {
+  bottom: calc(116px + var(--safe-bottom));
+}
+
+.reader-overlay.chrome-hidden .reader-fab-wrap {
+  bottom: calc(20px + var(--safe-bottom));
+}
+
+.reader-pages {
+  padding: calc(106px + var(--safe-top)) 0 calc(116px + var(--safe-bottom));
+}
+
+
 

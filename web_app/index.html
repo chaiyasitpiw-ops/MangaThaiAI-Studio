@@ -390,19 +390,27 @@
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
 
     <div class="reader-top">
-      <button id="btnReaderClose" class="reader-back-btn" aria-label="กลับ">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-      </button>
-      <div class="reader-title-wrap">
-        <div id="readerTitle" class="reader-title">ชื่อเรื่อง</div>
-        <div id="readerSubtitle" class="reader-subtitle">หน้า 1 / 1</div>
-        <div id="readerEtaLine" class="reader-eta" style="display:none;"></div>
+      <div class="reader-top-main">
+        <button id="btnReaderClose" class="reader-back-btn" aria-label="กลับ">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="reader-title-wrap">
+          <div id="readerTitle" class="reader-title">ชื่อเรื่อง</div>
+          <div id="readerSubtitle" class="reader-subtitle">แปลแล้ว 0/1 หน้า (0%) • หน้า 1/1</div>
+        </div>
+        <div class="reader-top-actions">
+          <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
+        </div>
       </div>
-      <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
+      <div id="readerProgressStrip" class="reader-progress-strip">
+        <span id="readerProgressSummary" class="reader-progress-summary">📄 แปลเสร็จแล้ว 0/1 หน้า (0%)</span>
+        <span id="readerEtaLine" class="reader-eta" style="display:none;"></span>
+      </div>
       <div id="readerQueueBar" class="reader-queue-bar" style="display:none;">
         <div id="readerQueueFill" class="reader-queue-fill"></div>
       </div>
     </div>
+    <div id="readerMiniProgress" class="reader-mini-progress" style="display:none;"></div>
 
     <!-- Floating Auto-Scroll HUD Pill -->
     <div id="readerAutoScrollPill" class="autoscroll-pill" style="display:none;">
@@ -492,29 +500,26 @@
         <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
       </div>
 
+      <div id="readerPagedNav" class="reader-paged-nav" style="display:none;">
+        <button id="btnReaderPrevPage" class="mini-btn" style="display:none;">◀ หน้าก่อน</button>
+        <button id="btnReaderNextPage" class="mini-btn" style="display:none;">หน้าถัดไป ▶</button>
+      </div>
+
       <div class="reader-address-strip">
         <div id="readerHostPill" class="reader-host-pill" title="แตะเพื่อเปิดเว็บนี้ในเบราว์เซอร์">
           <span class="host-lock">🔒</span>
           <span id="readerDomainText" class="host-domain">mangathai-x</span>
           <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
         </div>
-        <div style="display:flex; gap:6px; align-items:center;">
-          <button id="btnReaderTabs" class="mini-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
-          <button id="btnReaderAutoScroll" class="mini-btn" type="button">▶ เลื่อนทีละหน้า</button>
-        </div>
+        <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
       </div>
 
       <div class="reader-bottom-row">
-        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-          <button id="btnReaderPrevPage" class="mini-btn" style="display:none;">◀ หน้าก่อน</button>
-          <button id="btnReaderNextPage" class="mini-btn" style="display:none;">หน้าถัดไป ▶</button>
-          <button id="btnReaderToggleOriginal" class="mini-btn">👁 ต้นฉบับ</button>
-          <button id="btnReaderRealtimeScan" class="mini-btn">✨ แปลตามการเลื่อน</button>
-        </div>
-        <div style="display:flex; gap:6px; align-items:center;">
-          <button id="btnReaderEffectsBtn" class="mini-btn" type="button">🪄 เอฟเฟกต์</button>
-          <button id="btnReaderDrawerToggle" class="mini-btn">⚙️ แสดงผล</button>
-        </div>
+        <button id="btnReaderToggleOriginal" class="reader-dock-btn" type="button"><span class="rd-ico">👁</span><span class="rd-lbl">ต้นฉบับ</span></button>
+        <button id="btnReaderRealtimeScan" class="reader-dock-btn" type="button"><span class="rd-ico">✨</span><span class="rd-lbl">แปลเลื่อน</span></button>
+        <button id="btnReaderAutoScroll" class="reader-dock-btn" type="button"><span class="rd-ico">▶</span><span class="rd-lbl">เลื่อนหน้า</span></button>
+        <button id="btnReaderEffectsBtn" class="reader-dock-btn" type="button"><span class="rd-ico">🪄</span><span class="rd-lbl">เอฟเฟกต์</span></button>
+        <button id="btnReaderDrawerToggle" class="reader-dock-btn" type="button"><span class="rd-ico">⚙️</span><span class="rd-lbl">แสดงผล</span></button>
       </div>
     </div>
 

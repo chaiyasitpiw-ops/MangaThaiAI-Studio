@@ -82,7 +82,9 @@ export function isEmptyOcrText(value) {
   const text = String(value ?? '').trim()
     .replace(/^(?:```(?:text|json)?\s*|[	*_`"'“”‘’]+)|(?:\s*```|[	*_`"'“”‘’]+)$/gi, '')
     .trim().replace(/[.!?]+$/g, '').trim();
-  return !text || /^(?:empty|none|n\/a|no (?:readable |visible |legible )?(?:dialogue(?: text)?|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?|there is no (?:readable |visible |legible )?(?:dialogue|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?)$/i.test(text);
+  return !text
+    || /^(?:(?:new)?(?:[a-z]?toon\d*|xtoon\d*)|toonkor|blacktoon)$/i.test(text)
+    || /^(?:empty|none|n\/a|no (?:readable |visible |legible )?(?:dialogue(?: text)?|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?|there is no (?:readable |visible |legible )?(?:dialogue|text)(?: (?:in|on) (?:this|the) (?:image|crop|bubble))?)$/i.test(text);
 }
 
 /**
@@ -763,7 +765,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v3|${langKey}|${tone}|${glossarySig}|${normalizedText}`;
+  return `tx_v4|${langKey}|${tone}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -772,6 +774,16 @@ function hasSourceScriptLeak(text, langKey = 'auto') {
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s)) return true;
   if (String(langKey || '').toLowerCase() === 'ru' && /[\u0400-\u04FF]/.test(s)) return true;
   return false;
+}
+
+function needsThaiOutput(src) {
+  const s = String(src || '').trim();
+  if (!s) return false;
+  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
+  const letters = s.match(/[a-zA-Z]/g) || [];
+  if (letters.length < 3) return false;
+  if (/^[A-Z0-9._\-\s]{2,14}$/.test(s) && !/\s/.test(s)) return false;
+  return true;
 }
 
 function setTranslationCache(key, value) {
@@ -960,7 +972,16 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
         }, 35000);
         if (result?.quotaFallback) markCloudQuotaExhausted();
         isLlm = Boolean(result?.model && result.model !== 'gtx');
-        if (Array.isArray(result?.translations) && result.translations.length === group.length && result.translations.every(cleanThaiText)) {
+        if (
+          Array.isArray(result?.translations) &&
+          result.translations.length === group.length &&
+          result.translations.every((t, i) =>
+            typeof t === 'string' &&
+            t.trim() &&
+            !hasSourceScriptLeak(t, sourceLang) &&
+            (needsThaiOutput(group[i].text) ? thaiText(t) : true)
+          )
+        ) {
           parts = result.translations;
         } else if (typeof result?.translated === 'string') {
           parts = parse(result.translated, group.length);
@@ -1314,9 +1335,14 @@ const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(v
 
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, onProgress }) {
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
+  const cleanForOrig = (value, orig) =>
+    typeof value === 'string' &&
+    Boolean(value.trim()) &&
+    !hasSourceScriptLeak(value, langKey) &&
+    (needsThaiOutput(orig) ? hasThai(value) : true);
   const ready = saved.filter((b) => !isEmptyOcrText(b.original));
   input = input.filter((b) => !isEmptyOcrText(b.original));
-  const outstanding = input.filter((b) => !cleanThai(b.thai));
+  const outstanding = input.filter((b) => !cleanForOrig(b.thai, b.original));
   // Translate repeated text just once, then fan it back out to the original region IDs.
   const phrases = [...new Set(outstanding.map((b) => b.original))];
   if (phrases.length) {
@@ -1327,17 +1353,17 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     : [];
   const byText = new Map(phrases.map((phrase, index) => [phrase, translated[index]]));
   for (const [phrase, val] of byText.entries()) {
-    if (!cleanThai(val)) {
+    if (!cleanForOrig(val, phrase)) {
       const rescued = await translateSingleClient(phrase, langKey, tone, glossary, '', prevContext, meta);
-      if (cleanThai(rescued)) byText.set(phrase, rescued);
+      if (cleanForOrig(rescued, phrase)) byText.set(phrase, rescued);
       else byText.delete(phrase);
     }
   }
   const missing = [];
   for (const bubble of input) {
-    const thai = cleanThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
-    if (cleanThai(thai)) {
-      ready.push({ ...bubble, thai });
+    const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byText.get(bubble.original);
+    if (cleanForOrig(rawThai, bubble.original)) {
+      ready.push({ ...bubble, thai: cleanThai(rawThai) ? rawThai : String(rawThai).trim() });
     } else {
       const orig = String(bubble.original || '');
       const wordCount = orig.trim().split(/\s+/).filter(Boolean).length;
