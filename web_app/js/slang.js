@@ -239,6 +239,20 @@ export function lookupSlang(text) {
   return null;
 }
 
+const KHUN_BLOCKED_PREFIXES = ['ขอบ', 'พระ', 'บุญ', 'มี', 'รู้', 'เนร', 'สรรพ', 'ทดแทน', 'กตัญญู', 'บริ', 'ตระ'];
+const KHUN_BLOCKED_SUFFIXES = ['สมบัติ', 'ภาพ', 'ค่า', 'ธรรม', 'ประโยชน์', 'โทษ', 'วุฒิ', 'ลักษณะ', 'นาม', 'ศัพท์', 'ไสย', 'ชาย', 'หนู', 'พ่อ', 'แม่', 'ปู่', 'ย่า', 'ตา', 'ยาย', 'ลุง', 'ป้า', 'น้า', 'อา', 'พี่', 'น้อง', 'ครู', 'หมอ', 'หญิง', 'ท่าน', 'นาย', 'เธอ'];
+const PHOM_BLOCKED_PREFIXES = ['เส้น', 'ทรง', 'ตัด', 'สระ', 'หวี', 'สี', 'ปลาย', 'ปอย', 'มัด', 'ถัก', 'รวบ', 'ไว้', 'ดัด', 'ย้อม'];
+
+function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixes = [], blockedSuffixes = []) {
+  return text.replace(new RegExp(pronoun, 'g'), (match, offset, str) => {
+    const before = str.slice(0, offset);
+    const after = str.slice(offset + match.length);
+    if (blockedPrefixes.some((p) => before.endsWith(p))) return match;
+    if (blockedSuffixes.some((s) => after.startsWith(s))) return match;
+    return replacement;
+  });
+}
+
 export function polishThaiDialogue(text, tone = 'shonen') {
   if (!text) return '';
   let t = String(text).trim();
@@ -250,24 +264,24 @@ export function polishThaiDialogue(text, tone = 'shonen') {
 
   // Tone-specific natural pronouns & particles
   if (tone === 'shonen') {
+    t = t.replace(/กระผม/g, 'ฉัน');
+    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'แก', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
+    t = replaceStandaloneThaiPronoun(t, 'ผม', 'ฉัน', PHOM_BLOCKED_PREFIXES, []);
     t = t
-      .replace(/คุณ/g, 'แก')
-      .replace(/ผม/g, 'ฉัน')
       .replace(/อย่างไร/g, 'ยังไง')
       .replace(/ทำไมคุณถึง/g, 'ทำไมแกถึง')
       .replace(/ฉันจะฆ่าแก/g, 'ฉันจะเชือดแกทิ้งซะ!');
   } else if (tone === 'shojo') {
-    t = t
-      .replace(/คุณ/g, 'นาย')
-      .replace(/อย่างไร/g, 'ยังไง');
+    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
+    t = t.replace(/อย่างไร/g, 'ยังไง');
   } else if (tone === 'comedy') {
+    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
     t = t
-      .replace(/คุณ/g, 'นาย')
       .replace(/อย่างไร/g, 'ยังไง')
       .replace(/อะไรกัน/g, 'อะไรวะเนี่ย');
   } else if (tone === 'adult_18') {
+    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'เธอ', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
     t = t
-      .replace(/คุณ/g, 'เธอ')
       .replace(/อย่างไร/g, 'ยังไง')
       .replace(/กรุณาอย่า/g, 'อย่านะ...')
       .replace(/ได้โปรด/g, 'ขอร้องล่ะ...');

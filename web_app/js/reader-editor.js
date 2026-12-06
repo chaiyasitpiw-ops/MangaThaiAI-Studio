@@ -575,8 +575,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         }
         throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
       }
-      if (!Array.isArray(result.bubbles) || !result.bubbles.length
+      if (!Array.isArray(result.bubbles)
           || result.bubbles.some(b => typeof b?.thai !== 'string' || !/[\u0E00-\u0E7F]/.test(b.thai))) {
+        throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
+      }
+      if (!result.bubbles.length && page.translated && page.bubbles?.length) {
         throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
       const updated = { ...page, bubbles: result.bubbles, translationDraft: null, translated: true,

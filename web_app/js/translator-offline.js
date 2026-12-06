@@ -79,21 +79,43 @@ export function isEmptyOcrText(value) {
 /**
  * Strictly validate OCR text to reject non-dialogue noise.
  */
+const VALID_2CHAR_PLAIN = new Set(['no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um']);
+const VALID_SHORT_EN = new Set([
+  'no', 'yes', 'ok', 'oh', 'ah', 'ha', 'hm', 'hmm', 'huh', 'hey', 'hi', 'bye',
+  'why', 'who', 'how', 'run', 'go', 'die', 'now', 'you', 'sir', 'god', 'wow',
+  'ugh', 'tsk', 'tch', 'heh', 'hah', 'eh', 'ow', 'uh', 'um', 'nah', 'yep',
+  'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad'
+]);
+
 export function cleanAndValidateOcrText(rawText) {
   if (isEmptyOcrText(rawText)) return null;
   const raw = String(rawText).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (raw.length < 2) return null;
 
-  const junkSymbols = raw.match(/[\\|[\]{}©®™¥€£«»~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
+  const hardJunk = raw.match(/[@©®™¥€£«»`^_+<>$•◆■□▪▫★☆●○]/g) || [];
+  const junkSymbols = raw.match(/[\\|[\]{}@©®™¥€£«»~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
   const rawNonSpace = raw.replace(/\s/g, '').length;
-  if (junkSymbols.length >= 2 || (rawNonSpace > 0 && junkSymbols.length / rawNonSpace > 0.14)) {
+  if (hardJunk.length >= 1 && rawNonSpace < 12) {
+    return null;
+  }
+  if (rawNonSpace > 0 && junkSymbols.length >= 3 && junkSymbols.length / rawNonSpace > 0.22) {
     return null;
   }
 
-  const text = raw
-    .replace(/[\\|[\]{}©®™¥€£«»~`^_=+<>•◆■□▪▫★☆●○]/g, ' ')
+  let text = raw
+    .replace(/[\\|[\]{}@©®™¥€£«»~`^_=+<>•◆■□▪▫★☆●○]/g, ' ')
+    .replace(/\?\//g, '?!')
+    .replace(/^(?:[)/\\]+(?:\s+|$))+/, '')
+    .replace(/(?:(?:\s+|^)[(/\\]+)+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (!text.includes('(')) {
+    text = text.replace(/\s+\)+$/, '').trim();
+  }
+  if (!text.includes(')')) {
+    text = text.replace(/^\(+\s+/, '').trim();
+  }
 
   if (text.length < 2) return null;
 
@@ -104,27 +126,54 @@ export function cleanAndValidateOcrText(rawText) {
     if (ratio >= 0.4) return text;
   }
 
-  // English / Latin
+  // English / Latin (alphanumeric-aware for RPG numbers like "NOT 500, BUT 5,000 PEOPLE?!" or "LV. 550")
   const letters = text.match(/[a-zA-Z]/g) || [];
+  const alnum = text.match(/[a-zA-Z0-9]/g) || [];
   const nonSpaceLen = text.replace(/\s/g, '').length;
-  if (!nonSpaceLen) return null;
+  if (!nonSpaceLen || letters.length < 2) return null;
 
-  const letterRatio = letters.length / nonSpaceLen;
-  if (letterRatio < 0.65) return null;
+  if (alnum.length / nonSpaceLen < 0.52) return null;
 
   const words = text.split(/\s+/).filter(Boolean);
   const alphaWords = words.map((w) => w.replace(/[^a-zA-Z']/g, '')).filter(Boolean);
   if (!alphaWords.length) return null;
 
+  const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
   const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUY]/.test(w));
-  if (realWords.length === 0) return null;
-  if (words.length >= 3 && realWords.length / words.length < 0.5) return null;
+
+  if (!isRpgStat) {
+    if (words.length === 1 && alphaWords[0].length <= 2) {
+      const lw = alphaWords[0].toLowerCase();
+      if (!VALID_2CHAR_PLAIN.has(lw) && !(/[!?]/.test(text) && VALID_SHORT_EN.has(lw))) {
+        return null;
+      }
+    } else if (words.length === 1 && alphaWords[0].length === 3) {
+      if (!VALID_SHORT_EN.has(alphaWords[0].toLowerCase())) {
+        return null;
+      }
+    }
+
+    const maxAlphaLen = Math.max(...alphaWords.map((w) => w.length));
+    const totalLetters = letters.length;
+    const singleValid2Char = alphaWords.length === 1 && VALID_2CHAR_PLAIN.has(alphaWords[0].toLowerCase());
+    if (words.length >= 2 && maxAlphaLen <= 2 && totalLetters <= 4 && !/[!?]/.test(text) && !singleValid2Char) {
+      return null;
+    }
+    if (alphaWords.length >= 2 && totalLetters <= 5 && realWords.length < alphaWords.length) {
+      return null;
+    }
+
+    if (realWords.length === 0) return null;
+    const nonNumericWords = words.filter((w) => /[a-zA-Z]/.test(w));
+    if (nonNumericWords.length >= 3 && realWords.length / nonNumericWords.length < 0.5) return null;
+  }
 
   const avgWordLen = alphaWords.reduce((s, w) => s + w.length, 0) / alphaWords.length;
   if (alphaWords.length >= 4 && avgWordLen < 2.5) return null;
 
   const weirdCaseCount = alphaWords.filter((w) => /[a-z][A-Z]/.test(w)).length;
-  if (weirdCaseCount >= 1 && weirdCaseCount / alphaWords.length > 0.25) return null;
+  if (weirdCaseCount >= 2 && weirdCaseCount / alphaWords.length > 0.30) return null;
+  if (alphaWords.length <= 2 && weirdCaseCount >= 1 && !/[!?]/.test(text)) return null;
 
   return text;
 }
@@ -150,9 +199,12 @@ export function detectSpeechBubbles(sliceCanvas) {
   const wctx = work.getContext('2d', { willReadFrequently: true });
   wctx.drawImage(sliceCanvas, 0, 0, gw, gh);
   const data = wctx.getImageData(0, 0, gw, gh).data;
+  work.width = 0;
+  work.height = 0;
 
   const total = gw * gh;
   const lum = new Uint8Array(total);
+  const chromaArr = new Uint8Array(total);
   const whiteMask = new Uint8Array(total);
   const darkMask = new Uint8Array(total);
 
@@ -161,12 +213,13 @@ export function detectSpeechBubbles(sliceCanvas) {
     const g = data[i * 4 + 1];
     const b = data[i * 4 + 2];
     const l = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-    lum[i] = l;
     const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-    // White / soft cream speech bubble pixel
-    if (l >= 218 && chroma <= 32) whiteMask[i] = 1;
-    // Solid dark/black speech bubble pixel
-    if (l <= 38 && chroma <= 28) darkMask[i] = 1;
+    lum[i] = l;
+    chromaArr[i] = chroma;
+    // White / soft cream speech bubble pixel (tight threshold stops thin anti-aliased borders from leaking)
+    if (l >= 228 && chroma <= 28) whiteMask[i] = 1;
+    // Solid dark/black & dark-navy/charcoal RPG system box pixel
+    if (l <= 52 && chroma <= 48) darkMask[i] = 1;
   }
 
   function findEnclosedRegions(mask, isDarkBubble) {
@@ -174,7 +227,8 @@ export function detectSpeechBubbles(sliceCanvas) {
     const queue = new Int32Array(total);
     const regions = [];
 
-    // Step A: Flood-fill from all 4 outer edges so white panel gutters & page margins are excluded!
+    // Step A: Flood-fill from outer edges so white panel gutters & page margins are excluded
+    // while keeping speech bubbles clipped by top/bottom image/slice boundaries.
     let qh = 0, qt = 0;
     const seedEdge = (idx) => {
       if (mask[idx] && !visited[idx]) {
@@ -182,14 +236,28 @@ export function detectSpeechBubbles(sliceCanvas) {
         queue[qt++] = idx;
       }
     };
-    for (let x = 0; x < gw; x++) {
-      seedEdge(x);
-      seedEdge((gh - 1) * gw + x);
-    }
+    const seedHorizontalEdge = (rowY) => {
+      let x = 0;
+      const base = rowY * gw;
+      while (x < gw) {
+        if (!mask[base + x]) {
+          x++;
+          continue;
+        }
+        const runStart = x;
+        while (x < gw && mask[base + x]) x++;
+        const runEnd = x;
+        if (runStart === 0 || runEnd === gw || (runEnd - runStart) >= gw * 0.65) {
+          for (let k = runStart; k < runEnd; k++) seedEdge(base + k);
+        }
+      }
+    };
     for (let y = 0; y < gh; y++) {
       seedEdge(y * gw);
       seedEdge(y * gw + (gw - 1));
     }
+    seedHorizontalEdge(0);
+    seedHorizontalEdge(gh - 1);
     while (qh < qt) {
       const cur = queue[qh++];
       const cx = cur % gw;
@@ -242,32 +310,134 @@ export function detectSpeechBubbles(sliceCanvas) {
       const fillRatio = count / (bw * bh);
       if (fillRatio < (isDarkBubble ? 0.55 : 0.36)) continue;
 
-      // Step C: Verify actual contrasting text pixels exist inside the interior of the bubble!
-      // (Empty white walls/clothes have ~0% ink; full artwork panels have >50% ink)
-      const ix0 = Math.floor(minX + bw * 0.14);
-      const ix1 = Math.ceil(maxX - bw * 0.14);
-      const iy0 = Math.floor(minY + bh * 0.14);
-      const iy1 = Math.ceil(maxY - bh * 0.14);
+      // Build padded interior contour mask so ink ratio and OCR ignore outside art & spikes
+      const pw = bw + 2;
+      const ph = bh + 2;
+      const compGrid = new Uint8Array(pw * ph);
+      for (let k = 0; k < qt; k++) {
+        const idx = queue[k];
+        const cx = (idx % gw) - minX + 1;
+        const cy = ((idx - (idx % gw)) / gw) - minY + 1;
+        compGrid[cy * pw + cx] = 1;
+      }
+
+      let topFirst = pw, topLast = -1;
+      let botFirst = pw, botLast = -1;
+      for (let x = 1; x <= bw; x++) {
+        if (compGrid[pw + x]) {
+          if (x < topFirst) topFirst = x;
+          if (x > topLast) topLast = x;
+        }
+        if (compGrid[bh * pw + x]) {
+          if (x < botFirst) botFirst = x;
+          if (x > botLast) botLast = x;
+        }
+      }
+
+      const outside = new Uint8Array(pw * ph);
+      const bq = new Int32Array(pw * ph);
+      let bqh = 0, bqt = 0;
+      const bSeed = (pIdx) => {
+        if (!compGrid[pIdx] && !outside[pIdx]) {
+          outside[pIdx] = 1;
+          bq[bqt++] = pIdx;
+        }
+      };
+      for (let y = 0; y < ph; y++) {
+        bSeed(y * pw);
+        bSeed(y * pw + (pw - 1));
+      }
+      for (let x = 0; x < pw; x++) {
+        if (!(minY === 0 && topFirst <= topLast && x >= topFirst && x <= topLast)) {
+          bSeed(x);
+        }
+        if (!(maxY === gh - 1 && botFirst <= botLast && x >= botFirst && x <= botLast)) {
+          bSeed((ph - 1) * pw + x);
+        }
+      }
+      while (bqh < bqt) {
+        const cur = bq[bqh++];
+        const cx = cur % pw;
+        const cy = (cur - cx) / pw;
+        if (cx > 0 && !compGrid[cur - 1] && !outside[cur - 1]) { outside[cur - 1] = 1; bq[bqt++] = cur - 1; }
+        if (cx < pw - 1 && !compGrid[cur + 1] && !outside[cur + 1]) { outside[cur + 1] = 1; bq[bqt++] = cur + 1; }
+        if (cy > 0 && !compGrid[cur - pw] && !outside[cur - pw]) { outside[cur - pw] = 1; bq[bqt++] = cur - pw; }
+        if (cy < ph - 1 && !compGrid[cur + pw] && !outside[cur + pw]) { outside[cur + pw] = 1; bq[bqt++] = cur + pw; }
+      }
+
+      // Step C: Verify actual contrasting text pixels strictly inside (!outside) & collect row/col spans
       let innerTotal = 0;
       let inkCount = 0;
-      for (let py = iy0; py <= iy1; py++) {
-        for (let px = ix0; px <= ix1; px++) {
-          const l = lum[py * gw + px];
-          innerTotal++;
-          if (isDarkBubble ? l >= 185 : l <= 155) inkCount++;
+      const rowCounts = new Uint16Array(bh);
+      const colCounts = new Uint16Array(bw);
+      const rowInk = new Uint16Array(bh);
+      const colInk = new Uint16Array(bw);
+      for (let ly = 0; ly < bh; ly++) {
+        for (let lx = 0; lx < bw; lx++) {
+          if (!outside[(ly + 1) * pw + (lx + 1)]) {
+            rowCounts[ly]++;
+            colCounts[lx]++;
+            innerTotal++;
+            const l = lum[(minY + ly) * gw + (minX + lx)];
+            const isInk = isDarkBubble ? l >= 185 : l <= 155;
+            if (isInk) {
+              inkCount++;
+              rowInk[ly]++;
+              colInk[lx]++;
+            }
+          }
         }
       }
       if (!innerTotal) continue;
       const inkRatio = inkCount / innerTotal;
       if (inkRatio < 0.02 || inkRatio > 0.52) continue;
 
-      // Map coordinates back to full slice pixels, shrinking slightly inward to preserve the black bubble outline!
-      const insetX = Math.max(2, Math.round((bw / scale) * 0.05));
-      const insetY = Math.max(2, Math.round((bh / scale) * 0.05));
-      const x0 = Math.max(0, Math.round(minX / scale) + insetX);
-      const y0 = Math.max(0, Math.round(minY / scale) + insetY);
-      const x1 = Math.min(srcW, Math.round((maxX + 1) / scale) - insetX);
-      const y1 = Math.min(srcH, Math.round((maxY + 1) / scale) - insetY);
+      // Trim narrow speech tails off all 4 sides without ever clipping ink-bearing characters
+      let maxRowC = 0, maxColC = 0;
+      for (let ly = 0; ly < bh; ly++) if (rowCounts[ly] > maxRowC) maxRowC = rowCounts[ly];
+      for (let lx = 0; lx < bw; lx++) if (colCounts[lx] > maxColC) maxColC = colCounts[lx];
+      const rowThresh = Math.max(4, Math.floor(maxRowC * 0.16));
+      const colThresh = Math.max(4, Math.floor(maxColC * 0.16));
+      let trimMinY = bh, trimMaxY = -1, trimMinX = bw, trimMaxX = -1;
+      for (let ly = 0; ly < bh; ly++) {
+        if (rowCounts[ly] >= rowThresh || rowInk[ly] >= 2) {
+          if (ly < trimMinY) trimMinY = ly;
+          if (ly > trimMaxY) trimMaxY = ly;
+        }
+      }
+      for (let lx = 0; lx < bw; lx++) {
+        if (colCounts[lx] >= colThresh || colInk[lx] >= 2) {
+          if (lx < trimMinX) trimMinX = lx;
+          if (lx > trimMaxX) trimMaxX = lx;
+        }
+      }
+      if (minY === 0 && rowCounts[0] >= Math.max(4, Math.floor(maxRowC * 0.12))) {
+        trimMinY = 0;
+      }
+      if (maxY === gh - 1 && rowCounts[bh - 1] >= Math.max(4, Math.floor(maxRowC * 0.12))) {
+        trimMaxY = bh - 1;
+      }
+      if (trimMaxY <= trimMinY || trimMaxX <= trimMinX) {
+        trimMinX = 0;
+        trimMaxX = bw - 1;
+        trimMinY = 0;
+        trimMaxY = bh - 1;
+      }
+
+      const mw = trimMaxX - trimMinX + 1;
+      const mh = trimMaxY - trimMinY + 1;
+      const insideMask = new Uint8Array(mw * mh);
+      for (let ly = 0; ly < mh; ly++) {
+        for (let lx = 0; lx < mw; lx++) {
+          insideMask[ly * mw + lx] = outside[(trimMinY + ly + 1) * pw + (trimMinX + lx + 1)] ? 0 : 1;
+        }
+      }
+
+      // Map trimmed bounds back to full slice pixels (insideMask already excludes outline)
+      const x0 = Math.max(0, Math.round((minX + trimMinX) / scale));
+      const y0 = Math.max(0, Math.round((minY + trimMinY) / scale));
+      const x1 = Math.min(srcW, Math.round((minX + trimMaxX + 1) / scale));
+      const y1 = Math.min(srcH, Math.round((minY + trimMaxY + 1) / scale));
       if (x1 - x0 < 24 || y1 - y0 < 18) continue;
 
       regions.push({
@@ -276,6 +446,10 @@ export function detectSpeechBubbles(sliceCanvas) {
         x1,
         y1,
         isDark: isDarkBubble,
+        priority: 1,
+        insideMask,
+        mw,
+        mh,
         shape: fillRatio > 0.84 ? 'rounded' : 'ellipse',
         bgColor: isDarkBubble ? '#111111' : '#ffffff',
         textColor: isDarkBubble ? '#ffffff' : '#111111'
@@ -329,7 +503,8 @@ export function detectSpeechBubbles(sliceCanvas) {
     }
     return false;
   });
-  const regions = [...enclosed];
+
+  const openBoxes = [];
   for (let start = 0; start < active.length; start++) {
     if (!active[start]) continue;
     const group = [start];
@@ -346,24 +521,123 @@ export function detectSpeechBubbles(sliceCanvas) {
         }
       }
     }
-    if (group.length < 2 || (right-left+1)*(bottom-top+1) > Math.max(12, cols*rows*0.15)) continue;
-    const x0 = Math.max(0, Math.floor((left*tile-5)/scale));
-    const y0 = Math.max(0, Math.floor((top*tile-5)/scale));
-    const x1 = Math.min(srcW, Math.ceil(((right+1)*tile+5)/scale));
-    const y1 = Math.min(srcH, Math.ceil(((bottom+1)*tile+5)/scale));
-    if (enclosed.some(r => Math.max(0, Math.min(x1,r.x1)-Math.max(x0,r.x0)) *
-        Math.max(0, Math.min(y1,r.y1)-Math.max(y0,r.y0)) > 0.35*(x1-x0)*(y1-y0))) continue;
-    const pixel = 4 * (Math.floor(y0*scale)*gw + Math.floor(x0*scale));
-    const bgColor = '#' + Array.from(data.slice(pixel,pixel+3), v => v.toString(16).padStart(2,'0')).join('');
-    const isDark = lum[pixel/4] < 128;
-    regions.push({x0,y0,x1,y1,isDark,bgColor,shape:'rounded',textColor:isDark?'#ffffff':'#111111'});
+    if (group.length < 6 || (right - left + 1) * (bottom - top + 1) > Math.max(18, cols * rows * 0.35)) continue;
+
+    const gx0 = Math.max(0, left * tile - 5);
+    const gy0 = Math.max(0, top * tile - 5);
+    const gx1 = Math.min(gw - 1, (right + 1) * tile + 4);
+    const gy1 = Math.min(gh - 1, (bottom + 1) * tile + 4);
+    const boxW = gx1 - gx0 + 1;
+    const boxH = gy1 - gy0 + 1;
+    if (boxW < gw * 0.14 || boxH < gw * 0.06) continue;
+
+    // Perimeter uniformity / clean-background check (rejects chaotic hair/armor/grid artwork)
+    let pCount = 0, pWhite = 0, pLumSum = 0, pLumSqSum = 0;
+    let rSum = 0, gSum = 0, bSum = 0;
+    const samplePerimeter = (px, py) => {
+      const idx = py * gw + px;
+      const l = lum[idx];
+      const chr = chromaArr[idx];
+      pCount++;
+      if (l >= 205 && chr <= 42) pWhite++;
+      pLumSum += l;
+      pLumSqSum += l * l;
+      rSum += data[idx * 4];
+      gSum += data[idx * 4 + 1];
+      bSum += data[idx * 4 + 2];
+    };
+    for (let x = gx0; x <= gx1; x += 2) {
+      samplePerimeter(x, gy0);
+      samplePerimeter(x, gy1);
+    }
+    for (let y = gy0 + 1; y < gy1; y += 2) {
+      samplePerimeter(gx0, y);
+      samplePerimeter(gx1, y);
+    }
+    if (!pCount) continue;
+    const whitePerimeterRatio = pWhite / pCount;
+    const avgLum = pLumSum / pCount;
+    const lumVar = Math.max(0, pLumSqSum / pCount - avgLum * avgLum);
+    const perimeterLumStdDev = Math.sqrt(lumVar);
+    if (whitePerimeterRatio < 0.50 && perimeterLumStdDev >= 34) continue;
+
+    const avgR = Math.round(rSum / pCount);
+    const avgG = Math.round(gSum / pCount);
+    const avgB = Math.round(bSum / pCount);
+    const avgChroma = Math.max(avgR, avgG, avgB) - Math.min(avgR, avgG, avgB);
+    const bgColor = (avgLum > 210 && avgChroma <= 30)
+      ? '#ffffff'
+      : (avgLum < 50 && avgChroma <= 30)
+        ? '#111111'
+        : '#' + [avgR, avgG, avgB].map((v) => v.toString(16).padStart(2, '0')).join('');
+    const isDark = avgLum < 128;
+
+    const x0 = Math.max(0, Math.floor(gx0 / scale));
+    const y0 = Math.max(0, Math.floor(gy0 / scale));
+    const x1 = Math.min(srcW, Math.ceil((gx1 + 1) / scale));
+    const y1 = Math.min(srcH, Math.ceil((gy1 + 1) / scale));
+    openBoxes.push({
+      x0, y0, x1, y1,
+      isDark,
+      avgLum,
+      priority: 2,
+      bgColor,
+      shape: 'rounded',
+      textColor: isDark ? '#ffffff' : '#111111'
+    });
   }
-  return regions.sort((a,b) => a.y0-b.y0 || a.x0-b.x0);
+
+  // Merge vertically adjacent open-tile boxes belonging to the same multi-line open bubble
+  let mergedAny = true;
+  while (mergedAny) {
+    mergedAny = false;
+    for (let i = 0; i < openBoxes.length && !mergedAny; i++) {
+      for (let j = i + 1; j < openBoxes.length; j++) {
+        const a = openBoxes[i];
+        const b = openBoxes[j];
+        const xOverlap = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+        const minW = Math.min(a.x1 - a.x0, b.x1 - b.x0);
+        const yGap = Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
+        if (minW > 0 && xOverlap >= 0.35 * minW && yGap <= 36 && Math.abs(a.avgLum - b.avgLum) < 35) {
+          openBoxes[i] = {
+            ...a,
+            x0: Math.min(a.x0, b.x0),
+            y0: Math.min(a.y0, b.y0),
+            x1: Math.max(a.x1, b.x1),
+            y1: Math.max(a.y1, b.y1)
+          };
+          openBoxes.splice(j, 1);
+          mergedAny = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const regions = [...enclosed];
+  for (const ob of openBoxes) {
+    const areaOb = Math.max(1, (ob.x1 - ob.x0) * (ob.y1 - ob.y0));
+    const overlapsEnclosed = enclosed.some((r) => {
+      const ix0 = Math.max(ob.x0, r.x0);
+      const iy0 = Math.max(ob.y0, r.y0);
+      const ix1 = Math.min(ob.x1, r.x1);
+      const iy1 = Math.min(ob.y1, r.y1);
+      if (ix1 <= ix0 || iy1 <= iy0) return false;
+      const inter = (ix1 - ix0) * (iy1 - iy0);
+      const areaR = Math.max(1, (r.x1 - r.x0) * (r.y1 - r.y0));
+      return inter / Math.min(areaOb, areaR) > 0.30;
+    });
+    if (!overlapsEnclosed) {
+      delete ob.avgLum;
+      regions.push(ob);
+    }
+  }
+  return regions.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 }
 
 /**
- * Crop a single speech bubble with balanced upscaling & high-contrast binarization
- * (optimized for mobile speed + sharp OCR accuracy).
+ * Crop a single speech bubble with balanced upscaling & high-contrast prep
+ * (Cloud Vision gets <=384px clean RGB; local Tesseract gets smooth linear stretch).
  */
 function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
   const cw = Math.max(16, region.x1 - region.x0);
@@ -385,12 +659,14 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
     return out;
   }
 
-  const upscale = cw < 170 ? 1.55 : cw > 420 ? 0.85 : 1.05;
-  const pad = 12;
+  const upscale = cw < 240 ? 1.8 : cw > 560 ? 0.95 : 1.25;
+  const pad = 16;
+  const dw = Math.round(cw * upscale);
+  const dh = Math.round(ch * upscale);
 
   const out = document.createElement('canvas');
-  out.width = Math.round(cw * upscale) + pad * 2;
-  out.height = Math.round(ch * upscale) + pad * 2;
+  out.width = dw + pad * 2;
+  out.height = dh + pad * 2;
   const ctx = out.getContext('2d', { willReadFrequently: true });
 
   ctx.fillStyle = '#ffffff';
@@ -403,17 +679,38 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
     ch,
     pad,
     pad,
-    Math.round(cw * upscale),
-    Math.round(ch * upscale)
+    dw,
+    dh
   );
 
   const imgData = ctx.getImageData(0, 0, out.width, out.height);
   const d = imgData.data;
-  for (let i = 0; i < d.length; i += 4) {
-    let v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    if (region.isDark) v = 255 - v;
-    v = v < 155 ? Math.max(0, v * 0.45) : Math.min(255, 225 + (v - 155) * 0.3);
-    d[i] = d[i + 1] = d[i + 2] = v;
+  if (region.insideMask && region.mw > 0 && region.mh > 0) {
+    const outW = out.width;
+    for (let py = 0; py < dh; py++) {
+      const my = Math.min(region.mh - 1, Math.floor((py / dh) * region.mh));
+      for (let px = 0; px < dw; px++) {
+        const mx = Math.min(region.mw - 1, Math.floor((px / dw) * region.mw));
+        const idx = ((py + pad) * outW + (px + pad)) * 4;
+        if (!region.insideMask[my * region.mw + mx]) {
+          d[idx] = 255;
+          d[idx + 1] = 255;
+          d[idx + 2] = 255;
+        } else {
+          let v = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+          if (region.isDark) v = 255 - v;
+          v = Math.max(0, Math.min(255, Math.round((v - 135) * 1.9 + 145)));
+          d[idx] = d[idx + 1] = d[idx + 2] = v;
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < d.length; i += 4) {
+      let v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (region.isDark) v = 255 - v;
+      v = Math.max(0, Math.min(255, Math.round((v - 135) * 1.9 + 145)));
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
   }
   ctx.putImageData(imgData, 0, 0);
   return out;
@@ -670,18 +967,79 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   if (!isTall) {
     slices.push({ y: 0, h: imgH });
   } else {
-    const sliceH = Math.min(1600, Math.round(imgW * 1.9));
-    const overlap = Math.min(120, Math.floor(sliceH / 3));
-    for (let y = 0; y < imgH; y += sliceH - overlap) {
-      const h = Math.min(sliceH, imgH - y);
-      slices.push({ y, h });
-      if (y + h >= imgH) break;
+    const probeW = 160;
+    const probeH = Math.max(1, Math.min(4000, Math.round(imgH * (probeW / imgW))));
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = probeW;
+    probeCanvas.height = probeH;
+    const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+    probeCtx.drawImage(img, 0, 0, imgW, imgH, 0, 0, probeW, probeH);
+    const probeData = probeCtx.getImageData(0, 0, probeW, probeH).data;
+    probeCanvas.width = 0;
+    probeCanvas.height = 0;
+
+    const rowRange = new Uint8Array(probeH);
+    for (let py = 0; py < probeH; py++) {
+      let minL = 255;
+      let maxL = 0;
+      const rowOffset = py * probeW * 4;
+      for (let px = 0; px < probeW; px++) {
+        const idx = rowOffset + px * 4;
+        const lum = (probeData[idx] * 77 + probeData[idx + 1] * 150 + probeData[idx + 2] * 29) >> 8;
+        if (lum < minL) minL = lum;
+        if (lum > maxL) maxL = lum;
+      }
+      rowRange[py] = Math.min(255, maxL - minL);
+    }
+
+    const findCleanCutY = (targetY, minY, maxY) => {
+      for (let offset = 0; offset <= 280; offset += 2) {
+        const candidates = offset === 0 ? [targetY] : [targetY - offset, targetY + offset];
+        for (const cy of candidates) {
+          if (cy < minY || cy > maxY) continue;
+          const py = Math.min(probeH - 1, Math.max(0, Math.floor((cy / imgH) * probeH)));
+          if (rowRange[py] <= 18) {
+            return Math.round(cy);
+          }
+        }
+      }
+      return null;
+    };
+
+    const sliceH = Math.min(1800, Math.round(imgW * 2.0));
+    let y = 0;
+    while (y < imgH) {
+      if (y + sliceH >= imgH) {
+        slices.push({ y, h: imgH - y });
+        break;
+      }
+      const targetY = y + sliceH;
+      const minY = Math.max(y + 320, targetY - 280);
+      const maxY = Math.min(imgH - 1, targetY + 280);
+      const cutY = findCleanCutY(targetY, minY, maxY);
+      if (cutY !== null) {
+        const h = Math.min(imgH - y, cutY - y);
+        slices.push({ y, h });
+        if (y + h >= imgH) break;
+        y = Math.max(y + 200, cutY - 24);
+      } else {
+        slices.push({ y, h: sliceH });
+        y = Math.max(y + 200, y + sliceH - 440);
+      }
     }
   }
 
   onProgress?.('จับบอลลูน...');
   const detectedRegions = [];
   const sliceCanvases = [];
+
+  const isBetterRegion = (a, b) => {
+    if (Boolean(a.clippedEdge) !== Boolean(b.clippedEdge)) return !a.clippedEdge;
+    const pa = a.priority ?? 2;
+    const pb = b.priority ?? 2;
+    if (pa !== pb) return pa < pb;
+    return a.area > b.area;
+  };
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
     const { y, h } = slices[sIdx];
@@ -695,13 +1053,33 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     for (const r of regions) {
       const fullY0 = y + r.y0;
       const fullY1 = y + r.y1;
-      const isDup = detectedRegions.some(
-        (prev) =>
-          Math.abs(prev.fullY0 - fullY0) < imgW * 0.06 &&
-          Math.abs(prev.x0 - r.x0) < imgW * 0.06
-      );
-      if (!isDup) {
-        detectedRegions.push({ ...r, sliceIdx: sIdx, fullY0, fullY1 });
+      const area = Math.max(1, (r.x1 - r.x0) * (fullY1 - fullY0));
+      const priority = r.priority ?? 2;
+      const clippedEdge = (y > 0 && r.y0 <= 6) || (y + h < imgH && r.y1 >= h - 6);
+      const candidate = { ...r, sliceIdx: sIdx, fullY0, fullY1, area, priority, clippedEdge };
+
+      const matchIndices = [];
+      for (let i = 0; i < detectedRegions.length; i++) {
+        const prev = detectedRegions[i];
+        const ix0 = Math.max(candidate.x0, prev.x0);
+        const iy0 = Math.max(candidate.fullY0, prev.fullY0);
+        const ix1 = Math.min(candidate.x1, prev.x1);
+        const iy1 = Math.min(candidate.fullY1, prev.fullY1);
+        if (ix1 > ix0 && iy1 > iy0) {
+          const interArea = (ix1 - ix0) * (iy1 - iy0);
+          if (interArea / Math.min(candidate.area, prev.area) >= 0.40) {
+            matchIndices.push(i);
+          }
+        }
+      }
+
+      if (matchIndices.length === 0) {
+        detectedRegions.push(candidate);
+      } else if (matchIndices.every((idx) => isBetterRegion(candidate, detectedRegions[idx]))) {
+        detectedRegions[matchIndices[0]] = candidate;
+        for (let k = matchIndices.length - 1; k >= 1; k--) {
+          detectedRegions.splice(matchIndices[k], 1);
+        }
       }
     }
   }
@@ -842,12 +1220,23 @@ async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,
   const missing = [];
   for (const bubble of input) {
     const thai = hasThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
-    if (hasThai(thai)) ready.push({...bubble,thai});
-    else missing.push({...bubble,thai:''});
+    if (hasThai(thai)) {
+      ready.push({ ...bubble, thai });
+    } else {
+      const orig = String(bubble.original || '');
+      const wordCount = orig.trim().split(/\s+/).filter(Boolean).length;
+      if (orig.length >= 12 || wordCount >= 3) {
+        missing.push({ ...bubble, thai: '' });
+      }
+    }
   }
-  ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
-  return {bubbles:ready,width:imgW,height:imgH,
-    draft:missing.length ? {version,missing,ready} : null};
+  ready.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
+  return {
+    bubbles: ready,
+    width: imgW,
+    height: imgH,
+    draft: missing.length ? { version, missing, ready } : null
+  };
 }
 
 /**
