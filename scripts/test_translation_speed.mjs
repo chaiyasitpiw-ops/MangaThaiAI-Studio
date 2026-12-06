@@ -101,7 +101,7 @@ try {
   const fallbackModels = [];
   const llamaRes = await worker.fetch(new Request('https://example.org/translate', {
     method: 'POST',
-    body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
+    body: JSON.stringify({ items: ['Hello', 'Thank you'], sl: 'en', tl: 'th' })
   }), {
     AI: {
       run: async (modelId) => {
@@ -140,9 +140,11 @@ for (const koChar of ['아', '아.', '응', '뭐?']) {
     { x0: 100, y0: 360, x1: 140, y1: 390, text: '아', conf: 0.72, inBubble: false }, // low-conf floating 1-char SFX -> drop
     { x0: 200, y0: 400, x1: 245, y1: 440, text: '아', conf: 0.92, inBubble: true },  // enclosed 1-char bubble -> keep
     { x0: 200, y0: 500, x1: 340, y1: 530, text: '도현아', conf: 0.95, inBubble: true },
-    { x0: 210, y0: 536, x1: 335, y1: 566, text: '일어났어?', conf: 0.94, inBubble: true }
+    { x0: 210, y0: 536, x1: 335, y1: 566, text: '일어났어?', conf: 0.94, inBubble: true },
+    { x0: 80, y0: 1400, x1: 640, y1: 1450, text: '시간이 지날수록 오히려..', conf: 0.64, inBubble: false }, // borderless multi-char narration -> keep
+    { x0: 100, y0: 1500, x1: 140, y1: 1530, text: '아', conf: 0.64, inBubble: false } // 1-char low-conf outside -> drop
   ], 720, 2500, 'kr');
-  assert.deepEqual(filtered.map(l => l.text), ['아', '아', '도현아', '일어났어?']);
+  assert.deepEqual(filtered.map(l => l.text), ['아', '아', '도현아', '일어났어?', '시간이 지날수록 오히려..']);
 
   const grouped = groupOcrLinesIntoBubbles([
     { x0: 200, y0: 500, x1: 340, y1: 530, text: '도현아', conf: 0.95, bgLum: 255 },
@@ -170,7 +172,37 @@ assert.equal(normalizeKoreanOcrText('에이지원이 그런 애 아니에요.'),
 assert.equal(polishThaiDialogue("'ฉันคิดว่าโดฮยอนใจดีจริงๆ", 'adult_18'), 'ฉันคิดว่าโดฮยอนใจดีจริงๆ');
 assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?', 'adult_18'), 'เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?');
 
-// 6. OCR_RETRYABLE & Worker isolate AI quota cooldown
+// 6. Worker CJK script-leak rejection & /model host allowlist (before triggering 4006 cooldown)
+{
+  const prevFetch = globalThis.fetch;
+  const calledModels = [];
+  try {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /translate\.googleapis\.com\/translate_a\/single/);
+      return new Response(JSON.stringify([[['เอาร่มไปด้วยนะ']]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const mockEnv = {
+      AI: {
+        run: async (modelId) => {
+          calledModels.push(modelId);
+          return { response: JSON.stringify(['เอา 우산ไว้เลย']) };
+        }
+      }
+    };
+    const leakRes = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST', body: JSON.stringify({ items: ['우산 꼭 챙겨.'], sl: 'ko', tl: 'th' })
+    }), mockEnv)).json();
+    assert.deepEqual(calledModels, ['@cf/qwen/qwen3-30b-a3b-fp8'], 'Expected CJK path to skip Llama fallback');
+    assert.deepEqual(leakRes, { translations: ['เอาร่มไปด้วยนะ'], quotaFallback: false, model: 'gtx' });
+
+    const forbiddenModel = await worker.fetch(new Request('https://example.org/model?url=' + encodeURIComponent('https://evil.example/model.onnx')), {});
+    assert.equal(forbiddenModel.status, 403);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+// 7. OCR_RETRYABLE & Worker isolate AI quota cooldown
 assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
 {
   const prevFetch = globalThis.fetch;
@@ -204,4 +236,4 @@ assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
   }
 }
 
-console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items + quota cooldown, Hangul heuristics, PaddleOCR helpers, OCR_RETRYABLE, and slang polish');
+console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items + script-leak & /model guard + quota cooldown, Hangul heuristics, PaddleOCR borderless recall, OCR_RETRYABLE, and slang polish');

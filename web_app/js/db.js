@@ -199,6 +199,7 @@ export async function savePage(page) {
     referer: page.referer || '',
     bubbles: page.bubbles || [],           // Array of editable bubble objects
     translated: Boolean(page.translated),
+    ocrVersion: Number(page.ocrVersion || 0),
     engineUsed: page.engineUsed || '',
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()

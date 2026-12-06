@@ -763,7 +763,15 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `${langKey}|${tone}|${glossarySig}|${normalizedText}`;
+  return `tx_v2|${langKey}|${tone}|${glossarySig}|${normalizedText}`;
+}
+
+function hasSourceScriptLeak(text, langKey = 'auto') {
+  const s = String(text || '');
+  if (!s) return false;
+  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s)) return true;
+  if (String(langKey || '').toLowerCase() === 'ru' && /[\u0400-\u04FF]/.test(s)) return true;
+  return false;
 }
 
 function setTranslationCache(key, value) {
@@ -777,24 +785,29 @@ function setTranslationCache(key, value) {
 }
 
 function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
   try {
-    const c = document.createElement('canvas');
-    c.width = 16;
-    c.height = 16;
     const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return '';
     ctx.drawImage(img, 0, 0, 16, 16);
     const data = ctx.getImageData(0, 0, 16, 16).data;
-    c.width = 0;
-    c.height = 0;
+    let hasAlpha = false;
     let h = 2166136261;
     for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 0) hasAlpha = true;
       const lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
       h ^= lum;
       h = Math.imul(h, 16777619);
     }
-    return `ocr_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    if (!hasAlpha) return '';
+    return `ocr_v2_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
+  } finally {
+    c.width = 0;
+    c.height = 0;
   }
 }
 
@@ -812,7 +825,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
   const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized);
   if (translationCache.has(cacheKey)) return translationCache.get(cacheKey);
   const persisted = await getTxCache(cacheKey);
-  if (persisted) {
+  if (persisted && !hasSourceScriptLeak(persisted, sourceLang)) {
     translationCache.set(cacheKey, persisted);
     return persisted;
   }
@@ -836,7 +849,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
       });
       if (json?.quotaFallback) markCloudQuotaExhausted();
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
-      if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand)) {
+      if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
         const out = polishThaiDialogue(applyGlossary(cand, glossary), tone);
         setTranslationCache(cacheKey, out);
         return out;
@@ -907,10 +920,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
   const SEP = '\n[[[B]]]\n';
   const thaiText = (text) => typeof text === 'string' && /[\u0E00-\u0E7F]/.test(text);
+  const cleanThaiText = (text) => thaiText(text) && !hasSourceScriptLeak(text, sourceLang);
   const parse = (text, length) => {
     if (typeof text !== 'string') return null;
     const parts = text.split(/\[\[\[\s*B\s*\]\]\]/i).map((part) => part.trim());
-    return parts.length === length && parts.every(thaiText) ? parts : null;
+    return parts.length === length && parts.every(cleanThaiText) ? parts : null;
   };
 
   // 1. Try MangaX Whole-Page Contextual JSON Array via Cloudflare Worker
@@ -933,7 +947,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           })
         });
         if (result?.quotaFallback) markCloudQuotaExhausted();
-        if (Array.isArray(result?.translations) && result.translations.length === group.length && result.translations.every(thaiText)) {
+        if (Array.isArray(result?.translations) && result.translations.length === group.length && result.translations.every(cleanThaiText)) {
           parts = result.translations;
         } else if (typeof result?.translated === 'string') {
           parts = parse(result.translated, group.length);
@@ -1063,8 +1077,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
   if (!force && imageHashKey) {
     const cachedRegions = await getOcrCache(imageHashKey);
-    if (Array.isArray(cachedRegions)) {
-      if (!cachedRegions.length) return { bubbles: [], width: imgW, height: imgH };
+    if (Array.isArray(cachedRegions) && cachedRegions.length) {
       return finishThaiBubbles(
         cachedRegions.map((r, i) => ({ ...r, id: r.id || `px_${i}`, thai: '' })),
         [],
@@ -1077,9 +1090,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   let paddleFailed = false;
   if (ocrEngine !== 'tesseract') {
     try {
-      const paddleRes = await recognizePageWithPaddle(img, { langKey, onProgress });
+      const paddleRes = await recognizePageWithPaddle(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
-      if (imageHashKey) setOcrCache(imageHashKey, regions).catch(() => {});
+      if (imageHashKey && regions.length) setOcrCache(imageHashKey, regions).catch(() => {});
       if (!regions.length) {
         return { bubbles: [], width: imgW, height: imgH };
       }
@@ -1090,7 +1103,10 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       );
     } catch (err) {
       paddleFailed = true;
-      console.warn('PaddleOCR fallback to Tesseract:', err?.message || err);
+      console.warn('PaddleOCR error:', err?.message || err);
+      if (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine)) {
+        throw Object.assign(new Error(err?.message || 'ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
+      }
       onProgress?.('สลับไปตัวอ่านสำรองบนเครื่อง...');
     }
   }
@@ -1270,16 +1286,17 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     bgColor: reg.bgColor,
     textColor: reg.textColor
   }));
-  if (!paddleFailed && imageHashKey) setOcrCache(imageHashKey, localized).catch(() => {});
+  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, localized).catch(() => {});
   return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, version, onProgress });
 }
 
 const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], version, onProgress }) {
+  const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
   const ready = saved.filter((b) => !isEmptyOcrText(b.original));
   input = input.filter((b) => !isEmptyOcrText(b.original));
-  const outstanding = input.filter((b) => !hasThai(b.thai));
+  const outstanding = input.filter((b) => !cleanThai(b.thai));
   // Translate repeated text just once, then fan it back out to the original region IDs.
   const phrases = [...new Set(outstanding.map((b) => b.original))];
   if (phrases.length) {
@@ -1289,10 +1306,17 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext)
     : [];
   const byText = new Map(phrases.map((phrase, index) => [phrase, translated[index]]));
+  for (const [phrase, val] of byText.entries()) {
+    if (!cleanThai(val)) {
+      const rescued = await translateSingleClient(phrase, langKey, tone, glossary, '', prevContext);
+      if (cleanThai(rescued)) byText.set(phrase, rescued);
+      else byText.delete(phrase);
+    }
+  }
   const missing = [];
   for (const bubble of input) {
-    const thai = hasThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
-    if (hasThai(thai)) {
+    const thai = cleanThai(bubble.thai) ? bubble.thai : byText.get(bubble.original);
+    if (cleanThai(thai)) {
       ready.push({ ...bubble, thai });
     } else {
       const orig = String(bubble.original || '');
@@ -1354,7 +1378,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
   try {
     if (ocrEngine !== 'tesseract') {
       try {
-        const paddleText = await recognizeRegionWithPaddle(sliceCanvas, { langKey });
+        const paddleText = await recognizeRegionWithPaddle(sliceCanvas, { langKey, workerUrl: cloudBase });
         cleaned = cleanAndValidateOcrText(paddleText || '');
       } catch (err) {
         console.warn('PaddleOCR region fallback:', err?.message || err);

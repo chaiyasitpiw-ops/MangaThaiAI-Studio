@@ -119,7 +119,7 @@ function loadOrtRuntime() {
   return ortScriptPromise;
 }
 
-async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null) {
+async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null, workerUrl = '') {
   let cache = null;
   if (typeof caches !== 'undefined') {
     try { cache = await caches.open(MODEL_CACHE_NAME); } catch {}
@@ -141,18 +141,29 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
     } catch {}
   }
 
+  const cleanWorker = String(workerUrl || '').trim().replace(/\/+$/, '');
+  const fetchPlan = urls.map((u) => ({ cacheKey: u, fetchUrl: u }));
+  if (cleanWorker) {
+    for (const u of urls) {
+      fetchPlan.push({
+        cacheKey: u,
+        fetchUrl: `${cleanWorker}/model?url=${encodeURIComponent(u)}`
+      });
+    }
+  }
+
   let lastErr = null;
-  for (const url of urls) {
+  for (const { cacheKey, fetchUrl } of fetchPlan) {
     try {
-      onProgress?.(`กำลังดาวน์โหลดโมเดล OCR (${url.split('/').slice(-2).join('/')})...`);
-      const res = await fetch(url, { mode: 'cors' });
+      onProgress?.(`กำลังดาวน์โหลดโมเดล OCR (${cacheKey.split('/').slice(-2).join('/')})...`);
+      const res = await fetch(fetchUrl, { mode: 'cors' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const clone = res.clone();
       const val = kind === 'text' ? await res.text() : await res.arrayBuffer();
       if (cache) {
-        try { await cache.put(url, clone); } catch {}
+        try { await cache.put(cacheKey, clone); } catch {}
       }
-      memoryModelCache.set(url, val);
+      memoryModelCache.set(cacheKey, val);
       return val;
     } catch (err) {
       lastErr = err;
@@ -161,11 +172,11 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
   throw lastErr || new Error('ดาวน์โหลดโมเดล OCR ไม่สำเร็จ');
 }
 
-async function getDetSession(onProgress) {
+async function getDetSession(onProgress, workerUrl = '') {
   if (detSessionPromise) return detSessionPromise;
   detSessionPromise = (async () => {
     const ort = await loadOrtRuntime();
-    const buf = await fetchWithModelCache(DET_MODEL_URLS, 'arrayBuffer', onProgress);
+    const buf = await fetchWithModelCache(DET_MODEL_URLS, 'arrayBuffer', onProgress, workerUrl);
     onProgress?.('เตรียมตัวตรวจจับข้อความ (PaddleOCR)...');
     return ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'] });
   })().catch((err) => {
@@ -175,7 +186,7 @@ async function getDetSession(onProgress) {
   return detSessionPromise;
 }
 
-async function getRecSession(langKey, onProgress) {
+async function getRecSession(langKey, onProgress, workerUrl = '') {
   const key = OCR_MODEL_REGISTRY[langKey] ? langKey : 'en';
   if (currentRecLang === key && currentRecSession && currentRecMeta) {
     return { session: currentRecSession, meta: currentRecMeta };
@@ -192,8 +203,8 @@ async function getRecSession(langKey, onProgress) {
       currentRecMeta = null;
     }
     const [recBuf, dictText] = await Promise.all([
-      fetchWithModelCache(entry.recUrls, 'arrayBuffer', onProgress),
-      fetchWithModelCache(entry.dictUrls, 'text', onProgress)
+      fetchWithModelCache(entry.recUrls, 'arrayBuffer', onProgress, workerUrl),
+      fetchWithModelCache(entry.dictUrls, 'text', onProgress, workerUrl)
     ]);
     onProgress?.(`เตรียมโมเดลอ่านภาษา (${entry.label})...`);
     const sess = await ort.InferenceSession.create(new Uint8Array(recBuf), { executionProviders: ['wasm'] });
@@ -338,8 +349,9 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     // Stray 1-2 digit numbers outside bubbles (clock faces, page numbers)
     if (!inBubble && /^[\d.\s,:-]+$/.test(text) && digits.length <= 2) continue;
 
-    // Confidence threshold
-    if (!inBubble && conf < 0.72) continue;
+    // Confidence threshold (keep multi-char borderless narration over busy/gradient art)
+    const minOutsideConf = (cjkChars.length >= 2 || latinChars.length >= 4) ? 0.60 : 0.72;
+    if (!inBubble && conf < minOutsideConf) continue;
     if (inBubble && conf < 0.55) continue;
 
     // Reject noisy symbol strings (e.g. "×…", "dedd" at low conf handled above, or pure junk symbols)
@@ -392,11 +404,18 @@ function findEnclosedBubbleContours(sliceCanvas) {
   const work = document.createElement('canvas');
   work.width = gw;
   work.height = gh;
-  const wctx = work.getContext('2d', { willReadFrequently: true });
-  wctx.drawImage(sliceCanvas, 0, 0, gw, gh);
-  const data = wctx.getImageData(0, 0, gw, gh).data;
-  work.width = 0;
-  work.height = 0;
+  let data;
+  try {
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    if (!wctx) {
+      throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
+    }
+    wctx.drawImage(sliceCanvas, 0, 0, gw, gh);
+    data = wctx.getImageData(0, 0, gw, gh).data;
+  } finally {
+    work.width = 0;
+    work.height = 0;
+  }
 
   const total = gw * gh;
   const lum = new Uint8Array(total);
@@ -992,13 +1011,29 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const c = document.createElement('canvas');
   c.width = nw;
   c.height = nh;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(sliceCanvas, 0, 0, nw, nh);
-  const d = ctx.getImageData(0, 0, nw, nh).data;
-  c.width = 0;
-  c.height = 0;
+  let d;
+  try {
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
+    }
+    ctx.drawImage(sliceCanvas, 0, 0, nw, nh);
+    d = ctx.getImageData(0, 0, nw, nh).data;
+  } finally {
+    c.width = 0;
+    c.height = 0;
+  }
 
   const plane = nw * nh;
+  const alphaStep = Math.max(1, Math.floor(plane / 64));
+  let hasAlpha = false;
+  for (let i = 0; i < plane; i += alphaStep) {
+    if (d[i * 4 + 3] > 0) { hasAlpha = true; break; }
+  }
+  if (!hasAlpha) {
+    throw Object.assign(new Error('Blank canvas buffer detected'), { code: 'OCR_RETRYABLE' });
+  }
+
   const input = new Float32Array(3 * plane);
   for (let i = 0; i < plane; i++) {
     const r = d[i * 4] / 255;
@@ -1087,19 +1122,26 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
   const c = document.createElement('canvas');
   c.width = targetW;
   c.height = targetH;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
+  let d;
+  try {
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
+    }
 
-  if (rotateVertical) {
-    ctx.translate(targetW / 2, targetH / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, -targetH / 2, -targetW / 2, targetH, targetW);
-  } else {
-    ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, 0, 0, targetW, targetH);
+    if (rotateVertical) {
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, -targetH / 2, -targetW / 2, targetH, targetW);
+    } else {
+      ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, 0, 0, targetW, targetH);
+    }
+
+    d = ctx.getImageData(0, 0, targetW, targetH).data;
+  } finally {
+    c.width = 0;
+    c.height = 0;
   }
-
-  const d = ctx.getImageData(0, 0, targetW, targetH).data;
-  c.width = 0;
-  c.height = 0;
 
   const plane = targetW * targetH;
   const input = new Float32Array(3 * plane);
@@ -1227,12 +1269,12 @@ function buildSmartSlices(img) {
  * Returns normalized 0..1000 regions ready for contextual page-batch translation.
  */
 export async function recognizePageWithPaddle(img, options = {}) {
-  const { langKey = 'en', onProgress = null } = options;
+  const { langKey = 'en', workerUrl = '', onProgress = null } = options;
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
 
-  const detSession = await getDetSession(onProgress);
-  const recBundle = await getRecSession(langKey, onProgress);
+  const detSession = await getDetSession(onProgress, workerUrl);
+  const recBundle = await getRecSession(langKey, onProgress, workerUrl);
 
   const slices = buildSmartSlices(img);
   const pageGroups = [];
@@ -1246,40 +1288,43 @@ export async function recognizePageWithPaddle(img, options = {}) {
     const sc = document.createElement('canvas');
     sc.width = imgW;
     sc.height = h;
-    const sctx = sc.getContext('2d', { willReadFrequently: true });
-    sctx.drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
+    let sliceImgData, contours, rawLines;
+    try {
+      const sctx = sc.getContext('2d', { willReadFrequently: true });
+      if (!sctx) {
+        throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
+      }
+      sctx.drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
 
-    const detBoxes = await detectTextLinesOnSlice(sc, detSession);
-    if (!detBoxes.length) {
+      const detBoxes = await detectTextLinesOnSlice(sc, detSession);
+      if (!detBoxes.length) continue;
+
+      sliceImgData = sctx.getImageData(0, 0, imgW, h);
+      contours = findEnclosedBubbleContours(sc);
+
+      rawLines = [];
+      for (const box of detBoxes) {
+        const rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
+        if (!rec.text) continue;
+        const cx = (box.x0 + box.x1) / 2;
+        const cy = (box.y0 + box.y1) / 2;
+        const inBubble = contours.some(
+          (c) => c.area < imgW * h * 0.42 && cx >= c.x0 && cx <= c.x1 && cy >= c.y0 && cy <= c.y1
+        );
+        rawLines.push({
+          x0: box.x0,
+          y0: box.y0,
+          x1: box.x1,
+          y1: box.y1,
+          text: rec.text,
+          conf: rec.conf,
+          inBubble
+        });
+      }
+    } finally {
       sc.width = 0;
       sc.height = 0;
-      continue;
     }
-
-    const sliceImgData = sctx.getImageData(0, 0, imgW, h);
-    const contours = findEnclosedBubbleContours(sc);
-
-    const rawLines = [];
-    for (const box of detBoxes) {
-      const rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
-      if (!rec.text) continue;
-      const cx = (box.x0 + box.x1) / 2;
-      const cy = (box.y0 + box.y1) / 2;
-      const inBubble = contours.some(
-        (c) => c.area < imgW * h * 0.42 && cx >= c.x0 && cx <= c.x1 && cy >= c.y0 && cy <= c.y1
-      );
-      rawLines.push({
-        x0: box.x0,
-        y0: box.y0,
-        x1: box.x1,
-        y1: box.y1,
-        text: rec.text,
-        conf: rec.conf,
-        inBubble
-      });
-    }
-    sc.width = 0;
-    sc.height = 0;
 
     const filteredLines = filterOcrLines(rawLines, imgW, h, langKey);
     const grouped = groupOcrLinesIntoBubbles(filteredLines, {
@@ -1352,9 +1397,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
  * Region OCR for the interactive "ลากกรอบแปลเฉพาะจุด" marquee tool.
  */
 export async function recognizeRegionWithPaddle(sliceCanvas, options = {}) {
-  const { langKey = 'en', onProgress = null } = options;
-  const detSession = await getDetSession(onProgress);
-  const recBundle = await getRecSession(langKey, onProgress);
+  const { langKey = 'en', workerUrl = '', onProgress = null } = options;
+  const detSession = await getDetSession(onProgress, workerUrl);
+  const recBundle = await getRecSession(langKey, onProgress, workerUrl);
 
   const cw = sliceCanvas.width;
   const ch = sliceCanvas.height;

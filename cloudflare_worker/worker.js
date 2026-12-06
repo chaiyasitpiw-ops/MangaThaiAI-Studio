@@ -405,6 +405,16 @@ async function translateGtxSingle(text, sl, tl) {
     : '';
 }
 
+function hasSourceScriptLeak(text, sl = 'auto') {
+  const s = String(text || '');
+  if (!s) return false;
+  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s)) return true;
+  if (String(sl || '').toLowerCase() === 'ru' && /[\u0400-\u04FF]/.test(s)) return true;
+  return false;
+}
+
+const CJK_OR_AUTO_SL = new Set(['ko', 'kr', 'ja', 'jp', 'zh', 'cn', 'auto']);
+
 async function handleTranslateItems(body, env) {
   const items = body.items.map((s) => String(s ?? '').trim());
   if (!items.length || items.every((s) => !s)) {
@@ -426,19 +436,21 @@ async function handleTranslateItems(body, env) {
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
-    arr.every((t, idx) => !items[idx] || (typeof t === 'string' && hasThai(t)));
+    arr.every((t, idx) => !items[idx] || (typeof t === 'string' && hasThai(t) && !hasSourceScriptLeak(t, sl)));
 
   if (env.AI && isAiQuotaAvailable()) {
     const models = [
       {
         id: '@cf/qwen/qwen3-30b-a3b-fp8',
         extra: { temperature: 0.25, chat_template_kwargs: { enable_thinking: false } }
-      },
-      {
-        id: '@cf/meta/llama-3.1-8b-instruct-fast',
-        extra: { temperature: 0.25 }
       }
     ];
+    if (!CJK_OR_AUTO_SL.has(sl.toLowerCase())) {
+      models.push({
+        id: '@cf/meta/llama-3.1-8b-instruct-fast',
+        extra: { temperature: 0.25 }
+      });
+    }
     for (const model of models) {
       if (quotaHit) break;
       try {
@@ -509,10 +521,13 @@ async function handleTranslate(request, env) {
   }
   const q = String(body.q || '').trim();
   if (!q) return jsonResponse({ translated: '' });
+  const sl = String(body.sl || 'auto').trim() || 'auto';
+  const tl = String(body.tl || 'th').trim() || 'th';
+  const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
   let quotaHit = !isAiQuotaAvailable();
 
-  // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
-  if (env.AI && isAiQuotaAvailable()) {
+  // 1. Prefer Cloudflare Workers AI only for non-CJK (Llama-8B corrupts CJK scripts)
+  if (env.AI && isAiQuotaAvailable() && !CJK_OR_AUTO_SL.has(sl.toLowerCase())) {
     try {
       const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
         messages: [
@@ -525,7 +540,9 @@ async function handleTranslate(request, env) {
         max_tokens: 600
       });
       const translated = String(out?.response || '').trim();
-      if (translated) return jsonResponse({ translated });
+      if (translated && hasThai(translated) && !hasSourceScriptLeak(translated, sl)) {
+        return jsonResponse({ translated });
+      }
     } catch (e) {
       if (isQuotaError(e)) {
         quotaHit = true;
@@ -535,8 +552,6 @@ async function handleTranslate(request, env) {
   }
 
   // 2. Fallback to Google GTX
-  const sl = String(body.sl || 'auto').trim() || 'auto';
-  const tl = String(body.tl || 'th').trim() || 'th';
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
     const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
@@ -556,7 +571,7 @@ async function handleTranslate(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -573,6 +588,43 @@ export default {
 
     if (reqUrl.pathname === '/translate' && request.method === 'POST') {
       return handleTranslate(request, env);
+    }
+
+    if (reqUrl.pathname === '/model') {
+      const targetUrl = reqUrl.searchParams.get('url') || '';
+      if (!/^https:\/\/huggingface\.co\/(deepghs|SWHL|monkt)\/[^?#]+\.(?:onnx|txt)$/i.test(targetUrl)) {
+        return jsonResponse({ error: 'Forbidden model URL' }, 403);
+      }
+      const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      const cacheKey = new Request(`${reqUrl.origin}/model?url=${encodeURIComponent(targetUrl)}`, { method: 'GET' });
+      if (edgeCache) {
+        const hit = await edgeCache.match(cacheKey);
+        if (hit) return hit;
+      }
+      try {
+        const res = await fetch(targetUrl, {
+          headers: { 'User-Agent': 'MangaThaiX/4.2' },
+          redirect: 'follow'
+        });
+        if (!res.ok) {
+          return jsonResponse({ error: `Model upstream HTTP ${res.status}` }, 502);
+        }
+        const out = new Response(res.body, {
+          status: 200,
+          headers: {
+            'Content-Type': targetUrl.toLowerCase().endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/octet-stream',
+            'Cache-Control': 'public, max-age=2592000, immutable',
+            ...CORS_HEADERS
+          }
+        });
+        if (edgeCache) {
+          const putPromise = edgeCache.put(cacheKey, out.clone()).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+        }
+        return out;
+      } catch (err) {
+        return jsonResponse({ error: String(err) }, 502);
+      }
     }
 
     if (reqUrl.pathname === '/extract') {
@@ -653,7 +705,18 @@ export default {
         };
         if (referer) headers['Referer'] = referer;
 
-        const imgRes = await fetch(imgUrl, { headers, redirect: 'follow' });
+        let imgRes = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            imgRes = await fetch(imgUrl, { headers, redirect: 'follow' });
+            if (imgRes.ok || imgRes.status < 500) break;
+          } catch (e) {
+            lastErr = e;
+          }
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+        }
+        if (!imgRes) throw lastErr || new Error('Upstream fetch failed');
         if (!imgRes.ok) {
           return new Response(`Upstream HTTP ${imgRes.status}`, { status: 502, headers: CORS_HEADERS });
         }
