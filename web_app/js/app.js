@@ -83,6 +83,12 @@ const readerEditor = createReaderEditor({
   onOpenNextUrl: (nextUrl, existingSeriesId) => {
     document.getElementById('homeUrlInput').value = nextUrl;
     handleFetchUrl(existingSeriesId);
+  },
+  onSettingsChanged: () => {
+    syncGlobalControlsFromSettings();
+  },
+  onOpenGlossary: () => {
+    switchTab('glossary');
   }
 });
 
@@ -218,9 +224,33 @@ function switchTab(tabName) {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-theme', theme || 'dark');
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'paper' ? '#f6f3ec' : '#0a0910');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme === 'paper' ? '#f6f3ec' : theme === 'oled' ? '#000000' : '#0a0910');
+  }
+}
+
+function syncGlobalControlsFromSettings() {
+  const s = getSettings();
+  applyTheme(s.theme);
+  const langEl = document.getElementById('homeLangSelect');
+  if (langEl) langEl.value = s.sourceLang;
+  const toneEl = document.getElementById('homeToneSelect');
+  if (toneEl) toneEl.value = s.tone;
+  const fontEl = document.getElementById('setFontSelect');
+  if (fontEl) fontEl.value = s.fontFamily;
+  const modeEl = document.getElementById('setReadingMode');
+  if (modeEl) modeEl.value = s.readingMode;
+  const aheadEl = document.getElementById('setAutoAhead');
+  if (aheadEl) aheadEl.checked = Boolean(s.autoTranslateAhead);
+  document.querySelectorAll('#engineSegmented button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.engine === s.engine);
+  });
+  document.querySelectorAll('#ocrEngineSegmented button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ocr === (s.ocrEngine || 'paddle'));
+  });
+  syncHeaderEngineStatus();
 }
 
 function syncHeaderEngineStatus() {
@@ -511,6 +541,11 @@ async function handleFetchUrl(appendToSeriesId = null) {
 
   try {
     const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
+    if (rawUrl) {
+      const prevHist = Array.isArray(getSettings().searchHistory) ? getSettings().searchHistory : [];
+      const nextHist = [rawUrl, ...prevHist.filter((u) => u !== rawUrl)].slice(0, 30);
+      saveSettings({ searchHistory: nextHist });
+    }
     await openChapterFromImageList(data, appendToSeriesId);
     urlInput.value = '';
   } catch (err) {
@@ -640,22 +675,27 @@ function initSettingsUI() {
 
   document.getElementById('setFontSelect').addEventListener('change', (e) => {
     saveSettings({ fontFamily: e.target.value });
+    readerEditor.syncFromSettings?.();
   });
 
   document.getElementById('setReadingMode').addEventListener('change', (e) => {
     saveSettings({ readingMode: e.target.value });
+    readerEditor.syncFromSettings?.();
   });
 
   document.getElementById('setAutoAhead').addEventListener('change', (e) => {
     saveSettings({ autoTranslateAhead: e.target.checked });
+    readerEditor.syncFromSettings?.();
   });
 
   document.getElementById('homeLangSelect').addEventListener('change', (e) => {
     saveSettings({ sourceLang: e.target.value });
+    readerEditor.syncFromSettings?.();
   });
 
   document.getElementById('homeToneSelect').addEventListener('change', (e) => {
     saveSettings({ tone: e.target.value });
+    readerEditor.syncFromSettings?.();
   });
 }
 
@@ -706,10 +746,12 @@ document.getElementById('btnHeroResume')?.addEventListener('click', openHeroTarg
 document.getElementById('heroCoverImg')?.addEventListener('click', openHeroTarget);
 
 document.getElementById('btnToggleTheme').addEventListener('click', () => {
-  const cur = getSettings().theme;
-  const next = cur === 'dark' ? 'paper' : 'dark';
+  const order = ['dark', 'oled', 'paper'];
+  const cur = getSettings().theme || 'dark';
+  const next = order[(order.indexOf(cur) + 1) % order.length];
   saveSettings({ theme: next });
   applyTheme(next);
+  readerEditor.syncFromSettings?.();
 });
 
 document.getElementById('btnFetchUrl').addEventListener('click', () => handleFetchUrl(null));

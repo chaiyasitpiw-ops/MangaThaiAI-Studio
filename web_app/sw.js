@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v4.2 (GPU Canvas Cap + 0-Bubble Auto-Rescue + /model Edge Cache)
-const CACHE_NAME = 'mangathai-x-v4.2.0';
+// MangaThai X — Offline-First Service Worker v5.0 (Seamless Pixel Erasure + Step Auto-Scroll + MangaX UI)
+const CACHE_NAME = 'mangathai-x-v5.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',

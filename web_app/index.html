@@ -373,13 +373,15 @@
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- FULLSCREEN MANGAX READER (Unlimited Pages + Real-Time Scan + Next)  -->
+  <!-- FULLSCREEN MANGAX READER v5.0 (Seamless + FAB + Effects + Modal)    -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <div id="readerOverlay" class="reader-overlay">
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
 
     <div class="reader-top">
-      <button id="btnReaderClose" class="mini-btn">← กลับ</button>
+      <button id="btnReaderClose" class="reader-back-btn" aria-label="กลับ">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
       <div class="reader-title-wrap">
         <div id="readerTitle" class="reader-title">ชื่อเรื่อง</div>
         <div id="readerSubtitle" class="reader-subtitle">หน้า 1 / 1</div>
@@ -391,10 +393,64 @@
       </div>
     </div>
 
+    <!-- Floating Auto-Scroll HUD Pill -->
+    <div id="readerAutoScrollPill" class="autoscroll-pill" style="display:none;">
+      <button id="btnAutoScrollPause" class="autoscroll-pill-btn" title="พัก/เล่นต่อ">⏸</button>
+      <span id="autoScrollPillLabel" class="autoscroll-pill-text">เลื่อนทีละหน้า (4 วิ)</span>
+      <button id="btnAutoScrollSlower" class="autoscroll-pill-btn" title="ช้าลง">−</button>
+      <button id="btnAutoScrollFaster" class="autoscroll-pill-btn" title="เร็วขึ้น">+</button>
+      <button id="btnAutoScrollStop" class="autoscroll-pill-btn" title="หยุดเลื่อน">✕</button>
+    </div>
+
     <div id="readerStage" class="reader-stage">
       <div id="readerPages" class="reader-pages"></div>
     </div>
 
+    <!-- Friendly Mascot Buddy (toggleable in Effects) -->
+    <div id="readerMascot" class="reader-mascot" style="display:none;">
+      <div class="mascot-bubble" id="mascotBubbleText">พร้อมแปลทุกหน้าแล้วเมี๊ยว~</div>
+      <div class="mascot-avatar" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="38" height="38">
+          <circle cx="24" cy="26" r="16" fill="#27223c" stroke="#a855f7" stroke-width="2"/>
+          <polygon points="10,16 14,5 21,13" fill="#a855f7"/>
+          <polygon points="38,16 34,5 27,13" fill="#a855f7"/>
+          <circle cx="18" cy="24" r="2.3" fill="#22d3ee"/>
+          <circle cx="30" cy="24" r="2.3" fill="#22d3ee"/>
+          <path d="M21 30 Q24 33 27 30" fill="none" stroke="#f9a8d4" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Floating + Speed-Dial FAB & Menu (IMG_2412 / IMG_2413) -->
+    <div id="readerFabWrap" class="reader-fab-wrap">
+      <div id="readerFabMenu" class="reader-fab-menu" aria-hidden="true">
+        <div class="fab-quick-card">
+          <button id="btnFabEffects" class="fab-quick-item" type="button">
+            <span class="fab-quick-ico fab-ico-purple">🪄</span>
+            <span>เอฟเฟกต์</span>
+          </button>
+          <button id="btnFabSettings" class="fab-quick-item" type="button">
+            <span class="fab-quick-ico fab-ico-teal">⚙️</span>
+            <span>ตั้งค่า</span>
+          </button>
+          <button id="btnFabEditPage" class="fab-quick-item" type="button">
+            <span class="fab-quick-ico fab-ico-indigo">✏️</span>
+            <span>แก้บับเบิล</span>
+          </button>
+        </div>
+        <div class="fab-action-row">
+          <button id="btnFabFullScanLabel" class="fab-label-pill" type="button">สแกนแบบเต็มบริบท</button>
+          <button id="btnFabFullScan" class="fab-tile fab-tile-coral" type="button" aria-label="สแกนแบบเต็มบริบท">✨</button>
+        </div>
+        <div class="fab-action-row">
+          <button id="btnFabStartScanLabel" class="fab-label-pill" type="button">เริ่มสแกน</button>
+          <button id="btnFabStartScan" class="fab-tile fab-tile-purple" type="button" aria-label="เริ่มสแกน">▣</button>
+        </div>
+      </div>
+      <button id="btnReaderFab" class="reader-fab-btn" type="button" aria-label="เมนูเครื่องมือ">+</button>
+    </div>
+
+    <!-- MangaX Browser-Style Bottom Bar (IMG_2412) -->
     <div class="reader-bottom">
       <div id="readerSettingsDrawer" class="reader-settings-drawer">
         <div class="slider-row">
@@ -425,6 +481,15 @@
         <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
       </div>
 
+      <div class="reader-address-strip">
+        <div id="readerHostPill" class="reader-host-pill">
+          <span class="host-lock">🔒</span>
+          <span id="readerDomainText" class="host-domain">mangathai-x</span>
+          <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
+        </div>
+        <button id="btnReaderAutoScroll" class="mini-btn" type="button">▶ เลื่อนทีละหน้า</button>
+      </div>
+
       <div class="reader-bottom-row">
         <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
           <button id="btnReaderPrevPage" class="mini-btn" style="display:none;">◀ หน้าก่อน</button>
@@ -433,7 +498,289 @@
           <button id="btnReaderRealtimeScan" class="mini-btn">✨ แปลตามการเลื่อน</button>
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
+          <button id="btnReaderEffectsBtn" class="mini-btn" type="button">🪄 เอฟเฟกต์</button>
           <button id="btnReaderDrawerToggle" class="mini-btn">⚙️ แสดงผล</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Effects Bottom Sheet (IMG_2416 exact design) -->
+    <div id="readerEffectsSheet" class="sheet-overlay" aria-hidden="true">
+      <div id="readerEffectsBackdrop" class="sheet-backdrop"></div>
+      <div class="effects-sheet" role="dialog" aria-label="เอฟเฟกต์">
+        <div class="sheet-grabber"></div>
+        <div class="effects-head">
+          <h2>เอฟเฟกต์</h2>
+          <div id="effectsDomainLabel" class="effects-domain">mangathai-x</div>
+          <div class="effects-tabs">
+            <button id="btnEffectsTabSite" class="effects-tab active" type="button">เว็บนี้</button>
+            <button id="btnEffectsTabAll" class="effects-tab" type="button">ทั้งหมด</button>
+          </div>
+        </div>
+
+        <div id="effectsListSite" class="effects-list">
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">⊘</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>ซ่อนแถบคั่นหน้า</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>สไตล์ · ซ่อนแถบคั่นแต่ละหน้าเพื่ออ่านต่อเนื่องเนียนตา</p>
+            </div>
+            <label class="mx-switch" aria-label="ซ่อนแถบคั่นหน้า">
+              <input id="effHideBarsToggle" type="checkbox" checked>
+              <span class="mx-slider"></span>
+            </label>
+          </div>
+
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">✕</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>รีเช็คหน้าที่ยังไม่ได้แปล</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>คำสั่ง · อัตโนมัติ · ตรวจและแปลซ้ำทุกหน้าที่ค้างหรือ 0 บับเบิล</p>
+            </div>
+            <button id="effRunRecheckBtn" class="effect-run-pill" type="button">รัน</button>
+          </div>
+
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">🐾</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>สัตว์เลี้ยง MangaX</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>เปิด-ปิด · มาสคอตน่ารักคอยบอกสถานะการแปลระหว่างอ่าน</p>
+            </div>
+            <label class="mx-switch" aria-label="สัตว์เลี้ยง MangaX">
+              <input id="effPetToggle" type="checkbox">
+              <span class="mx-slider"></span>
+            </label>
+          </div>
+
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">⇅</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>เลื่อนอัตโนมัติ</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>เปิด-ปิด · เลื่อนหน้าทีละหน้าเรื่อยๆ หรือไหลต่อเนื่องอัตโนมัติ</p>
+            </div>
+            <div class="effect-right-controls">
+              <button id="effAutoScrollConfigBtn" class="effect-gear-btn" type="button" title="ปรับโหมดและความเร็ว">🎛️</button>
+              <label class="mx-switch" aria-label="เลื่อนอัตโนมัติ">
+                <input id="effAutoScrollToggle" type="checkbox">
+                <span class="mx-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div id="effAutoScrollConfigRow" class="effect-subconfig" style="display:none;">
+            <div class="segmented" style="width:100%; margin-bottom:8px;">
+              <button id="btnScrollModeStep" type="button" class="active" style="flex:1;">ทีละหน้าเรื่อยๆ</button>
+              <button id="btnScrollModeSmooth" type="button" style="flex:1;">ไหลต่อเนื่อง</button>
+            </div>
+            <div class="slider-row">
+              <span id="effAutoScrollSpeedHint" style="min-width:86px;">หน่วงต่อหน้า</span>
+              <input id="effAutoScrollSpeedRange" type="range" min="2" max="12" step="1" value="4">
+              <span id="effAutoScrollSpeedLabel" style="min-width:52px; text-align:right;">4 วิ</span>
+            </div>
+          </div>
+
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">👆</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>แตะเพื่อเลื่อนหน้า</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>เปิด-ปิด · แตะด้านล่างของจอเพื่อเลื่อนลงหนึ่งหน้า แตะด้านบนเลื่อนขึ้น</p>
+            </div>
+            <label class="mx-switch" aria-label="แตะเพื่อเลื่อนหน้า">
+              <input id="effTapScrollToggle" type="checkbox" checked>
+              <span class="mx-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="effectsListAll" class="effects-list" style="display:none;">
+          <button id="btnPresetComfort" class="effect-preset-card" type="button">
+            <span>🌙 <b>โหมดถนอมสายตา</b><small>ลดความสว่าง 85% + โทนอุ่นสบายตา 18%</small></span>
+            <span>ใช้ ›</span>
+          </button>
+          <button id="btnPresetOledSeamless" class="effect-preset-card" type="button">
+            <span>🖤 <b>โหมด OLED Seamless</b><small>พื้นหลังดำสนิท + ซ่อนแถบคั่นหน้า + แตะเลื่อน</small></span>
+            <span>ใช้ ›</span>
+          </button>
+          <button id="btnPresetShowEditBars" class="effect-preset-card" type="button">
+            <span>✏️ <b>โหมดนักแปล / แก้บับเบิล</b><small>แสดงแถบคั่นหน้าและปุ่มแก้บับเบิลครบทุกหน้า</small></span>
+            <span>ใช้ ›</span>
+          </button>
+        </div>
+
+        <button id="btnEffectsPresets" class="effects-market-btn" type="button">
+          🏪 เลือกดูโหมดเอฟเฟกต์เพิ่มเติม
+        </button>
+      </div>
+    </div>
+
+    <!-- Gradient-Border Settings Modal (IMG_2414 & IMG_2415 exact design) -->
+    <div id="readerSettingsModal" class="mx-modal-overlay" aria-hidden="true">
+      <div id="readerSettingsModalBackdrop" class="sheet-backdrop"></div>
+      <div class="mx-settings-modal-shell">
+        <button id="btnCloseReaderSettingsModal" class="mx-modal-close-btn" type="button" aria-label="ปิดตั้งค่า">✕</button>
+        <div class="mx-modal-gradient-border">
+          <div class="mx-modal-surface" role="dialog" aria-label="ตั้งค่าตัวอ่าน">
+            <div class="mx-sec-title">การแปล</div>
+
+            <div class="mx-card">
+              <div class="mx-row-top">
+                <div class="mx-row-ico mx-ico-violet">文A</div>
+                <div>
+                  <strong>ภาษา</strong>
+                  <span>จากภาษาต้นฉบับ เป็นภาษาที่อยากอ่าน</span>
+                </div>
+              </div>
+              <div class="mx-lang-pair">
+                <div class="mx-lang-box">
+                  <small>แปลจาก</small>
+                  <select id="modalLangFromSelect" class="mx-inline-select" aria-label="แปลจากภาษา">
+                    <option value="auto">AUTO อัตโนมัติ</option>
+                    <option value="kr">KR Korean</option>
+                    <option value="jp">JP Japanese</option>
+                    <option value="en">EN English</option>
+                    <option value="cn">CN Chinese</option>
+                    <option value="ru">RU Russian</option>
+                  </select>
+                </div>
+                <button id="btnModalLangSwap" class="mx-swap-btn" type="button" title="สลับเป็นตรวจจับอัตโนมัติ">⇄</button>
+                <div class="mx-lang-box mx-lang-th">
+                  <small>แปลเป็น</small>
+                  <div class="mx-th-value"><span class="mx-tag">TH</span> Thai</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mx-card mx-card-grouped">
+              <div class="mx-group-row">
+                <div class="mx-row-ico mx-ico-purple">⊞</div>
+                <div class="mx-group-text">
+                  <strong>เอนจินการแปล</strong>
+                  <select id="modalEngineSelect" class="mx-sub-select" aria-label="เอนจินการแปล">
+                    <option value="paddle">MangaX Neural ONNX + Context</option>
+                    <option value="tesseract">Classic Local Tesseract</option>
+                    <option value="gemini">Gemini AI Pro (ต้องใส่คีย์)</option>
+                  </select>
+                </div>
+                <span class="mx-chev">›</span>
+              </div>
+
+              <div class="mx-group-row">
+                <div class="mx-row-ico mx-ico-cyan">◎</div>
+                <div class="mx-group-text">
+                  <strong>โทนการแปล</strong>
+                  <select id="modalToneSelect" class="mx-sub-select" aria-label="โทนการแปล">
+                    <option value="shonen">⚔️ Shonen (โชเน็น)</option>
+                    <option value="adult_18">🔞 18+ (เป็นธรรมชาติสมจริง)</option>
+                    <option value="shojo">🌸 Romance (โรแมนซ์)</option>
+                    <option value="seinen">🕵️ Dark (ดาร์ก/ซีเน็น)</option>
+                    <option value="comedy">😂 Comedy (ตลก)</option>
+                  </select>
+                </div>
+                <span class="mx-chev">›</span>
+              </div>
+
+              <button id="btnModalOpenGlossary" class="mx-group-row mx-btn-row" type="button">
+                <div class="mx-row-ico mx-ico-purple">📖</div>
+                <div class="mx-group-text">
+                  <strong>คลังคำแปลของฉัน</strong>
+                  <span id="modalGlossaryMeta">ยังไม่มีคำในคลัง</span>
+                </div>
+                <span class="mx-chev">›</span>
+              </button>
+            </div>
+
+            <div class="mx-sec-title">การแสดงผล</div>
+            <div class="mx-card mx-card-grouped">
+              <button id="btnModalThemeCycle" class="mx-group-row mx-btn-row" type="button">
+                <div class="mx-row-ico mx-ico-violet">🎨</div>
+                <div class="mx-group-text">
+                  <strong>ธีม</strong>
+                  <span id="modalThemeLabel">Midnight</span>
+                </div>
+                <div class="mx-theme-dots" aria-hidden="true">
+                  <span style="background:#a855f7;"></span>
+                  <span style="background:#22d3ee;"></span>
+                  <span style="background:#f472b6;"></span>
+                </div>
+                <span class="mx-chev">›</span>
+              </button>
+
+              <div class="mx-group-row">
+                <div class="mx-row-ico mx-ico-cyan">Tᴛ</div>
+                <div class="mx-group-text">
+                  <strong>ตัวอักษรคำแปล</strong>
+                  <span id="modalFontMeta">16 · Mali</span>
+                  <div style="display:flex; gap:8px; align-items:center; margin-top:6px;">
+                    <select id="modalFontSelect" class="select-input" style="flex:1; padding:5px 8px; font-size:12px;">
+                      <option value="mali">Mali</option>
+                      <option value="kanit">Kanit</option>
+                      <option value="chakrapetch">Chakra Petch</option>
+                      <option value="sriracha">Sriracha</option>
+                      <option value="itim">Itim</option>
+                    </select>
+                    <input id="modalFontSizeRange" type="range" min="13" max="22" step="1" value="16" style="width:90px; accent-color:#a855f7;">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mx-sec-title">เบราว์เซอร์และข้อมูล</div>
+            <div class="mx-card mx-card-grouped">
+              <div class="mx-group-row">
+                <div class="mx-row-ico mx-ico-purple">🛡️</div>
+                <div class="mx-group-text">
+                  <strong>ซ่อนแถบคั่นหน้า</strong>
+                  <span id="modalHideBarsSub">เปิดใช้งาน — อ่านต่อเนื่องสไตล์ MangaX</span>
+                </div>
+                <label class="mx-switch mx-switch-lg" aria-label="ซ่อนแถบคั่นหน้า">
+                  <input id="modalHideBarsToggle" type="checkbox" checked>
+                  <span class="mx-slider"></span>
+                </label>
+              </div>
+
+              <button id="btnModalRecheckMissing" class="mx-group-row mx-btn-row" type="button">
+                <div class="mx-row-ico mx-ico-cyan">🔎</div>
+                <div class="mx-group-text">
+                  <strong>รีเช็คหน้าที่ยังไม่ได้แปล</strong>
+                  <span>ตรวจซ้ำหน้าที่ค้างหรือเคยบันทึก 0 บับเบิล</span>
+                </div>
+                <span class="mx-chev">›</span>
+              </button>
+
+              <button id="btnModalClearHistory" class="mx-group-row mx-btn-row" type="button">
+                <div class="mx-row-ico mx-ico-muted">🕒</div>
+                <div class="mx-group-text">
+                  <strong>ล้างประวัติการค้นหา</strong>
+                  <span id="modalHistoryMeta">ลบ URL ที่ค้นหาไว้ก่อนหน้านี้ทั้งหมด</span>
+                </div>
+                <span class="mx-chev">›</span>
+              </button>
+
+              <button id="btnModalClearTxCache" class="mx-group-row mx-btn-row" type="button">
+                <div class="mx-row-ico mx-ico-pink">文A</div>
+                <div class="mx-group-text">
+                  <strong>ล้างคำแปลที่เก็บไว้</strong>
+                  <span id="modalTxCacheCount">0 คำแปลที่เก็บไว้ — อ่านซ้ำแล้วไม่ต้องส่งแปลใหม่</span>
+                </div>
+                <span class="mx-chev">›</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

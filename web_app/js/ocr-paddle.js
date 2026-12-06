@@ -891,33 +891,18 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
 
     const isUniformGutter = bd.stdDev < 18 && g.lines.length >= 1;
     const padX = isUniformGutter
-      ? Math.max(14, Math.round(avgLineH * 0.45))
-      : Math.max(10, Math.round(avgLineH * 0.28));
-    const padY = Math.max(8, Math.round(avgLineH * 0.22));
+      ? Math.max(18, Math.round(avgLineH * 0.65))
+      : Math.max(12, Math.round(avgLineH * 0.38));
+    const padY = Math.max(11, Math.round(avgLineH * 0.34));
     const x0 = Math.max(0, Math.round(g.x0 - padX));
     const y0 = Math.max(0, Math.round(g.y0 - padY));
     const x1 = Math.min(imgW, Math.round(g.x1 + padX));
     const y1 = Math.min(imgH, Math.round(g.y1 + padY));
 
     const isSmallSfx = g.lines.length === 1 && Boolean(g.lines[0].isSmallSfx);
-    let shape, bgColor, textColor;
-    if (bd.avgLum >= 218 && bd.stdDev < 30 && bd.chroma <= 35) {
-      shape = 'rounded';
-      bgColor = '#ffffff';
-      textColor = '#111111';
-    } else if (bd.avgLum <= 38 && bd.stdDev < 30 && bd.chroma <= 35) {
-      shape = 'rounded';
-      bgColor = bd.bgHex;
-      textColor = '#ffffff';
-    } else if (bd.avgLum <= 95 && bd.stdDev < 70) {
-      shape = isSmallSfx ? 'transparent' : 'soft';
-      bgColor = bd.bgHex;
-      textColor = '#ffffff';
-    } else {
-      shape = isSmallSfx ? 'transparent' : 'soft';
-      bgColor = bd.bgHex;
-      textColor = bd.avgLum > 135 ? '#111111' : '#ffffff';
-    }
+    const shape = isSmallSfx ? 'transparent' : 'seamless';
+    const bgColor = bd.bgHex || (bd.avgLum < 128 ? '#111111' : '#ffffff');
+    const textColor = bd.avgLum > 140 ? '#111111' : '#ffffff';
 
     results.push({
       x0, y0, x1, y1,

@@ -14,6 +14,8 @@ import {
   saveSeries,
   getGlossary,
   saveGlossaryEntry,
+  getCachedTranslationCount,
+  clearTranslationCaches,
   getSettings,
   saveSettings
 } from './db.js';
@@ -61,7 +63,7 @@ function formatClock(totalSec) {
   return `${m}:${rem}`;
 }
 
-export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl }) {
+export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl, onSettingsChanged, onOpenGlossary }) {
   const state = {
     series: null,
     chapter: null,
@@ -87,6 +89,14 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     realtimeBusy: false,
     realtimeRetryCounts: new Map(),
     realtimeWatchdogId: null,
+
+    // Auto-scroll state
+    autoScrollActive: false,
+    autoScrollPaused: false,
+    autoScrollTimerId: null,
+    autoScrollRafId: null,
+    autoScrollPauseUntil: 0,
+    autoScrollLastTs: 0,
 
     // Editor state
     editingPageIndex: -1,
@@ -121,6 +131,79 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const warmthVal = document.getElementById('readerWarmthVal');
   const modeSelect = document.getElementById('readerModeSelect');
   const fontSelect = document.getElementById('readerFontSelect');
+
+  // MangaX v5.0 Reader DOM refs
+  const autoScrollPill = document.getElementById('readerAutoScrollPill');
+  const btnAutoScrollPause = document.getElementById('btnAutoScrollPause');
+  const autoScrollPillLabel = document.getElementById('autoScrollPillLabel');
+  const btnAutoScrollSlower = document.getElementById('btnAutoScrollSlower');
+  const btnAutoScrollFaster = document.getElementById('btnAutoScrollFaster');
+  const btnAutoScrollStop = document.getElementById('btnAutoScrollStop');
+
+  const readerDomainText = document.getElementById('readerDomainText');
+  const effectsDomainLabel = document.getElementById('effectsDomainLabel');
+  const btnReaderDomainRecheck = document.getElementById('btnReaderDomainRecheck');
+  const btnReaderAutoScroll = document.getElementById('btnReaderAutoScroll');
+  const btnReaderEffectsBtn = document.getElementById('btnReaderEffectsBtn');
+
+  const readerMascot = document.getElementById('readerMascot');
+  const mascotBubbleText = document.getElementById('mascotBubbleText');
+
+  const fabWrap = document.getElementById('readerFabWrap');
+  const fabMenu = document.getElementById('readerFabMenu');
+  const btnFab = document.getElementById('btnReaderFab');
+  const btnFabEffects = document.getElementById('btnFabEffects');
+  const btnFabSettings = document.getElementById('btnFabSettings');
+  const btnFabEditPage = document.getElementById('btnFabEditPage');
+  const btnFabFullScan = document.getElementById('btnFabFullScan');
+  const btnFabFullScanLabel = document.getElementById('btnFabFullScanLabel');
+  const btnFabStartScan = document.getElementById('btnFabStartScan');
+  const btnFabStartScanLabel = document.getElementById('btnFabStartScanLabel');
+
+  const effectsSheet = document.getElementById('readerEffectsSheet');
+  const effectsBackdrop = document.getElementById('readerEffectsBackdrop');
+  const btnEffectsTabSite = document.getElementById('btnEffectsTabSite');
+  const btnEffectsTabAll = document.getElementById('btnEffectsTabAll');
+  const effectsListSite = document.getElementById('effectsListSite');
+  const effectsListAll = document.getElementById('effectsListAll');
+  const effHideBarsToggle = document.getElementById('effHideBarsToggle');
+  const effRunRecheckBtn = document.getElementById('effRunRecheckBtn');
+  const effPetToggle = document.getElementById('effPetToggle');
+  const effAutoScrollConfigBtn = document.getElementById('effAutoScrollConfigBtn');
+  const effAutoScrollConfigRow = document.getElementById('effAutoScrollConfigRow');
+  const effAutoScrollToggle = document.getElementById('effAutoScrollToggle');
+  const btnScrollModeStep = document.getElementById('btnScrollModeStep');
+  const btnScrollModeSmooth = document.getElementById('btnScrollModeSmooth');
+  const effAutoScrollSpeedRange = document.getElementById('effAutoScrollSpeedRange');
+  const effAutoScrollSpeedLabel = document.getElementById('effAutoScrollSpeedLabel');
+  const effAutoScrollSpeedHint = document.getElementById('effAutoScrollSpeedHint');
+  const effTapScrollToggle = document.getElementById('effTapScrollToggle');
+  const btnPresetComfort = document.getElementById('btnPresetComfort');
+  const btnPresetOledSeamless = document.getElementById('btnPresetOledSeamless');
+  const btnPresetShowEditBars = document.getElementById('btnPresetShowEditBars');
+  const btnEffectsPresets = document.getElementById('btnEffectsPresets');
+
+  const settingsModal = document.getElementById('readerSettingsModal');
+  const settingsModalBackdrop = document.getElementById('readerSettingsModalBackdrop');
+  const btnCloseSettingsModal = document.getElementById('btnCloseReaderSettingsModal');
+  const modalLangFromSelect = document.getElementById('modalLangFromSelect');
+  const btnModalLangSwap = document.getElementById('btnModalLangSwap');
+  const modalEngineSelect = document.getElementById('modalEngineSelect');
+  const modalToneSelect = document.getElementById('modalToneSelect');
+  const btnModalOpenGlossary = document.getElementById('btnModalOpenGlossary');
+  const modalGlossaryMeta = document.getElementById('modalGlossaryMeta');
+  const btnModalThemeCycle = document.getElementById('btnModalThemeCycle');
+  const modalThemeLabel = document.getElementById('modalThemeLabel');
+  const modalFontMeta = document.getElementById('modalFontMeta');
+  const modalFontSelect = document.getElementById('modalFontSelect');
+  const modalFontSizeRange = document.getElementById('modalFontSizeRange');
+  const modalHideBarsToggle = document.getElementById('modalHideBarsToggle');
+  const modalHideBarsSub = document.getElementById('modalHideBarsSub');
+  const btnModalRecheckMissing = document.getElementById('btnModalRecheckMissing');
+  const btnModalClearHistory = document.getElementById('btnModalClearHistory');
+  const modalHistoryMeta = document.getElementById('modalHistoryMeta');
+  const btnModalClearTxCache = document.getElementById('btnModalClearTxCache');
+  const modalTxCacheCount = document.getElementById('modalTxCacheCount');
 
   // Editor DOM refs
   const edOverlay = document.getElementById('editorOverlay');
@@ -287,12 +370,305 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     }
   }
 
+  // ─── MANGAX UI HELPERS (HOST, FAB, MASCOT, SHEETS, AUTO-SCROLL) ─────────
+
+  function getChapterHost() {
+    let host = 'mangathai-x';
+    const raw = state.chapter?.sourceUrl || '';
+    if (raw) {
+      try {
+        host = new URL(raw).hostname || host;
+      } catch { /* ignore */ }
+    }
+    if (readerDomainText) readerDomainText.textContent = host;
+    if (effectsDomainLabel) effectsDomainLabel.textContent = host;
+    return host;
+  }
+
+  function setFabOpen(open) {
+    if (!fabWrap || !fabMenu) return;
+    fabWrap.classList.toggle('open', Boolean(open));
+    fabMenu.setAttribute('aria-hidden', String(!open));
+  }
+
+  function syncMascot(customText = null) {
+    if (!readerMascot) return;
+    const enabled = Boolean(getSettings().mangaPetEnabled);
+    readerMascot.style.display = enabled ? 'flex' : 'none';
+    if (!enabled || !mascotBubbleText) return;
+    if (customText) {
+      mascotBubbleText.textContent = customText;
+      return;
+    }
+    const translated = state.pages.filter((p) => p.translated).length;
+    const total = state.pages.length;
+    if (state.queueRunning) {
+      mascotBubbleText.textContent = `กำลังแปลให้อย่างตั้งใจ~ (${translated}/${total} หน้า)`;
+    } else if (total > 0 && translated >= total) {
+      mascotBubbleText.textContent = `แปลครบ ${total} หน้าแล้ว อ่านเพลินได้เลย!`;
+    } else {
+      mascotBubbleText.textContent = `แปลแล้ว ${translated}/${total} หน้า พร้อมลุยต่อเมี๊ยว~`;
+    }
+  }
+
+  function syncSeamlessClass() {
+    if (!pagesEl) return;
+    const isPaged = (modeSelect?.value || 'webtoon') !== 'webtoon';
+    const hideBars = Boolean(getSettings().hidePageBars && !isPaged);
+    pagesEl.classList.toggle('seamless-pages', hideBars);
+  }
+
+  function stepViewportPage(dir = 1) {
+    const mode = modeSelect?.value || 'webtoon';
+    if (mode !== 'webtoon') {
+      stepPage(dir);
+      return true;
+    }
+    if (!stageEl) return false;
+    const stepPx = Math.max(220, Math.round(stageEl.clientHeight * 0.86));
+    const maxTop = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
+    const curTop = stageEl.scrollTop;
+    if (dir > 0 && curTop >= maxTop - 4) return false;
+    if (dir < 0 && curTop <= 2) return false;
+    const target = Math.max(0, Math.min(maxTop, curTop + dir * stepPx));
+    stageEl.scrollTo({ top: target, behavior: 'smooth' });
+    return true;
+  }
+
+  function clearAutoScrollLoops() {
+    if (state.autoScrollTimerId) {
+      clearInterval(state.autoScrollTimerId);
+      state.autoScrollTimerId = null;
+    }
+    if (state.autoScrollRafId) {
+      cancelAnimationFrame(state.autoScrollRafId);
+      state.autoScrollRafId = null;
+    }
+  }
+
+  function syncAutoScrollUi() {
+    const s = getSettings();
+    const scrollMode = s.autoScrollMode === 'smooth' ? 'smooth' : 'step';
+    const speed = Math.max(2, Math.min(12, Number(s.autoScrollSpeed) || 4));
+    if (autoScrollPill) {
+      autoScrollPill.style.display = state.autoScrollActive ? 'flex' : 'none';
+    }
+    if (btnAutoScrollPause) {
+      btnAutoScrollPause.textContent = state.autoScrollPaused ? '▶' : '⏸';
+    }
+    if (autoScrollPillLabel) {
+      autoScrollPillLabel.textContent = scrollMode === 'smooth'
+        ? `ไหลต่อเนื่อง (ระดับ ${speed})`
+        : `เลื่อนทีละหน้า (${speed} วิ)`;
+    }
+    if (btnReaderAutoScroll) {
+      btnReaderAutoScroll.textContent = state.autoScrollActive
+        ? '⏸ หยุดเลื่อน'
+        : (scrollMode === 'smooth' ? '▶ ไหลต่อเนื่อง' : '▶ เลื่อนทีละหน้า');
+      btnReaderAutoScroll.classList.toggle('accent', state.autoScrollActive);
+    }
+    if (effAutoScrollToggle) effAutoScrollToggle.checked = state.autoScrollActive;
+    if (btnScrollModeStep) btnScrollModeStep.classList.toggle('active', scrollMode !== 'smooth');
+    if (btnScrollModeSmooth) btnScrollModeSmooth.classList.toggle('active', scrollMode === 'smooth');
+    if (effAutoScrollSpeedRange) effAutoScrollSpeedRange.value = String(speed);
+    if (effAutoScrollSpeedHint) {
+      effAutoScrollSpeedHint.textContent = scrollMode === 'smooth' ? 'ความเร็วไหล' : 'หน่วงต่อหน้า';
+    }
+    if (effAutoScrollSpeedLabel) {
+      effAutoScrollSpeedLabel.textContent = scrollMode === 'smooth' ? `ระดับ ${speed}` : `${speed} วิ`;
+    }
+  }
+
+  function stopAutoScroll() {
+    clearAutoScrollLoops();
+    state.autoScrollActive = false;
+    state.autoScrollPaused = false;
+    state.autoScrollPauseUntil = 0;
+    syncAutoScrollUi();
+  }
+
+  function startAutoScroll() {
+    clearAutoScrollLoops();
+    const s = getSettings();
+    const scrollMode = s.autoScrollMode === 'smooth' ? 'smooth' : 'step';
+    const speed = Math.max(2, Math.min(12, Number(s.autoScrollSpeed) || 4));
+    const gen = state.readerGeneration;
+    state.autoScrollActive = true;
+    state.autoScrollPaused = false;
+    state.autoScrollPauseUntil = 0;
+    syncAutoScrollUi();
+
+    if (scrollMode === 'step') {
+      const intervalMs = speed * 1000;
+      state.autoScrollTimerId = setInterval(() => {
+        if (gen !== state.readerGeneration || !state.autoScrollActive || !overlay.classList.contains('open')) {
+          stopAutoScroll();
+          return;
+        }
+        if (state.autoScrollPaused || Date.now() < state.autoScrollPauseUntil) return;
+        if (!stepViewportPage(1)) {
+          stopAutoScroll();
+          showToast('เลื่อนถึงท้ายตอนแล้ว!');
+        }
+      }, intervalMs);
+    } else {
+      let accum = 0;
+      state.autoScrollLastTs = performance.now();
+      const tick = (now) => {
+        if (gen !== state.readerGeneration || !state.autoScrollActive || !overlay.classList.contains('open')) {
+          stopAutoScroll();
+          return;
+        }
+        const dt = Math.min(0.1, Math.max(0, (now - state.autoScrollLastTs) / 1000));
+        state.autoScrollLastTs = now;
+        if (!state.autoScrollPaused && Date.now() >= state.autoScrollPauseUntil && stageEl) {
+          const pxPerSec = 36 + speed * 18;
+          const maxTop = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
+          if (stageEl.scrollTop >= maxTop - 2) {
+            stopAutoScroll();
+            showToast('เลื่อนถึงท้ายตอนแล้ว!');
+            return;
+          }
+          accum += pxPerSec * dt;
+          const stepPx = Math.floor(accum);
+          if (stepPx >= 1) {
+            stageEl.scrollTop = Math.min(maxTop, stageEl.scrollTop + stepPx);
+            accum -= stepPx;
+          }
+        }
+        state.autoScrollRafId = requestAnimationFrame(tick);
+      };
+      state.autoScrollRafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function toggleAutoScroll() {
+    if (state.autoScrollActive) stopAutoScroll();
+    else startAutoScroll();
+  }
+
+  function syncEffectsFromSettings() {
+    const s = getSettings();
+    if (effHideBarsToggle) effHideBarsToggle.checked = Boolean(s.hidePageBars);
+    if (effPetToggle) effPetToggle.checked = Boolean(s.mangaPetEnabled);
+    if (effTapScrollToggle) effTapScrollToggle.checked = Boolean(s.tapToScroll);
+    syncSeamlessClass();
+    syncAutoScrollUi();
+    syncMascot();
+  }
+
+  function openEffectsSheet() {
+    setFabOpen(false);
+    drawer?.classList.remove('open');
+    closeSettingsModal();
+    syncEffectsFromSettings();
+    getChapterHost();
+    if (effectsSheet) {
+      effectsSheet.classList.add('open');
+      effectsSheet.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeEffectsSheet() {
+    if (!effectsSheet) return;
+    effectsSheet.classList.remove('open');
+    effectsSheet.setAttribute('aria-hidden', 'true');
+  }
+
+  const FONT_LABELS = {
+    mali: 'Mali',
+    kanit: 'Kanit',
+    chakrapetch: 'Chakra Petch',
+    sriracha: 'Sriracha',
+    itim: 'Itim'
+  };
+
+  const THEME_LABELS = {
+    dark: 'Midnight',
+    oled: 'OLED ดำสนิท',
+    paper: 'Paper โทนสว่าง'
+  };
+
+  async function syncModalFromSettings() {
+    const s = getSettings();
+    if (modalLangFromSelect) modalLangFromSelect.value = s.sourceLang || 'auto';
+    if (modalEngineSelect) {
+      if (s.engine === 'gemini') modalEngineSelect.value = 'gemini';
+      else if (s.ocrEngine === 'tesseract') modalEngineSelect.value = 'tesseract';
+      else modalEngineSelect.value = 'paddle';
+    }
+    if (modalToneSelect) modalToneSelect.value = s.tone || 'shonen';
+    if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'Midnight';
+    const ff = s.fontFamily || 'mali';
+    const fz = Number(s.fontSize) || 16;
+    if (modalFontSelect) modalFontSelect.value = ff;
+    if (modalFontSizeRange) modalFontSizeRange.value = String(fz);
+    if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
+    const hideBars = Boolean(s.hidePageBars);
+    if (modalHideBarsToggle) modalHideBarsToggle.checked = hideBars;
+    if (modalHideBarsSub) {
+      modalHideBarsSub.textContent = hideBars
+        ? 'เปิดใช้งาน — อ่านต่อเนื่องสไตล์ MangaX'
+        : 'ปิดอยู่ — แสดงแถบคั่นหน้าทุกหน้า';
+    }
+    if (modalHistoryMeta) {
+      const cnt = Array.isArray(s.searchHistory) ? s.searchHistory.length : 0;
+      modalHistoryMeta.textContent = cnt
+        ? `มีประวัติ URL ที่เปิดไว้ ${cnt} รายการ`
+        : 'ลบ URL ที่ค้นหาไว้ก่อนหน้านี้ทั้งหมด';
+    }
+    try {
+      const gl = await getGlossary(state.series?.id);
+      if (modalGlossaryMeta) {
+        modalGlossaryMeta.textContent = gl.length ? `มีคำศัพท์เฉพาะ ${gl.length} คำ` : 'ยังไม่มีคำในคลัง';
+      }
+    } catch { /* ignore */ }
+    try {
+      const txCount = await getCachedTranslationCount();
+      if (modalTxCacheCount) {
+        modalTxCacheCount.textContent = `${txCount} คำแปลที่เก็บไว้ — อ่านซ้ำแล้วไม่ต้องส่งแปลใหม่`;
+      }
+    } catch { /* ignore */ }
+  }
+
+  function openSettingsModal() {
+    setFabOpen(false);
+    drawer?.classList.remove('open');
+    closeEffectsSheet();
+    syncModalFromSettings();
+    if (settingsModal) {
+      settingsModal.classList.add('open');
+      settingsModal.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeSettingsModal() {
+    if (!settingsModal) return;
+    settingsModal.classList.remove('open');
+    settingsModal.setAttribute('aria-hidden', 'true');
+  }
+
+  function repaintAllPaintedCanvases() {
+    if (!pagesEl) return;
+    pagesEl.querySelectorAll('.reader-page-card').forEach((card) => {
+      const idx = Number(card.dataset.pageIndex);
+      const canvas = card.querySelector('canvas');
+      if (canvas && canvas.dataset.painted === '1' && state.pages[idx]) {
+        paintPageCanvas(canvas, state.pages[idx]);
+      }
+    });
+  }
+
   // ─── OPEN / CLOSE READER ─────────────────────────────────────────────────
 
   async function openChapter(series, chapter) {
     const generation = ++state.readerGeneration;
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
+    stopAutoScroll();
+    setFabOpen(false);
+    closeEffectsSheet();
+    closeSettingsModal();
     state.restarting = false;
     state.realtimeBusy = false;
     state.realtimeRetryCounts = new Map();
@@ -320,6 +696,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     modeSelect.value = settings.readingMode;
     fontSelect.value = settings.fontFamily;
     applyVisualFilters();
+    getChapterHost();
+    syncEffectsFromSettings();
 
     titleEl.textContent = series.title;
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
@@ -349,6 +727,10 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     ++state.readerGeneration;
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
+    stopAutoScroll();
+    setFabOpen(false);
+    closeEffectsSheet();
+    closeSettingsModal();
     state.cancelQueue = true;
     state.queueRunning = false;
     state.realtimeScanActive = false;
@@ -380,6 +762,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     if (queueBar && total > 0) {
       queueFill.style.width = `${Math.round((translatedCount / total) * 100)}%`;
     }
+    syncMascot();
   }
 
   function applyVisualFilters() {
@@ -509,16 +892,18 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
       const useOrig = showOriginalOverride !== null ? showOriginalOverride : state.showOriginal;
+      const s = getSettings();
+      const defaultFont = fontSelect.value || s.fontFamily || 'mali';
+      const fontScale = (Number(s.fontSize) || 16) / 16;
       if (!useOrig && page.bubbles && page.bubbles.length) {
-        const defaultFont = fontSelect.value || getSettings().fontFamily || 'mali';
         for (const b of page.bubbles) {
           if (!b.hidden) {
-            drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont);
+            drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont, fontScale);
           }
         }
       }
       canvas.dataset.painted = '1';
-      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}`;
+      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${defaultFont}:${fontScale.toFixed(2)}`;
     } catch {
       if (canvas._paintToken !== paintToken) return;
       canvas.dataset.painted = '0';
@@ -554,6 +939,9 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   function repaintVisibleTranslatedPages() {
     if (!stageEl || !overlay.classList.contains('open')) return;
     const stageRect = stageEl.getBoundingClientRect();
+    const s = getSettings();
+    const defaultFont = fontSelect.value || s.fontFamily || 'mali';
+    const fontScale = (Number(s.fontSize) || 16) / 16;
     const cards = pagesEl.querySelectorAll('.reader-page-card');
     for (const card of cards) {
       const r = card.getBoundingClientRect();
@@ -563,7 +951,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       if (!page?.translated) continue;
       const canvas = card.querySelector('canvas');
       if (!canvas) continue;
-      const expectedSig = `${state.showOriginal ? 'orig' : 'th'}:1:${page.bubbles?.length || 0}`;
+      const expectedSig = `${state.showOriginal ? 'orig' : 'th'}:1:${page.bubbles?.length || 0}:${defaultFont}:${fontScale.toFixed(2)}`;
       if (canvas.dataset.painted !== '1' || canvas.dataset.bubblesSig !== expectedSig || canvas.style.display === 'none') {
         paintPageCanvas(canvas, page);
       }
@@ -602,6 +990,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
     const isPaged = mode !== 'webtoon';
     pagesEl.classList.toggle('mode-paged', isPaged);
+    syncSeamlessClass();
     btnPrev.style.display = isPaged ? 'inline-flex' : 'none';
     btnNext.style.display = isPaged ? 'inline-flex' : 'none';
 
@@ -665,9 +1054,23 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
             mode === 'manga_rtl' ? stepPage(-1) : stepPage(1);
             return;
           }
+        } else if (getSettings().tapToScroll && stageEl) {
+          const sr = stageEl.getBoundingClientRect();
+          const relY = sr.height > 0 ? (e.clientY - sr.top) / sr.height : 0.5;
+          if (relY > 0.66) {
+            setFabOpen(false);
+            stepViewportPage(1);
+            return;
+          }
+          if (relY < 0.22) {
+            setFabOpen(false);
+            stepViewportPage(-1);
+            return;
+          }
         }
         overlay.classList.toggle('chrome-hidden');
         drawer.classList.remove('open');
+        setFabOpen(false);
       });
     }
 
@@ -989,9 +1392,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     const ctx = edCanvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, edCanvas.width, edCanvas.height);
 
-    const defaultFont = fontSelect.value || getSettings().fontFamily || 'mali';
+    const s = getSettings();
+    const defaultFont = fontSelect.value || s.fontFamily || 'mali';
+    const fontScale = (Number(s.fontSize) || 16) / 16;
     for (const b of state.editingBubbles) {
-      drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont);
+      drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont, fontScale);
     }
 
     renderEditorBubbleHandles();
@@ -1288,8 +1693,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
     }
   });
-  document.getElementById('btnReaderRecheckMissing')?.addEventListener('click', () => {
-    drawer.classList.remove('open');
+  function runRecheckMissing() {
+    drawer?.classList.remove('open');
+    closeEffectsSheet();
+    closeSettingsModal();
+    setFabOpen(false);
     repaintVisibleTranslatedPages();
     const targets = [];
     state.pages.forEach((p, idx) => {
@@ -1318,7 +1726,13 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     }
     showToast(`🔎 กำลังรีเช็ค ${targets.length} หน้าที่ยังไม่ได้แปล/ไม่พบบทพูด...`, 2800);
     translateAllPages(targets[0]);
-  });
+  }
+
+  document.getElementById('btnReaderRecheckMissing')?.addEventListener('click', runRecheckMissing);
+  btnReaderDomainRecheck?.addEventListener('click', runRecheckMissing);
+  effRunRecheckBtn?.addEventListener('click', runRecheckMissing);
+  btnModalRecheckMissing?.addEventListener('click', runRecheckMissing);
+
   document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
     if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {
       return showToast('รอการแปลที่กำลังทำงานให้เสร็จก่อน');
@@ -1359,27 +1773,319 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     brightnessVal.textContent = `${brightnessInput.value}%`;
     applyVisualFilters();
     saveSettings({ brightness: Number(brightnessInput.value) });
+    onSettingsChanged?.();
   });
 
   warmthInput.addEventListener('input', () => {
     warmthVal.textContent = `${warmthInput.value}%`;
     applyVisualFilters();
     saveSettings({ warmth: Number(warmthInput.value) });
+    onSettingsChanged?.();
   });
 
   modeSelect.addEventListener('change', () => {
     saveSettings({ readingMode: modeSelect.value });
     renderReaderView();
+    onSettingsChanged?.();
   });
 
   fontSelect.addEventListener('change', () => {
     saveSettings({ fontFamily: fontSelect.value });
-    document.querySelectorAll('.reader-page-card').forEach((card) => {
-      const idx = Number(card.dataset.pageIndex);
-      const canvas = card.querySelector('canvas');
-      if (canvas && state.pages[idx]) paintPageCanvas(canvas, state.pages[idx]);
-    });
+    repaintAllPaintedCanvases();
+    syncModalFromSettings();
+    onSettingsChanged?.();
   });
+
+  // ─── MANGAX AUTO-SCROLL & TOUCH PAUSE ────────────────────────────────────
+
+  const pauseAutoScrollOnTouch = () => {
+    if (state.autoScrollActive) {
+      state.autoScrollPauseUntil = Date.now() + 2500;
+    }
+  };
+  stageEl?.addEventListener('touchstart', pauseAutoScrollOnTouch, { passive: true });
+  stageEl?.addEventListener('pointerdown', pauseAutoScrollOnTouch, { passive: true });
+  stageEl?.addEventListener('wheel', pauseAutoScrollOnTouch, { passive: true });
+
+  btnReaderAutoScroll?.addEventListener('click', () => {
+    setFabOpen(false);
+    toggleAutoScroll();
+  });
+
+  btnAutoScrollPause?.addEventListener('click', () => {
+    if (!state.autoScrollActive) return;
+    state.autoScrollPaused = !state.autoScrollPaused;
+    syncAutoScrollUi();
+  });
+
+  btnAutoScrollSlower?.addEventListener('click', () => {
+    const s = getSettings();
+    const cur = Math.max(2, Math.min(12, Number(s.autoScrollSpeed) || 4));
+    const isSmooth = s.autoScrollMode === 'smooth';
+    const next = isSmooth ? Math.max(2, cur - 1) : Math.min(12, cur + 1);
+    saveSettings({ autoScrollSpeed: next });
+    if (state.autoScrollActive) startAutoScroll();
+    else syncAutoScrollUi();
+    onSettingsChanged?.();
+  });
+
+  btnAutoScrollFaster?.addEventListener('click', () => {
+    const s = getSettings();
+    const cur = Math.max(2, Math.min(12, Number(s.autoScrollSpeed) || 4));
+    const isSmooth = s.autoScrollMode === 'smooth';
+    const next = isSmooth ? Math.min(12, cur + 1) : Math.max(2, cur - 1);
+    saveSettings({ autoScrollSpeed: next });
+    if (state.autoScrollActive) startAutoScroll();
+    else syncAutoScrollUi();
+    onSettingsChanged?.();
+  });
+
+  btnAutoScrollStop?.addEventListener('click', () => {
+    stopAutoScroll();
+  });
+
+  // ─── MANGAX + FAB SPEED-DIAL MENU ────────────────────────────────────────
+
+  btnFab?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const nextOpen = !fabWrap?.classList.contains('open');
+    setFabOpen(nextOpen);
+    if (nextOpen) drawer?.classList.remove('open');
+  });
+
+  overlay?.addEventListener('click', (e) => {
+    if (fabWrap?.classList.contains('open') && !fabWrap.contains(e.target)) {
+      setFabOpen(false);
+    }
+  });
+
+  btnFabEffects?.addEventListener('click', openEffectsSheet);
+  btnReaderEffectsBtn?.addEventListener('click', openEffectsSheet);
+  btnFabSettings?.addEventListener('click', openSettingsModal);
+
+  btnFabEditPage?.addEventListener('click', () => {
+    setFabOpen(false);
+    const idx = getVisiblePageIndex();
+    openBubbleEditor(idx);
+  });
+
+  const handleFabFullScan = () => {
+    setFabOpen(false);
+    runRecheckMissing();
+  };
+  btnFabFullScan?.addEventListener('click', handleFabFullScan);
+  btnFabFullScanLabel?.addEventListener('click', handleFabFullScan);
+
+  const handleFabStartScan = () => {
+    setFabOpen(false);
+    btnTranslateAll?.click();
+  };
+  btnFabStartScan?.addEventListener('click', handleFabStartScan);
+  btnFabStartScanLabel?.addEventListener('click', handleFabStartScan);
+
+  // ─── EFFECTS BOTTOM SHEET ────────────────────────────────────────────────
+
+  effectsBackdrop?.addEventListener('click', closeEffectsSheet);
+
+  function setEffectsTab(tab) {
+    const isAll = tab === 'all';
+    btnEffectsTabSite?.classList.toggle('active', !isAll);
+    btnEffectsTabAll?.classList.toggle('active', isAll);
+    if (effectsListSite) effectsListSite.style.display = isAll ? 'none' : 'flex';
+    if (effectsListAll) effectsListAll.style.display = isAll ? 'flex' : 'none';
+  }
+
+  btnEffectsTabSite?.addEventListener('click', () => setEffectsTab('site'));
+  btnEffectsTabAll?.addEventListener('click', () => setEffectsTab('all'));
+  btnEffectsPresets?.addEventListener('click', () => setEffectsTab('all'));
+
+  effHideBarsToggle?.addEventListener('change', () => {
+    const checked = Boolean(effHideBarsToggle.checked);
+    saveSettings({ hidePageBars: checked });
+    syncSeamlessClass();
+    syncModalFromSettings();
+    onSettingsChanged?.();
+  });
+
+  effPetToggle?.addEventListener('change', () => {
+    saveSettings({ mangaPetEnabled: Boolean(effPetToggle.checked) });
+    syncMascot();
+    onSettingsChanged?.();
+  });
+
+  effAutoScrollConfigBtn?.addEventListener('click', () => {
+    if (!effAutoScrollConfigRow) return;
+    const isOpen = effAutoScrollConfigRow.style.display !== 'none';
+    effAutoScrollConfigRow.style.display = isOpen ? 'none' : 'block';
+  });
+
+  effAutoScrollToggle?.addEventListener('change', () => {
+    if (effAutoScrollToggle.checked) startAutoScroll();
+    else stopAutoScroll();
+  });
+
+  btnScrollModeStep?.addEventListener('click', () => {
+    saveSettings({ autoScrollMode: 'step' });
+    if (state.autoScrollActive) startAutoScroll();
+    else syncAutoScrollUi();
+    onSettingsChanged?.();
+  });
+
+  btnScrollModeSmooth?.addEventListener('click', () => {
+    saveSettings({ autoScrollMode: 'smooth' });
+    if (state.autoScrollActive) startAutoScroll();
+    else syncAutoScrollUi();
+    onSettingsChanged?.();
+  });
+
+  effAutoScrollSpeedRange?.addEventListener('input', () => {
+    const val = Math.max(2, Math.min(12, Number(effAutoScrollSpeedRange.value) || 4));
+    saveSettings({ autoScrollSpeed: val });
+    if (state.autoScrollActive) startAutoScroll();
+    else syncAutoScrollUi();
+    onSettingsChanged?.();
+  });
+
+  effTapScrollToggle?.addEventListener('change', () => {
+    const checked = Boolean(effTapScrollToggle.checked);
+    saveSettings({ tapToScroll: checked });
+    showToast(checked ? 'เปิดแตะเพื่อเลื่อนหน้าแล้ว' : 'ปิดแตะเพื่อเลื่อนหน้าแล้ว');
+    onSettingsChanged?.();
+  });
+
+  btnPresetComfort?.addEventListener('click', () => {
+    brightnessInput.value = 85;
+    brightnessVal.textContent = '85%';
+    warmthInput.value = 18;
+    warmthVal.textContent = '18%';
+    applyVisualFilters();
+    saveSettings({ brightness: 85, warmth: 18 });
+    syncEffectsFromSettings();
+    onSettingsChanged?.();
+    closeEffectsSheet();
+    showToast('เปิดโหมดถนอมสายตาแล้ว');
+  });
+
+  btnPresetOledSeamless?.addEventListener('click', () => {
+    saveSettings({ theme: 'oled', hidePageBars: true, tapToScroll: true });
+    syncEffectsFromSettings();
+    syncModalFromSettings();
+    onSettingsChanged?.();
+    closeEffectsSheet();
+    showToast('เปิดโหมด OLED Seamless แล้ว');
+  });
+
+  btnPresetShowEditBars?.addEventListener('click', () => {
+    brightnessInput.value = 100;
+    brightnessVal.textContent = '100%';
+    warmthInput.value = 0;
+    warmthVal.textContent = '0%';
+    applyVisualFilters();
+    saveSettings({ hidePageBars: false, brightness: 100, warmth: 0 });
+    syncEffectsFromSettings();
+    syncModalFromSettings();
+    onSettingsChanged?.();
+    closeEffectsSheet();
+    showToast('แสดงแถบคั่นหน้าเพื่อแก้บับเบิลครบทุกหน้าแล้ว');
+  });
+
+  // ─── GRADIENT-BORDER SETTINGS MODAL ──────────────────────────────────────
+
+  settingsModalBackdrop?.addEventListener('click', closeSettingsModal);
+  btnCloseSettingsModal?.addEventListener('click', closeSettingsModal);
+
+  modalLangFromSelect?.addEventListener('change', () => {
+    saveSettings({ sourceLang: modalLangFromSelect.value });
+    onSettingsChanged?.();
+  });
+
+  btnModalLangSwap?.addEventListener('click', () => {
+    saveSettings({ sourceLang: 'auto' });
+    if (modalLangFromSelect) modalLangFromSelect.value = 'auto';
+    onSettingsChanged?.();
+    showToast('ตั้งค่าตรวจจับภาษาต้นฉบับอัตโนมัติ → ไทย');
+  });
+
+  modalEngineSelect?.addEventListener('change', () => {
+    const val = modalEngineSelect.value;
+    if (val === 'gemini') {
+      saveSettings({ engine: 'gemini' });
+    } else {
+      saveSettings({ engine: 'offline', ocrEngine: val === 'tesseract' ? 'tesseract' : 'paddle' });
+    }
+    onSettingsChanged?.();
+  });
+
+  modalToneSelect?.addEventListener('change', () => {
+    saveSettings({ tone: modalToneSelect.value });
+    onSettingsChanged?.();
+  });
+
+  btnModalOpenGlossary?.addEventListener('click', () => {
+    closeSettingsModal();
+    closeReader();
+    onOpenGlossary?.();
+  });
+
+  btnModalThemeCycle?.addEventListener('click', () => {
+    const order = ['dark', 'oled', 'paper'];
+    const cur = getSettings().theme || 'dark';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    saveSettings({ theme: next });
+    if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[next] || 'Midnight';
+    onSettingsChanged?.();
+  });
+
+  modalFontSelect?.addEventListener('change', () => {
+    const ff = modalFontSelect.value;
+    fontSelect.value = ff;
+    saveSettings({ fontFamily: ff });
+    const fz = Number(getSettings().fontSize) || 16;
+    if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
+    repaintAllPaintedCanvases();
+    onSettingsChanged?.();
+  });
+
+  modalFontSizeRange?.addEventListener('input', () => {
+    const fz = Math.max(13, Math.min(22, Number(modalFontSizeRange.value) || 16));
+    const ff = getSettings().fontFamily || fontSelect.value || 'mali';
+    saveSettings({ fontSize: fz });
+    if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
+    repaintAllPaintedCanvases();
+    onSettingsChanged?.();
+  });
+
+  modalHideBarsToggle?.addEventListener('change', () => {
+    const checked = Boolean(modalHideBarsToggle.checked);
+    saveSettings({ hidePageBars: checked });
+    syncSeamlessClass();
+    syncEffectsFromSettings();
+    syncModalFromSettings();
+    onSettingsChanged?.();
+  });
+
+  btnModalClearHistory?.addEventListener('click', () => {
+    saveSettings({ searchHistory: [] });
+    if (modalHistoryMeta) modalHistoryMeta.textContent = 'ล้างประวัติการค้นหาแล้ว';
+    showToast('ล้างประวัติการค้นหาทั้งหมดแล้ว');
+    onSettingsChanged?.();
+  });
+
+  btnModalClearTxCache?.addEventListener('click', async () => {
+    try {
+      const removed = await clearTranslationCaches();
+      const remaining = await getCachedTranslationCount();
+      if (modalTxCacheCount) {
+        modalTxCacheCount.textContent = `${remaining} คำแปลที่เก็บไว้ — อ่านซ้ำแล้วไม่ต้องส่งแปลใหม่`;
+      }
+      showToast(`ล้างคำแปลที่เก็บไว้แล้ว (${removed} รายการ)`);
+      onLibraryChanged?.();
+    } catch (err) {
+      showToast(err?.message || 'ล้างแคชไม่สำเร็จ');
+    }
+  });
+
+  // ─── INTERACTIVE BUBBLE EDITOR EVENTS ────────────────────────────────────
 
   document.getElementById('btnEditorCancel').addEventListener('click', () => {
     edOverlay.classList.remove('open');
@@ -1412,7 +2118,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       thai: 'พิมพ์ข้อความที่นี่',
       shape: 'ellipse',
       bgColor: '#ffffff',
-      textColor: '#111111'
+      textColor: '#111111',
+      manualBg: true
     };
     state.editingBubbles.push(nb);
     state.selectedBubbleId = nb.id;
@@ -1444,8 +2151,10 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     const page = state.pages[state.editingPageIndex];
     if (!page) return;
     const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
+    const s = getSettings();
     const blob = await renderPageToBlob(src, state.editingBubbles, {
-      defaultFont: fontSelect.value || 'mali',
+      defaultFont: fontSelect.value || s.fontFamily || 'mali',
+      fontScale: (Number(s.fontSize) || 16) / 16,
       mimeType: 'image/png'
     });
     triggerDownload(blob, `mangathai_page_${state.editingPageIndex + 1}.png`);
@@ -1477,6 +2186,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;
     b.bgColor = edBg.value;
+    b.manualBg = (edBg.value !== 'auto');
     b.textColor = b.bgColor === '#111111' ? '#ffffff' : b.bgColor === 'auto' ? 'auto' : '#111111';
     repaintEditor();
   });
@@ -1503,5 +2213,12 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     onLibraryChanged?.();
   });
 
-  return { openChapter };
+  return {
+    openChapter,
+    syncFromSettings: () => {
+      syncEffectsFromSettings();
+      syncModalFromSettings();
+      applyVisualFilters();
+    }
+  };
 }

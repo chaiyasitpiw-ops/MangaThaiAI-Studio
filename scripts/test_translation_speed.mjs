@@ -158,6 +158,7 @@ for (const koChar of ['아', '아.', '응', '뭐?']) {
   assert.equal(grouped.length, 2);
   assert.equal(grouped[0].text, '도현아 일어났어?');
   assert.equal(grouped[1].text, '응, 지금');
+  assert.equal(grouped[1].shape, 'seamless');
 
   const resolved = resolveBubbleCollisions([
     { id: 'b1', xmin: 100, ymin: 100, xmax: 300, ymax: 220 },

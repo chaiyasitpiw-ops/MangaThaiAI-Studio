@@ -267,6 +267,36 @@ export async function setTxCache(key, value) {
   return setCacheEntry('txCache', key, value, 2000);
 }
 
+export async function getCachedTranslationCount() {
+  if (typeof indexedDB === 'undefined') return 0;
+  try {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains('txCache')) return 0;
+    return await new Promise((resolve) => {
+      const req = db.transaction('txCache', 'readonly').objectStore('txCache').count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    });
+  } catch {
+    return 0;
+  }
+}
+
+export async function clearTranslationCaches() {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDB();
+    const stores = ['txCache', 'ocrCache'].filter((name) => db.objectStoreNames.contains(name));
+    if (!stores.length) return;
+    await new Promise((resolve) => {
+      const transaction = db.transaction(stores, 'readwrite');
+      for (const s of stores) transaction.objectStore(s).clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+    });
+  } catch {}
+}
+
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 export async function getGlossary(seriesId = null) {
@@ -309,11 +339,18 @@ export const DEFAULT_SETTINGS = {
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
+  fontSize: 16,                 // 13 - 22
   readingMode: 'webtoon',       // 'webtoon' | 'manga_rtl' | 'manga_ltr'
-  theme: 'dark',                // 'dark' | 'paper'
-  brightness: 100,              // 50 - 110
+  theme: 'dark',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
+  brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
-  autoTranslateAhead: false
+  autoTranslateAhead: false,
+  hidePageBars: true,           // Seamless MangaX webtoon mode
+  autoScrollMode: 'step',       // 'step' (page-by-page) | 'smooth' (continuous)
+  autoScrollSpeed: 4,           // seconds per step (2..12) or speed level (1..5)
+  tapToScroll: true,            // tap bottom/top of screen to scroll
+  mangaPetEnabled: false,       // friendly reading status mascot buddy
+  searchHistory: []
 };
 
 export function getSettings() {
