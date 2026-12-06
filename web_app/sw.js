@@ -1,5 +1,5 @@
 // MangaThai X — Offline-First Service Worker v3.1 (Fast Batch + Live ETA + Natural Thai)
-const CACHE_NAME = 'mangathai-x-v3.6.8';
+const CACHE_NAME = 'mangathai-x-v3.7.0';
 const CORE_ASSETS = [
   './',
   './index.html',

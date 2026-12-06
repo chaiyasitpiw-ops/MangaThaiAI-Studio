@@ -365,9 +365,26 @@ export function detectSpeechBubbles(sliceCanvas) {
  * Crop a single speech bubble with balanced upscaling & high-contrast binarization
  * (optimized for mobile speed + sharp OCR accuracy).
  */
-function prepareBubbleCropForOcr(sliceCanvas, region) {
+function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
   const cw = Math.max(16, region.x1 - region.x0);
   const ch = Math.max(16, region.y1 - region.y0);
+
+  if (isCloud) {
+    const scale = Math.min(1, 384 / Math.max(cw, ch));
+    const drawW = Math.max(1, Math.round(cw * scale));
+    const drawH = Math.max(1, Math.round(ch * scale));
+    const pad = 8;
+
+    const out = document.createElement('canvas');
+    out.width = drawW + pad * 2;
+    out.height = drawH + pad * 2;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = region.isDark ? '#111111' : '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(sliceCanvas, region.x0, region.y0, cw, ch, pad, pad, drawW, drawH);
+    return out;
+  }
+
   const upscale = cw < 170 ? 1.55 : cw > 420 ? 0.85 : 1.05;
   const pad = 12;
 
@@ -402,39 +419,88 @@ function prepareBubbleCropForOcr(sliceCanvas, region) {
   return out;
 }
 
+let cloudQuotaExhaustedUntil = 0;
+function isCloudQuotaAvailable() { return Date.now() >= cloudQuotaExhaustedUntil; }
+function markCloudQuotaExhausted() { cloudQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000; }
+function isQuotaError(err) {
+  return err?.status === 429 || err?.apiCode === 4006
+    || /quota_exceeded|4006|daily free allocation|neurons/i.test(`${err?.apiError || ''} ${err?.message || ''}`);
+}
+
+const translationCache = new Map();
+const MAX_TRANSLATION_CACHE = 500;
+
+function getCompactGlossary(glossary) {
+  return (glossary || [])
+    .filter((g) => g && g.source && g.target)
+    .slice(0, 50)
+    .map((g) => ({ source: String(g.source).trim(), target: String(g.target).trim() }));
+}
+
+function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText) {
+  const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
+  return `${langKey}|${tone}|${glossarySig}|${normalizedText}`;
+}
+
+function setTranslationCache(key, value) {
+  if (!key || !value) return;
+  if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+    const oldestKey = translationCache.keys().next().value;
+    if (oldestKey !== undefined) translationCache.delete(oldestKey);
+  }
+  translationCache.set(key, value);
+}
+
 /**
  * Translate a single text string (fallback when batch split mismatches).
  */
-async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '') {
+async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = []) {
   const normalized = normalizeEnglishComicText(text);
   const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary);
   if (slangHit) return applyGlossary(slangHit, glossary);
   if (!navigator.onLine) return preGlossary;
 
+  const compactGlossary = getCompactGlossary(glossary);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized);
+  if (translationCache.has(cacheKey)) return translationCache.get(cacheKey);
+
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
 
-  if (cloudBase) {
+  if (cloudBase && isCloudQuotaAvailable()) {
     try {
       const json = await fetchJsonWithTimeout(cloudBase + '/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: preGlossary.slice(0, 800), sl: gtxSl, tl: 'th', tone, glossary: glossary.map(({source,target}) => ({source,target})) })
+        body: JSON.stringify({
+          q: preGlossary.slice(0, 800),
+          sl: gtxSl,
+          tl: 'th',
+          tone,
+          glossary: compactGlossary,
+          prevContext: Array.isArray(prevContext) ? prevContext.slice(-4) : []
+        })
       });
       if (typeof json?.translated === 'string' && /[\u0E00-\u0E7F]/.test(json.translated)) {
-        return polishThaiDialogue(applyGlossary(json.translated, glossary), tone);
+        const out = polishThaiDialogue(applyGlossary(json.translated, glossary), tone);
+        setTranslationCache(cacheKey, out);
+        return out;
       }
-    } catch {}
+    } catch (err) {
+      if (isQuotaError(err)) markCloudQuotaExhausted();
+    }
   }
 
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
     const json = await fetchJsonWithTimeout(gtxUrl);
-    {
-      if (Array.isArray(json?.[0])) {
-        const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
-        if (translated) return polishThaiDialogue(applyGlossary(translated, glossary), tone);
+    if (Array.isArray(json?.[0])) {
+      const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
+      if (translated) {
+        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone);
+        setTranslationCache(cacheKey, out);
+        return out;
       }
     }
   } catch {}
@@ -443,12 +509,14 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
 }
 
 /**
- * Batch-translate ALL bubbles on a page in ONE single Google GTX request (5x faster!).
+ * Batch-translate ALL bubbles on a page in ONE single Google GTX / Cloudflare AI request (5x faster!).
  */
-async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase = '') {
+async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase = '', prevContext = []) {
   const results = new Array(texts.length).fill('');
   const pendingIndices = [];
   const pendingTexts = [];
+  const pendingCacheKeys = [];
+  const compactGlossary = getCompactGlossary(glossary);
 
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeEnglishComicText(texts[i]);
@@ -456,11 +524,19 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const slangHit = lookupSlang(preGlossary);
     if (slangHit) {
       results[i] = applyGlossary(slangHit, glossary);
-    } else if (!navigator.onLine) {
+      continue;
+    }
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized);
+    if (translationCache.has(cacheKey)) {
+      results[i] = translationCache.get(cacheKey);
+      continue;
+    }
+    if (!navigator.onLine) {
       results[i] = preGlossary;
     } else {
       pendingIndices.push(i);
       pendingTexts.push(preGlossary);
+      pendingCacheKeys.push(cacheKey);
     }
   }
 
@@ -480,16 +556,24 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     if (group.length === 1) { fallback.push(group[0]); return; }
     const joined = group.map(item => item.text).join(SEP);
     let parts;
-    if (cloudBase) {
+    if (cloudBase && isCloudQuotaAvailable()) {
       try {
         const result = await fetchJsonWithTimeout(cloudBase + '/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ q: joined, sl: gtxSl, tl: 'th', tone,
-            glossary: glossary.map(({ source, target }) => ({ source, target })) })
+          body: JSON.stringify({
+            q: joined,
+            sl: gtxSl,
+            tl: 'th',
+            tone,
+            glossary: compactGlossary,
+            prevContext: Array.isArray(prevContext) ? prevContext.slice(-4) : []
+          })
         });
         parts = parse(result?.translated, group.length);
-      } catch {}
+      } catch (err) {
+        if (isQuotaError(err)) markCloudQuotaExhausted();
+      }
     }
     if (!parts) {
       try {
@@ -502,11 +586,13 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
     if (!parts) { fallback.push(...group); return; }
     group.forEach(({ index }, i) => {
-      results[pendingIndices[index]] = polishThaiDialogue(applyGlossary(parts[i], glossary), tone);
+      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone);
+      results[pendingIndices[index]] = polished;
+      setTranslationCache(pendingCacheKeys[index], polished);
     });
   });
   await mapLimited(fallback, cloudBase ? 4 : 2, async ({ index, text }) => {
-    results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, cloudBase);
+    results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, cloudBase, prevContext);
   });
 
   return results;
@@ -529,6 +615,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     sourceUrl = '',
     tone = 'shonen',
     glossary = [],
+    prevContext = [],
     workerUrl = '',
     spaceUrl = '',
     resume = null,
@@ -543,7 +630,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const version = JSON.stringify([langKey,tone,cloudBase,spaceUrl,glossary.map(({source,target})=>[source,target])]);
   if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
-    return finishThaiBubbles(resume.missing, resume.ready, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+    return finishThaiBubbles(resume.missing, resume.ready, {imgW,imgH,langKey,tone,glossary,cloudBase,prevContext,version,onProgress});
   }
 
 
@@ -625,60 +712,104 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], width: imgW, height: imgH };
   }
 
-  const worker = cloudBase ? null : await getWorker(tessLang, onProgress);
+  const useCloudOcr = Boolean(cloudBase) && isCloudQuotaAvailable();
+  if (cloudBase && !useCloudOcr) {
+    onProgress?.('โควต้าคลาวด์วันนี้เต็ม → อ่านบนเครื่องแทน...');
+  }
+  const worker = useCloudOcr ? null : await getWorker(tessLang, onProgress);
   const hits = new Array(detectedRegions.length);
+  const compactGlossary = getCompactGlossary(glossary);
+  const quotaFallbackIndices = [];
+  let hitQuota = false;
 
-  async function recognize(i) {
+  async function recognizeWithLocal(localWorker, i) {
     const reg = detectedRegions[i];
-    onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
-
-    const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg);
+    const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg, false);
     let data;
     try {
-      if (cloudBase) {
-        // Cloud OCR (Cloudflare Workers AI): phone only sends a small crop
-        const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
-        const ocrRequest = () => fetchJsonWithTimeout(cloudBase + '/ocr', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl, translate: true, tone,
-            glossary: glossary.map(({ source, target }) => ({ source, target })) })
-        });
-        let j;
-        try { j = await ocrRequest(); }
-        catch (error) {
-          // Retry only transient crop failures so one timeout does not throw away the whole page.
-          // A provider quota applies across the pool: let the chapter queue defer that page instead.
-          if (!retryableTranslationError(error) || error.status === 429) throw error;
-          await new Promise(resolve => setTimeout(resolve, 500 + Math.random() * 300));
-          j = await ocrRequest();
-        }
-        if (typeof j?.text !== 'string') throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งผล OCR');
-        const t = j.text.trim();
-        const isEmpty = isEmptyOcrText(t);
-        data = { confidence: isEmpty ? 0 : 90, text: isEmpty ? '' : t, thai: typeof j.translated === 'string' && /[\u0E00-\u0E7F]/.test(j.translated) ? j.translated : '' };
-      } else {
-        ({ data } = await worker.recognize(cropCanvas));
-      }
-    } catch (err) {
-      if (cloudBase) throw err;
+      ({ data } = await localWorker.recognize(cropCanvas));
+    } catch {
+      try { await cachedWorker?.terminate(); } catch {}
+      cachedWorker = null;
       return;
     } finally {
       cropCanvas.width = 0;
       cropCanvas.height = 0;
     }
-
-    const conf = data?.confidence ?? 0;
-    if (conf < 46) return;
-
+    if ((data?.confidence ?? 0) < 46) return;
     const cleaned = cleanAndValidateOcrText(data?.text || '');
-    if (!cleaned) return;
+    if (cleaned) hits[i] = { reg, text: cleaned, thai: '' };
+  }
 
-    hits[i] = { reg, text: cleaned, thai: data.thai };
+  async function recognize(i) {
+    if (useCloudOcr && hitQuota) {
+      quotaFallbackIndices.push(i);
+      return;
+    }
+    const reg = detectedRegions[i];
+    onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
+
+    if (!useCloudOcr) {
+      await recognizeWithLocal(worker, i);
+      return;
+    }
+
+    // Cloud OCR (Cloudflare Workers AI): encode & free crop canvas BEFORE awaiting network
+    const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg, true);
+    const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.78);
+    cropCanvas.width = 0;
+    cropCanvas.height = 0;
+
+    const ocrRequest = () => fetchJsonWithTimeout(cloudBase + '/ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image: dataUrl,
+        translate: true,
+        tone,
+        glossary: compactGlossary,
+        prevContext: Array.isArray(prevContext) ? prevContext.slice(-4) : []
+      })
+    });
+
+    let j;
+    try {
+      try { j = await ocrRequest(); }
+      catch (error) {
+        if (!retryableTranslationError(error) || error.status === 429 || isQuotaError(error)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500 + Math.random() * 300));
+        j = await ocrRequest();
+      }
+    } catch (err) {
+      if (isQuotaError(err)) {
+        hitQuota = true;
+        markCloudQuotaExhausted();
+        quotaFallbackIndices.push(i);
+        return;
+      }
+      throw err;
+    }
+
+    if (typeof j?.text !== 'string') throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งผล OCR');
+    const t = j.text.trim();
+    if (isEmptyOcrText(t)) return;
+    const cleaned = cleanAndValidateOcrText(t);
+    if (!cleaned) return;
+    const thai = typeof j.translated === 'string' && /[\u0E00-\u0E7F]/.test(j.translated) ? j.translated : '';
+    hits[i] = { reg, text: cleaned, thai };
   }
 
   try {
-    await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
+    await mapLimited(detectedRegions, useCloudOcr ? 4 : 1, async (_, index) => recognize(index));
+    if (hitQuota && quotaFallbackIndices.length > 0) {
+      onProgress?.('โควต้า Cloudflare AI วันนี้เต็ม → สลับอ่านบนเครื่องแทน...');
+      quotaFallbackIndices.sort((a, b) => a - b);
+      const localWorker = await getWorker(tessLang, onProgress);
+      for (let k = 0; k < quotaFallbackIndices.length; k++) {
+        onProgress?.(`อ่านบนเครื่อง ${k + 1}/${quotaFallbackIndices.length}...`);
+        await recognizeWithLocal(localWorker, quotaFallbackIndices[k]);
+      }
+    }
   } finally {
     freeSlices();
   }
@@ -693,12 +824,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     xmax: Math.round(reg.x1 / imgW * 1000), ymax: Math.round(reg.fullY1 / imgH * 1000),
     original: text, thai, shape: reg.shape, bgColor: reg.bgColor, textColor: reg.textColor
   }));
-  return finishThaiBubbles(localized, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  return finishThaiBubbles(localized, [], {imgW,imgH,langKey,tone,glossary,cloudBase,prevContext,version,onProgress});
 }
 
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
-async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress}) {
+async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,cloudBase,prevContext = [],version,onProgress}) {
   const ready = saved.filter(b => !isEmptyOcrText(b.original));
   input = input.filter(b => !isEmptyOcrText(b.original));
   const outstanding = input.filter(b => !hasThai(b.thai));
@@ -706,7 +837,7 @@ async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,
   const phrases = [...new Set(outstanding.map(b => b.original))];
   onProgress?.(`แปลบทพูดที่เหลือ ${phrases.length} ข้อความ...`);
   const translated = phrases.length
-    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase) : [];
+    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext) : [];
   const byText = new Map(phrases.map((phrase,index)=>[phrase,translated[index]]));
   const missing = [];
   for (const bubble of input) {
@@ -717,4 +848,142 @@ async function finishThaiBubbles(input, saved, {imgW,imgH,langKey,tone,glossary,
   ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
   return {bubbles:ready,width:imgW,height:imgH,
     draft:missing.length ? {version,missing,ready} : null};
+}
+
+/**
+ * Re-translate a single user-selected region without Gemini API Key (Cloudflare Worker / Tesseract fallback).
+ */
+export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}) {
+  const {
+    sourceLang = 'auto',
+    sourceUrl = '',
+    tone = 'shonen',
+    glossary = [],
+    workerUrl = ''
+  } = options;
+
+  const img = await loadImageElement(srcOrBlob);
+  const imgW = img.naturalWidth;
+  const imgH = img.naturalHeight;
+
+  const xmin = Math.max(0, Math.min(990, Math.round(normRect.xmin)));
+  const ymin = Math.max(0, Math.min(990, Math.round(normRect.ymin)));
+  const xmax = Math.max(xmin + 10, Math.min(1000, Math.round(normRect.xmax)));
+  const ymax = Math.max(ymin + 10, Math.min(1000, Math.round(normRect.ymax)));
+
+  const x0 = Math.max(0, Math.floor((xmin / 1000) * imgW));
+  const y0 = Math.max(0, Math.floor((ymin / 1000) * imgH));
+  const x1 = Math.min(imgW, Math.ceil((xmax / 1000) * imgW));
+  const y1 = Math.min(imgH, Math.ceil((ymax / 1000) * imgH));
+  const cw = Math.max(8, x1 - x0);
+  const ch = Math.max(8, y1 - y0);
+
+  const sliceCanvas = document.createElement('canvas');
+  sliceCanvas.width = cw;
+  sliceCanvas.height = ch;
+  const sctx = sliceCanvas.getContext('2d', { willReadFrequently: true });
+  sctx.drawImage(img, x0, y0, cw, ch, 0, 0, cw, ch);
+
+  const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
+  const langKey = inferLangFromUrl(sourceUrl, sourceLang);
+  const langCode = (LANG_PRESETS[langKey] || LANG_PRESETS.auto).apiCode;
+  const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
+  const compactGlossary = getCompactGlossary(glossary);
+
+  let cleaned = null;
+  let directThai = '';
+  let useCloud = Boolean(cloudBase) && isCloudQuotaAvailable();
+
+  try {
+    if (useCloud) {
+      const cloudReg = { x0: 0, y0: 0, x1: cw, y1: ch, isDark: false };
+      const cropCanvas = prepareBubbleCropForOcr(sliceCanvas, cloudReg, true);
+      const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.85);
+      cropCanvas.width = 0;
+      cropCanvas.height = 0;
+
+      try {
+        const j = await fetchJsonWithTimeout(cloudBase + '/ocr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image: dataUrl,
+            translate: true,
+            tone,
+            glossary: compactGlossary,
+            sl: gtxSl,
+            tl: 'th'
+          })
+        });
+        cleaned = cleanAndValidateOcrText(j?.text || '');
+        directThai = typeof j?.translated === 'string' && hasThai(j.translated) ? j.translated.trim() : '';
+      } catch (err) {
+        if (isQuotaError(err)) {
+          markCloudQuotaExhausted();
+          useCloud = false;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (!useCloud) {
+      let isDark = false;
+      try {
+        const px = sctx.getImageData(0, 0, cw, ch).data;
+        let sum = 0, cnt = 0;
+        const step = Math.max(1, Math.floor((cw * ch) / 200));
+        for (let i = 0; i < px.length; i += step * 4) {
+          sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+          cnt++;
+        }
+        isDark = cnt > 0 && (sum / cnt) < 110;
+      } catch {}
+
+      const localReg = { x0: 0, y0: 0, x1: cw, y1: ch, isDark };
+      const cropCanvas = prepareBubbleCropForOcr(sliceCanvas, localReg, false);
+      const tessLang = (LANG_PRESETS[langKey] || LANG_PRESETS.en).tesseract;
+      const runLocal = ocrChain.then(async () => {
+        try {
+          const localWorker = await getWorker(tessLang);
+          const { data } = await localWorker.recognize(cropCanvas);
+          return data;
+        } finally {
+          cropCanvas.width = 0;
+          cropCanvas.height = 0;
+        }
+      });
+      ocrChain = runLocal.catch(() => {});
+      const data = await runLocal;
+      if ((data?.confidence ?? 0) >= 35) {
+        cleaned = cleanAndValidateOcrText(data?.text || '');
+      }
+    }
+  } finally {
+    sliceCanvas.width = 0;
+    sliceCanvas.height = 0;
+  }
+
+  if (!cleaned) return [];
+
+  const thai = directThai
+    ? polishThaiDialogue(applyGlossary(directThai, glossary), tone)
+    : await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase);
+
+  if (!thai || !thai.trim()) return [];
+
+  return [
+    {
+      id: `manual_${Date.now().toString(36)}`,
+      xmin,
+      ymin,
+      xmax,
+      ymax,
+      original: cleaned,
+      thai,
+      shape: 'rounded',
+      bgColor: 'auto',
+      textColor: 'auto'
+    }
+  ];
 }

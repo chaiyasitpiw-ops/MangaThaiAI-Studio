@@ -81,6 +81,18 @@ function extractImagesFromHtml(html, pageUrl) {
   return { title, images: found };
 }
 
+function isQuotaError(err) {
+  return /4006|daily free allocation|neurons/i.test(String(err && err.message || err));
+}
+
+function quotaExceededResponse() {
+  return jsonResponse({
+    error: 'quota_exceeded',
+    code: 4006,
+    message: 'Cloudflare AI daily free quota (10,000 neurons) reached. Resets at 00:00 UTC.'
+  }, 429);
+}
+
 async function handleOcr(request, env) {
   if (!env.AI) return jsonResponse({ error: 'AI binding missing' }, 500);
   let body;
@@ -126,6 +138,7 @@ async function handleOcr(request, env) {
     }
     return jsonResponse({ text });
   } catch (e) {
+    if (isQuotaError(e)) return quotaExceededResponse();
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
 }
@@ -139,8 +152,16 @@ function translationContext(body) {
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
     .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
     .map(term => [term.source.slice(0,120), term.target.slice(0,120)]);
-  return ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
+  let ctx = ' Maintain consistent pronouns and a ' + (tones[body.tone] || 'natural conversational') +
     ' tone. Use these source/Thai name pairs exactly: ' + JSON.stringify(terms).slice(0,6000);
+  const prevLines = (Array.isArray(body.prevContext) ? body.prevContext : [])
+    .map(line => String(line || '').replace(/\s+/g, ' ').trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(-4);
+  if (prevLines.length) {
+    ctx += ' Recent previous-page dialogue (context only, do not re-translate): ' + JSON.stringify(prevLines);
+  }
+  return ctx;
 }
 
 async function handleTranslate(request, env) {
@@ -148,6 +169,7 @@ async function handleTranslate(request, env) {
   try { body = await request.json(); } catch { return jsonResponse({ error: 'bad json' }, 400); }
   const q = String(body.q || '').trim();
   if (!q) return jsonResponse({ translated: '' });
+  let quotaHit = false;
 
   // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
   if (env.AI) {
@@ -164,7 +186,9 @@ async function handleTranslate(request, env) {
       });
       const translated = String(out?.response || '').trim();
       if (translated) return jsonResponse({ translated });
-    } catch {}
+    } catch (e) {
+      if (isQuotaError(e)) quotaHit = true;
+    }
   }
 
   // 2. Fallback to Google GTX
@@ -173,13 +197,17 @@ async function handleTranslate(request, env) {
   try {
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`;
     const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!res.ok) return jsonResponse({ error: `gtx ${res.status}` }, 502);
+    if (!res.ok) {
+      if (quotaHit) return quotaExceededResponse();
+      return jsonResponse({ error: `gtx ${res.status}` }, 502);
+    }
     const json = await res.json();
     const translated = Array.isArray(json?.[0])
       ? json[0].map((seg) => seg?.[0] || '').join('').trim()
       : '';
     return jsonResponse({ translated });
   } catch (e) {
+    if (quotaHit) return quotaExceededResponse();
     return jsonResponse({ error: String(e && e.message || e) }, 500);
   }
 }

@@ -542,11 +542,17 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           }
         });
       } else {
+        const prevPage = idx > 0 ? state.pages[idx - 1] : null;
+        const prevContext = (prevPage?.bubbles || [])
+          .map((b) => (b.thai || '').trim())
+          .filter(Boolean)
+          .slice(-4);
         result = await translatePageOffline(src, {
           sourceLang: series?.sourceLang || settings.sourceLang,
           sourceUrl: chapter?.sourceUrl || '',
           tone: series?.tone || settings.tone,
           glossary,
+          prevContext,
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
           resume: force ? null : page.translationDraft,
@@ -858,23 +864,32 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       };
 
       const settings = getSettings();
-      if (!settings.geminiApiKey) {
-        showToast('โหมดลากกรอบแปลเฉพาะจุดต้องใช้ Gemini API Key ในแท็บตั้งค่าครับ');
-        return;
-      }
+      const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
 
       showToast('กำลังสแกนและแปลเฉพาะจุด...');
       try {
         const page = state.pages[state.editingPageIndex];
         const glossary = await getGlossary(state.series?.id);
         const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
-        const found = await retranslateRegionWithGemini(src, normRect, {
-          apiKey: settings.geminiApiKey,
-          model: settings.geminiModel || 'gemini-2.5-flash',
-          sourceLang: state.series?.sourceLang || settings.sourceLang,
-          tone: state.series?.tone || settings.tone,
-          glossary
-        });
+        let found;
+        if (useGemini) {
+          found = await retranslateRegionWithGemini(src, normRect, {
+            apiKey: settings.geminiApiKey,
+            model: settings.geminiModel || 'gemini-2.5-flash',
+            sourceLang: state.series?.sourceLang || settings.sourceLang,
+            tone: state.series?.tone || settings.tone,
+            glossary
+          });
+        } else {
+          const { retranslateRegionOffline } = await import('./translator-offline.js');
+          found = await retranslateRegionOffline(src, normRect, {
+            sourceLang: state.series?.sourceLang || settings.sourceLang,
+            sourceUrl: state.chapter?.sourceUrl || '',
+            tone: state.series?.tone || settings.tone,
+            glossary,
+            workerUrl: settings.workerUrl
+          });
+        }
         if (!found.length) {
           showToast('ไม่พบข้อความในกรอบที่เลือก');
           return;

@@ -33,7 +33,13 @@ export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) {
       const delay = Number(response.headers.get('Retry-After'));
-      throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, retryAfter: delay || 0 });
+      const errBody = await response.json().catch(() => null);
+      throw Object.assign(new Error('HTTP ' + response.status), {
+        status: response.status,
+        retryAfter: delay || 0,
+        apiError: errBody?.error || '',
+        apiCode: errBody?.code || 0
+      });
     }
     return await response.json();
   } catch (err) {

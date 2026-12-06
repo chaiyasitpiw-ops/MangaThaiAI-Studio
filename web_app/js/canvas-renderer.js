@@ -10,15 +10,80 @@ const thaiSegmenter =
     ? new Intl.Segmenter('th', { granularity: 'word' })
     : null;
 
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && Intl.Segmenter
+    ? new Intl.Segmenter('th', { granularity: 'grapheme' })
+    : null;
+
+const TRAILING_STICKY_RE = /^[!?.,…ๆฯ)"'”’»\]}%]+$/;
+const OPENING_STICKY_RE = /^[(["'“‘«]+$/;
+
 /**
- * Segment Thai + mixed text into wrappable tokens using native browser Thai word segmentation.
+ * Segment Thai + mixed text into wrappable tokens using native browser Thai word segmentation,
+ * keeping Thai marks/punctuation like !, ?, ๆ, ... attached cleanly so lines never start with orphaned marks.
  */
 export function segmentThaiWords(text) {
   if (!text) return [];
-  if (thaiSegmenter) {
-    return Array.from(thaiSegmenter.segment(text), (s) => s.segment);
+  const rawTokens = thaiSegmenter
+    ? Array.from(thaiSegmenter.segment(text), (s) => s.segment)
+    : text.split(/(\s+)/).filter(Boolean);
+
+  const out = [];
+  let pendingPrefix = '';
+
+  for (const tok of rawTokens) {
+    if (!tok) continue;
+    if (OPENING_STICKY_RE.test(tok)) {
+      pendingPrefix += tok;
+      continue;
+    }
+    if (TRAILING_STICKY_RE.test(tok) && out.length > 0) {
+      if (out.length >= 2 && /^\s+$/.test(out[out.length - 1])) {
+        const ws = out.pop();
+        out[out.length - 1] += ws + tok;
+      } else {
+        out[out.length - 1] += tok;
+      }
+      continue;
+    }
+    if (pendingPrefix && !/^\s+$/.test(tok)) {
+      out.push(pendingPrefix + tok);
+      pendingPrefix = '';
+    } else if (pendingPrefix) {
+      out.push(pendingPrefix);
+      pendingPrefix = '';
+      out.push(tok);
+    } else {
+      out.push(tok);
+    }
   }
-  return text.split(/(\s+)/);
+  if (pendingPrefix) {
+    if (out.length > 0) out[out.length - 1] += pendingPrefix;
+    else out.push(pendingPrefix);
+  }
+  return out;
+}
+
+/**
+ * Split an overlong token cleanly by Thai grapheme clusters so tone marks/vowels never detach from base consonants.
+ */
+export function splitLongToken(ctx, token, maxWidth) {
+  const graphemes = graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(token), (s) => s.segment)
+    : Array.from(token);
+  const parts = [];
+  let cur = '';
+  for (const g of graphemes) {
+    const cand = cur + g;
+    if (ctx.measureText(cand).width <= maxWidth || !cur) {
+      cur = cand;
+    } else {
+      parts.push(cur);
+      cur = g;
+    }
+  }
+  if (cur) parts.push(cur);
+  return parts;
 }
 
 /**
@@ -37,16 +102,49 @@ export function wrapTextLines(ctx, text, maxWidth) {
     let current = '';
     for (const tok of tokens) {
       const candidate = current + tok;
-      if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      if (ctx.measureText(candidate).width <= maxWidth) {
         current = candidate;
+      } else if (!current) {
+        const parts = splitLongToken(ctx, tok.trimStart(), maxWidth);
+        for (let p = 0; p < parts.length - 1; p++) {
+          if (parts[p].trim()) lines.push(parts[p].trim());
+        }
+        current = parts[parts.length - 1] || '';
       } else {
-        lines.push(current.trim());
-        current = tok.trimStart();
+        if (current.trim()) lines.push(current.trim());
+        const tokTrim = tok.trimStart();
+        if (ctx.measureText(tokTrim).width > maxWidth) {
+          const parts = splitLongToken(ctx, tokTrim, maxWidth);
+          for (let p = 0; p < parts.length - 1; p++) {
+            if (parts[p].trim()) lines.push(parts[p].trim());
+          }
+          current = parts[parts.length - 1] || '';
+        } else {
+          current = tokTrim;
+        }
       }
     }
     if (current.trim()) lines.push(current.trim());
   }
   return lines;
+}
+
+/**
+ * Balance multi-line text so the bottom line isn't a tiny orphan word when a slightly narrower width keeps the same line count.
+ */
+export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
+  if (!Array.isArray(baseLines) || baseLines.length < 2) return baseLines;
+  let best = baseLines;
+  for (const factor of [0.88, 0.78]) {
+    const cand = wrapTextLines(ctx, text, maxWidth * factor);
+    if (
+      cand.length === baseLines.length &&
+      cand.every((l) => ctx.measureText(l).width <= maxWidth)
+    ) {
+      best = cand;
+    }
+  }
+  return best;
 }
 
 /**
@@ -144,10 +242,15 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     textColor = '#111111';
   }
 
-  // Artwork protection guard: never erase huge chunks of original art or colorful non-bubble scenes
+  // Artwork protection guard: allow large confirmed shout bubbles while protecting colorful non-bubble scenes
   const isManual = String(bubble.id || '').startsWith('manual_');
   const normArea = ((bubble.xmax - bubble.xmin) / 1000) * ((bubble.ymax - bubble.ymin) / 1000);
-  const isSuspiciouslyGiant = !isManual && ((w > imgW * 0.68 && h > imgW * 0.68) || normArea > 0.28);
+  const isConfirmedBubble = bubble.bgColor === '#ffffff' || bubble.bgColor === '#111111' || isUniform;
+  const isSuspiciouslyGiant = !isManual && (
+    isConfirmedBubble
+      ? ((w > imgW * 0.88 && h > imgW * 0.88) || normArea > 0.45)
+      : ((w > imgW * 0.68 && h > imgW * 0.68) || normArea > 0.28)
+  );
   if (isSuspiciouslyGiant) {
     shape = 'transparent';
   } else if (!isManual && (!bubble.bgColor || bubble.bgColor === 'auto') && !isUniform) {
@@ -195,16 +298,25 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     : Math.max(12, Math.min(imgW * 0.055, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72))));
 
   let lines, lineHeight;
+  const LINE_HEIGHT_RATIO = 1.30;
   // Fit the largest whole-word layout inside a rectangle inscribed in the bubble.
   const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
   const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
   while (true) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
     lines = wrapTextLines(ctx, text, fitW);
-    lineHeight = fontSize * 1.24;
+    lineHeight = fontSize * LINE_HEIGHT_RATIO;
     const widest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
     if (bubble.fontSize || (lines.length * lineHeight <= fitH && widest <= fitW) || fontSize <= 1) break;
     fontSize = Math.max(1, fontSize - Math.max(0.5, fontSize * 0.05));
+  }
+  if (!bubble.fontSize && lines.length >= 2) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
+    const balanced = balanceWrappedLines(ctx, text, fitW, lines);
+    const balWidest = Math.max(...balanced.map(line => ctx.measureText(line).width), 1);
+    if (balanced.length * lineHeight <= fitH && balWidest <= fitW) {
+      lines = balanced;
+    }
   }
 
   ctx.save();
