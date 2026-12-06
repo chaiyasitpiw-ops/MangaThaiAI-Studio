@@ -105,6 +105,6 @@ export function splitTranslationBatches(texts, maxItems = 6, maxChars = 950) {
 
 export function retryableTranslationError(error) {
   return [408, 425, 429, 500, 502, 503, 504].includes(error?.status)
-    || ['TIMEOUT', 'IMAGE_UNAVAILABLE', 'THAI_INCOMPLETE'].includes(error?.code)
+    || ['TIMEOUT', 'IMAGE_UNAVAILABLE', 'THAI_INCOMPLETE', 'OCR_RETRYABLE'].includes(error?.code)
     || (error instanceof TypeError && /failed to fetch|network/i.test(error.message));
 }

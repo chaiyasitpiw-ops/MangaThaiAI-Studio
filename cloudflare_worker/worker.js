@@ -276,6 +276,16 @@ function extractImagesFromHtml(html, pageUrl) {
   };
 }
 
+let aiQuotaExhaustedUntil = 0;
+
+function isAiQuotaAvailable() {
+  return Date.now() >= aiQuotaExhaustedUntil;
+}
+
+function markAiQuotaExhausted() {
+  aiQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000;
+}
+
 function isQuotaError(err) {
   return /4006|daily free allocation|neurons/i.test(String(err && err.message || err));
 }
@@ -411,14 +421,14 @@ async function handleTranslateItems(body, env) {
     'Return ONLY a valid JSON array of Thai strings with the EXACT same length and order as the input array. No markdown, no explanations.' +
     translationContext({ ...body, q: joinedForCtx });
 
-  let quotaHit = false;
+  let quotaHit = !isAiQuotaAvailable();
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
     arr.every((t, idx) => !items[idx] || (typeof t === 'string' && hasThai(t)));
 
-  if (env.AI) {
+  if (env.AI && isAiQuotaAvailable()) {
     const models = [
       {
         id: '@cf/qwen/qwen3-30b-a3b-fp8',
@@ -445,7 +455,10 @@ async function handleTranslateItems(body, env) {
           return jsonResponse({ translations: parsed, model: model.id });
         }
       } catch (e) {
-        if (isQuotaError(e)) quotaHit = true;
+        if (isQuotaError(e)) {
+          quotaHit = true;
+          markAiQuotaExhausted();
+        }
       }
     }
   }
@@ -496,10 +509,10 @@ async function handleTranslate(request, env) {
   }
   const q = String(body.q || '').trim();
   if (!q) return jsonResponse({ translated: '' });
-  let quotaHit = false;
+  let quotaHit = !isAiQuotaAvailable();
 
   // 1. Prefer Cloudflare Workers AI (natural Thai manga dialogue, no Google 429)
-  if (env.AI) {
+  if (env.AI && isAiQuotaAvailable()) {
     try {
       const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
         messages: [
@@ -514,7 +527,10 @@ async function handleTranslate(request, env) {
       const translated = String(out?.response || '').trim();
       if (translated) return jsonResponse({ translated });
     } catch (e) {
-      if (isQuotaError(e)) quotaHit = true;
+      if (isQuotaError(e)) {
+        quotaHit = true;
+        markAiQuotaExhausted();
+      }
     }
   }
 
@@ -532,7 +548,7 @@ async function handleTranslate(request, env) {
     const translated = Array.isArray(json?.[0])
       ? json[0].map((seg) => seg?.[0] || '').join('').trim()
       : '';
-    return jsonResponse({ translated });
+    return jsonResponse({ translated, quotaFallback: quotaHit });
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
     return jsonResponse({ error: String(e && e.message || e) }, 500);

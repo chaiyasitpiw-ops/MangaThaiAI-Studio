@@ -85,6 +85,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     etaTimerId: null,
     realtimeScanActive: false,
     realtimeBusy: false,
+    realtimeRetryCounts: new Map(),
+    realtimeWatchdogId: null,
 
     // Editor state
     editingPageIndex: -1,
@@ -164,6 +166,32 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     btnRealtimeScan.textContent = state.realtimeScanActive ? '✨ กำลังแปลตามการเลื่อน' : '✨ แปลตามการเลื่อน';
   }
 
+  function stopRealtimeScanWatchdog() {
+    if (state.realtimeWatchdogId) {
+      clearInterval(state.realtimeWatchdogId);
+      state.realtimeWatchdogId = null;
+    }
+  }
+
+  function startRealtimeScanWatchdog() {
+    stopRealtimeScanWatchdog();
+    const generation = state.readerGeneration;
+    state.realtimeWatchdogId = setInterval(() => {
+      if (!state.realtimeScanActive || generation !== state.readerGeneration || !overlay.classList.contains('open')) {
+        stopRealtimeScanWatchdog();
+        return;
+      }
+      repaintVisibleTranslatedPages();
+      if (state.realtimeBusy || state.queueRunning || state.cloudController || state.restarting) return;
+      const cur = getVisiblePageIndex();
+      const limit = Math.min(state.pages.length - 1, cur + 2);
+      const hasPending = state.pages.slice(0, limit + 1).some(
+        (p) => p && !p.translated && !state.translatingSet.has(p.id) && (state.realtimeRetryCounts.get(p.id) || 0) < 2
+      );
+      if (hasPending) enqueueRealtimeWindow(cur);
+    }, 2500);
+  }
+
   async function enqueueRealtimeWindow(centerIdx) {
     if (!state.realtimeScanActive || state.realtimeBusy || state.queueRunning || state.cloudController || state.restarting) {
       return;
@@ -174,15 +202,37 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       while (state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !state.cloudController && !state.restarting) {
         const cur = Math.max(0, Math.min(state.pages.length - 1, getVisiblePageIndex()));
         state.currentPageIndex = cur;
-        const windowIndices = [cur, cur + 1, cur + 2].filter((i) => i >= 0 && i < state.pages.length);
-        const nextIdx = windowIndices.find((i) => !state.pages[i]?.translated && !state.translatingSet.has(state.pages[i].id));
+        const canTry = (i) => {
+          const p = state.pages[i];
+          return Boolean(p && !p.translated && !state.translatingSet.has(p.id) && (state.realtimeRetryCounts.get(p.id) || 0) < 2);
+        };
+        const priorityIndices = [cur, cur + 1, cur + 2, cur - 1].filter((i) => i >= 0 && i < state.pages.length);
+        let nextIdx = priorityIndices.find(canTry);
+        if (nextIdx === undefined) {
+          for (let i = 0; i <= cur - 2; i++) {
+            if (canTry(i)) { nextIdx = i; break; }
+          }
+        }
         if (nextIdx === undefined) break;
+        const targetPage = state.pages[nextIdx];
+        prefetchNextPages(nextIdx, 1);
         try {
           await translateSinglePage(nextIdx, false);
-        } catch {
-          break;
+          state.realtimeRetryCounts.delete(targetPage.id);
+        } catch (err) {
+          if (/API_KEY_INVALID/i.test(String(err?.message || ''))) {
+            state.realtimeScanActive = false;
+            syncRealtimeButton();
+            stopRealtimeScanWatchdog();
+            showToast(String(err.message), 4000);
+            break;
+          }
+          const tries = (state.realtimeRetryCounts.get(targetPage.id) || 0) + 1;
+          state.realtimeRetryCounts.set(targetPage.id, tries);
+          await sleep(600);
         }
       }
+      repaintVisibleTranslatedPages();
     } finally {
       if (generation === state.readerGeneration) state.realtimeBusy = false;
     }
@@ -235,8 +285,10 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   async function openChapter(series, chapter) {
     const generation = ++state.readerGeneration;
     cancelCloudPolling();
+    stopRealtimeScanWatchdog();
     state.restarting = false;
     state.realtimeBusy = false;
+    state.realtimeRetryCounts = new Map();
     stopEtaTicker();
     const pages = await getPagesByChapter(chapter.id);
     if (generation !== state.readerGeneration) return;
@@ -278,14 +330,18 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     await renderReaderView();
     if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
 
-    if (generation === state.readerGeneration && settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
-      enqueueRealtimeWindow(state.currentPageIndex);
+    if (generation === state.readerGeneration && settings.autoTranslateAhead) {
+      startRealtimeScanWatchdog();
+      if (state.pages.some((p) => !p.translated)) {
+        enqueueRealtimeWindow(state.currentPageIndex);
+      }
     }
   }
 
   function closeReader() {
     ++state.readerGeneration;
     cancelCloudPolling();
+    stopRealtimeScanWatchdog();
     state.cancelQueue = true;
     state.queueRunning = false;
     state.realtimeScanActive = false;
@@ -394,6 +450,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
       const useOrig = showOriginalOverride !== null ? showOriginalOverride : state.showOriginal;
+      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}`;
       if (!useOrig && page.bubbles && page.bubbles.length) {
         const defaultFont = fontSelect.value || getSettings().fontFamily || 'mali';
         for (const b of page.bubbles) {
@@ -423,6 +480,25 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         ctx.font = '600 16px Prompt, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('โหลดภาพไม่สำเร็จ (แตะ "แปลหน้านี้" เพื่อลองใหม่)', 320, 105);
+      }
+    }
+  }
+
+  function repaintVisibleTranslatedPages() {
+    if (!stageEl || !overlay.classList.contains('open')) return;
+    const stageRect = stageEl.getBoundingClientRect();
+    const cards = pagesEl.querySelectorAll('.reader-page-card');
+    for (const card of cards) {
+      const r = card.getBoundingClientRect();
+      if (r.bottom < stageRect.top - 500 || r.top > stageRect.bottom + 500) continue;
+      const idx = Number(card.dataset.pageIndex);
+      const page = state.pages[idx];
+      if (!page?.translated) continue;
+      const canvas = card.querySelector('canvas');
+      if (!canvas) continue;
+      const expectedSig = `${state.showOriginal ? 'orig' : 'th'}:1:${page.bubbles?.length || 0}`;
+      if (canvas.dataset.painted !== '1' || canvas.dataset.bubblesSig !== expectedSig) {
+        paintPageCanvas(canvas, page);
       }
     }
   }
@@ -724,7 +800,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     async function runPage(idx, pass) {
       if (!active() || state.cancelQueue) return;
       if (state.pages[idx]?.translated) return;
-      if (!window.matchMedia('(max-width: 768px)').matches) prefetchNextPages(idx, 1);
+      prefetchNextPages(idx, 1);
       try {
         await translateSinglePage(idx, false);
       } catch (err) {
@@ -736,13 +812,15 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           showToast(message, 4200);
           return;
         }
-        if (pass === 0 && retryableTranslationError(err)) {
+        if (pass === 0) {
           retryPages.push(idx);
           const el = document.getElementById(`pgStatus_${idx}`);
           if (el) el.textContent = '⏳ จะลองหน้านี้ใหม่หลังจบคิว';
-          if (err.status === 429) {
-            const wait = Math.min(30, Math.max(4, err.retryAfter || 0));
-            await sleep(wait * 1000);
+          if (err.status === 429 || retryableTranslationError(err)) {
+            if (err.status === 429) {
+              const wait = Math.min(30, Math.max(4, err.retryAfter || 0));
+              await sleep(wait * 1000);
+            }
           }
         }
       }
@@ -756,7 +834,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       if (!active() || state.cancelQueue) break;
       await runPage(idx, 0);
     }
-    // A single broken page must not prevent later pages from saving.
+    // Pass 1: retry pages captured during Pass 0
     if (active() && !state.cancelQueue && retryPages.length) {
       state.queueTotalThisRun += retryPages.length;
       for (const idx of retryPages) {
@@ -764,8 +842,23 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         await runPage(idx, 1);
       }
     }
+    // Pass 2: verification & auto-recheck sweep across all pages still missing translation
+    if (active() && !state.cancelQueue) {
+      const stillMissing = state.pages.map((p, i) => (!p?.translated ? i : -1)).filter((i) => i >= 0);
+      if (stillMissing.length) {
+        if (etaEl) etaEl.textContent = `🔎 รีเช็คหน้าที่ยังไม่ได้แปล (${stillMissing.length} หน้า)...`;
+        showToast(`🔎 รีเช็คหน้าที่ยังไม่ได้แปล (${stillMissing.length} หน้า)...`, 2500);
+        await sleep(1000);
+        state.queueTotalThisRun += stillMissing.length;
+        for (const idx of stillMissing) {
+          if (!active() || state.cancelQueue) break;
+          await runPage(idx, 2);
+        }
+      }
+    }
 
     if (!active()) return;
+    repaintVisibleTranslatedPages();
     const summary = summarizeTranslation(state.pages);
     const wasCanceled = state.cancelQueue;
     const totalElapsed = (Date.now() - state.queueStartedAt) / 1000;
@@ -777,8 +870,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);
     } else {
       btnTranslateAll.textContent = '↻ ลองหน้าที่เหลือ';
-      stopEtaTicker(`แปลได้ ${summary.translated}/${summary.total} หน้า • รอลองใหม่ ${summary.remaining} หน้า`);
-      showToast(`แปลได้ ${summary.translated}/${summary.total} หน้า กดลองหน้าที่เหลือได้`);
+      stopEtaTicker(`⚠️ รีเช็คแล้ว เหลือ ${summary.remaining} หน้า (${summary.translated}/${summary.total})`);
+      showToast(`⚠️ รีเช็คแล้ว เหลือ ${summary.remaining} หน้า — กด ↻ ลองหน้าที่เหลือได้`);
     }
   }
 
@@ -1014,6 +1107,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     if (state.realtimeScanActive) {
       state.realtimeScanActive = false;
       syncRealtimeButton();
+      stopRealtimeScanWatchdog();
     }
     state.currentPageIndex = getVisiblePageIndex();
     translateAllPages(state.currentPageIndex);
@@ -1026,10 +1120,13 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     state.realtimeScanActive = !state.realtimeScanActive;
     syncRealtimeButton();
     if (state.realtimeScanActive) {
+      state.realtimeRetryCounts.clear();
       state.currentPageIndex = getVisiblePageIndex();
-      showToast('เปิดโหมดแปลตามการเลื่อนแล้ว (แปลหน้าปัจจุบัน + ล่วงหน้า 2 หน้า)');
+      showToast('เปิดโหมดแปลตามการเลื่อนแล้ว (แปล + รีเช็คหน้าค้างอัตโนมัติ)');
+      startRealtimeScanWatchdog();
       enqueueRealtimeWindow(state.currentPageIndex);
     } else {
+      stopRealtimeScanWatchdog();
       showToast('ปิดโหมดแปลตามการเลื่อนแล้ว');
     }
   });
@@ -1099,6 +1196,24 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         cancelCloudPolling();
       }
     }
+  });
+  document.getElementById('btnReaderRecheckMissing')?.addEventListener('click', () => {
+    drawer.classList.remove('open');
+    repaintVisibleTranslatedPages();
+    const firstMissing = state.pages.findIndex((p) => !p?.translated);
+    if (firstMissing < 0) {
+      showToast('✅ รีเช็คครบทุกหน้าแล้ว แปลครบ 100%!');
+      return;
+    }
+    if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {
+      return showToast('กำลังแปลอยู่แล้ว ระบบจะรีเช็คหน้าที่เหลือต่อให้อัตโนมัติ');
+    }
+    if (state.realtimeScanActive) {
+      state.realtimeScanActive = false;
+      syncRealtimeButton();
+      stopRealtimeScanWatchdog();
+    }
+    translateAllPages(firstMissing);
   });
   document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
     if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {

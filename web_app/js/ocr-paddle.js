@@ -984,7 +984,7 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const ort = window.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
-  const maxSide = 960;
+  const maxSide = Math.max(srcW, srcH) > 1650 ? 1280 : 768;
   const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
@@ -1160,7 +1160,7 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
 function buildSmartSlices(img) {
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
-  if (imgH <= 1350) return [{ y: 0, h: imgH }];
+  if (imgH <= 2650) return [{ y: 0, h: imgH }];
 
   // Probe low-res vertical profile to cut cleanly along blank gutters whenever possible
   const probeW = 160;
@@ -1200,7 +1200,7 @@ function buildSmartSlices(img) {
   };
 
   const slices = [];
-  const sliceH = 1280;
+  const sliceH = 1600;
   let y = 0;
   while (y < imgH) {
     if (y + sliceH >= imgH) {
@@ -1249,9 +1249,15 @@ export async function recognizePageWithPaddle(img, options = {}) {
     const sctx = sc.getContext('2d', { willReadFrequently: true });
     sctx.drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
 
+    const detBoxes = await detectTextLinesOnSlice(sc, detSession);
+    if (!detBoxes.length) {
+      sc.width = 0;
+      sc.height = 0;
+      continue;
+    }
+
     const sliceImgData = sctx.getImageData(0, 0, imgW, h);
     const contours = findEnclosedBubbleContours(sc);
-    const detBoxes = await detectTextLinesOnSlice(sc, detSession);
 
     const rawLines = [];
     for (const box of detBoxes) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches } from '../web_app/js/translation-reliability.js';
+import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableTranslationError } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions } from '../web_app/js/ocr-paddle.js';
 import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
@@ -170,4 +170,38 @@ assert.equal(normalizeKoreanOcrText('에이지원이 그런 애 아니에요.'),
 assert.equal(polishThaiDialogue("'ฉันคิดว่าโดฮยอนใจดีจริงๆ", 'adult_18'), 'ฉันคิดว่าโดฮยอนใจดีจริงๆ');
 assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?', 'adult_18'), 'เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?');
 
-console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items, Hangul heuristics, PaddleOCR helpers, and slang polish');
+// 6. OCR_RETRYABLE & Worker isolate AI quota cooldown
+assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
+{
+  const prevFetch = globalThis.fetch;
+  let aiRunCalls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /translate\.googleapis\.com\/translate_a\/single/);
+      return new Response(JSON.stringify([[['สวัสดี']]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const mockEnv = {
+      AI: {
+        run: async () => {
+          aiRunCalls++;
+          throw new Error('4006 daily free allocation of 10000 neurons reached');
+        }
+      }
+    };
+    const first = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
+    }), mockEnv)).json();
+    assert.deepEqual(first, { translations: ['สวัสดี'], quotaFallback: true, model: 'gtx' });
+    assert.equal(aiRunCalls, 1);
+
+    const second = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
+    }), mockEnv)).json();
+    assert.deepEqual(second, { translations: ['สวัสดี'], quotaFallback: true, model: 'gtx' });
+    assert.equal(aiRunCalls, 1, 'Expected Worker cooldown to skip second env.AI.run call');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items + quota cooldown, Hangul heuristics, PaddleOCR helpers, OCR_RETRYABLE, and slang polish');

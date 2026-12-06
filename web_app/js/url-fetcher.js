@@ -379,6 +379,17 @@ async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000, readBody = nu
   }
 }
 
+const directBlockedHosts = new Set();
+
+export function isHostDirectBlocked(urlOrHost) {
+  try {
+    const h = urlOrHost.includes('://') ? new URL(urlOrHost).hostname.toLowerCase() : String(urlOrHost || '').toLowerCase();
+    return Boolean(h && directBlockedHosts.has(h));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Fetch a remote image URL as a clean Blob so Canvas & AI can read pixels without CORS taint.
  * Resilient fallback chain with width-safe sizing & retry for tall webtoon strips.
@@ -386,36 +397,61 @@ async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000, readBody = nu
 export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
   const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
   const enc = encodeURIComponent(imageUrl);
+  let host = '';
+  try {
+    host = new URL(imageUrl).hostname.toLowerCase();
+  } catch {}
+
+  const workerCandidate = cleanWorker ? {
+    url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
+    opts: { mode: 'cors' },
+    timeout: 14000,
+    isDirect: false
+  } : null;
+
+  const directCandidate = { url: imageUrl, opts: { mode: 'cors' }, timeout: 9000, isDirect: true };
 
   const candidates = [];
-  // 1. Direct CORS fetch (fastest when CDN allows CORS)
-  candidates.push({ url: imageUrl, opts: { mode: 'cors' }, timeout: 9000 });
-  // 2. User's Cloudflare Worker proxy (best for Referer-locked CDNs)
-  if (cleanWorker) {
-    candidates.push({
-      url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
-      opts: { mode: 'cors' },
-      timeout: 14000
-    });
+  if (cleanWorker && host && directBlockedHosts.has(host)) {
+    candidates.push(workerCandidate);
+  } else {
+    candidates.push(directCandidate);
+    if (workerCandidate) candidates.push(workerCandidate);
   }
   // 3. wsrv.nl global CDN (width-capped cleanly so huge 10000px webtoon strips never fail!)
   candidates.push({
     url: `https://wsrv.nl/?url=${enc}&w=1400&we&output=jpg&q=85`,
     opts: { mode: 'cors' },
-    timeout: 14000
+    timeout: 14000,
+    isDirect: false
   });
   // 4. Secondary images.weserv.nl mirror with lighter compression
   candidates.push({
     url: `https://images.weserv.nl/?url=${enc}&w=1100&we&output=jpg&q=80`,
     opts: { mode: 'cors' },
-    timeout: 14000
+    timeout: 14000,
+    isDirect: false
   });
 
   for (const c of candidates) {
     try {
-      const blob = await fetchWithTimeout(c.url, c.opts, c.timeout, res => res.ok ? res.blob() : null);
-      if (blob && blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) return blob;
-    } catch {}
+      const out = await fetchWithTimeout(c.url, c.opts, c.timeout, async (res) => {
+        if (!res.ok) return { status: res.status, blob: null };
+        return { status: res.status, blob: await res.blob() };
+      });
+      if (out?.blob && out.blob.size > 500 && (!out.blob.type || out.blob.type.startsWith('image/'))) {
+        return out.blob;
+      }
+      if (c.isDirect && host && (out?.status === 401 || out?.status === 403)) {
+        if (directBlockedHosts.size >= 200) directBlockedHosts.clear();
+        directBlockedHosts.add(host);
+      }
+    } catch {
+      if (c.isDirect && host && cleanWorker) {
+        if (directBlockedHosts.size >= 200) directBlockedHosts.clear();
+        directBlockedHosts.add(host);
+      }
+    }
   }
 
   throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });

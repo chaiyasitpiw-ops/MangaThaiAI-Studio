@@ -915,7 +915,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
 
   // 1. Try MangaX Whole-Page Contextual JSON Array via Cloudflare Worker
   const remainingAfterAi = [];
-  if (cloudBase) {
+  if (cloudBase && isCloudQuotaAvailable()) {
     const aiGroups = splitTranslationBatches(pendingTexts, 20, 3200);
     for (const group of aiGroups) {
       let parts = null;
@@ -1074,6 +1074,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   // Primary Engine: On-Device Neural OCR (PaddleOCR ONNX, zero Cloudflare vision quota!)
+  let paddleFailed = false;
   if (ocrEngine !== 'tesseract') {
     try {
       const paddleRes = await recognizePageWithPaddle(img, { langKey, onProgress });
@@ -1088,6 +1089,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, version, onProgress }
       );
     } catch (err) {
+      paddleFailed = true;
       console.warn('PaddleOCR fallback to Tesseract:', err?.message || err);
       onProgress?.('สลับไปตัวอ่านสำรองบนเครื่อง...');
     }
@@ -1215,6 +1217,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
   if (!detectedRegions.length) {
     freeSlices();
+    if (paddleFailed) {
+      throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
+    }
     return { bubbles: [], width: imgW, height: imgH };
   }
 
@@ -1247,6 +1252,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const ocrHits = hits.filter(Boolean);
   if (!ocrHits.length) {
+    if (paddleFailed) {
+      throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
+    }
     return { bubbles: [], width: imgW, height: imgH };
   }
 
@@ -1262,7 +1270,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     bgColor: reg.bgColor,
     textColor: reg.textColor
   }));
-  if (imageHashKey) setOcrCache(imageHashKey, localized).catch(() => {});
+  if (!paddleFailed && imageHashKey) setOcrCache(imageHashKey, localized).catch(() => {});
   return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, version, onProgress });
 }
 
