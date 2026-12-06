@@ -258,23 +258,38 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     shape = 'transparent';
   }
 
-  // 1. Clean original text backdrop (only on real uniform speech bubbles)
+  // 1. Clean original text backdrop (only on real uniform speech bubbles or soft-feathered boxes)
   if (shape !== 'transparent') {
     ctx.save();
     ctx.fillStyle = bgColor;
     ctx.shadowColor = bgColor;
-    ctx.shadowBlur = Math.min(4, Math.max(1.5, Math.min(w, h) * 0.025));
 
-    if (shape === 'ellipse') {
+    if (shape === 'soft') {
+      const padSoftX = Math.max(4, w * 0.04);
+      const padSoftY = Math.max(3, h * 0.04);
+      const sx = x - padSoftX;
+      const sy = y - padSoftY;
+      const sw = w + padSoftX * 2;
+      const sh = h + padSoftY * 2;
+      const r = Math.min(sw, sh) * 0.24;
+      ctx.shadowBlur = Math.min(18, Math.max(8, Math.min(w, h) * 0.16));
+      for (let pass = 0; pass < 2; pass++) {
+        roundRect(ctx, sx, sy, sw, sh, r);
+        ctx.fill();
+      }
+    } else if (shape === 'ellipse') {
+      ctx.shadowBlur = Math.min(4, Math.max(1.5, Math.min(w, h) * 0.025));
       ctx.beginPath();
-      ctx.ellipse(x + w / 2, y + h / 2, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w / 2, y + h / 2, w * 0.5 + 2, h * 0.5 + 2, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (shape === 'rounded') {
+      ctx.shadowBlur = Math.min(4, Math.max(1.5, Math.min(w, h) * 0.025));
       const r = Math.min(w, h) * 0.18;
-      roundRect(ctx, x, y, w, h, r);
+      roundRect(ctx, x - 2, y - 2, w + 4, h + 4, r);
       ctx.fill();
     } else {
-      ctx.fillRect(x, y, w, h);
+      ctx.shadowBlur = Math.min(4, Math.max(1.5, Math.min(w, h) * 0.025));
+      ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
     }
     ctx.restore();
   }
@@ -287,18 +302,23 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
   const fontWeight = bubble.bold === false ? '600' : '700';
 
-  const padX = shape === 'ellipse' ? w * 0.14 : w * 0.08;
-  const padY = shape === 'ellipse' ? h * 0.13 : h * 0.08;
+  const isSmallBox = w < 90 || h < 55;
+  const padX = shape === 'ellipse'
+    ? (isSmallBox ? w * 0.08 : w * 0.13)
+    : (isSmallBox ? w * 0.04 : w * 0.07);
+  const padY = shape === 'ellipse'
+    ? (isSmallBox ? h * 0.08 : h * 0.12)
+    : (isSmallBox ? h * 0.05 : h * 0.07);
   const innerW = Math.max(12, w - padX * 2);
   const innerH = Math.max(12, h - padY * 2);
 
   // Auto-size font from max down to min so Thai text never overflows bubble
   let fontSize = bubble.fontSize
     ? Math.max(10, (bubble.fontSize / 1000) * imgW)
-    : Math.max(12, Math.min(imgW * 0.055, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72))));
+    : Math.max(11, Math.min(imgW * 0.055, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72))));
 
   let lines, lineHeight;
-  const LINE_HEIGHT_RATIO = 1.30;
+  const LINE_HEIGHT_RATIO = isSmallBox ? 1.24 : 1.30;
   // Fit the largest whole-word layout inside a rectangle inscribed in the bubble.
   const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
   const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
@@ -328,13 +348,13 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const totalTextH = lines.length * lineHeight;
   let curY = y + h / 2 - totalTextH / 2 + lineHeight / 2;
 
-  const useStroke = shape === 'transparent' || bubble.outline;
+  const useStroke = shape === 'transparent' || shape === 'soft' || bubble.outline;
   const strokeColor = textColor.toLowerCase() === '#ffffff' ? '#111111' : '#ffffff';
 
   for (const line of lines) {
     if (useStroke) {
       ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = Math.max(3, fontSize * 0.18);
+      ctx.lineWidth = shape === 'soft' ? Math.max(2, fontSize * 0.13) : Math.max(3, fontSize * 0.18);
       ctx.strokeText(line, x + w / 2, curY);
     }
     ctx.fillStyle = textColor;

@@ -17,13 +17,23 @@ const MANGADEX_CHAPTER_RE = /mangadex\.org\/chapter\/([0-9a-f-]{36})/i;
 const DIRECT_IMG_RE = /\.(jpg|jpeg|png|webp|gif|avif)(\?.*)?$/i;
 
 const BLOCKED_KEYWORDS = [
-  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', 'advert',
+  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
   'pixel', 'tracker', 'facebook', 'twitter', '/covers/', 'thumb',
   'casino', 'slot', 'bet', 'gamble', 'ufabet', 'pgslot', 'bk8',
   '1xbet', 'sponsor', 'promo', 'affiliate', 'popup', 'donate',
   'patreon', 'discord', 'watermark', 'credit_page', 'favicon',
   '.svg', 'placeholder', 'loading', 'emoji', 'bg_transparency',
-  'gravatar', 'blank.gif', 'spacer'
+  'gravatar', 'blank.gif', 'spacer',
+  'whos.amung.us', '/widget/', 'histats', 'statcounter', 'analytics',
+  'doubleclick', 'googlesyndication', 'mc.yandex'
+];
+
+const COVER_BLOCKED_KEYWORDS = [
+  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
+  'pixel', 'tracker', 'facebook', 'twitter', 'favicon', '.svg', 'placeholder',
+  'loading', 'emoji', 'whos.amung.us', '/widget/', 'histats', 'statcounter',
+  'analytics', 'doubleclick', 'googlesyndication', 'mc.yandex', 'gravatar',
+  'blank.gif', 'spacer'
 ];
 
 function isValidMangaImage(url) {
@@ -36,6 +46,12 @@ function isValidMangaImage(url) {
   );
 }
 
+function isValidCoverImage(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  const lower = url.toLowerCase();
+  return !COVER_BLOCKED_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
 function resolveUrl(raw, baseUrl) {
   try {
     return new URL(String(raw || '').trim(), baseUrl).toString();
@@ -44,14 +60,63 @@ function resolveUrl(raw, baseUrl) {
   }
 }
 
+function filterDominantHost(images) {
+  if (images.length < 5) return images;
+  const counts = new Map();
+  for (const url of images) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      counts.set(host, (counts.get(host) || 0) + 1);
+    } catch {}
+  }
+  if (counts.size <= 1) return images;
+  let topHost = '';
+  let topCount = 0;
+  for (const [host, count] of counts.entries()) {
+    if (count > topCount) {
+      topHost = host;
+      topCount = count;
+    }
+  }
+  if (topCount >= 5 && topCount / images.length >= 0.6) {
+    return images.filter((url) => {
+      try { return new URL(url).hostname.toLowerCase() === topHost; }
+      catch { return false; }
+    });
+  }
+  return images;
+}
+
+function parseChapterTitles(rawTitle, pageUrl) {
+  let clean = String(rawTitle || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&quot;|&#34;/gi, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) {
+    const host = new URL(pageUrl).hostname.replace(/^www\./, '');
+    return { seriesTitle: host, title: host };
+  }
+  clean = clean.replace(/\s+(?:—|\|)\s+[^—|]+$/, '').trim();
+  const koEpMatch = clean.match(/^(제\s*\d+(?:\.\d+)?\s*화)\s*[·:\-–—]\s*(.+)$/);
+  if (koEpMatch) {
+    const series = koEpMatch[2].trim();
+    return { seriesTitle: series, title: `${koEpMatch[1].trim()} · ${series}` };
+  }
+  const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
+  if (chMatch) {
+    return { seriesTitle: chMatch[1].trim(), title: clean };
+  }
+  return { seriesTitle: clean, title: clean };
+}
+
 /**
  * Parse raw HTML from any manga/webtoon website and extract clean chapter page images in reading order.
  */
 export function extractImagesFromHtml(html, pageUrl) {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch
-    ? titleMatch[1].replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim()
-    : new URL(pageUrl).hostname.replace(/^www\./, '');
+  const { seriesTitle, title } = parseChapterTitles(titleMatch ? titleMatch[1] : '', pageUrl);
 
   // Check if the HTML is actually a Cloudflare / anti-bot verification page
   const lowerHead = html.slice(0, 6000).toLowerCase();
@@ -70,8 +135,41 @@ export function extractImagesFromHtml(html, pageUrl) {
   }
 
   // Real reader markup often wraps each lazy image in its own nested div.
-  const document = new DOMParser().parseFromString(html, 'text/html');
-  const container = document.querySelector('#_imageList, .reading-content, #readerarea, .chapter-content, .container-chapter-reader');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+
+  // Extract cover from og:image
+  let coverUrl = '';
+  const ogMeta = doc.querySelector('meta[property="og:image"], meta[name="og:image"]');
+  if (ogMeta) {
+    const absCover = resolveUrl(ogMeta.getAttribute('content'), pageUrl);
+    if (absCover && isValidCoverImage(absCover)) coverUrl = absCover;
+  }
+
+  // Extract next / prev chapter links
+  let nextChapterUrl = '';
+  let prevChapterUrl = '';
+  const pageNorm = (() => {
+    try { const u = new URL(pageUrl); u.hash = ''; return u.href; } catch { return pageUrl; }
+  })();
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const rawHref = (a.getAttribute('href') || '').trim();
+    if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) continue;
+    const abs = resolveUrl(rawHref, pageUrl);
+    if (!abs) continue;
+    let absNorm = abs;
+    try { const u = new URL(abs); u.hash = ''; absNorm = u.href; } catch {}
+    if (absNorm === pageNorm) continue;
+    const label = `${a.textContent || ''} ${a.getAttribute('title') || ''} ${a.getAttribute('aria-label') || ''}`.replace(/\s+/g, ' ').trim();
+    const rel = (a.getAttribute('rel') || '').toLowerCase();
+    if (!nextChapterUrl && (/\bnext\b/.test(rel) || /(?:다음화|다음\s*화|next\s*(?:chapter|ep|episode)|^\s*next\s*$)/i.test(label))) {
+      nextChapterUrl = absNorm;
+    } else if (!prevChapterUrl && (/\bprev(?:ious)?\b/.test(rel) || /(?:이전화|이전\s*화|prev(?:ious)?\s*(?:chapter|ep|episode)|^\s*prev(?:ious)?\s*$)/i.test(label))) {
+      prevChapterUrl = absNorm;
+    }
+  }
+
+  const readerFrames = doc.querySelectorAll('[data-reader-page], .reader-page-frame');
+  const container = doc.querySelector('#_imageList, .reading-content, #readerarea, .chapter-content, .container-chapter-reader');
 
   const found = [];
   const seen = new Set();
@@ -97,10 +195,15 @@ export function extractImagesFromHtml(html, pageUrl) {
       }
     }
   }
-  scanImages(container || document);
+
+  if (readerFrames.length) {
+    for (const frame of readerFrames) scanImages(frame);
+  } else {
+    scanImages(container || doc);
+  }
 
   // Only fall back when the reader itself supplied no pages.
-  if (container && !found.length) scanImages(document);
+  if ((readerFrames.length || container) && !found.length) scanImages(doc);
   if (!found.length) {
     const attrRe = /(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/gi;
     let m;
@@ -111,9 +214,12 @@ export function extractImagesFromHtml(html, pageUrl) {
   }
 
   return {
-    seriesTitle: title,
+    seriesTitle,
     title,
-    images: uniqueChapterImageUrls(found)
+    coverUrl,
+    nextChapterUrl,
+    prevChapterUrl,
+    images: filterDominantHost(uniqueChapterImageUrls(found))
   };
 }
 
@@ -146,6 +252,9 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   const importResult = (data) => ({
     seriesTitle: data.seriesTitle || data.title || source.hostname,
     title: data.title || source.hostname,
+    coverUrl: data.coverUrl || '',
+    nextChapterUrl: data.nextChapterUrl || '',
+    prevChapterUrl: data.prevChapterUrl || '',
     sourceUrl: url,
     images: data.images,
     referer: url

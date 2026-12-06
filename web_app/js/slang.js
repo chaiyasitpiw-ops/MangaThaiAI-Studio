@@ -83,6 +83,48 @@ export function normalizeEnglishComicText(text) {
   return t.trim();
 }
 
+function stripUnbalancedOuterQuotes(str) {
+  let t = String(str || '').trim();
+  const pairs = [['"', '"'], ["'", "'"], ['“', '”'], ['‘', '’']];
+  for (const [openQ, closeQ] of pairs) {
+    const starts = t.startsWith(openQ);
+    const ends = t.endsWith(closeQ);
+    if (starts && !ends) {
+      if (openQ === closeQ ? (t.match(new RegExp(`\\${openQ}`, 'g')) || []).length % 2 === 1 : !t.includes(closeQ)) {
+        t = t.slice(openQ.length).trim();
+      }
+    } else if (ends && !starts) {
+      if (openQ === closeQ ? (t.match(new RegExp(`\\${closeQ}`, 'g')) || []).length % 2 === 1 : !t.includes(openQ)) {
+        t = t.slice(0, -closeQ.length).trim();
+      }
+    }
+  }
+  return t;
+}
+
+/**
+ * Normalize NFC Unicode & fix common Hangul OCR character confusions before translation.
+ */
+export function normalizeKoreanOcrText(text) {
+  if (!text) return '';
+  let t = String(text)
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,?!…])/g, '$1')
+    .replace(/색스/g, '섹스')
+    .replace(/야이니까/g, '아이니까')
+    .replace(/야이는/g, '아이는')
+    .replace(/결지도/g, '걸지도')
+    .replace(/지진\s*기분/g, '지친 기분')
+    .replace(/작하잖아/g, '착하잖아')
+    .replace(/작하고/g, '착하고')
+    .replace(/^에이([가-힣]{2,})/, '에이... $1')
+    .replace(/([가-힣])에\s+내해(?:\s|$)/g, '$1에 대해 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripUnbalancedOuterQuotes(t);
+}
+
 // Direct manga/manhwa slang & catchphrase dictionary
 export const SLANG_MAP = {
   // Japanese
@@ -116,6 +158,43 @@ export const SLANG_MAP = {
   'バカ': 'เจ้าบ้าเอ๊ย...!',
   'うるさい': 'หนวกหูจริง!',
   // Korean
+  '아': 'อ่า...',
+  '아.': 'อ๊ะ...',
+  '아..': 'อ๊ะ...',
+  '...아.': 'อ๊ะ...',
+  '아...': 'อ๊ะ...',
+  '어': 'เอ๊ะ',
+  '어?': 'เอ๊ะ?',
+  '응': 'อืม',
+  '네': 'ครับ',
+  '뭐?': 'อะไรนะ?',
+  '왜?': 'ทำไมเหรอ?',
+  '헉': 'เฮือก!',
+  '칫': 'ชิ!',
+  '후...': 'เฮ้อ...',
+  '하': 'เฮ้อ...',
+  '하아': 'เฮ้อ...',
+  '하앗': 'ฮ้า...',
+  '하ot.': 'ฮ้า...',
+  '아그래?': 'อ้อ... งั้นเหรอ?',
+  '아... 그래?': 'อ้อ... งั้นเหรอ?',
+  '가자~': 'ไปกันเลย~',
+  '긁적': 'เกาหัว',
+  '힐끔': 'ชำเลือง',
+  '힐끔..': 'ชำเลือง...',
+  '누나, 일어났어?': 'พี่ครับ ตื่นแล้วเหรอ?',
+  '두근': 'ตึกตัก',
+  '두큰': 'ตึกตัก',
+  '스윽': 'ฟุ่บ',
+  '스욕': 'ฟุ่บ',
+  '푸쇼': 'ฟู่',
+  '꼴깍': 'อึก',
+  '꼴각': 'เอื๊อก',
+  '오물 오물': 'งั่มๆ',
+  '끼익': 'เอี๊ยด...',
+  '꾸욱': 'อึก...',
+  '깨작': 'เขี่ยๆ',
+  '아아니이': 'ม-ไม่นะ',
   '뭐야': 'อะไรกันเนี่ย?!',
   '뭐라고': 'ว่าไงนะ?!',
   '잠깐': 'เดี๋ยวก่อน!',
@@ -289,5 +368,5 @@ export function polishThaiDialogue(text, tone = 'shonen') {
     t = t.replace(/อย่างไร/g, 'ยังไง');
   }
 
-  return t.replace(/\s+/g, ' ').trim();
+  return stripUnbalancedOuterQuotes(t.replace(/\s+/g, ' ').trim());
 }

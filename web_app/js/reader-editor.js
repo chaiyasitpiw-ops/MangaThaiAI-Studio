@@ -83,6 +83,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     queueDoneThisRun: 0,
     queueTotalThisRun: 0,
     etaTimerId: null,
+    realtimeScanActive: false,
+    realtimeBusy: false,
 
     // Editor state
     editingPageIndex: -1,
@@ -93,6 +95,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
   // DOM refs
   const overlay = document.getElementById('readerOverlay');
+  const stageEl = document.getElementById('readerStage');
   const pagesEl = document.getElementById('readerPages');
   const titleEl = document.getElementById('readerTitle');
   const subEl = document.getElementById('readerSubtitle');
@@ -105,6 +108,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const btnClose = document.getElementById('btnReaderClose');
   const btnTranslateAll = document.getElementById('btnReaderTranslateAll');
   const btnToggleOrig = document.getElementById('btnReaderToggleOriginal');
+  const btnRealtimeScan = document.getElementById('btnReaderRealtimeScan');
   const btnDrawerToggle = document.getElementById('btnReaderDrawerToggle');
   const btnPrev = document.getElementById('btnReaderPrevPage');
   const btnNext = document.getElementById('btnReaderNextPage');
@@ -125,10 +129,64 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   const edMarquee = document.getElementById('editorRegionMarquee');
   const edEmpty = document.getElementById('editorInspectorEmpty');
   const edForm = document.getElementById('editorInspectorForm');
+  const edOriginalText = document.getElementById('edOriginalText');
   const edText = document.getElementById('edBubbleText');
   const edShape = document.getElementById('edBubbleShape');
   const edFont = document.getElementById('edBubbleFont');
   const edBg = document.getElementById('edBubbleBg');
+
+  function getVisiblePageIndex() {
+    if ((modeSelect.value || 'webtoon') !== 'webtoon' || !stageEl) return state.currentPageIndex || 0;
+    const stageRect = stageEl.getBoundingClientRect();
+    if (!stageRect.height) return state.currentPageIndex || 0;
+    const focusY = stageRect.top + Math.min(stageRect.height * 0.35, 220);
+    const cards = pagesEl.querySelectorAll('.reader-page-card');
+    let bestIdx = state.currentPageIndex || 0;
+    let bestDist = Infinity;
+    for (const card of cards) {
+      const r = card.getBoundingClientRect();
+      if (r.bottom < stageRect.top || r.top > stageRect.bottom) continue;
+      const idx = Number(card.dataset.pageIndex);
+      if (Number.isNaN(idx)) continue;
+      if (r.top <= focusY && r.bottom >= focusY) return idx;
+      const dist = Math.abs((r.top + r.bottom) / 2 - focusY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  }
+
+  function syncRealtimeButton() {
+    if (!btnRealtimeScan) return;
+    btnRealtimeScan.classList.toggle('accent', state.realtimeScanActive);
+    btnRealtimeScan.textContent = state.realtimeScanActive ? '✨ กำลังแปลตามการเลื่อน' : '✨ แปลตามการเลื่อน';
+  }
+
+  async function enqueueRealtimeWindow(centerIdx) {
+    if (!state.realtimeScanActive || state.realtimeBusy || state.queueRunning || state.cloudController || state.restarting) {
+      return;
+    }
+    const generation = state.readerGeneration;
+    state.realtimeBusy = true;
+    try {
+      while (state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !state.cloudController && !state.restarting) {
+        const cur = Math.max(0, Math.min(state.pages.length - 1, getVisiblePageIndex()));
+        state.currentPageIndex = cur;
+        const windowIndices = [cur, cur + 1, cur + 2].filter((i) => i >= 0 && i < state.pages.length);
+        const nextIdx = windowIndices.find((i) => !state.pages[i]?.translated && !state.translatingSet.has(state.pages[i].id));
+        if (nextIdx === undefined) break;
+        try {
+          await translateSinglePage(nextIdx, false);
+        } catch {
+          break;
+        }
+      }
+    } finally {
+      if (generation === state.readerGeneration) state.realtimeBusy = false;
+    }
+  }
 
   function startEtaTicker(totalRemaining) {
     stopEtaTicker();
@@ -178,6 +236,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     const generation = ++state.readerGeneration;
     cancelCloudPolling();
     state.restarting = false;
+    state.realtimeBusy = false;
     stopEtaTicker();
     const pages = await getPagesByChapter(chapter.id);
     if (generation !== state.readerGeneration) return;
@@ -193,6 +252,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     state.currentPageIndex = Math.min(chapter.lastPageIndex || 0, Math.max(0, state.pages.length - 1));
 
     const settings = getSettings();
+    state.realtimeScanActive = Boolean(settings.autoTranslateAhead);
+    syncRealtimeButton();
     brightnessInput.value = settings.brightness;
     brightnessVal.textContent = `${settings.brightness}%`;
     warmthInput.value = settings.warmth;
@@ -215,9 +276,10 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     onLibraryChanged?.();
 
     await renderReaderView();
+    if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
 
     if (generation === state.readerGeneration && settings.autoTranslateAhead && state.pages.some((p) => !p.translated)) {
-      translateAllPages(state.currentPageIndex);
+      enqueueRealtimeWindow(state.currentPageIndex);
     }
   }
 
@@ -226,6 +288,9 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     cancelCloudPolling();
     state.cancelQueue = true;
     state.queueRunning = false;
+    state.realtimeScanActive = false;
+    state.realtimeBusy = false;
+    syncRealtimeButton();
     stopEtaTicker();
     queueBar.style.display = 'none';
     overlay.classList.remove('open');
@@ -366,10 +431,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
   let lazyIO = null;
   function lazyObserve(canvas, page) {
-    if (lazyIO) lazyIO.disconnect();
-    if (!state._lazyList) state._lazyList = [];
     canvas._page = page;
-    state._lazyList.push(canvas);
     if (!lazyIO) {
       lazyIO = new IntersectionObserver((entries) => {
         for (const e of entries) {
@@ -382,9 +444,9 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
             c.width = 1; c.height = 1;
           }
         }
-      }, { rootMargin: '1200px 0px' });
+      }, { rootMargin: '900px 0px' });
     }
-    state._lazyList.forEach((c) => lazyIO.observe(c));
+    lazyIO.observe(canvas);
   }
 
   async function renderReaderView() {
@@ -461,18 +523,26 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       });
     }
 
-    // End-of-chapter unlimited next-chapter link box
+    // End-of-chapter unlimited next-chapter link box (+ 1-tap auto next chapter when detected!)
     if (!isPaged || state.currentPageIndex === state.pages.length - 1) {
+      const nextUrl = state.chapter?.nextChapterUrl || '';
       const nextBox = document.createElement('div');
       nextBox.className = 'next-chapter-card';
       nextBox.innerHTML = `
         <strong>อ่านจบตอนแล้ว • เปิดตอนถัดไปได้ไม่จำกัด</strong>
+        ${nextUrl ? '<button id="btnReaderAutoNext" class="next-chapter-auto-btn">📖 อ่านตอนถัดไปทันที →</button>' : ''}
         <div class="input-row" style="margin-top:8px;">
           <input id="readerNextChapterUrl" type="url" class="text-input" placeholder="วางลิงก์ตอนถัดไปที่นี่...">
           <button id="btnReaderOpenNext" class="btn btn-primary btn-sm">อ่านต่อ →</button>
         </div>
       `;
       pagesEl.appendChild(nextBox);
+      if (nextUrl) {
+        nextBox.querySelector('#btnReaderAutoNext')?.addEventListener('click', () => {
+          closeReader();
+          onOpenNextUrl?.(nextUrl, state.series?.id);
+        });
+      }
       const nextInput = nextBox.querySelector('#readerNextChapterUrl');
       const nextBtn = nextBox.querySelector('#btnReaderOpenNext');
       const launchNext = () => {
@@ -502,6 +572,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     state.currentPageIndex = next;
     renderReaderView();
     saveReadingProgress().catch(() => {});
+    if (state.realtimeScanActive) enqueueRealtimeWindow(next);
   }
 
   // ─── UNLIMITED TRANSLATION QUEUE (With Smart Rate-Limit Backoff) ─────────
@@ -550,11 +621,14 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         result = await translatePageOffline(src, {
           sourceLang: series?.sourceLang || settings.sourceLang,
           sourceUrl: chapter?.sourceUrl || '',
+          titleHint: `${series?.title || ''} ${chapter?.title || ''}`.trim(),
           tone: series?.tone || settings.tone,
           glossary,
           prevContext,
           workerUrl: settings.workerUrl,
           spaceUrl: settings.spaceUrl,
+          ocrEngine: settings.ocrEngine || 'paddle',
+          force,
           resume: force ? null : page.translationDraft,
           onProgress: (msg) => {
             if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
@@ -814,10 +888,19 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     if (!b) {
       edEmpty.style.display = 'block';
       edForm.style.display = 'none';
+      if (edOriginalText) edOriginalText.style.display = 'none';
       return;
     }
     edEmpty.style.display = 'none';
     edForm.style.display = 'flex';
+    if (edOriginalText) {
+      if (b.original && b.original.trim()) {
+        edOriginalText.textContent = `ต้นฉบับ: ${b.original.trim()}`;
+        edOriginalText.style.display = 'block';
+      } else {
+        edOriginalText.style.display = 'none';
+      }
+    }
     edText.value = b.thai || '';
     edShape.value = b.shape || 'ellipse';
     edFont.value = b.fontFamily || fontSelect.value || 'mali';
@@ -888,9 +971,11 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
           found = await retranslateRegionOffline(src, normRect, {
             sourceLang: state.series?.sourceLang || settings.sourceLang,
             sourceUrl: state.chapter?.sourceUrl || '',
+            titleHint: `${state.series?.title || ''} ${state.chapter?.title || ''}`.trim(),
             tone: state.series?.tone || settings.tone,
             glossary,
-            workerUrl: settings.workerUrl
+            workerUrl: settings.workerUrl,
+            ocrEngine: settings.ocrEngine || 'paddle'
           });
         }
         if (!found.length) {
@@ -913,7 +998,41 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   // ─── EVENT WIRING ────────────────────────────────────────────────────────
 
   btnClose.addEventListener('click', closeReader);
-  btnTranslateAll.addEventListener('click', () => translateAllPages(state.currentPageIndex));
+
+  let scrollSyncTimer = null;
+  stageEl?.addEventListener('scroll', () => {
+    if (!overlay.classList.contains('open') || (modeSelect.value || 'webtoon') !== 'webtoon') return;
+    clearTimeout(scrollSyncTimer);
+    scrollSyncTimer = setTimeout(() => {
+      if (!overlay.classList.contains('open')) return;
+      state.currentPageIndex = getVisiblePageIndex();
+      if (state.realtimeScanActive) enqueueRealtimeWindow(state.currentPageIndex);
+    }, 140);
+  }, { passive: true });
+
+  btnTranslateAll.addEventListener('click', () => {
+    if (state.realtimeScanActive) {
+      state.realtimeScanActive = false;
+      syncRealtimeButton();
+    }
+    state.currentPageIndex = getVisiblePageIndex();
+    translateAllPages(state.currentPageIndex);
+  });
+
+  btnRealtimeScan?.addEventListener('click', () => {
+    if (state.queueRunning || state.cloudController || state.restarting) {
+      return showToast('รอคิวแปลทั้งตอนให้หยุดหรือเสร็จก่อนครับ');
+    }
+    state.realtimeScanActive = !state.realtimeScanActive;
+    syncRealtimeButton();
+    if (state.realtimeScanActive) {
+      state.currentPageIndex = getVisiblePageIndex();
+      showToast('เปิดโหมดแปลตามการเลื่อนแล้ว (แปลหน้าปัจจุบัน + ล่วงหน้า 2 หน้า)');
+      enqueueRealtimeWindow(state.currentPageIndex);
+    } else {
+      showToast('ปิดโหมดแปลตามการเลื่อนแล้ว');
+    }
+  });
 
   // ☁️ Free GitHub Actions backend (no phone load)
   const btnCloud = document.createElement('button');
@@ -944,7 +1063,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
     try {
       const res = await runCloudTranslate({
         token: settings.ghToken, images: requestPages.map(page => page.imageUrl), referer: chapter.sourceUrl || '',
-        lang: inferLangFromUrl(chapter.sourceUrl || '', state.series?.sourceLang || settings.sourceLang),
+        lang: inferLangFromUrl(chapter.sourceUrl || '', state.series?.sourceLang || settings.sourceLang, `${state.series?.title || ''} ${chapter.title || ''}`),
         onStatus: (message) => { if (active()) btnCloud.textContent = message; },
         signal: controller.signal
       });

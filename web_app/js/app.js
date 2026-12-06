@@ -22,11 +22,13 @@ import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob } from './url-fetcher.js';
 import { createReaderEditor } from './reader-editor.js';
+import { getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
 
 let deferredInstallPrompt = null;
 let activeModalSeries = null;
+let heroTarget = null;
 
 // ─── TOAST & PROGRESS ────────────────────────────────────────────────────────
 
@@ -94,6 +96,7 @@ async function ensureDemoChapter() {
     if (chs.length) return { series: demo, chapter: chs[0] };
   }
 
+  const demoUrl = new URL('./assets/demo_page_1.jpg', location.href).href;
   const res = await fetch('./assets/demo_page_1.jpg');
   const blob = await res.blob();
   const coverDataUrl = await createThumbnailDataUrl(blob, 380);
@@ -119,7 +122,8 @@ async function ensureDemoChapter() {
     index: 0,
     width: img.naturalWidth,
     height: img.naturalHeight,
-    imageBlob: blob,
+    imageBlob: null,
+    imageUrl: demoUrl,
     translated: true,
     engineUsed: 'demo',
     bubbles: [
@@ -206,14 +210,17 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-view').forEach((view) => {
     view.classList.toggle('active', view.id === `view${tabName[0].toUpperCase()}${tabName.slice(1)}`);
   });
-  if (tabName === 'settings') refreshStorageInfo();
+  if (tabName === 'settings') {
+    refreshStorageInfo();
+    refreshOcrCacheInfo();
+  }
   if (tabName === 'glossary') refreshGlossary();
 }
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'paper' ? '#f6f3ec' : '#0e1013');
+  if (metaTheme) metaTheme.setAttribute('content', theme === 'paper' ? '#f6f3ec' : '#0a0910');
 }
 
 function syncHeaderEngineStatus() {
@@ -224,9 +231,12 @@ function syncHeaderEngineStatus() {
   if (s.geminiApiKey && s.engine !== 'offline') {
     dot.className = 'engine-dot';
     label.textContent = 'Gemini AI';
+  } else if (s.ocrEngine === 'tesseract') {
+    dot.className = 'engine-dot';
+    label.textContent = 'Classic OCR';
   } else {
     dot.className = 'engine-dot';
-    label.textContent = 'พร้อมแปล 24 ชม.';
+    label.textContent = 'ONNX AI';
   }
 }
 
@@ -237,6 +247,8 @@ async function refreshHomeAndLibrary() {
   const rail = document.getElementById('recentCoverRail');
   const grid = document.getElementById('libraryGrid');
   const gloSelect = document.getElementById('gloSeriesSelect');
+  const heroSec = document.getElementById('heroContinueSection');
+  const offlineCard = document.getElementById('offlineLibraryCard');
 
   const prevGloVal = gloSelect.value;
   gloSelect.innerHTML = '<option value="__global__">🌐 ทุกเรื่อง (Global)</option>';
@@ -249,6 +261,9 @@ async function refreshHomeAndLibrary() {
   if (prevGloVal) gloSelect.value = prevGloVal;
 
   if (!seriesList.length) {
+    heroTarget = null;
+    if (heroSec) heroSec.style.display = 'none';
+    if (offlineCard) offlineCard.style.display = 'none';
     rail.innerHTML = `
       <div class="empty-state" style="width:100%;">
         <h3>ยังไม่มีมังงะในคลัง</h3>
@@ -260,6 +275,7 @@ async function refreshHomeAndLibrary() {
 
   rail.innerHTML = '';
   grid.innerHTML = '';
+  let heroPopulated = false;
 
   for (const ser of seriesList) {
     const chapters = await getChaptersBySeries(ser.id);
@@ -267,12 +283,42 @@ async function refreshHomeAndLibrary() {
     const progressText = activeCh
       ? `${activeCh.translatedCount || 0}/${activeCh.pageCount || 1} หน้า`
       : '0 ตอน';
+    const coverSrc = ser.coverDataUrl || './assets/demo_page_1.jpg';
+
+    if (!heroPopulated) {
+      heroPopulated = true;
+      heroTarget = activeCh ? { series: ser, chapter: activeCh } : { series: ser, chapter: null };
+      if (heroSec) {
+        heroSec.style.display = 'block';
+        const ambient = document.getElementById('heroAmbientBg');
+        if (ambient) ambient.style.backgroundImage = `url('${coverSrc}')`;
+        const heroImg = document.getElementById('heroCoverImg');
+        if (heroImg) heroImg.src = coverSrc;
+        const heroTitle = document.getElementById('heroTitle');
+        if (heroTitle) heroTitle.textContent = ser.title;
+        const heroMeta = document.getElementById('heroMeta');
+        if (heroMeta) {
+          heroMeta.textContent = activeCh
+            ? `${activeCh.title} • แปลแล้ว ${activeCh.translatedCount || 0}/${activeCh.pageCount || 1} หน้า`
+            : `${chapters.length} ตอน`;
+        }
+      }
+      if (offlineCard) {
+        offlineCard.style.display = 'flex';
+        const thumb = document.getElementById('offlineCardThumb');
+        if (thumb) thumb.src = coverSrc;
+        const cnt = document.getElementById('offlineCardCount');
+        if (cnt) cnt.textContent = `${seriesList.length} เรื่อง · อ่านได้แม้ไม่มีเน็ต`;
+        const sub = document.getElementById('offlineCardSub');
+        if (sub) sub.textContent = activeCh ? `อ่านต่อ · ${activeCh.title}` : 'เปิดคลังออฟไลน์';
+      }
+    }
 
     const card = document.createElement('button');
     card.className = 'cover-card';
     card.innerHTML = `
       <div class="cover-thumb-wrap">
-        <img class="cover-thumb" src="${ser.coverDataUrl || './assets/demo_page_1.jpg'}" alt="${escapeHtml(ser.title)}">
+        <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
         <span class="cover-badge">${progressText}</span>
       </div>
       <div class="cover-title">${escapeHtml(ser.title)}</div>
@@ -288,7 +334,7 @@ async function refreshHomeAndLibrary() {
     libCard.className = 'bookshelf-card';
     libCard.innerHTML = `
       <div class="cover-thumb-wrap" style="cursor:pointer;">
-        <img class="cover-thumb" src="${ser.coverDataUrl || './assets/demo_page_1.jpg'}" alt="${escapeHtml(ser.title)}">
+        <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
         <span class="cover-badge">${chapters.length} ตอน</span>
         <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
       </div>
@@ -392,10 +438,13 @@ async function openChapterFromImageList(data, appendToSeriesId = null) {
   setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
 
   let coverDataUrl = '';
-  try {
-    const firstBlob = await fetchImageAsBlob(data.images[0], data.referer, settings.workerUrl);
-    coverDataUrl = await createThumbnailDataUrl(firstBlob, 380);
-  } catch {}
+  for (const coverCand of [data.coverUrl, data.images[0]].filter(Boolean)) {
+    try {
+      const coverBlob = await fetchImageAsBlob(coverCand, data.referer, settings.workerUrl);
+      coverDataUrl = await createThumbnailDataUrl(coverBlob, 380);
+      if (coverDataUrl) break;
+    } catch {}
+  }
 
   let series = null;
   if (appendToSeriesId) {
@@ -423,6 +472,9 @@ async function openChapterFromImageList(data, appendToSeriesId = null) {
     seriesId: series.id,
     title: data.title || `ตอนใหม่ (${total} หน้า)`,
     sourceUrl: data.sourceUrl || '',
+    coverUrl: data.coverUrl || '',
+    nextChapterUrl: data.nextChapterUrl || '',
+    prevChapterUrl: data.prevChapterUrl || '',
     pageCount: total,
     translatedCount: 0
   });
@@ -503,8 +555,31 @@ function initSettingsUI() {
       const eng = btn.dataset.engine;
       saveSettings({ engine: eng });
       updateEngineSeg(eng);
-      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด OCR ออฟไลน์');
+      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด MangaX Auto');
     });
+  });
+
+  const updateOcrSeg = (ocr) => {
+    document.querySelectorAll('#ocrEngineSegmented button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ocr === ocr);
+    });
+    syncHeaderEngineStatus();
+  };
+  updateOcrSeg(s.ocrEngine || 'paddle');
+
+  document.querySelectorAll('#ocrEngineSegmented button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ocr = btn.dataset.ocr;
+      saveSettings({ ocrEngine: ocr });
+      updateOcrSeg(ocr);
+      showToast(ocr === 'paddle' ? 'เปลี่ยนเป็น Neural ONNX OCR (แม่นที่สุด)' : 'เปลี่ยนเป็น Classic Tesseract OCR');
+    });
+  });
+
+  document.getElementById('btnClearOcrCache')?.addEventListener('click', async () => {
+    await clearOcrModelCache();
+    await refreshOcrCacheInfo();
+    showToast('ล้างแคชโมเดล OCR แล้ว (จะโหลดใหม่เมื่อแปลครั้งถัดไป)');
   });
 
   document.getElementById('setGeminiKey').addEventListener('change', (e) => {
@@ -584,6 +659,19 @@ function initSettingsUI() {
   });
 }
 
+async function refreshOcrCacheInfo() {
+  const el = document.getElementById('ocrModelCacheStatus');
+  if (!el) return;
+  const info = await getCachedModelInfo();
+  if (!info.supported) {
+    el.textContent = 'เบราว์เซอร์ไม่รองรับ CacheStorage (โหลดเมื่อใช้งาน)';
+  } else if (info.count > 0) {
+    el.textContent = `พร้อมใช้งานออฟไลน์ (${info.count} ไฟล์โมเดลแคชในเครื่องแล้ว)`;
+  } else {
+    el.textContent = 'ยังไม่ได้ดาวน์โหลดโมเดล (โหลดอัตโนมัติครั้งแรกเมื่อกดแปล)';
+  }
+}
+
 async function refreshStorageInfo() {
   const el = document.getElementById('storageEstimateText');
   const est = await getStorageEstimate();
@@ -607,6 +695,15 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
 document.getElementById('engineStatusChip').addEventListener('click', () => switchTab('settings'));
 document.getElementById('btnGoSettingsFromTip')?.addEventListener('click', () => switchTab('settings'));
 document.getElementById('btnHomeSeeAll').addEventListener('click', () => switchTab('library'));
+document.getElementById('offlineLibraryCard')?.addEventListener('click', () => switchTab('library'));
+
+const openHeroTarget = () => {
+  if (!heroTarget) return;
+  if (heroTarget.chapter) readerEditor.openChapter(heroTarget.series, heroTarget.chapter);
+  else openSeriesModal(heroTarget.series);
+};
+document.getElementById('btnHeroResume')?.addEventListener('click', openHeroTarget);
+document.getElementById('heroCoverImg')?.addEventListener('click', openHeroTarget);
 
 document.getElementById('btnToggleTheme').addEventListener('click', () => {
   const cur = getSettings().theme;
@@ -725,16 +822,28 @@ document.getElementById('btnInstallPwa').addEventListener('click', async () => {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+    if (hadController) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (swReloading) return;
+        swReloading = true;
+        window.location.reload();
+      });
+    }
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      reg.update?.().catch(() => {});
+    }).catch(() => {});
   });
 }
 
 async function boot() {
   initSettingsUI();
-  await ensureDemoChapter();
+  await ensureDemoChapter().catch((e) => console.warn('demo seed skipped:', e));
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();
+  await refreshOcrCacheInfo();
   await checkIncomingBookmarklet();
 }
 

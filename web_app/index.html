@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>MangaThai X — วางลิงก์แปลมังงะไม่จำกัดหน้า 24 ชม.</title>
-  <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบไม่ต้องมีเซิร์ฟเวอร์ แปลไม่จำกัดหน้าและตอน ใช้งานบน iPhone/Android 24 ชม.">
-  <meta name="theme-color" content="#0e1013">
+  <title>MangaThai X — แปลมังงะสไตล์ MangaX ไร้โฮส 24 ชม.</title>
+  <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบ MangaX ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
+  <meta name="theme-color" content="#0a0910">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="MangaThai X">
@@ -23,16 +23,18 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <img src="./assets/icon-192.png" alt="MangaThai X" class="brand-icon">
+        <div class="brand-badge" aria-hidden="true">
+          <img src="./assets/icon-192.png" alt="MangaThai X" class="brand-icon">
+        </div>
         <div>
           <h1 class="brand-title">MangaThai X</h1>
-          <span class="brand-sub">ไร้โฮส 24 ชม.</span>
+          <span class="brand-sub">Neural OCR · ไร้โฮส 24 ชม.</span>
         </div>
       </div>
       <div class="top-actions">
         <button id="engineStatusChip" class="engine-chip" title="เปลี่ยนโหมดการแปล">
           <span id="engineStatusDot" class="engine-dot"></span>
-          <span id="engineStatusLabel">Gemini AI</span>
+          <span id="engineStatusLabel">ONNX AI</span>
         </button>
         <button id="btnInstallPwa" class="icon-btn" style="display:none;" title="ติดตั้งลงหน้าจอหลัก">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -55,43 +57,61 @@
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <!-- TAB 1: HOME (100% Link-Only Reader + Unlimited Chapters)            -->
+    <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="panel" aria-label="วางลิงก์เพื่อแปลมังงะ">
-        <label for="homeUrlInput" class="field-label">วางลิงก์ตอนมังงะ / เว็บตูน (แปลได้ไม่จำกัดหน้าและตอน)</label>
-        <div class="input-row">
-          <input id="homeUrlInput" type="url" class="text-input" placeholder="https://mangadex.org/chapter/... หรือลิงก์เว็บมังงะ">
-          <button id="btnPasteUrl" class="btn btn-secondary btn-sm" title="วางจากคลิปบอร์ด">📋 วาง</button>
+      <!-- Continue-Reading Hero (MangaX Style) -->
+      <section id="heroContinueSection" class="hero-continue" aria-label="อ่านค้างไว้">
+        <div id="heroAmbientBg" class="hero-ambient"></div>
+        <div class="hero-cover-stage">
+          <div class="hero-card-back" aria-hidden="true">
+            <span class="hero-back-letter">X</span>
+            <small>MangaThai X<br>AI Reader</small>
+          </div>
+          <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
+        </div>
+        <div class="hero-info-row">
+          <div class="hero-info-text">
+            <span class="hero-kicker">อ่านค้างไว้</span>
+            <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
+            <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
+          </div>
+          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- MangaX Glowing Translate Action Card -->
+      <section class="panel translate-card" aria-label="วางลิงก์เพื่อแปลมังงะ">
+        <div class="url-box-shell">
+          <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <input id="homeUrlInput" type="url" class="url-box-input" placeholder="วางลิงก์ตอนมังงะ หรือเว็บตูน...">
+          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">📋 วาง</button>
         </div>
 
-        <div class="quick-controls">
-          <div>
-            <label for="homeLangSelect" class="field-label">ภาษาต้นฉบับ</label>
-            <select id="homeLangSelect" class="select-input">
-              <option value="auto">🌐 อัตโนมัติ</option>
-              <option value="kr">🇰🇷 เกาหลี</option>
-              <option value="jp">🇯🇵 ญี่ปุ่น</option>
-              <option value="en">🇺🇸 อังกฤษ</option>
-              <option value="cn">🇨🇳 จีน</option>
-              <option value="ru">🇷🇺 รัสเซีย</option>
+        <div class="mangax-action-bar">
+          <div class="mangax-pills-group">
+            <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
+              <option value="auto">AUTO ⇄ TH</option>
+              <option value="kr">KR ⇄ TH</option>
+              <option value="jp">JP ⇄ TH</option>
+              <option value="en">EN ⇄ TH</option>
+              <option value="cn">CN ⇄ TH</option>
+              <option value="ru">RU ⇄ TH</option>
+            </select>
+            <select id="homeToneSelect" class="pill-select" aria-label="โทนสำนวนแปล">
+              <option value="shonen">⚔️ โชเน็น</option>
+              <option value="adult_18">🔞 18+</option>
+              <option value="shojo">🌸 โรแมนซ์</option>
+              <option value="seinen">🕵️ ดาร์ก</option>
+              <option value="comedy">😂 ตลก</option>
             </select>
           </div>
-          <div>
-            <label for="homeToneSelect" class="field-label">โทนสำนวนแปล</label>
-            <select id="homeToneSelect" class="select-input">
-              <option value="shonen">⚔️ โชเน็น / ต่อสู้</option>
-              <option value="adult_18">🔞 18+ / เร้าอารมณ์</option>
-              <option value="shojo">🌸 โรแมนซ์ / ตาหวาน</option>
-              <option value="seinen">🕵️ สืบสวน / ดาร์ก</option>
-              <option value="comedy">😂 ตลก / แก๊ก</option>
-            </select>
-          </div>
+          <button id="btnFetchUrl" class="btn-translate-cta">
+            ✨ แปล
+          </button>
         </div>
-
-        <button id="btnFetchUrl" class="btn btn-primary btn-block" style="margin-top:12px;">
-          ⚡ เปิดอ่านและแปลไม่จำกัดหน้า
-        </button>
 
         <div class="quick-links">
           <span class="quick-links-label">ทดสอบด่วน:</span>
@@ -102,10 +122,21 @@
         <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
       </section>
 
-      <!-- Continue Reading Cover Rail -->
+      <!-- Offline Library Shortcut Card -->
+      <button id="offlineLibraryCard" class="offline-shortcut-card" type="button">
+        <img id="offlineCardThumb" class="offline-shortcut-thumb" src="./assets/demo_page_1.jpg" alt="">
+        <div class="offline-shortcut-body">
+          <strong>คลังอ่านออฟไลน์</strong>
+          <span id="offlineCardCount" class="offline-shortcut-meta">1 เรื่อง · อ่านได้แม้ไม่มีเน็ต</span>
+          <span id="offlineCardSub" class="offline-shortcut-sub">อ่านต่อ · ตอนที่ 1</span>
+        </div>
+        <span class="offline-shortcut-arrow">›</span>
+      </button>
+
+      <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
-        <h2 class="section-title">อ่านล่าสุด</h2>
-        <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด →</button>
+        <h2 class="section-title">📖 ชั้นของฉัน</h2>
+        <button class="section-link" id="btnHomeSeeAll">ทั้งหมด ›</button>
       </div>
       <div id="recentCoverRail" class="cover-rail"></div>
     </main>
@@ -115,7 +146,7 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewLibrary" class="tab-view">
       <div class="section-head">
-        <h2 class="section-title">คลังตอนที่เคยเปิด</h2>
+        <h2 class="section-title">คลังอ่านออฟไลน์ของฉัน</h2>
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
       <div id="libraryGrid" class="bookshelf-grid"></div>
@@ -132,11 +163,11 @@
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
             <label for="gloSourceInput" class="field-label">คำต้นฉบับ (เช่น ชื่อตัวละคร)</label>
-            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น Grid หรือ 성진우">
+            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น 도현 หรือ Grid">
           </div>
           <div>
             <label for="gloTargetInput" class="field-label">คำแปลภาษาไทยที่ต้องการ</label>
-            <input id="gloTargetInput" type="text" class="text-input" placeholder="เช่น กริด หรือ ซองจินอู">
+            <input id="gloTargetInput" type="text" class="text-input" placeholder="เช่น โดฮยอน หรือ กริด">
           </div>
         </div>
         <div style="display:flex; gap:8px; align-items:end;">
@@ -154,20 +185,39 @@
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <!-- TAB 4: SETTINGS (Engine Switcher, Worker, iPhone Safari Bookmarklet)-->
+    <!-- TAB 4: SETTINGS (Neural OCR, Engine Switcher, Worker, Bookmarklet)  -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
-      <div class="setting-group-title">ระบบแปลภาษา (ไร้โฮส 24 ชม. ไม่จำกัดหน้า)</div>
+      <div class="setting-group-title">ระบบอ่านและแปลภาษา (สไตล์ MangaX)</div>
       <div class="panel">
         <div class="setting-row">
           <div class="setting-info">
             <strong>โหมดแปลภาษา</strong>
-            <span>อัตโนมัติ (ใช้ได้ทันทีไม่ต้องตั้งค่า) หรือ Gemini AI เสริม</span>
+            <span>Neural OCR + แปลทั้งหน้า หรือ Gemini AI เสริม</span>
           </div>
           <div class="segmented" id="engineSegmented">
-            <button data-engine="offline" class="active">⚡ อัตโนมัติ</button>
+            <button data-engine="offline" class="active">⚡ MangaX Auto</button>
             <button data-engine="gemini">✨ Gemini AI</button>
           </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>ตัวอ่านข้อความบนเครื่อง (OCR)</strong>
+            <span>Neural ONNX แม่นทุกกล่องข้อความ (เกาหลี/ญี่ปุ่น/อังกฤษ)</span>
+          </div>
+          <div class="segmented" id="ocrEngineSegmented">
+            <button data-ocr="paddle" class="active">🧠 Neural ONNX</button>
+            <button data-ocr="tesseract">📝 Classic</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>แคชโมเดล Neural OCR</strong>
+            <span id="ocrModelCacheStatus">ตรวจสอบแคชโมเดลในเครื่อง...</span>
+          </div>
+          <button id="btnClearOcrCache" class="btn btn-secondary btn-sm">ล้างแคชโมเดล</button>
         </div>
 
         <div id="geminiConfigBox" style="padding-top:12px;">
@@ -191,7 +241,7 @@
         </div>
       </div>
 
-      <div class="setting-group-title">เซิร์ฟเวอร์แปลฟรี (Hugging Face Space) — แม่นที่สุด</div>
+      <div class="setting-group-title">เซิร์ฟเวอร์แปลเสริม (Hugging Face Space)</div>
       <div class="panel">
         <label for="setSpaceUrl" class="field-label">Space URL (เช่น https://ชื่อคุณ-mangathai-ocr.hf.space)</label>
         <input id="setSpaceUrl" type="url" class="text-input" placeholder="https://xxx-mangathai-ocr.hf.space">
@@ -209,8 +259,8 @@
         <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
         <div class="help-box">
           • ลิงก์ <b>MangaDex</b> ใช้งานได้ทันทีโดยไม่ต้องตั้งค่า Worker<br>
-          • สำหรับเว็บมังงะทั่วไป ให้ดีพลอย <code>cloudflare_worker/worker.js</code> ฟรีแล้ววาง URL ที่นี่<br>
-          • สำหรับเว็บที่ติดหน้าตรวจสอบ Cloudflare (เช่น AsuraScans): ให้เปิดตอนใน Safari ตามปกติก่อน แล้วกดบุ๊กมาร์ก <b>"ส่งเข้า MangaThai X"</b> ด้านล่างเพื่อส่งภาพทั้งตอนมาแปลได้ทันที
+          • สำหรับเว็บมังงะทั่วไป Worker จะช่วยดึงภาพครบทุกหน้า + ปก + ลิงก์ตอนถัดไปให้อัตโนมัติ<br>
+          • สำหรับเว็บที่ติดหน้าตรวจสอบ Cloudflare: ให้เปิดตอนใน Safari ตามปกติก่อน แล้วกดบุ๊กมาร์ก <b>"ส่งเข้า MangaThai X"</b> ด้านล่างเพื่อส่งภาพทั้งตอนมาแปลได้ทันที
         </div>
 
         <div style="margin-top:12px;">
@@ -252,7 +302,7 @@
 
         <div class="setting-row">
           <div class="setting-info">
-            <strong>แปลต่อเนื่องทั้งตอนอัตโนมัติ</strong>
+            <strong>แปลต่อเนื่องอัตโนมัติเมื่อเปิดอ่าน</strong>
             <span>เริ่มอ่านหน้าแรกได้ทันทีขณะแอพแปลหน้าถัดไปไม่จำกัดหน้า</span>
           </div>
           <input id="setAutoAhead" type="checkbox" style="width:20px; height:20px; accent-color:var(--accent);">
@@ -275,22 +325,26 @@
     </section>
   </div>
 
-  <!-- Bottom Tab Navigation -->
+  <!-- Floating Glassmorphic Bottom Tab Bar (MangaX Dock) -->
   <nav class="bottom-nav" aria-label="เมนูหลัก">
     <div class="bottom-nav-inner">
       <button class="nav-item active" data-tab="home">
+        <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>หน้าแรก</span>
       </button>
       <button class="nav-item" data-tab="library">
+        <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>คลังของฉัน</span>
       </button>
       <button class="nav-item" data-tab="glossary">
+        <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16M4 12h10M4 19h14"/><circle cx="19" cy="14" r="3"/></svg>
         <span>คลังคำแปล</span>
       </button>
       <button class="nav-item" data-tab="settings">
+        <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>ตั้งค่า</span>
       </button>
@@ -319,7 +373,7 @@
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- FULLSCREEN MANGAX READER (Unlimited Pages + Next Chapter Bar)       -->
+  <!-- FULLSCREEN MANGAX READER (Unlimited Pages + Real-Time Scan + Next)  -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <div id="readerOverlay" class="reader-overlay">
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
@@ -371,10 +425,11 @@
       </div>
 
       <div class="reader-bottom-row">
-        <div style="display:flex; gap:6px; align-items:center;">
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
           <button id="btnReaderPrevPage" class="mini-btn" style="display:none;">◀ หน้าก่อน</button>
           <button id="btnReaderNextPage" class="mini-btn" style="display:none;">หน้าถัดไป ▶</button>
           <button id="btnReaderToggleOriginal" class="mini-btn">👁 ต้นฉบับ</button>
+          <button id="btnReaderRealtimeScan" class="mini-btn">✨ แปลตามการเลื่อน</button>
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
           <button id="btnReaderDrawerToggle" class="mini-btn">⚙️ แสดงผล</button>
@@ -413,6 +468,7 @@
         แตะที่บับเบิลบนภาพเพื่อแก้ไขข้อความ ลากย้าย ย่อขยาย หรือกด "🎯 ลากกรอบแปลเฉพาะจุด"
       </div>
       <div id="editorInspectorForm" class="inspector-grid" style="display:none;">
+        <div id="edOriginalText" class="ed-original-preview" style="display:none;"></div>
         <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <label for="edBubbleText" class="field-label" style="margin:0;">ข้อความแปลภาษาไทย</label>
@@ -429,6 +485,7 @@
             <select id="edBubbleShape" class="select-input" style="padding:7px 8px; font-size:12px;">
               <option value="ellipse">วงรี (Ellipse)</option>
               <option value="rounded">มุมมน (Rounded)</option>
+              <option value="soft">นุ่มนวล (Soft)</option>
               <option value="rect">เหลี่ยม (Box)</option>
               <option value="transparent">โปร่งใส (มีขอบ)</option>
             </select>

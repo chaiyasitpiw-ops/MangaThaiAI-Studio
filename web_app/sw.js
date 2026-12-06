@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v3.1 (Fast Batch + Live ETA + Natural Thai)
-const CACHE_NAME = 'mangathai-x-v3.7.1';
+// MangaThai X — Offline-First Service Worker v4.0 (MangaX Neural OCR + Contextual Thai)
+const CACHE_NAME = 'mangathai-x-v4.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const CORE_ASSETS = [
   './js/translator-gemini.js',
   './js/cloud-actions.js',
   './js/translation-reliability.js',
+  './js/ocr-paddle.js',
   './js/translator-offline.js',
   './js/url-fetcher.js',
   './js/reader-editor.js',
@@ -31,7 +32,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== 'mangathai-ocr-models-v1').map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -49,6 +50,8 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
     url.hostname.includes('mangadex.network') ||
+    url.hostname.includes('huggingface.co') ||
+    url.hostname.includes('cdn.hf.co') ||
     url.hostname.includes('r.jina.ai') ||
     url.hostname.includes('wsrv.nl') ||
     url.hostname.includes('weserv.nl') ||

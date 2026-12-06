@@ -5,7 +5,7 @@
  */
 
 const DB_NAME = 'MangaThaiX_DB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -31,6 +31,14 @@ export function openDB() {
       if (!db.objectStoreNames.contains('glossary')) {
         const g = db.createObjectStore('glossary', { keyPath: 'id' });
         g.createIndex('seriesId', 'seriesId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('ocrCache')) {
+        const o = db.createObjectStore('ocrCache', { keyPath: 'key' });
+        o.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('txCache')) {
+        const t = db.createObjectStore('txCache', { keyPath: 'key' });
+        t.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -130,6 +138,9 @@ export async function saveChapter(chapter) {
     seriesId: chapter.seriesId,
     title: chapter.title || 'ตอนที่ 1',
     sourceUrl: chapter.sourceUrl || '',
+    coverUrl: chapter.coverUrl || '',
+    nextChapterUrl: chapter.nextChapterUrl || '',
+    prevChapterUrl: chapter.prevChapterUrl || '',
     pageCount: chapter.pageCount || 0,
     translatedCount: chapter.translatedCount || 0,
     lastPageIndex: chapter.lastPageIndex || 0,
@@ -196,6 +207,65 @@ export async function savePage(page) {
   return record;
 }
 
+// ─── PERSISTENT OCR & TRANSLATION CACHES ─────────────────────────────────────
+
+async function getCacheEntry(storeName, key) {
+  if (!key || typeof indexedDB === 'undefined') return null;
+  try {
+    const rec = await tx(storeName, 'readonly', (s) => s.get(key));
+    return rec ? rec.value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function setCacheEntry(storeName, key, value, maxEntries) {
+  if (!key || typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      store.put({ key, value, updatedAt: Date.now() });
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const excess = (countReq.result || 0) - maxEntries;
+        if (excess > 0) {
+          const idx = store.index('updatedAt');
+          let removed = 0;
+          const cursorReq = idx.openCursor();
+          cursorReq.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (cursor && removed < excess) {
+              store.delete(cursor.primaryKey);
+              removed++;
+              cursor.continue();
+            }
+          };
+        }
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  } catch {}
+}
+
+export async function getOcrCache(key) {
+  return getCacheEntry('ocrCache', key);
+}
+
+export async function setOcrCache(key, value) {
+  return setCacheEntry('ocrCache', key, value, 600);
+}
+
+export async function getTxCache(key) {
+  return getCacheEntry('txCache', key);
+}
+
+export async function setTxCache(key, value) {
+  return setCacheEntry('txCache', key, value, 2000);
+}
+
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 export async function getGlossary(seriesId = null) {
@@ -228,12 +298,13 @@ export async function deleteGlossaryEntry(id) {
 const SETTINGS_KEY = 'mangathai_x_settings_v2';
 
 export const DEFAULT_SETTINGS = {
-  engine: 'offline',            // 'offline' (Smart Bubble Auto - Zero Setup) | 'gemini' (Optional Pro AI)
+  engine: 'offline',            // 'offline' (Smart Neural Auto - Zero Setup) | 'gemini' (Optional Pro AI)
+  ocrEngine: 'paddle',          // 'paddle' (On-device PP-OCR ONNX) | 'tesseract' (Classic)
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
   ghToken: '',
   spaceUrl: '',
-  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (OCR + web crawling)
+  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (contextual AI + web crawling)
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
@@ -281,11 +352,11 @@ export async function getStorageEstimate() {
 export async function clearAllData() {
   const db = await openDB();
   await new Promise((resolve, reject) => {
-    const transaction = db.transaction(['series', 'chapters', 'pages', 'glossary'], 'readwrite');
-    transaction.objectStore('series').clear();
-    transaction.objectStore('chapters').clear();
-    transaction.objectStore('pages').clear();
-    transaction.objectStore('glossary').clear();
+    const stores = ['series', 'chapters', 'pages', 'glossary', 'ocrCache', 'txCache'].filter((name) =>
+      db.objectStoreNames.contains(name)
+    );
+    const transaction = db.transaction(stores, 'readwrite');
+    for (const s of stores) transaction.objectStore(s).clear();
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });

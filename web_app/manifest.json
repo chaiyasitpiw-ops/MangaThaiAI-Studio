@@ -6,8 +6,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0e1013",
-  "theme_color": "#0e1013",
+  "background_color": "#0a0910",
+  "theme_color": "#0a0910",
   "lang": "th",
   "categories": ["books", "entertainment", "comics"],
   "icons": [

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches } from '../web_app/js/translation-reliability.js';
-import { isEmptyOcrText } from '../web_app/js/translator-offline.js';
+import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
+import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions } from '../web_app/js/ocr-paddle.js';
+import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import worker from '../cloudflare_worker/worker.js';
 
 for (const empty of ['EMPTY', '*no text*', '**Empty**', '"No visible text in the image."', '```text\nEMPTY\n```']) {
@@ -41,4 +43,131 @@ assert.deepEqual(await responseFor(['{"text":"Hi","translated":"สวัสด�
 assert.deepEqual(await responseFor(['not JSON', 'Hello']), {
   body: { text: 'Hello' }, calls: 2
 });
-console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, and Worker combined/fallback modes');
+
+// 1. Worker GET /extract on newxtoon5-like HTML fixture
+const origFetch = globalThis.fetch;
+try {
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /newxtoon5\.com\/comics\/17973\/chapters\/1061258/);
+    return new Response(`<!doctype html><html><head>
+      <title>제1화 · 인간실격 — 뉴엑스툰</title>
+      <meta property="og:image" content="https://user281.quicksharefiles.top/comics/covers/c.webp">
+    </head><body>
+      <img src="https://whos.amung.us/p2/widget/wvxxn3.png">
+      <div class="reader-page-frame" data-reader-page><img data-src="https://user281.quicksharefiles.top/pages/001.webp"></div>
+      <div class="reader-page-frame" data-reader-page><img src="https://user281.quicksharefiles.top/pages/002.webp"></div>
+      <a href="/comics/17973/chapters/1061259">다음화</a>
+    </body></html>`, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  };
+  const extractRes = await worker.fetch(
+    new Request('https://example.org/extract?url=https%3A%2F%2Fnewxtoon5.com%2Fcomics%2F17973%2Fchapters%2F1061258'),
+    {}
+  );
+  const extractBody = await extractRes.json();
+  assert.equal(extractBody.status, 'ok');
+  assert.equal(extractBody.count, 2);
+  assert.equal(extractBody.images.some(u => u.includes('whos.amung.us')), false);
+  assert.deepEqual(extractBody.images, [
+    'https://user281.quicksharefiles.top/pages/001.webp',
+    'https://user281.quicksharefiles.top/pages/002.webp'
+  ]);
+  assert.equal(extractBody.seriesTitle, '인간실격');
+  assert.equal(extractBody.coverUrl, 'https://user281.quicksharefiles.top/comics/covers/c.webp');
+  assert.equal(extractBody.nextChapterUrl, 'https://newxtoon5.com/comics/17973/chapters/1061259');
+} finally {
+  globalThis.fetch = origFetch;
+}
+
+// 2. Worker POST /translate items: Qwen3 <think> stripping + Llama fallback
+{
+  const modelsCalled = [];
+  const qwenRes = await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
+  }), {
+    AI: {
+      run: async (modelId) => {
+        modelsCalled.push(modelId);
+        return { choices: [{ message: { content: '<think>reasoning...</think>["หวัดดี","ขอบคุณ"]' } }] };
+      }
+    }
+  });
+  assert.deepEqual(await qwenRes.json(), {
+    translations: ['หวัดดี', 'ขอบคุณ'],
+    model: '@cf/qwen/qwen3-30b-a3b-fp8'
+  });
+  assert.deepEqual(modelsCalled, ['@cf/qwen/qwen3-30b-a3b-fp8']);
+
+  const fallbackModels = [];
+  const llamaRes = await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
+  }), {
+    AI: {
+      run: async (modelId) => {
+        fallbackModels.push(modelId);
+        if (modelId.includes('qwen3')) return { response: 'not valid json output' };
+        return { response: '["สวัสดี","ขอบคุณนะ"]' };
+      }
+    }
+  });
+  assert.deepEqual(await llamaRes.json(), {
+    translations: ['สวัสดี', 'ขอบคุณนะ'],
+    model: '@cf/meta/llama-3.1-8b-instruct-fast'
+  });
+  assert.deepEqual(fallbackModels, ['@cf/qwen/qwen3-30b-a3b-fp8', '@cf/meta/llama-3.1-8b-instruct-fast']);
+}
+
+// 3. inferLangFromUrl Hangul titleHint & cleanAndValidateOcrText 1-char Hangul
+assert.equal(inferLangFromUrl('https://newxtoon5.com/comics/17973/chapters/1061258', 'auto', '인간실격 1화'), 'kr');
+for (const koChar of ['아', '아.', '응', '뭐?']) {
+  assert.equal(cleanAndValidateOcrText(koChar), koChar, `should accept 1-char Hangul: ${koChar}`);
+}
+
+// 4. ocr-paddle pure helpers: filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions
+{
+  const filtered = filterOcrLines([
+    { x0: 20, y0: 20, x1: 90, y1: 42, text: 'TOON', conf: 0.99, inBubble: false },
+    { x0: 22, y0: 46, x1: 92, y1: 66, text: '뉴엑스분', conf: 0.96, inBubble: false },
+    { x0: 120, y0: 120, x1: 185, y1: 145, text: 'ATOON', conf: 0.95, inBubble: false },
+    { x0: 120, y0: 160, x1: 185, y1: 185, text: 'ETOON', conf: 0.95, inBubble: false },
+    { x0: 120, y0: 195, x1: 185, y1: 220, text: 'TRON', conf: 0.94, inBubble: false },
+    { x0: 400, y0: 150, x1: 420, y1: 175, text: 'K', conf: 0.95, inBubble: true },
+    { x0: 420, y0: 180, x1: 490, y1: 210, text: 'Nunez', conf: 0.95, inBubble: false },
+    { x0: 420, y0: 220, x1: 470, y1: 245, text: 'THE', conf: 0.95, inBubble: false },
+    { x0: 300, y0: 2, x1: 345, y1: 34, text: '아', conf: 0.80, inBubble: false }, // edge-clipped 1-char dialogue -> keep
+    { x0: 100, y0: 200, x1: 180, y1: 310, text: '아', conf: 0.95, inBubble: false }, // tall floating 1-char SFX -> drop
+    { x0: 100, y0: 360, x1: 140, y1: 390, text: '아', conf: 0.72, inBubble: false }, // low-conf floating 1-char SFX -> drop
+    { x0: 200, y0: 400, x1: 245, y1: 440, text: '아', conf: 0.92, inBubble: true },  // enclosed 1-char bubble -> keep
+    { x0: 200, y0: 500, x1: 340, y1: 530, text: '도현아', conf: 0.95, inBubble: true },
+    { x0: 210, y0: 536, x1: 335, y1: 566, text: '일어났어?', conf: 0.94, inBubble: true }
+  ], 720, 2500, 'kr');
+  assert.deepEqual(filtered.map(l => l.text), ['아', '아', '도현아', '일어났어?']);
+
+  const grouped = groupOcrLinesIntoBubbles([
+    { x0: 200, y0: 500, x1: 340, y1: 530, text: '도현아', conf: 0.95, bgLum: 255 },
+    { x0: 210, y0: 536, x1: 335, y1: 566, text: '일어났어?', conf: 0.94, bgLum: 255 },
+    { x0: 450, y0: 820, x1: 580, y1: 850, text: '응, 지금', conf: 0.95, bgLum: 255 }
+  ], {
+    imgW: 720,
+    imgH: 2500,
+    contours: [{ x0: 185, y0: 485, x1: 355, y1: 580, area: 16150, shape: 'ellipse', bgColor: '#ffffff', textColor: '#111111', isDark: false }]
+  });
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].text, '도현아 일어났어?');
+  assert.equal(grouped[1].text, '응, 지금');
+
+  const resolved = resolveBubbleCollisions([
+    { id: 'b1', xmin: 100, ymin: 100, xmax: 300, ymax: 220 },
+    { id: 'b2', xmin: 110, ymin: 195, xmax: 290, ymax: 320 }
+  ]);
+  assert.ok(resolved[0].ymax < resolved[1].ymin, `expected non-overlapping bubbles, got ${resolved[0].ymax} vs ${resolved[1].ymin}`);
+}
+
+// 5. slang.js: unbalanced quote cleanup & Hangul normalization fixes
+assert.equal(normalizeKoreanOcrText("'도현이는 진짜 착한 것 같아."), '도현이는 진짜 착한 것 같아.');
+assert.equal(normalizeKoreanOcrText('에이지원이 그런 애 아니에요.'), '에이... 지원이 그런 애 아니에요.');
+assert.equal(polishThaiDialogue("'ฉันคิดว่าโดฮยอนใจดีจริงๆ", 'adult_18'), 'ฉันคิดว่าโดฮยอนใจดีจริงๆ');
+assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?', 'adult_18'), 'เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?');
+
+console.log('PASS: malformed duplicate, preserved query versions, bounded concurrency, Worker /extract & /translate items, Hangul heuristics, PaddleOCR helpers, and slang polish');
