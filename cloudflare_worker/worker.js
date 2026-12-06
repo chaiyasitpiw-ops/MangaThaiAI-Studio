@@ -402,7 +402,13 @@ function translationContext(body) {
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
     .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
     .map(term => [term.source.slice(0, 120), term.target.slice(0, 120)]);
-  let ctx = ' Maintain consistent speaker pronouns, relationships, and a ' + (tones[body.tone] || 'natural conversational') +
+  const gender = String(body.speakerGender || 'auto').toLowerCase();
+  const genderRule = gender === 'male'
+    ? ' LOCKED SPEAKER GENDER = MALE: The main speaker/protagonist is MALE. Use natural male/plain Thai ("ผม/ฉัน/กู/นาย/พี่", casual endings or "ครับ" ONLY if polite/formal). STRICTLY FORBIDDEN for the speaker: "ค่ะ/คะ/ขา/หนู/ดิฉัน".'
+    : gender === 'female'
+      ? ' LOCKED SPEAKER GENDER = FEMALE: The main speaker/protagonist is FEMALE. Use natural female/casual Thai ("หนู/ฉัน/เธอ/พี่", "ค่ะ/คะ/นะคะ" when polite/formal).'
+      : ' SPEAKER GENDER = AUTO: Honor source-language gender markers strictly. When gender is neutral or ambiguous, NEVER default to female-exclusive particles ("ค่ะ/คะ/ขา/หนู/ดิฉัน") — use gender-neutral casual Thai instead unless the speaker is unmistakably female.';
+  let ctx = genderRule + ' Maintain consistent speaker pronouns, relationships, and a ' + (tones[body.tone] || 'natural conversational') +
     ' tone. Use these source/Thai glossary pairs verbatim: ' + JSON.stringify(terms).slice(0, 6000) + '.';
   if (body.seriesTitle || body.chapterTitle) {
     ctx += ' Series/Chapter metadata: ' + JSON.stringify({
@@ -463,9 +469,7 @@ async function translateGtxSingle(text, sl, tl) {
 function hasSourceScriptLeak(text, sl = 'auto') {
   const s = String(text || '');
   if (!s) return false;
-  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s)) return true;
-  if (String(sl || '').toLowerCase() === 'ru' && /[\u0400-\u04FF]/.test(s)) return true;
-  return false;
+  return /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s);
 }
 
 function needsThaiTranslation(src) {
@@ -494,15 +498,21 @@ async function handleTranslateItems(body, env) {
   const tl = String(body.tl || 'th').trim() || 'th';
   const joinedForCtx = items.join('\n');
   const systemPrompt =
-    'You are an expert Thai manga/manhwa localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
-    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai that reads naturally on first glance (rewrite stiff/literal structures rather than translating word-for-word). ' +
+    'You are an expert Thai manga/manhwa/manhua/comic localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
+    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai that reads naturally on first glance across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), and English (EN) comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
     'CRITICAL RULES: ' +
+    '0) STRICT SPEAKER GENDER FIDELITY (ALL 5 LANGUAGES — TOP PRIORITY): NEVER blindly default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines! When casual, use plain/neutral Thai (นะ/สิ/ล่ะ/เหรอ/เนี่ย/เว้ย/ว่ะ) with ZERO "ค่ะ/คะ/หนู"; when formal/polite for a male or neutral speaker, use "ผม/ครับ" (NEVER "ค่ะ/คะ"). Detect speaker gender cues accurately: ' +
+    '[KR] "누나/형/매형/형님" ALWAYS indicates a MALE speaker addressing an older sister/brother ("형"->"พี่", "형님"->"ลูกพี่/พี่ใหญ่", "선배"->"รุ่นพี่", NEVER "ค่ะ/คะ/หนู"); "오빠/언니" usually indicates a female speaker unless clearly specified. ' +
+    '[JP] "俺/僕/お前/だぜ/だな/俺様/わし/〜ぞ" = MALE speaker ("ฉัน/ผม/ข้า/เว้ย/ว่ะ", ZERO "ค่ะ/คะ/หนู"); "あたし/わたくし/〜わよ/〜かしら" = female speaker. ' +
+    '[CN] "老子/本少爷/在下/小生/哥们/兄弟/师兄/弟子" = MALE speaker ("ข้า/ฉัน/กู/คุณชาย/พี่ชาย/สหาย", ZERO "ค่ะ/คะ/หนู"); for historical/wuxia fantasy ("fantasy" tone or ข้า/เจ้า/ศิษย์พี่/ข้าน้อย), AVOID modern "ครับ/ค่ะ" and use "ขอรับ" or plain phrasing instead; punchy idioms ("找死"->"รนหาที่ตาย!", "滚!"->"ไสหัวไป!", "岂有此理"->"มันจะมากไปแล้ว!", "少废话"->"อย่าพูดมาก!", "师兄/师妹"->"ศิษย์พี่/ศิษย์น้อง"). ' +
+    '[RU] Masculine past-tense verbs ending in "-л" (сказал/видел/пошёл/сделал/успел/понял/думал) and masculine adjectives (сам/готов/уверен/рад/должен) = MALE speaker (ZERO "ค่ะ/คะ/หนู"); feminine ("-ла"/сама/готова) = female/neutral. Translate Russian idioms vividly ("Чёрт возьми!"->"บ้าเอ๊ย!", "Да ладно!"->"เอาจริงดิ!", "Офигеть!"->"โคตรอึ้ง!/เหวอเลย!", "Ну и дела..."->"ให้ตายสิ..."). ' +
+    '[EN] "bro/dude/man/buddy/pal/guys" or buddy banter = natural casual/male Thai ("เฮ้ยเพื่อน/ไอ้หมอนี่/เว้ย/ดิ/วะ", ZERO "ค่ะ/คะ/หนู"); idiomatic English ("No way!"->"ไม่มีทาง!/เอาจริงดิ!", "Watch out!"->"ระวัง!", "What the hell?!"->"บ้าอะไรกันวะเนี่ย?!", "Screw it!"->"ช่างแม่ง!/เอาวะ!"). ' +
     '1) Korean name & school particles: ALWAYS strip attached particles (은/는/이/가/을/를/야/아/이는/이가/한테/에게) before transliterating names (e.g. "도현이는" -> "โดฮยอน", NEVER "โดฮยอนนี่"; "지원아" -> "จีวอน"). Translate "3반" as "ห้อง 3", "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
-    '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?"). Use "ครับ/ค่ะ" ONLY for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
+    '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?"). Use "ครับ" (male/neutral) or "ค่ะ" (ONLY unmistakably female) for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
     '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
-    '4) Expressive comic SFX (NEVER phonetic gibberish): "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "흐읏"->"อื้อ...", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!". ' +
+    '4) Expressive comic SFX (ALL 5 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!". ' +
     '5) Silently repair minor OCR typos using surrounding context (하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). ' +
-    '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, or Chinese Hanzi left behind. Return ONLY a valid JSON array of strings matching exact input length & order.' +
+    '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
@@ -619,7 +629,7 @@ async function handleTranslate(request, env) {
           messages: [
             {
               role: 'system',
-              content: 'You are an expert Thai manga/webtoon localization team (Line/Kakao Webtoon quality). Translate into effortless, crystal-clear spoken Thai matching the scene and formality: strip Korean name particles (은/는/이/가/야/아/이는 -> just the name like 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue, translate SFX by meaning (두근->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ...), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi.' + translationContext({ ...body, q })
+              content: 'You are an expert Thai manga/webtoon/manhwa/manhua/comic localization team (Line/Kakao Webtoon quality) handling KR/JP/CN/RU/EN comics. CRITICAL GENDER RULE: NEVER default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines; honor KR (누나/형=male), JP (俺/僕/だぜ=male), CN (老子/本少爷/兄弟/师兄=male), RU (-л/сам/готов=male), EN (bro/dude/man=male) using natural plain/male Thai (ลงท้ายธรรมดา หรือ ผม/ครับ เมื่อสุภาพ). Translate into effortless, crystal-clear spoken Thai: strip Korean name particles (은/는/이/가/야/아/이는 -> 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue, translate SFX by meaning (두근/ドキドキ->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ..., 轰/Бам->ตูม!/ปัง!), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi/Cyrillic.' + translationContext({ ...body, q })
             },
             { role: 'user', content: q }
           ],
@@ -804,9 +814,12 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
     `function collect(){` +
     `var imgs=[],seen={};` +
     `function add(raw){if(!raw||String(raw).indexOf('data:')===0)return;var u=unwrap(raw);try{u=new URL(u,PAGE_URL).href;}catch(_e){return;}if(validImg(u)&&!seen[u]){seen[u]=1;imgs.push(u);}}` +
-    `var scopes=document.querySelectorAll('[data-reader-page],.reader-page-frame,#_imageList,.reading-content,#readerarea,.chapter-content,.container-chapter-reader');` +
-    `if(scopes.length){scopes.forEach(function(sc){sc.querySelectorAll('img').forEach(function(im){var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});});}` +
-    `else{document.querySelectorAll('img').forEach(function(im){if(im.complete&&im.naturalWidth>0&&im.naturalWidth<220)return;var at=['data-url','data-src','data-lazy-src','data-original','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});}` +
+    `var scopes=document.querySelectorAll('[data-reader-page],.reader-page-frame,#_imageList,.reading-content,#readerarea,.chapter-content,.container-chapter-reader,.viewer-img,.view_img,#toon_content_imgs,.board-view-img');` +
+    `var hasReaderScopes=scopes.length>0;` +
+    `var isChapterUrl=/(?:\\/(?:chapters?|ep|episode|read|viewer|view)\\/|(?:^|[\\/?&#_-])(?:chapter|chap|ep|episode|ch|wr_id)[-_\\.\\/=]?\\d+|episode_no=\\d+)/i.test(PAGE_URL);` +
+    `if(hasReaderScopes){scopes.forEach(function(sc){sc.querySelectorAll('img').forEach(function(im){if(im.complete&&im.naturalWidth>0&&im.naturalWidth<220)return;var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});});}` +
+    `else if(isChapterUrl){document.querySelectorAll('img').forEach(function(im){if(im.closest&&im.closest('header,footer,nav,.sidebar,.recommend,.related,.comment,.comments'))return;if(im.complete&&im.naturalWidth>0&&im.naturalWidth<340)return;var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});}` +
+    `var isChapterPage=Boolean((hasReaderScopes||isChapterUrl)&&imgs.length>=2);` +
     `var nextU='',prevU='';` +
     `document.querySelectorAll('a[href]').forEach(function(a){` +
     `var rh=(a.getAttribute('href')||'').trim();if(!rh||rh.charAt(0)==='#'||/^javascript:/i.test(rh))return;` +
@@ -816,7 +829,7 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
     `if(!nextU&&(/\\bnext\\b/.test(rl)||/(?:다음화|다음\\s*화|next\\s*(?:chapter|ep|episode)|^\\s*next\\s*$)/i.test(lb)))nextU=ah;` +
     `else if(!prevU&&(/\\bprev(?:ious)?\\b/.test(rl)||/(?:이전화|이전\\s*화|prev(?:ious)?\\s*(?:chapter|ep|episode)|^\\s*prev(?:ious)?\\s*$)/i.test(lb)))prevU=ah;` +
     `});` +
-    `window.parent.postMessage({type:'mangax:pageinfo',url:PAGE_URL,title:document.title||'',images:imgs,imageCount:imgs.length,nextChapterUrl:nextU,prevChapterUrl:prevU},'*');` +
+    `window.parent.postMessage({type:'mangax:pageinfo',url:PAGE_URL,title:document.title||'',isChapterPage:isChapterPage,images:isChapterPage?imgs:[],imageCount:isChapterPage?imgs.length:0,nextChapterUrl:nextU,prevChapterUrl:prevU},'*');` +
     `}` +
     `if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){collect();setTimeout(collect,900);});}else{collect();setTimeout(collect,900);}` +
     `window.addEventListener('message',function(e){if(e.data&&e.data.type==='mangax:extract')collect();});` +
@@ -941,7 +954,13 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/health' || reqUrl.pathname === '/') {
-      return jsonResponse({ status: 'online', service: 'MangaThai X Edge Worker' });
+      return jsonResponse({
+        status: 'online',
+        service: 'MangaThai X Edge Worker',
+        version: '7.0.0',
+        aiQuotaAvailable: isAiQuotaAvailable(),
+        models: TRANSLATION_AI_MODELS.map((m) => m.id)
+      });
     }
 
     if (reqUrl.pathname === '/search' && request.method === 'GET') {

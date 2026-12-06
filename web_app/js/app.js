@@ -245,6 +245,7 @@ function switchTab(tabName) {
   if (tabName === 'settings') {
     refreshStorageInfo();
     refreshOcrCacheInfo();
+    refreshWorkerHealth();
   }
   if (tabName === 'glossary') refreshGlossary();
 }
@@ -684,6 +685,7 @@ function initSettingsUI() {
 
   document.getElementById('setWorkerUrl').addEventListener('change', (e) => {
     saveSettings({ workerUrl: e.target.value.trim() });
+    refreshWorkerHealth();
     showToast('บันทึก Cloudflare Worker URL แล้ว');
   });
 
@@ -742,6 +744,37 @@ async function refreshStorageInfo() {
   const el = document.getElementById('storageEstimateText');
   const est = await getStorageEstimate();
   el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลคำแปลในเครื่อง';
+}
+
+async function refreshWorkerHealth() {
+  const el = document.getElementById('workerHealthStatus');
+  if (!el) return;
+  const workerBase = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+  if (!workerBase) {
+    el.className = 'health-status-pill warn';
+    el.textContent = '⚠️ ยังไม่ได้ระบุ Cloudflare Worker URL';
+    return;
+  }
+  el.className = 'health-status-pill';
+  el.textContent = '⏳ กำลังตรวจสอบ Edge Worker...';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`${workerBase}/health`, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const ver = data?.version ? `v${data.version}` : 'Online';
+    const quotaOk = data?.aiQuotaAvailable !== false;
+    el.className = quotaOk ? 'health-status-pill ok' : 'health-status-pill warn';
+    el.textContent = quotaOk
+      ? `🟢 Edge Worker ${ver} พร้อมใช้งาน 24/7 • AI Quota ปกติ (${(data?.models || []).length || 4} โมเดล)`
+      : `🟡 Edge Worker ${ver} ออนไลน์ (AI Quota กำลังรีเซ็ต — ใช้ GTX สำรองอัตโนมัติ)`;
+  } catch (err) {
+    el.className = 'health-status-pill err';
+    el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function escapeHtml(str) {
@@ -932,11 +965,13 @@ if ('serviceWorker' in navigator) {
 
 async function boot() {
   initSettingsUI();
+  navigator.storage?.persist?.().catch(() => {});
   await ensureDemoChapter().catch((e) => console.warn('demo seed skipped:', e));
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();
   await refreshOcrCacheInfo();
+  refreshWorkerHealth();
   await checkIncomingBookmarklet();
 }
 

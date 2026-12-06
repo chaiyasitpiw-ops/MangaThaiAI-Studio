@@ -220,11 +220,42 @@ async function getCacheEntry(storeName, key) {
   }
 }
 
+async function pruneHalfCaches(db) {
+  for (const sName of ['ocrCache', 'txCache']) {
+    if (!db.objectStoreNames.contains(sName)) continue;
+    await new Promise((resolve) => {
+      const transaction = db.transaction(sName, 'readwrite');
+      const store = transaction.objectStore(sName);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const total = countReq.result || 0;
+        const toDelete = total ? Math.max(1, Math.floor(total * 0.5)) : 0;
+        if (toDelete > 0) {
+          const idx = store.index('updatedAt');
+          let removed = 0;
+          const cursorReq = idx.openCursor();
+          cursorReq.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (cursor && removed < toDelete) {
+              store.delete(cursor.primaryKey);
+              removed++;
+              cursor.continue();
+            }
+          };
+        }
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+      transaction.onabort = () => resolve();
+    });
+  }
+}
+
 async function setCacheEntry(storeName, key, value, maxEntries) {
   if (!key || typeof indexedDB === 'undefined') return;
   try {
     const db = await openDB();
-    await new Promise((resolve, reject) => {
+    const writeOnce = () => new Promise((resolve, reject) => {
       const transaction = db.transaction(storeName, 'readwrite');
       const store = transaction.objectStore(storeName);
       store.put({ key, value, updatedAt: Date.now() });
@@ -247,7 +278,16 @@ async function setCacheEntry(storeName, key, value, maxEntries) {
       };
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
     });
+    try {
+      await writeOnce();
+    } catch (err) {
+      if (err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || ''))) {
+        await pruneHalfCaches(db);
+        await writeOnce().catch(() => {});
+      }
+    }
   } catch {}
 }
 
@@ -264,7 +304,7 @@ export async function getTxCache(key) {
 }
 
 export async function setTxCache(key, value) {
-  return setCacheEntry('txCache', key, value, 2000);
+  return setCacheEntry('txCache', key, value, 3000);
 }
 
 export async function getCachedTranslationCount() {
@@ -342,6 +382,8 @@ export const DEFAULT_SETTINGS = {
   workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (contextual AI + web crawling)
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
   tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
+  speakerGender: 'auto',        // 'auto' | 'male' | 'female'
+  eraseWatermarks: true,        // visually erase site watermarks (TOON/뉴엑스툰/ATOON etc.)
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
   fontSize: 16,                 // 13 - 22
   readingMode: 'webtoon',       // 'webtoon' | 'manga_rtl' | 'manga_ltr'

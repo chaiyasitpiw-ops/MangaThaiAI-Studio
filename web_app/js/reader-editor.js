@@ -21,6 +21,7 @@ import {
 } from './db.js';
 import {
   drawBubbleOnCanvas,
+  eraseWatermarksOnCanvas,
   loadImageElement,
   renderPageToBlob
 } from './canvas-renderer.js';
@@ -193,6 +194,7 @@ export function createReaderEditor({
   const effAutoScrollSpeedLabel = document.getElementById('effAutoScrollSpeedLabel');
   const effAutoScrollSpeedHint = document.getElementById('effAutoScrollSpeedHint');
   const effTapScrollToggle = document.getElementById('effTapScrollToggle');
+  const effEraseWatermarksToggle = document.getElementById('effEraseWatermarksToggle');
   const btnPresetComfort = document.getElementById('btnPresetComfort');
   const btnPresetOledSeamless = document.getElementById('btnPresetOledSeamless');
   const btnPresetShowEditBars = document.getElementById('btnPresetShowEditBars');
@@ -205,6 +207,7 @@ export function createReaderEditor({
   const btnModalLangSwap = document.getElementById('btnModalLangSwap');
   const modalEngineSelect = document.getElementById('modalEngineSelect');
   const modalToneSelect = document.getElementById('modalToneSelect');
+  const modalGenderSelect = document.getElementById('modalGenderSelect');
   const btnModalOpenGlossary = document.getElementById('btnModalOpenGlossary');
   const modalGlossaryMeta = document.getElementById('modalGlossaryMeta');
   const btnModalThemeCycle = document.getElementById('btnModalThemeCycle');
@@ -581,6 +584,7 @@ export function createReaderEditor({
     if (effHideBarsToggle) effHideBarsToggle.checked = Boolean(s.hidePageBars);
     if (effPetToggle) effPetToggle.checked = Boolean(s.mangaPetEnabled);
     if (effTapScrollToggle) effTapScrollToggle.checked = Boolean(s.tapToScroll);
+    if (effEraseWatermarksToggle) effEraseWatermarksToggle.checked = s.eraseWatermarks !== false;
     syncSeamlessClass();
     syncAutoScrollUi();
     syncMascot();
@@ -627,6 +631,7 @@ export function createReaderEditor({
       else modalEngineSelect.value = 'paddle';
     }
     if (modalToneSelect) modalToneSelect.value = s.tone || 'shonen';
+    if (modalGenderSelect) modalGenderSelect.value = state.series?.speakerGender || s.speakerGender || 'auto';
     if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'Midnight';
     const ff = s.fontFamily || 'mali';
     const fz = Number(s.fontSize) || 16;
@@ -972,6 +977,10 @@ export function createReaderEditor({
       const s = getSettings();
       const defaultFont = fontSelect.value || s.fontFamily || 'mali';
       const fontScale = (Number(s.fontSize) || 16) / 16;
+      const eraseWm = !useOrig && s.eraseWatermarks !== false;
+      if (eraseWm && Array.isArray(page.watermarks) && page.watermarks.length) {
+        eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
+      }
       if (!useOrig && page.bubbles && page.bubbles.length) {
         for (const b of page.bubbles) {
           if (!b.hidden) {
@@ -980,7 +989,7 @@ export function createReaderEditor({
         }
       }
       canvas.dataset.painted = '1';
-      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${defaultFont}:${fontScale.toFixed(2)}`;
+      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:wm:${eraseWm ? (page.watermarks?.length || 0) : 0}:${defaultFont}:${fontScale.toFixed(2)}`;
     } catch {
       if (canvas._paintToken !== paintToken) return;
       canvas.dataset.painted = '0';
@@ -1262,6 +1271,7 @@ export function createReaderEditor({
           seriesTitle: series?.title || '',
           chapterTitle: chapter?.title || '',
           tone: series?.tone || settings.tone,
+          speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
           glossary,
           prevContext: prevContext.slice(-8),
           workerUrl: settings.workerUrl,
@@ -1276,9 +1286,10 @@ export function createReaderEditor({
       }
 
       if (!isCurrent()) return false;
+      const pageWatermarks = Array.isArray(result.watermarks) ? result.watermarks : (page.watermarks || []);
       if (result.draft?.missing?.length) {
         if (!page.translated) {
-          const partial = { ...page, bubbles: result.bubbles, width: result.width || page.width,
+          const partial = { ...page, bubbles: result.bubbles, watermarks: pageWatermarks, width: result.width || page.width,
             height: result.height || page.height, translationDraft: result.draft };
           await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
           if (!isCurrent()) return false;
@@ -1295,7 +1306,7 @@ export function createReaderEditor({
       if (!result.bubbles.length && page.translated && page.bubbles?.length) {
         throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
-      const updated = { ...page, bubbles: result.bubbles, translationDraft: null, translated: true,
+      const updated = { ...page, bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
         ocrVersion: CURRENT_OCR_VERSION,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini ? 'gemini' : 'smart_auto' };
@@ -2069,6 +2080,14 @@ export function createReaderEditor({
     onSettingsChanged?.();
   });
 
+  effEraseWatermarksToggle?.addEventListener('change', () => {
+    const checked = Boolean(effEraseWatermarksToggle.checked);
+    saveSettings({ eraseWatermarks: checked });
+    repaintAllPaintedCanvases();
+    showToast(checked ? 'เปิดลบลายน้ำเว็บอัตโนมัติแล้ว' : 'ปิดการลบลายน้ำเว็บแล้ว');
+    onSettingsChanged?.();
+  });
+
   btnPresetComfort?.addEventListener('click', () => {
     brightnessInput.value = 85;
     brightnessVal.textContent = '85%';
@@ -2134,6 +2153,17 @@ export function createReaderEditor({
 
   modalToneSelect?.addEventListener('change', () => {
     saveSettings({ tone: modalToneSelect.value });
+    onSettingsChanged?.();
+  });
+
+  modalGenderSelect?.addEventListener('change', async () => {
+    const val = modalGenderSelect.value || 'auto';
+    saveSettings({ speakerGender: val });
+    if (state.series) {
+      state.series = await saveSeries({ ...state.series, speakerGender: val });
+    }
+    const labels = { auto: 'อัตโนมัติ (ตามต้นฉบับ)', male: 'ล็อกเพศชาย (ไม่หลุดค่ะ/คะ)', female: 'ล็อกเพศหญิง' };
+    showToast(`ตั้งค่าเสียงตัวเอก: ${labels[val] || val}`);
     onSettingsChanged?.();
   });
 
@@ -2271,7 +2301,9 @@ export function createReaderEditor({
     const blob = await renderPageToBlob(src, state.editingBubbles, {
       defaultFont: fontSelect.value || s.fontFamily || 'mali',
       fontScale: (Number(s.fontSize) || 16) / 16,
-      mimeType: 'image/png'
+      mimeType: 'image/png',
+      watermarks: page.watermarks || [],
+      eraseWatermarks: s.eraseWatermarks !== false
     });
     triggerDownload(blob, `mangathai_page_${state.editingPageIndex + 1}.png`);
     showToast('บันทึกรูป PNG เรียบร้อย!');

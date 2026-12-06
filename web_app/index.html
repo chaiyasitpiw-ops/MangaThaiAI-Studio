@@ -262,6 +262,7 @@
       <div class="panel">
         <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน • ไม่หลับ 24 ชม.)</label>
         <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
+        <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v7.0.0...</div>
         <div class="help-box">
           • ลิงก์ <b>MangaDex</b> ใช้งานได้ทันทีโดยไม่ต้องตั้งค่า Worker<br>
           • สำหรับเว็บมังงะทั่วไป Worker จะช่วยดึงภาพครบทุกหน้า + ปก + ลิงก์ตอนถัดไปให้อัตโนมัติ<br>
@@ -440,36 +441,7 @@
       </div>
     </div>
 
-    <!-- Floating + Speed-Dial FAB & Menu (IMG_2412 / IMG_2413) -->
-    <div id="readerFabWrap" class="reader-fab-wrap">
-      <div id="readerFabMenu" class="reader-fab-menu" aria-hidden="true">
-        <div class="fab-quick-card">
-          <button id="btnFabEffects" class="fab-quick-item" type="button">
-            <span class="fab-quick-ico fab-ico-purple">🪄</span>
-            <span>เอฟเฟกต์</span>
-          </button>
-          <button id="btnFabSettings" class="fab-quick-item" type="button">
-            <span class="fab-quick-ico fab-ico-teal">⚙️</span>
-            <span>ตั้งค่า</span>
-          </button>
-          <button id="btnFabEditPage" class="fab-quick-item" type="button">
-            <span class="fab-quick-ico fab-ico-indigo">✏️</span>
-            <span>แก้บับเบิล</span>
-          </button>
-        </div>
-        <div class="fab-action-row">
-          <button id="btnFabFullScanLabel" class="fab-label-pill" type="button">สแกนแบบเต็มบริบท</button>
-          <button id="btnFabFullScan" class="fab-tile fab-tile-coral" type="button" aria-label="สแกนแบบเต็มบริบท">✨</button>
-        </div>
-        <div class="fab-action-row">
-          <button id="btnFabStartScanLabel" class="fab-label-pill" type="button">เริ่มสแกน</button>
-          <button id="btnFabStartScan" class="fab-tile fab-tile-purple" type="button" aria-label="เริ่มสแกน">▣</button>
-        </div>
-      </div>
-      <button id="btnReaderFab" class="reader-fab-btn" type="button" aria-label="เมนูเครื่องมือ">+</button>
-    </div>
-
-    <!-- MangaX Browser-Style Bottom Bar (IMG_2412) -->
+    <!-- MangaX Browser-Style Bottom Bar (Docked controls, zero floating artwork obstruction) -->
     <div class="reader-bottom">
       <div id="readerSettingsDrawer" class="reader-settings-drawer">
         <div class="slider-row">
@@ -512,6 +484,34 @@
           <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
         </div>
         <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
+        <!-- Docked + Quick-Menu Trigger & Popup Menu (zero floating overlay) -->
+        <div id="readerFabWrap" class="reader-fab-wrap">
+          <div id="readerFabMenu" class="reader-fab-menu" aria-hidden="true">
+            <div class="fab-quick-card">
+              <button id="btnFabEffects" class="fab-quick-item" type="button">
+                <span class="fab-quick-ico fab-ico-purple">🪄</span>
+                <span>เอฟเฟกต์</span>
+              </button>
+              <button id="btnFabSettings" class="fab-quick-item" type="button">
+                <span class="fab-quick-ico fab-ico-teal">⚙️</span>
+                <span>ตั้งค่า</span>
+              </button>
+              <button id="btnFabEditPage" class="fab-quick-item" type="button">
+                <span class="fab-quick-ico fab-ico-indigo">✏️</span>
+                <span>แก้บับเบิล</span>
+              </button>
+            </div>
+            <div class="fab-action-row">
+              <button id="btnFabFullScanLabel" class="fab-label-pill" type="button">สแกนแบบเต็มบริบท</button>
+              <button id="btnFabFullScan" class="fab-tile fab-tile-coral" type="button" aria-label="สแกนแบบเต็มบริบท">✨</button>
+            </div>
+            <div class="fab-action-row">
+              <button id="btnFabStartScanLabel" class="fab-label-pill" type="button">เริ่มสแกน</button>
+              <button id="btnFabStartScan" class="fab-tile fab-tile-purple" type="button" aria-label="เริ่มสแกน">▣</button>
+            </div>
+          </div>
+          <button id="btnReaderFab" class="reader-fab-btn" type="button" aria-label="เมนูเครื่องมือ">+</button>
+        </div>
       </div>
 
       <div class="reader-bottom-row">
@@ -624,6 +624,21 @@
               <span class="mx-slider"></span>
             </label>
           </div>
+
+          <div class="effect-row">
+            <div class="effect-ico effect-ico-purple">🧼</div>
+            <div class="effect-body">
+              <div class="effect-title-row">
+                <strong>ลบโลโก้/ลายน้ำเว็บอัตโนมัติ</strong>
+                <span class="official-badge">✓ Official</span>
+              </div>
+              <p>เนียนตา · ลบลายน้ำและโลโก้เว็บ (เช่น TOON / นิวเอ็กซ์툰) ออกจากภาพให้สะอาด</p>
+            </div>
+            <label class="mx-switch" aria-label="ลบโลโก้/ลายน้ำเว็บอัตโนมัติ">
+              <input id="effEraseWatermarksToggle" type="checkbox" checked>
+              <span class="mx-slider"></span>
+            </label>
+          </div>
         </div>
 
         <div id="effectsListAll" class="effects-list" style="display:none;">
@@ -708,6 +723,19 @@
                     <option value="shojo">🌸 Romance (โรแมนซ์)</option>
                     <option value="seinen">🕵️ Dark (ดาร์ก/ซีเน็น)</option>
                     <option value="comedy">😂 Comedy (ตลก)</option>
+                  </select>
+                </div>
+                <span class="mx-chev">›</span>
+              </div>
+
+              <div class="mx-group-row">
+                <div class="mx-row-ico mx-ico-violet">🗣️</div>
+                <div class="mx-group-text">
+                  <strong>เพศตัวเอก / เสียงพูด</strong>
+                  <select id="modalGenderSelect" class="mx-sub-select" aria-label="เพศตัวเอก / เสียงพูด">
+                    <option value="auto">🤖 อัตโนมัติ (ตามต้นฉบับ)</option>
+                    <option value="male">👨 ล็อกเพศชาย (ผม/ครับ/ไม่หลุดค่ะ)</option>
+                    <option value="female">👩 ล็อกเพศหญิง (หนู/ค่ะ)</option>
                   </select>
                 </div>
                 <span class="mx-chev">›</span>
@@ -810,8 +838,6 @@
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหาและอ่านเว็บ">
     <div class="browser-topbar">
-      <button id="btnBrowserBack" type="button" class="browser-icon-btn" title="ย้อนกลับ" aria-label="ย้อนกลับ">◀</button>
-      <button id="btnBrowserForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า" aria-label="ไปข้างหน้า">▶</button>
       <form id="browserAddressForm" class="browser-address-form">
         <span class="browser-lock">🔎</span>
         <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาหรือพิมพ์ URL เว็บมังงะ...">
@@ -828,11 +854,11 @@
         <div id="browserSearchResults" class="browser-search-results"></div>
       </div>
       <div id="browserWebView" class="browser-web-view" style="display:none;"></div>
+    </div>
 
-      <div id="browserChapterBanner" class="browser-chapter-banner" style="display:none;">
-        <span id="browserChapterBannerText">พบตอนมังงะ • กดเพื่อแปลเป็นไทยทั้งตอน</span>
-        <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งตอน</button>
-      </div>
+    <div id="browserChapterBanner" class="browser-chapter-banner" style="display:none;">
+      <span id="browserChapterBannerText">พบตอนมังงะ • กดเพื่อแปลเป็นไทยทั้งตอน</span>
+      <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งตอน</button>
     </div>
 
     <div class="browser-bottom-bar">

@@ -763,17 +763,15 @@ function getCompactGlossary(glossary) {
     .map((g) => ({ source: String(g.source).trim(), target: String(g.target).trim() }));
 }
 
-function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText) {
+function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender = 'auto') {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v4|${langKey}|${tone}|${glossarySig}|${normalizedText}`;
+  return `tx_v5|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
   const s = String(text || '');
   if (!s) return false;
-  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s)) return true;
-  if (String(langKey || '').toLowerCase() === 'ru' && /[\u0400-\u04FF]/.test(s)) return true;
-  return false;
+  return /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s);
 }
 
 function needsThaiOutput(src) {
@@ -814,7 +812,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    return `ocr_v2_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    return `ocr_v3_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
   } finally {
@@ -834,7 +832,8 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
   if (!navigator.onLine) return preGlossary;
 
   const compactGlossary = getCompactGlossary(glossary);
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized);
+  const speakerGender = meta?.speakerGender || 'auto';
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender);
   if (translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
     if (cached && !hasSourceScriptLeak(cached, sourceLang)) return cached;
@@ -858,6 +857,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
           sl: gtxSl,
           tl: 'th',
           tone,
+          speakerGender,
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
@@ -903,6 +903,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const pendingTexts = [];
   const pendingCacheKeys = [];
   const compactGlossary = getCompactGlossary(glossary);
+  const speakerGender = meta?.speakerGender || 'auto';
 
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeSourceForLang(texts[i], sourceLang);
@@ -912,7 +913,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized);
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender);
     if (translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       if (cached && !hasSourceScriptLeak(cached, sourceLang)) {
@@ -964,6 +965,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             sl: gtxSl,
             tl: 'th',
             tone,
+            speakerGender,
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
@@ -1060,6 +1062,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     seriesTitle = '',
     chapterTitle = '',
     tone = 'shonen',
+    speakerGender = 'auto',
     glossary = [],
     prevContext = [],
     workerUrl = '',
@@ -1072,7 +1075,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const meta = {
     seriesTitle: (seriesTitle || titleHint || '').trim(),
-    chapterTitle: (chapterTitle || '').trim()
+    chapterTitle: (chapterTitle || '').trim(),
+    speakerGender: speakerGender || 'auto'
   };
 
   const img = await loadImageElement(srcOrBlob);
@@ -1081,9 +1085,21 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  const version = JSON.stringify([langKey, tone, cloudBase, spaceUrl, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, cloudBase, spaceUrl, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
-    return finishThaiBubbles(resume.missing, resume.ready, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, onProgress });
+    return finishThaiBubbles(resume.missing, resume.ready, {
+      imgW,
+      imgH,
+      langKey,
+      tone,
+      glossary,
+      cloudBase,
+      prevContext,
+      meta,
+      version,
+      watermarks: Array.isArray(resume.watermarks) ? resume.watermarks : [],
+      onProgress
+    });
   }
 
   // Optional Free Hugging Face Space backend
@@ -1112,17 +1128,22 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         all.push({ ...b, ymin: Math.round(fy0), ymax: Math.round(fy1) });
       }
     }
-    return { bubbles: all, width: imgW, height: imgH };
+    return { bubbles: all, watermarks: [], width: imgW, height: imgH };
   }
 
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
   if (!force && imageHashKey) {
-    const cachedRegions = await getOcrCache(imageHashKey);
-    if (Array.isArray(cachedRegions) && cachedRegions.length) {
+    const cachedOcr = await getOcrCache(imageHashKey);
+    const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
+    const cachedWatermarks = Array.isArray(cachedOcr?.watermarks) ? cachedOcr.watermarks : [];
+    if (Array.isArray(cachedRegions) && (cachedRegions.length || cachedWatermarks.length)) {
+      if (!cachedRegions.length) {
+        return { bubbles: [], watermarks: cachedWatermarks, width: imgW, height: imgH };
+      }
       return finishThaiBubbles(
         cachedRegions.map((r, i) => ({ ...r, id: r.id || `px_${i}`, thai: '' })),
         [],
-        { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, onProgress }
+        { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks: cachedWatermarks, onProgress }
       );
     }
   }
@@ -1133,14 +1154,17 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     try {
       const paddleRes = await recognizePageWithPaddle(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
-      if (imageHashKey && regions.length) setOcrCache(imageHashKey, regions).catch(() => {});
+      const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
+      if (imageHashKey && (regions.length || watermarks.length)) {
+        setOcrCache(imageHashKey, { regions, watermarks }).catch(() => {});
+      }
       if (!regions.length) {
-        return { bubbles: [], width: imgW, height: imgH };
+        return { bubbles: [], watermarks, width: imgW, height: imgH };
       }
       return finishThaiBubbles(
         regions.map((r) => ({ ...r, thai: '' })),
         [],
-        { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, onProgress }
+        { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress }
       );
     } catch (err) {
       paddleFailed = true;
@@ -1312,7 +1336,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     if (paddleFailed) {
       throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
     }
-    return { bubbles: [], width: imgW, height: imgH };
+    return { bubbles: [], watermarks: [], width: imgW, height: imgH };
   }
 
   const localized = ocrHits.map(({ reg, text, thai }, i) => ({
@@ -1327,13 +1351,13 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     bgColor: reg.bgColor,
     textColor: reg.textColor
   }));
-  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, localized).catch(() => {});
-  return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, onProgress });
+  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks: [] }).catch(() => {});
+  return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks: [], onProgress });
 }
 
 const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
-async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, onProgress }) {
+async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, watermarks = [], onProgress }) {
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
   const cleanForOrig = (value, orig) =>
     typeof value === 'string' &&
@@ -1373,11 +1397,13 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     }
   }
   ready.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
+  const safeWatermarks = Array.isArray(watermarks) ? watermarks : [];
   return {
     bubbles: ready,
+    watermarks: safeWatermarks,
     width: imgW,
     height: imgH,
-    draft: missing.length ? { version, missing, ready } : null
+    draft: missing.length ? { version, missing, ready, watermarks: safeWatermarks } : null
   };
 }
 

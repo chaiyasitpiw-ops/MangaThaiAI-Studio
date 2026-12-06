@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableTranslationError } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
-import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions } from '../web_app/js/ocr-paddle.js';
+import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions } from '../web_app/js/ocr-paddle.js';
 import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
 import worker from '../cloudflare_worker/worker.js';
@@ -339,9 +339,37 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.ok(browseHtml.includes('data-mangax-bridge="1"'));
     assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
     assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
+    assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('hasReaderScopes'), 'Expected v7.0 strict isChapterPage bridge');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v7.0.0
+{
+  const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.status, 'online');
+  assert.equal(health.version, '7.0.0');
+  assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
+
+  const rawLines = [
+    { x0: 480, y0: 40, x1: 590, y1: 70, text: 'TOON' },
+    { x0: 475, y0: 74, x1: 610, y1: 100, text: '뉴엑스툰' },
+    { x0: 120, y0: 320, x1: 280, y1: 370, text: '누나, 일어났어?' },
+    // Second watermark adjacent to a dialogue bubble on the left -> left expansion must clamp to protect dialogue!
+    { x0: 360, y0: 600, x1: 470, y1: 636, text: 'ATOON' },
+    { x0: 160, y0: 595, x1: 320, y1: 642, text: '조심해!' }
+  ];
+  const dialogues = [
+    { x0: 110, y0: 310, x1: 290, y1: 380, text: '누나, 일어났어?' },
+    { x0: 150, y0: 590, x1: 328, y1: 650, text: '조심해!' }
+  ];
+  const wms = extractWatermarkRegions(rawLines, 720, 1200, dialogues);
+  assert.equal(wms.length, 2, `Expected 2 merged watermark boxes, got ${JSON.stringify(wms)}`);
+  assert.ok(wms[0].x0 < 475 - 30, `Expected leftward mascot expansion on clear TOON logo, got x0=${wms[0].x0}`);
+  assert.ok(wms[1].x0 >= 328, `Expected watermark left expansion clamped safely outside dialogue right edge 328, got x0=${wms[1].x0}`);
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.0 /health & bridge, watermark extraction, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');

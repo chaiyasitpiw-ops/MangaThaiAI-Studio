@@ -3366,5 +3366,98 @@ body.overlay-active .bottom-nav {
   padding: calc(106px + var(--safe-top)) 0 calc(116px + var(--safe-bottom));
 }
 
+/* ─── MangaThai X v7.0 — Docked Controls (Zero Floating Buttons) + Health Status ─── */
+
+.reader-address-strip .reader-fab-wrap,
+.reader-overlay.chrome-hidden .reader-address-strip .reader-fab-wrap {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  pointer-events: auto;
+  opacity: 1;
+  z-index: 30;
+}
+
+.reader-address-strip .reader-fab-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(184, 110, 255, 0.55);
+  background: rgba(168, 85, 247, 0.16);
+  color: #f5f3ff;
+  font-size: 18px;
+  font-weight: 500;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.reader-address-strip .reader-fab-wrap.open .reader-fab-btn {
+  transform: rotate(45deg);
+  background: #7c3aed;
+  border-color: #c084fc;
+  color: #ffffff;
+}
+
+.reader-address-strip .reader-fab-menu {
+  position: fixed;
+  right: 12px;
+  bottom: calc(112px + var(--safe-bottom));
+  z-index: 160;
+}
+
+.browser-chapter-banner {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: 5;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top: 1px solid rgba(184, 110, 255, 0.45);
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.health-status-pill {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.health-status-pill.ok {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #86efac;
+}
+
+.health-status-pill.warn {
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.35);
+  color: #fde047;
+}
+
+.health-status-pill.err {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+
 
 

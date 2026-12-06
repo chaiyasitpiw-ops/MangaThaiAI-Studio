@@ -678,16 +678,47 @@ export function loadImageElement(srcOrBlob) {
 }
 
 /**
+ * Visually erase detected site watermarks/logos on a page canvas before drawing Thai dialogue.
+ */
+export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
+  if (!ctx || !Array.isArray(watermarks) || !watermarks.length || !imgW || !imgH) return 0;
+  let erased = 0;
+  for (const wm of watermarks) {
+    if (!wm) continue;
+    const x = Math.max(0, Math.floor((Number(wm.xmin || 0) / 1000) * imgW));
+    const y = Math.max(0, Math.floor((Number(wm.ymin || 0) / 1000) * imgH));
+    const w = Math.min(imgW - x, Math.ceil(((Number(wm.xmax || 0) - Number(wm.xmin || 0)) / 1000) * imgW));
+    const h = Math.min(imgH - y, Math.ceil(((Number(wm.ymax || 0) - Number(wm.ymin || 0)) / 1000) * imgH));
+    if (w < 4 || h < 4) continue;
+    if (w > imgW * 0.65 && h > imgH * 0.25) continue;
+    eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless');
+    erased++;
+  }
+  return erased;
+}
+
+/**
  * Render an entire manga page with all bubbles baked into a PNG/JPEG Blob (for sharing or CBZ export).
  */
 export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
-  const { defaultFont = 'mali', fontScale = 1, mimeType = 'image/jpeg', quality = 0.92 } = options;
+  const {
+    defaultFont = 'mali',
+    fontScale = 1,
+    mimeType = 'image/jpeg',
+    quality = 0.92,
+    watermarks = [],
+    eraseWatermarks = true
+  } = options;
   const img = await loadImageElement(srcOrBlob);
   const canvas = document.createElement('canvas');
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
+
+  if (eraseWatermarks && Array.isArray(watermarks) && watermarks.length) {
+    eraseWatermarksOnCanvas(ctx, watermarks, canvas.width, canvas.height);
+  }
 
   for (const b of bubbles) {
     if (!b.hidden) {

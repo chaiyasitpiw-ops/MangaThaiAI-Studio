@@ -104,6 +104,7 @@ function createFreshTab(overrides = {}) {
     historyIndex: -1,
     searchResults: [],
     detectedImages: [],
+    isChapterPage: false,
     detectedNextUrl: '',
     detectedPrevUrl: '',
     blocked: false,
@@ -168,6 +169,7 @@ export function createBrowserTabs({
           const tabs = parsed.tabs.slice(0, MAX_TABS).map((t) => createFreshTab({
             ...t,
             detectedImages: [],
+            isChapterPage: false,
             detectedNextUrl: '',
             detectedPrevUrl: '',
             blocked: false
@@ -261,14 +263,20 @@ export function createBrowserTabs({
     if (btnBottomBack) btnBottomBack.disabled = !canBack;
     if (btnBottomForward) btnBottomForward.disabled = !canForward;
     if (btnReload) btnReload.disabled = !tab || tab.mode === 'home';
-    if (btnTranslatePage) btnTranslatePage.disabled = !tab || tab.mode !== 'web' || !tab.url;
+    if (btnTranslatePage) {
+      const canTranslate = Boolean(tab && tab.mode === 'web' && tab.url);
+      btnTranslatePage.disabled = !canTranslate;
+      btnTranslatePage.textContent = (tab?.isChapterPage && (tab?.detectedImages?.length || 0) >= 2)
+        ? `✨ แปลตอนนี้ (${tab.detectedImages.length})`
+        : '✨ แปลหน้านี้';
+    }
   }
 
   function syncChapterBanner(tab) {
     if (!chapterBanner || !chapterBannerText) return;
     const count = tab?.mode === 'web' && !tab.blocked ? (tab.detectedImages?.length || 0) : 0;
-    if (count >= 2) {
-      chapterBannerText.textContent = `พบ ${count} รูปมังงะในหน้านี้ • กดเพื่อแปลเป็นไทยทั้งตอน`;
+    if (tab?.isChapterPage && count >= 2) {
+      chapterBannerText.textContent = `พบตอนมังงะ (${count} หน้า) • กดเพื่อแปลเป็นไทยทั้งตอน`;
       chapterBanner.style.display = 'flex';
     } else {
       chapterBanner.style.display = 'none';
@@ -476,6 +484,7 @@ export function createBrowserTabs({
     tab.url = '';
     tab.title = `ค้นหา: ${q}`;
     tab.detectedImages = [];
+    tab.isChapterPage = false;
     tab.detectedNextUrl = '';
     tab.detectedPrevUrl = '';
     tab.blocked = false;
@@ -534,6 +543,7 @@ export function createBrowserTabs({
     tab.query = '';
     tab.title = tab.url === cleanUrl && tab.title && tab.title !== 'แท็บใหม่' ? tab.title : host;
     tab.detectedImages = [];
+    tab.isChapterPage = false;
     tab.detectedNextUrl = '';
     tab.detectedPrevUrl = '';
     tab.blocked = false;
@@ -687,6 +697,8 @@ export function createBrowserTabs({
       tab.title = 'แท็บใหม่';
       tab.url = '';
       tab.query = '';
+      tab.detectedImages = [];
+      tab.isChapterPage = false;
       saveState();
       syncActiveView();
     }
@@ -856,6 +868,9 @@ export function createBrowserTabs({
       }
       if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);
       targetTab.detectedImages = Array.isArray(data.images) ? data.images : [];
+      targetTab.isChapterPage = typeof data.isChapterPage === 'boolean'
+        ? data.isChapterPage
+        : (classifyOmniboxInput(targetTab.url).kind === 'chapter' && targetTab.detectedImages.length >= 2);
       targetTab.detectedNextUrl = data.nextChapterUrl || '';
       targetTab.detectedPrevUrl = data.prevChapterUrl || '';
       targetTab.blocked = false;
@@ -868,6 +883,7 @@ export function createBrowserTabs({
       renderTabsModal();
     } else if (data.type === 'mangax:blocked') {
       targetTab.blocked = true;
+      targetTab.isChapterPage = false;
       targetTab.detectedImages = [];
       if (targetTab.id === state.activeTabId) {
         setLoadingProgress(false);

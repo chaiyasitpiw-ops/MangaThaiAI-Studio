@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v6.1 (Clean Reader Dock + Clear Page Progress + Natural Thai AI)
-const CACHE_NAME = 'mangathai-x-v6.1.0';
+// MangaThai X — Offline-First Service Worker v7.0 (5-Lang Gender AI + Visual Watermark Erasure + Docked UI)
+const CACHE_NAME = 'mangathai-x-v7.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',

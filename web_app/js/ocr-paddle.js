@@ -292,6 +292,128 @@ function isWatermarkText(text) {
 }
 
 /**
+ * Extract bounding boxes of detected site watermarks (plus paired logo tags and adjacent mascot icon)
+ * so canvas rendering can seamlessly erase them without disturbing actual comic dialogue.
+ */
+export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialogueBoxes = []) {
+  if (!Array.isArray(rawLines) || !rawLines.length) return [];
+
+  const matched = new Set();
+  rawLines.forEach((line, idx) => {
+    if (!isWatermarkText(line?.text)) return;
+    matched.add(idx);
+    const lx0 = line.x0 ?? 0;
+    const lx1 = line.x1 ?? 0;
+    const ly0 = line.y0 ?? 0;
+    const ly1 = line.y1 ?? 0;
+    rawLines.forEach((other, j) => {
+      if (j === idx || matched.has(j) || !other) return;
+      const oh = (other.y1 ?? 0) - (other.y0 ?? 0);
+      if (oh > 44) return;
+      const xOverlap = Math.min(lx1, other.x1 ?? 0) - Math.max(lx0, other.x0 ?? 0);
+      const minW = Math.max(1, Math.min(lx1 - lx0, (other.x1 ?? 0) - (other.x0 ?? 0)));
+      const yGap = Math.max(0, Math.max(ly0, other.y0 ?? 0) - Math.min(ly1, other.y1 ?? 0));
+      if (xOverlap >= minW * 0.25 && yGap <= 22) {
+        matched.add(j);
+      }
+    });
+  });
+
+  if (!matched.size) return [];
+
+  const items = [...matched].map((idx) => {
+    const l = rawLines[idx];
+    return {
+      x0: Number(l.x0) || 0,
+      y0: Number(l.y0) || 0,
+      x1: Number(l.x1) || 0,
+      y1: Number(l.y1) || 0,
+      text: String(l.text || '').trim()
+    };
+  }).filter((l) => l.x1 > l.x0 && l.y1 > l.y0);
+
+  const merged = [];
+  const used = new Array(items.length).fill(false);
+  for (let i = 0; i < items.length; i++) {
+    if (used[i]) continue;
+    used[i] = true;
+    const cur = { ...items[i], texts: [items[i].text] };
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let j = 0; j < items.length; j++) {
+        if (used[j]) continue;
+        const o = items[j];
+        const xGap = Math.max(0, Math.max(cur.x0, o.x0) - Math.min(cur.x1, o.x1));
+        const yGap = Math.max(0, Math.max(cur.y0, o.y0) - Math.min(cur.y1, o.y1));
+        if (xGap <= 36 && yGap <= 26) {
+          cur.x0 = Math.min(cur.x0, o.x0);
+          cur.y0 = Math.min(cur.y0, o.y0);
+          cur.x1 = Math.max(cur.x1, o.x1);
+          cur.y1 = Math.max(cur.y1, o.y1);
+          if (o.text) cur.texts.push(o.text);
+          used[j] = true;
+          changed = true;
+        }
+      }
+    }
+    merged.push({ x0: cur.x0, y0: cur.y0, x1: cur.x1, y1: cur.y1, text: cur.texts.join(' ') });
+  }
+
+  const dBoxes = (Array.isArray(dialogueBoxes) ? dialogueBoxes : [])
+    .map((d) => ({
+      x0: Number(d.x0 ?? 0),
+      y0: Number(d.y0 ?? 0),
+      x1: Number(d.x1 ?? 0),
+      y1: Number(d.y1 ?? 0),
+      area: Math.max(1, (Number(d.x1 ?? 0) - Number(d.x0 ?? 0)) * (Number(d.y1 ?? 0) - Number(d.y0 ?? 0)))
+    }))
+    .filter((d) => d.x1 > d.x0 && d.y1 > d.y0);
+
+  const out = [];
+  for (const box of merged) {
+    let x0 = box.x0;
+    let y0 = box.y0;
+    let x1 = box.x1;
+    let y1 = box.y1;
+    const bh = Math.max(8, y1 - y0);
+
+    if (/(?:toon|뉴엑스|노엑스|유엑스|에툰)/i.test(box.text)) {
+      const expandLeft = Math.round(Math.min(110, bh * 1.15));
+      let candX0 = Math.max(0, x0 - expandLeft);
+      for (const db of dBoxes) {
+        const yOverlap = Math.min(y1 + 5, db.y1) - Math.max(y0 - 5, db.y0);
+        if (yOverlap > 0 && db.x1 <= x0 && db.x1 + 6 > candX0) {
+          candX0 = Math.max(candX0, Math.min(x0, db.x1 + 6));
+        }
+      }
+      x0 = candX0;
+    }
+
+    const padX = 6;
+    const padY = 5;
+    x0 = Math.max(0, Math.floor(x0 - padX));
+    y0 = Math.max(0, Math.floor(y0 - padY));
+    x1 = Math.min(imgW, Math.ceil(x1 + padX));
+    y1 = Math.min(imgH, Math.ceil(y1 + padY));
+    if (x1 <= x0 + 4 || y1 <= y0 + 4) continue;
+
+    const touchesDialogue = dBoxes.some((db) => {
+      const ix0 = Math.max(x0, db.x0);
+      const iy0 = Math.max(y0, db.y0);
+      const ix1 = Math.min(x1, db.x1);
+      const iy1 = Math.min(y1, db.y1);
+      if (ix1 <= ix0 || iy1 <= iy0) return false;
+      return ((ix1 - ix0) * (iy1 - iy0)) / db.area > 0.15;
+    });
+    if (touchesDialogue) continue;
+
+    out.push({ x0, y0, x1, y1, text: box.text });
+  }
+  return out;
+}
+
+/**
  * Filter detected OCR lines: remove site watermarks (+ paired logo labels),
  * wall-clock/stray numbers, pure punctuation, low-confidence background noise,
  * short Latin background props in CJK manga, and giant distorted SFX while keeping
@@ -1264,6 +1386,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
 
   const slices = buildSmartSlices(img);
   const pageGroups = [];
+  const pageWatermarks = [];
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
     const { y, h } = slices[sIdx];
@@ -1320,6 +1443,27 @@ export async function recognizePageWithPaddle(img, options = {}) {
       imgData: sliceImgData
     });
 
+    const sliceWms = extractWatermarkRegions(rawLines, imgW, h, grouped);
+    for (const wm of sliceWms) {
+      const fy0 = y + wm.y0;
+      const fy1 = y + wm.y1;
+      const area = Math.max(1, (wm.x1 - wm.x0) * (fy1 - fy0));
+      const candWm = { x0: wm.x0, y0: fy0, x1: wm.x1, y1: fy1, text: wm.text, area };
+      const dupIdx = pageWatermarks.findIndex((prev) => {
+        const ix0 = Math.max(candWm.x0, prev.x0);
+        const iy0 = Math.max(candWm.y0, prev.y0);
+        const ix1 = Math.min(candWm.x1, prev.x1);
+        const iy1 = Math.min(candWm.y1, prev.y1);
+        if (ix1 <= ix0 || iy1 <= iy0) return false;
+        return ((ix1 - ix0) * (iy1 - iy0)) / Math.min(candWm.area, prev.area) >= 0.35;
+      });
+      if (dupIdx === -1) {
+        pageWatermarks.push(candWm);
+      } else if (candWm.area > pageWatermarks[dupIdx].area) {
+        pageWatermarks[dupIdx] = candWm;
+      }
+    }
+
     for (const g of grouped) {
       const fy0 = y + g.y0;
       const fy1 = y + g.y1;
@@ -1375,8 +1519,18 @@ export async function recognizePageWithPaddle(img, options = {}) {
     }))
     .filter((b) => b.ymax > b.ymin + 3 && b.xmax > b.xmin + 3);
 
+  const watermarks = pageWatermarks
+    .map((wm) => ({
+      xmin: Math.max(0, Math.min(997, Math.floor((wm.x0 / imgW) * 1000))),
+      ymin: Math.max(0, Math.min(997, Math.floor((wm.y0 / imgH) * 1000))),
+      xmax: Math.max(3, Math.min(1000, Math.ceil((wm.x1 / imgW) * 1000))),
+      ymax: Math.max(3, Math.min(1000, Math.ceil((wm.y1 / imgH) * 1000))),
+      text: wm.text
+    }))
+    .filter((w) => w.xmax > w.xmin + 2 && w.ymax > w.ymin + 2);
+
   const regions = resolveBubbleCollisions(normalized);
-  return { regions, width: imgW, height: imgH };
+  return { regions, watermarks, width: imgW, height: imgH };
 }
 
 /**
