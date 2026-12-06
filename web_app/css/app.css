@@ -2521,18 +2521,40 @@ button {
 }
 
 .mx-inline-select {
-  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+  background-color: #262632;
+  background-image: linear-gradient(45deg, transparent 50%, #94a3b8 50%), linear-gradient(135deg, #94a3b8 50%, transparent 50%);
+  background-position: calc(100% - 8px) 50%, calc(100% - 3px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
   border: none;
   color: #f8fafc;
   font-size: 12.5px;
   font-weight: 600;
   width: 100%;
+  padding: 2px 16px 2px 0;
   outline: none;
 }
 
 .mx-inline-select option {
   background: #262632;
   color: #f8fafc;
+}
+
+.mx-modal-surface .select-input {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+  background-color: #262632;
+  background-image: linear-gradient(45deg, transparent 50%, #94a3b8 50%), linear-gradient(135deg, #94a3b8 50%, transparent 50%);
+  background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding-right: 24px;
 }
 
 .mx-lang-th .mx-th-value {

@@ -283,18 +283,22 @@ export async function getCachedTranslationCount() {
 }
 
 export async function clearTranslationCaches() {
-  if (typeof indexedDB === 'undefined') return;
+  if (typeof indexedDB === 'undefined') return 0;
   try {
+    const before = await getCachedTranslationCount();
     const db = await openDB();
     const stores = ['txCache', 'ocrCache'].filter((name) => db.objectStoreNames.contains(name));
-    if (!stores.length) return;
+    if (!stores.length) return 0;
     await new Promise((resolve) => {
       const transaction = db.transaction(stores, 'readwrite');
       for (const s of stores) transaction.objectStore(s).clear();
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => resolve();
     });
-  } catch {}
+    return before;
+  } catch {
+    return 0;
+  }
 }
 
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
