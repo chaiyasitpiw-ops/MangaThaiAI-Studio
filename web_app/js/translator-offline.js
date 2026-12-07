@@ -802,6 +802,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
   }
 
+  let cropIncomplete = false;
   try {
     if (cloudBase && detectedRegions.length >= 8) {
       const groups = [];
@@ -813,6 +814,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
     }
     if (!hits.some(Boolean) && !storyFound && !coverageUncertain) return resolveSilence(checkedArtwork || await resolveEmptyPage());
+  } catch (error) {
+    // A timed-out crop should not veto text the separate story scan already read.
+    // Still require another OCR pass; do not claim complete coverage.
+    if (!cloudBase || !retryableTranslationError(error) || (!storyFound && !hits.some(Boolean))) throw error;
+    cropIncomplete = true;
   } finally {
     freeSlices();
   }
@@ -830,7 +836,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     hasThai(b.thai) && hasFaithfulQuantities(b.original, b.thai)).map(b => [b.original, b.thai]));
   for (const bubble of merged) if (tried.has(bubble.original)) bubble.thai = tried.get(bubble.original);
   const finished = await finishThaiBubbles(merged, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
-  return coverageUncertain ? rememberCoverage(finished) : finished;
+  return coverageUncertain || cropIncomplete ? rememberCoverage(finished) : finished;
 }
 
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);

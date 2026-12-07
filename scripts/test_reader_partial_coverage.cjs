@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
     const line={text:'The door is locked.',bbox:[100,100,450,300]};
     const caption={text:'You have found 12 potions.',bbox:[480,550,870,700]};
     const removable={text:'Take the shield.',bbox:[220,760,480,870]};
-    let scans=0, translations=0, phase=0;
+    let scans=0, translations=0, cropCalls=0, phase=0;
     await page.route(url+'/**', async route=>{
       if (route.request().method()==='OPTIONS') return route.fulfill({status:204,headers});
       if (new URL(route.request().url()).pathname==='/translate') {
@@ -26,10 +26,15 @@ const { chromium } = require('playwright');
           : /shield/i.test(text) ? 'หยิบโล่ไป' : 'ประตูล็อกอยู่').join('\n[[[B]]]\n');
         return route.fulfill({json:{translated},headers});
       }
-      assert.equal(route.request().postDataJSON().scanStoryText,true);
+      if (!route.request().postDataJSON().scanStoryText) {
+        cropCalls++;
+        if (phase===3) return route.fulfill({status:503,json:{error:'fixture timeout'},headers});
+        return route.fulfill({json:{text:''},headers});
+      }
       scans++;
       const rows=[{status:'uncertain',blocks:[line,caption,removable]}, {status:'uncertain',blocks:[]},
-        {status:'complete',blocks:[line,caption,removable]}];
+        {status:'complete',blocks:[line,caption,removable]},
+        {status:'complete',blocks:[line]}];
       return route.fulfill({json:{storyScan:rows[phase]},headers});
     });
     async function open(makeFixture=false) {
@@ -96,6 +101,30 @@ const { chromium } = require('playwright');
     assert.equal(scans,3,'OCR must re-run after coverage uncertainty, including after reload');
     assert.equal(translations,2,'Unedited caption should come from the previous draft');
     assert.deepEqual(errors,[]);
+    phase=3;
+    await open();
+    await page.evaluate(async () => {
+      const db=await import('./js/db.js');
+      const original=await window.saved();
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#6186a8';ctx.fillRect(0,0,256,256);
+      ctx.fillStyle='#fff';ctx.fillRect(35,50,175,95);
+      ctx.fillStyle='#000';ctx.font='20px sans-serif';ctx.fillText('The door is locked.',44,102);
+      const imageBlob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      await db.savePage({...original,imageBlob,bubbles:[],translated:false,translationOutcome:null,
+        translationDraft:null,manuallyEdited:false});
+    });
+    await open();
+    const cropsBefore=cropCalls;
+    await translate();
+    await page.waitForFunction(()=>window.toasts.some(m=>m.includes('ยังอ่านข้อความไม่ครบ')));
+    assert.ok(cropCalls>cropsBefore,'Fixture should exercise the crop failure after story OCR');
+    const cropPartial=await read();
+    assert.equal(cropPartial.translated,false);
+    assert.equal(cropPartial.translationDraft.coverageUncertain,true);
+    assert.deepEqual(cropPartial.bubbles.map(b=>b.thai),['ประตูล็อกอยู่']);
+    console.log('PASS: story-scan Thai survives a transient failure in the independent crop OCR.');
     console.log('PASS: partial Thai persists through reload and empty rescans; confirmed coverage completes the page without losing manual edits or restoring intentionally removed text.');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
