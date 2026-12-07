@@ -70,6 +70,16 @@ export const OCR_MODEL_REGISTRY = {
 
 const WATERMARK_RE =
   /^(?:(?:ca|a|e|[a-z]{1,2})?toon\d*|tr[o0]n\d*|(?:뉴|노|유)?[에엑]스?[툰트분문토톤]|(?:newxtoon|newtoki|manatoki|blacktoon|toonkor|booktoki|marumaru|asura|reaper|flame|luminous|mangadex).*|(?:뉴|마나|북)토끼.*)$/i;
+const WATERMARK_ANYWHERE_RES = [
+  /(?:[가기]장\s*[빠받][른를]|[가기]장[빠받][른를]).{0,14}(?:웹툰|미리보기|의문|일론|만화|[토로도][끼기])/i,
+  /(?:웹툰\s*미리보기|미리보기\s*(?:뉴|마나|북|구|누|노)?\s*[토로도][끼기])/i,
+  /(?:구?글|구을|글)\s*(?:검색|겸색|겸)\s*(?:뉴|마나|북)?[토로도]?[끼기]?/i,
+  /(?:검색\s*뉴|뉴\s*토끼|마나\s*토끼|북\s*토끼|밤\s*토끼|[뉴노누마북밤구][토로도][끼기])/i,
+  /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan)\d*/i,
+  /(?:호두코믹스|펀비|아지툰|늑대닷컴|툰코|블랙툰|조아툰|오케이툰|카피툰|마루마루|와우코믹스|뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰)/i
+];
+const WATERMARK_CORNER_FRAGMENT_RE =
+  /^(?:가장빠른|기장빠른|기장받를|미리보기|일론|웹툰|구?글검색|구을검색|글검색|구글겸|겸색|검색뉴|검색|로끼|구로끼|토끼|뉴토|뉴토끼|마나토끼|북토끼)$/i;
 const WATERMARK_DOMAIN_RE =
   /(?:https?:\/\/|www\.|\.(?:com|net|org|xyz|top|kr|jp|io|gg)\b)/i;
 
@@ -279,20 +289,27 @@ export async function clearOcrModelCache() {
 
 // ─── TEXT NORMALIZATION, WATERMARK & NOISE FILTERING (PURE) ──────────────────
 
-function isWatermarkText(text) {
+function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
   const clean = String(text || '').trim();
   const compact = clean.replace(/\s+/g, '');
   if (!compact) return false;
   if (WATERMARK_RE.test(compact) || WATERMARK_DOMAIN_RE.test(compact)) return true;
+  if (compact.length <= 28 && WATERMARK_ANYWHERE_RES.some((re) => re.test(clean) || re.test(compact))) return true;
   // Partial logo strings like "TOON 뉴엑스툰", "CA TOON", "ATOON", "ETOON", "NEWXTOON5", "TOONKOR"
   if (/(?:^|\b)(?:new|ca|a|e|x)?toon\d*(?:\b|$)/i.test(clean) && compact.length <= 18) return true;
   if (/^(?:newxtoon|xtoon|newtoon|toonkor|blacktoon|mangat)\d*$/i.test(compact)) return true;
   if (/뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰/.test(compact)) return true;
+  if (pos && !pos.inBubble) {
+    const inRightCorner = (pos.x1 ?? 0) >= imgW * 0.78 && ((pos.y1 ?? 0) >= imgH - 260 || (pos.y0 ?? 9999) <= 260);
+    if (inRightCorner && compact.length <= 16 && WATERMARK_CORNER_FRAGMENT_RE.test(compact)) {
+      return true;
+    }
+  }
   return false;
 }
 
 /**
- * Extract bounding boxes of detected site watermarks (plus paired logo tags and adjacent mascot icon)
+ * Extract bounding boxes of detected site watermarks (plus paired logo tags and directional mascot art)
  * so canvas rendering can seamlessly erase them without disturbing actual comic dialogue.
  */
 export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialogueBoxes = []) {
@@ -300,7 +317,7 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
 
   const matched = new Set();
   rawLines.forEach((line, idx) => {
-    if (!isWatermarkText(line?.text)) return;
+    if (!isWatermarkText(line?.text, line, imgW, imgH)) return;
     matched.add(idx);
     const lx0 = line.x0 ?? 0;
     const lx1 = line.x1 ?? 0;
@@ -309,11 +326,11 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
     rawLines.forEach((other, j) => {
       if (j === idx || matched.has(j) || !other) return;
       const oh = (other.y1 ?? 0) - (other.y0 ?? 0);
-      if (oh > 44) return;
+      if (oh > 56) return;
       const xOverlap = Math.min(lx1, other.x1 ?? 0) - Math.max(lx0, other.x0 ?? 0);
       const minW = Math.max(1, Math.min(lx1 - lx0, (other.x1 ?? 0) - (other.x0 ?? 0)));
       const yGap = Math.max(0, Math.max(ly0, other.y0 ?? 0) - Math.min(ly1, other.y1 ?? 0));
-      if (xOverlap >= minW * 0.25 && yGap <= 22) {
+      if ((xOverlap >= minW * 0.20 || Math.abs((lx0 + lx1) / 2 - ((other.x0 ?? 0) + (other.x1 ?? 0)) / 2) <= 75) && yGap <= 38) {
         matched.add(j);
       }
     });
@@ -346,7 +363,7 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
         const o = items[j];
         const xGap = Math.max(0, Math.max(cur.x0, o.x0) - Math.min(cur.x1, o.x1));
         const yGap = Math.max(0, Math.max(cur.y0, o.y0) - Math.min(cur.y1, o.y1));
-        if (xGap <= 36 && yGap <= 26) {
+        if (xGap <= 48 && yGap <= 42) {
           cur.x0 = Math.min(cur.x0, o.x0);
           cur.y0 = Math.min(cur.y0, o.y0);
           cur.x1 = Math.max(cur.x1, o.x1);
@@ -376,39 +393,87 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
     let y0 = box.y0;
     let x1 = box.x1;
     let y1 = box.y1;
+    const bwWm = Math.max(12, x1 - x0);
     const bh = Math.max(8, y1 - y0);
 
-    if (/(?:toon|뉴엑스|노엑스|유엑스|에툰)/i.test(box.text)) {
+    const isNewtoki =
+      /(?:가장\s*빠른|가장빠른|기장|미리보기|의문|일론|구?글검색|구을검색|글검색|구글겸|검색뉴|로끼|구로끼|토끼|뉴토|마나토|북토|밤토|toki)/i.test(box.text) ||
+      (x1 >= imgW * 0.78 && y1 >= imgH - 260);
+
+    const candRects = [];
+    if (isNewtoki) {
+      const expandUp = Math.round(Math.min(220, Math.max(175, bwWm * 1.0, bh * 3.3)));
+      const expandSideL = Math.round(Math.min(34, bwWm * 0.18));
+      let candX0 = Math.max(0, x0 - expandSideL);
+      let candX1 = (imgW - x1 <= 72) ? imgW : Math.min(imgW, x1 + 48);
+      let candY0 = Math.max(0, y0 - expandUp);
+      const candY1 = (imgH - y1 <= 72) ? imgH : Math.min(imgH, y1 + Math.round(Math.min(54, bh * 1.1)));
+
+      let splitDbY1 = null;
+      let upperMinX = candX0;
+      for (const db of dBoxes) {
+        const coreThresh = Math.min(48, bwWm * 0.35);
+        const coreXOv = Math.min(x1, db.x1) - Math.max(x0, db.x0);
+        const yOv = Math.min(candY1 + 5, db.y1) - Math.max(candY0 - 5, db.y0);
+        if (yOv > 10 && db.x1 <= x0 + coreThresh && db.x1 + 10 > candX0) {
+          if (db.y1 <= y0) {
+            splitDbY1 = Math.max(splitDbY1 ?? 0, db.y1);
+            upperMinX = Math.max(upperMinX, db.x1 + 10);
+          } else {
+            candX0 = Math.max(candX0, db.x1 + 10);
+          }
+        } else if (coreXOv > coreThresh && db.y1 <= y0 && db.y1 + 10 > candY0) {
+          candY0 = Math.max(candY0, Math.min(y0, db.y1 + 10));
+        }
+        if (yOv > 10 && db.x0 >= x1 - coreThresh && db.x0 - 10 < candX1) {
+          candX1 = Math.min(candX1, Math.max(x1, db.x0 - 10));
+        }
+      }
+
+      if (splitDbY1 !== null && upperMinX > candX0 + 4 && splitDbY1 + 10 <= y0 + 2) {
+        const upperY1 = Math.max(candY0 + 10, Math.min(y0 + 2, splitDbY1 + 14));
+        if (candX1 > upperMinX + 16 && upperY1 > candY0 + 8) {
+          candRects.push({ x0: upperMinX, y0: candY0, x1: candX1, y1: upperY1 });
+        }
+        candRects.push({ x0: candX0, y0: Math.max(candY0, splitDbY1 + 10), x1: candX1, y1: candY1 });
+      } else {
+        candRects.push({ x0: candX0, y0: candY0, x1: candX1, y1: candY1 });
+      }
+    } else if (/(?:toon|뉴엑스|노엑스|유엑스|에툰)/i.test(box.text)) {
       const expandLeft = Math.round(Math.min(110, bh * 1.15));
       let candX0 = Math.max(0, x0 - expandLeft);
       for (const db of dBoxes) {
         const yOverlap = Math.min(y1 + 5, db.y1) - Math.max(y0 - 5, db.y0);
-        if (yOverlap > 0 && db.x1 <= x0 && db.x1 + 6 > candX0) {
-          candX0 = Math.max(candX0, Math.min(x0, db.x1 + 6));
+        if (yOverlap > 0 && db.x1 <= x0 && db.x1 + 10 > candX0) {
+          candX0 = Math.max(candX0, Math.min(x0, db.x1 + 10));
         }
       }
-      x0 = candX0;
+      candRects.push({ x0: candX0, y0, x1, y1 });
+    } else {
+      candRects.push({ x0, y0, x1, y1 });
     }
 
     const padX = 6;
     const padY = 5;
-    x0 = Math.max(0, Math.floor(x0 - padX));
-    y0 = Math.max(0, Math.floor(y0 - padY));
-    x1 = Math.min(imgW, Math.ceil(x1 + padX));
-    y1 = Math.min(imgH, Math.ceil(y1 + padY));
-    if (x1 <= x0 + 4 || y1 <= y0 + 4) continue;
+    for (const r of candRects) {
+      const rx0 = Math.max(0, Math.floor(r.x0 - padX));
+      const ry0 = Math.max(0, Math.floor(r.y0 - padY));
+      const rx1 = Math.min(imgW, Math.ceil(r.x1 + padX));
+      const ry1 = Math.min(imgH, Math.ceil(r.y1 + padY));
+      if (rx1 <= rx0 + 4 || ry1 <= ry0 + 4) continue;
 
-    const touchesDialogue = dBoxes.some((db) => {
-      const ix0 = Math.max(x0, db.x0);
-      const iy0 = Math.max(y0, db.y0);
-      const ix1 = Math.min(x1, db.x1);
-      const iy1 = Math.min(y1, db.y1);
-      if (ix1 <= ix0 || iy1 <= iy0) return false;
-      return ((ix1 - ix0) * (iy1 - iy0)) / db.area > 0.15;
-    });
-    if (touchesDialogue) continue;
+      const touchesDialogue = dBoxes.some((db) => {
+        const ix0 = Math.max(rx0, db.x0);
+        const iy0 = Math.max(ry0, db.y0);
+        const ix1 = Math.min(rx1, db.x1);
+        const iy1 = Math.min(ry1, db.y1);
+        if (ix1 <= ix0 || iy1 <= iy0) return false;
+        return ((ix1 - ix0) * (iy1 - iy0)) / db.area > 0.15;
+      });
+      if (touchesDialogue) continue;
 
-    out.push({ x0, y0, x1, y1, text: box.text });
+      out.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1, text: box.text });
+    }
   }
   return out;
 }
@@ -422,20 +487,20 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
 export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
   if (!Array.isArray(lines) || !lines.length) return [];
 
-  // 1. Identify watermarks + paired labels within 22px vertical distance and overlapping X
+  // 1. Identify watermarks + paired labels within 38px vertical distance and overlapping X
   const dropIdx = new Set();
   lines.forEach((line, idx) => {
-    if (isWatermarkText(line.text)) {
+    if (isWatermarkText(line.text, line, imgW, imgH)) {
       dropIdx.add(idx);
       const lx0 = line.x0, lx1 = line.x1, ly0 = line.y0, ly1 = line.y1;
       lines.forEach((other, j) => {
         if (j === idx || dropIdx.has(j)) return;
         const oh = other.y1 - other.y0;
-        if (oh > 44) return;
+        if (oh > 56) return;
         const xOverlap = Math.min(lx1, other.x1) - Math.max(lx0, other.x0);
         const minW = Math.max(1, Math.min(lx1 - lx0, other.x1 - other.x0));
         const yGap = Math.max(0, Math.max(ly0, other.y0) - Math.min(ly1, other.y1));
-        if (xOverlap >= minW * 0.25 && yGap <= 22) {
+        if ((xOverlap >= minW * 0.20 || Math.abs((lx0 + lx1) / 2 - (other.x0 + other.x1) / 2) <= 75) && yGap <= 38) {
           dropIdx.add(j);
         }
       });
@@ -482,9 +547,11 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     if (nonSpaceLen > 0 && alnumCount / nonSpaceLen < 0.35 && cjkChars.length === 0) continue;
 
     // Latin validation (single letters like 'K' and CJK background Latin props like IHE/THE/Nunez)
+    const isOrientedUiTag = Math.abs(line.angle || 0) >= 0.075 && conf >= 0.90 && latinChars.length >= 4;
+    const isBracketedTag = /^<[^<>]{2,18}>$|^\[[^\[\]]{2,24}\]$/.test(text) && conf >= 0.85;
     if (cjkChars.length === 0 && cyrillicChars.length === 0) {
       if (latinChars.length === 1) continue;
-      if (isCjkLang && !inBubble && latinChars.length <= 6 && !/\s/.test(text)) continue;
+      if (isCjkLang && !inBubble && !isOrientedUiTag && !isBracketedTag && latinChars.length <= 6 && !/\s/.test(text)) continue;
       if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(text.toLowerCase().replace(/[^a-z]/g, ''))) {
         continue;
       }
@@ -806,9 +873,112 @@ function hasHorizontalDivider(imgData, imgW, imgH, x0, y1A, y0B, x1, bgLum) {
 
 // ─── LINE-TO-BUBBLE GROUPING & COLLISION RESOLUTION (PURE) ───────────────────
 
+function sampleOrientedFgColor(imgData, imgW, imgH, cx, cy, obbW, obbH, angle, bgAvgLum = 20) {
+  const defaultColor = bgAvgLum > 135 ? '#111111' : '#ffffff';
+  if (!imgData || !imgW || !imgH) return defaultColor;
+  const data = imgData.data;
+  const ca = Math.cos(angle || 0);
+  const sa = Math.sin(angle || 0);
+  const hw = Math.max(4, obbW * 0.40);
+  const hh = Math.max(3, obbH * 0.34);
+  const stepX = Math.max(1, Math.floor((hw * 2) / 20));
+  const stepY = Math.max(1, Math.floor((hh * 2) / 8));
+  const fgSamples = [];
+
+  for (let v = -hh; v <= hh; v += stepY) {
+    for (let u = -hw; u <= hw; u += stepX) {
+      const px = Math.round(cx + u * ca - v * sa);
+      const py = Math.round(cy + u * sa + v * ca);
+      if (px < 0 || px >= imgW || py < 0 || py >= imgH) continue;
+      const idx = (py * imgW + px) * 4;
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      const isFg = bgAvgLum < 128
+        ? (lum >= bgAvgLum + 52 || chroma >= 72)
+        : (lum <= bgAvgLum - 52 || chroma >= 85);
+      if (isFg) {
+        fgSamples.push({ r, g, b, score: chroma * 0.6 + (bgAvgLum < 128 ? lum : (255 - lum)) });
+      }
+    }
+  }
+  if (fgSamples.length < 3) return defaultColor;
+  fgSamples.sort((a, b) => b.score - a.score);
+  const top = fgSamples.slice(0, Math.max(3, Math.ceil(fgSamples.length * 0.35)));
+  const med = (arr) => arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)];
+  const r = med(top.map((p) => p.r));
+  const g = med(top.map((p) => p.g));
+  const b = med(top.map((p) => p.b));
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  if (chroma < 48) return bgAvgLum > 135 ? '#111111' : '#ffffff';
+  return '#' + [r, g, b].map((val) => Math.max(0, Math.min(255, val)).toString(16).padStart(2, '0')).join('');
+}
+
+function rayCastLobeInterior(imgData, imgW, imgH, uX0, uY0, uX1, uY1, contour, limit) {
+  const tw = Math.max(16, uX1 - uX0);
+  const th = Math.max(14, uY1 - uY0);
+  const minX = Math.max(0, limit.minX, uX0 - Math.max(44, Math.round(tw * 0.55)));
+  const maxX = Math.min(imgW, limit.maxX, uX1 + Math.max(44, Math.round(tw * 0.55)));
+  const minY = Math.max(0, limit.minY, uY0 - Math.max(26, Math.round(th * 0.55)));
+  const maxY = Math.min(imgH, limit.maxY, uY1 + Math.max(26, Math.round(th * 0.55)));
+
+  if (!imgData) {
+    return {
+      x0: Math.max(minX, uX0 - 16),
+      y0: Math.max(minY, uY0 - 12),
+      x1: Math.min(maxX, uX1 + 16),
+      y1: Math.min(maxY, uY1 + 12)
+    };
+  }
+  const data = imgData.data;
+  const isInsideColor = (px, py) => {
+    const cx = Math.min(imgW - 1, Math.max(0, Math.round(px)));
+    const cy = Math.min(imgH - 1, Math.max(0, Math.round(py)));
+    const idx = (cy * imgW + cx) * 4;
+    const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    return contour.isDark ? (lum <= 68 && chroma <= 58) : (lum >= 208 && chroma <= 42);
+  };
+  const scanDir = (sx, sy, dx, dy, bound) => {
+    let miss = 0;
+    let lastValid = dx !== 0 ? sx : sy;
+    let cx = sx, cy = sy;
+    while (true) {
+      cx += dx;
+      cy += dy;
+      if (dx < 0 && cx < bound) break;
+      if (dx > 0 && cx > bound) break;
+      if (dy < 0 && cy < bound) break;
+      if (dy > 0 && cy > bound) break;
+      if (isInsideColor(cx, cy)) {
+        miss = 0;
+        lastValid = dx !== 0 ? cx : cy;
+      } else if (++miss >= 3) {
+        break;
+      }
+    }
+    return lastValid;
+  };
+  const ys = [0.28, 0.50, 0.72].map((f) => Math.round(uY0 + th * f));
+  const xs = [0.28, 0.50, 0.72].map((f) => Math.round(uX0 + tw * f));
+  const med = (arr) => arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)];
+  const x0 = Math.max(minX, Math.min(uX0 - 6, med(ys.map((py) => scanDir(uX0, py, -1, 0, minX))) + 3));
+  const x1 = Math.min(maxX, Math.max(uX1 + 6, med(ys.map((py) => scanDir(uX1, py, 1, 0, maxX))) - 3));
+  const y0 = Math.max(minY, Math.min(uY0 - 6, med(xs.map((px) => scanDir(px, uY0, 0, -1, minY))) + 3));
+  const y1 = Math.min(maxY, Math.max(uY1 + 6, med(xs.map((px) => scanDir(px, uY1, 0, 1, maxY))) - 3));
+  return {
+    x0: Math.round(x0),
+    y0: Math.round(y0),
+    x1: Math.round(x1),
+    y1: Math.round(y1)
+  };
+}
+
 /**
  * Group detected OCR lines into complete speech/narration bubbles:
- *  Stage 1: Enclosed bubble contour ownership (groups lines inside the same bubble border)
+ *  Stage 0: Preserve tilted oriented lines individually with rotated coords & sampled ink color
+ *  Stage 1: Enclosed bubble contour ownership with compound multi-lobe splitting & tight eraseLines
  *  Stage 2: Spatial + backdrop grouping for borderless narration & open-tail bubbles
  */
 export function groupOcrLinesIntoBubbles(lines, options = {}) {
@@ -831,11 +1001,43 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
     return { ...l, bgLum: 255 };
   });
 
+  const results = [];
+  const axisLines = [];
+  for (const line of enriched) {
+    if (Math.abs(line.angle || 0) >= 0.08 && line.obbW > 0 && line.obbH > 0) {
+      const bd = line._bd || (imgData
+        ? sampleBackdropAtBox(imgData, imgW, imgH, line.x0, line.y0, line.x1, line.y1)
+        : { avgLum: line.bgLum ?? 20, bgHex: '#111111' });
+      const textColor = sampleOrientedFgColor(
+        imgData, imgW, imgH, line.cx, line.cy, line.obbW, line.obbH, line.angle, bd.avgLum
+      );
+      results.push({
+        x0: line.x0,
+        y0: line.y0,
+        x1: line.x1,
+        y1: line.y1,
+        text: line.text,
+        shape: 'seamless',
+        bgColor: bd.bgHex || (bd.avgLum < 128 ? '#111111' : '#ffffff'),
+        textColor,
+        isDark: bd.avgLum < 128,
+        angleDeg: Math.round(((line.angle * 180) / Math.PI) * 10) / 10,
+        cx: line.cx,
+        cy: line.cy,
+        obbW: line.obbW,
+        obbH: line.obbH,
+        eraseLines: [{ x0: line.x0, y0: line.y0, x1: line.x1, y1: line.y1 }]
+      });
+    } else {
+      axisLines.push(line);
+    }
+  }
+
   const sliceArea = Math.max(1, imgW * imgH);
   const bubbleBuckets = new Map();
   const unassigned = [];
 
-  for (const line of enriched) {
+  for (const line of axisLines) {
     const cx = (line.x0 + line.x1) / 2;
     const cy = (line.y0 + line.y1) / 2;
     let bestContour = null;
@@ -858,53 +1060,123 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
     }
   }
 
-  const results = [];
-
-  // Emit Stage 1 enclosed bubble groups
+  // Emit Stage 1 enclosed bubble groups (splitting compound multi-lobe speech bubbles)
   for (const [cIdx, group] of bubbleBuckets.entries()) {
     const c = contours[cIdx];
-    group.sort((a, b) => {
+    const sorted = [...group].sort((a, b) => {
       const dy = a.y0 - b.y0;
       const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
       if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
       return dy;
     });
-    const text = group.map((g) => g.text).join(' ').replace(/\s+/g, ' ').trim();
-    const uX0 = Math.min(...group.map((g) => g.x0));
-    const uY0 = Math.min(...group.map((g) => g.y0));
-    const uX1 = Math.max(...group.map((g) => g.x1));
-    const uY1 = Math.max(...group.map((g) => g.y1));
-    const avgH = group.reduce((s, g) => s + (g.y1 - g.y0), 0) / group.length;
-    const padX = Math.max(10, Math.round(avgH * 0.30));
-    const padY = Math.max(8, Math.round(avgH * 0.25));
-    const tArea = Math.max(1, (uX1 - uX0) * (uY1 - uY0));
 
-    let bx0, by0, bx1, by1, shape;
-    if (c.area > tArea * 4.2) {
-      bx0 = Math.max(0, uX0 - Math.max(14, padX * 1.4));
-      by0 = Math.max(0, uY0 - Math.max(12, padY * 1.4));
-      bx1 = Math.min(imgW, uX1 + Math.max(14, padX * 1.4));
-      by1 = Math.min(imgH, uY1 + Math.max(12, padY * 1.4));
-      shape = 'rounded';
-    } else {
-      bx0 = Math.max(0, Math.min(c.x0, uX0 - padX));
-      by0 = Math.max(0, Math.min(c.y0, uY0 - padY));
-      bx1 = Math.min(imgW, Math.max(c.x1, uX1 + padX));
-      by1 = Math.min(imgH, Math.max(c.y1, uY1 + padY));
-      shape = c.shape || 'ellipse';
+    const isSameLobe = (a, b) => {
+      const hA = Math.max(1, a.y1 - a.y0);
+      const hB = Math.max(1, b.y1 - b.y0);
+      const wA = Math.max(1, a.x1 - a.x0);
+      const wB = Math.max(1, b.x1 - b.x0);
+      const vertOv = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      const horizGap = Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1));
+      if (vertOv >= 0.45 * Math.min(hA, hB) && horizGap <= Math.max(hA, hB) * 1.5) {
+        return true;
+      }
+      const top = a.y0 <= b.y0 ? a : b;
+      const bot = a.y0 <= b.y0 ? b : a;
+      const gapY = bot.y0 - top.y1;
+      if (gapY < -0.35 * Math.min(hA, hB) || gapY > Math.max(hA, hB) * 1.38) return false;
+      const horizOv = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+      const cxA = (a.x0 + a.x1) / 2;
+      const cxB = (b.x0 + b.x1) / 2;
+      return horizOv >= 0.15 * Math.min(wA, wB) || Math.abs(cxA - cxB) <= Math.max(wA, wB) * 0.60;
+    };
+
+    const lobeVisited = new Uint8Array(sorted.length);
+    const rawLobes = [];
+    for (let i = 0; i < sorted.length; i++) {
+      if (lobeVisited[i]) continue;
+      const q = [i];
+      lobeVisited[i] = 1;
+      const members = [];
+      for (let qh = 0; qh < q.length; qh++) {
+        const cur = q[qh];
+        members.push(sorted[cur]);
+        for (let j = 0; j < sorted.length; j++) {
+          if (!lobeVisited[j] && isSameLobe(sorted[cur], sorted[j])) {
+            lobeVisited[j] = 1;
+            q.push(j);
+          }
+        }
+      }
+      members.sort((a, b) => {
+        const dy = a.y0 - b.y0;
+        const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
+        if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
+        return dy;
+      });
+      rawLobes.push(members);
     }
 
-    results.push({
-      x0: bx0,
-      y0: by0,
-      x1: bx1,
-      y1: by1,
-      text,
-      shape,
-      bgColor: c.bgColor || '#ffffff',
-      textColor: c.textColor || '#111111',
-      isDark: Boolean(c.isDark)
-    });
+    const lobeMeta = rawLobes.map((members) => ({
+      members,
+      uX0: Math.min(...members.map((g) => g.x0)),
+      uY0: Math.min(...members.map((g) => g.y0)),
+      uX1: Math.max(...members.map((g) => g.x1)),
+      uY1: Math.max(...members.map((g) => g.y1)),
+      text: members.map((g) => g.text).join(' ').replace(/\s+/g, ' ').trim(),
+      avgH: members.reduce((s, g) => s + (g.y1 - g.y0), 0) / members.length
+    })).sort((a, b) => a.uY0 - b.uY0 || a.uX0 - b.uX0);
+
+    for (let li = 0; li < lobeMeta.length; li++) {
+      const m = lobeMeta[li];
+      const padX = Math.max(10, Math.round(m.avgH * 0.30));
+      const padY = Math.max(8, Math.round(m.avgH * 0.25));
+      const tArea = Math.max(1, (m.uX1 - m.uX0) * (m.uY1 - m.uY0));
+      const eraseLines = m.members.map((g) => ({ x0: g.x0, y0: g.y0, x1: g.x1, y1: g.y1 }));
+
+      let bx0, by0, bx1, by1, shape;
+      if (lobeMeta.length > 1) {
+        const limit = { minX: c.x0, maxX: c.x1, minY: c.y0, maxY: c.y1 };
+        for (let oi = 0; oi < lobeMeta.length; oi++) {
+          if (oi === li) continue;
+          const o = lobeMeta[oi];
+          if (o.uY0 >= m.uY1) limit.maxY = Math.min(limit.maxY, Math.round((m.uY1 + o.uY0) / 2));
+          else if (o.uY1 <= m.uY0) limit.minY = Math.max(limit.minY, Math.round((o.uY1 + m.uY0) / 2));
+          else if (o.uX0 >= m.uX1) limit.maxX = Math.min(limit.maxX, Math.round((m.uX1 + o.uX0) / 2));
+          else if (o.uX1 <= m.uX0) limit.minX = Math.max(limit.minX, Math.round((o.uX1 + m.uX0) / 2));
+        }
+        const ray = rayCastLobeInterior(imgData, imgW, imgH, m.uX0, m.uY0, m.uX1, m.uY1, c, limit);
+        bx0 = ray.x0;
+        by0 = ray.y0;
+        bx1 = ray.x1;
+        by1 = ray.y1;
+        shape = 'ellipse';
+      } else if (c.area > tArea * 4.2) {
+        bx0 = Math.max(0, m.uX0 - Math.max(14, padX * 1.4));
+        by0 = Math.max(0, m.uY0 - Math.max(12, padY * 1.4));
+        bx1 = Math.min(imgW, m.uX1 + Math.max(14, padX * 1.4));
+        by1 = Math.min(imgH, m.uY1 + Math.max(12, padY * 1.4));
+        shape = 'rounded';
+      } else {
+        bx0 = Math.max(0, Math.min(c.x0, m.uX0 - padX));
+        by0 = Math.max(0, Math.min(c.y0, m.uY0 - padY));
+        bx1 = Math.min(imgW, Math.max(c.x1, m.uX1 + padX));
+        by1 = Math.min(imgH, Math.max(c.y1, m.uY1 + padY));
+        shape = c.shape || 'ellipse';
+      }
+
+      results.push({
+        x0: bx0,
+        y0: by0,
+        x1: bx1,
+        y1: by1,
+        text: m.text,
+        shape,
+        bgColor: c.bgColor || '#ffffff',
+        textColor: c.textColor || '#111111',
+        isDark: Boolean(c.isDark),
+        eraseLines
+      });
+    }
   }
 
   // Stage 2A: Merge horizontally adjacent fragments on the same baseline
@@ -957,7 +1229,6 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const g = vGroups[i];
       const gapY = item.y0 - g.y1;
       if (gapY > Math.max(g.lineH, item.lineH) * 1.45) {
-        // Still check older groups if their horizontal position differs, don't break early unnecessarily
         continue;
       }
       const refH = Math.max(g.lineH, item.lineH);
@@ -1033,7 +1304,8 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       shape,
       bgColor,
       textColor,
-      isDark: bd.avgLum < 128
+      isDark: bd.avgLum < 128,
+      eraseLines: g.lines.map((l) => ({ x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }))
     });
   }
 
@@ -1053,6 +1325,7 @@ export function resolveBubbleCollisions(bubbles, minW = 40, minH = 22) {
       for (let j = i + 1; j < out.length; j++) {
         const a = out[i];
         const b = out[j];
+        if (Math.abs(a.angleDeg || 0) >= 4 && Math.abs(b.angleDeg || 0) >= 4) continue;
         const ix0 = Math.max(a.xmin, b.xmin);
         const iy0 = Math.max(a.ymin, b.ymin);
         const ix1 = Math.min(a.xmax, b.xmax);
@@ -1111,7 +1384,7 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const ort = window.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
-  const maxSide = Math.max(srcW, srcH) > 1650 ? 1280 : 768;
+  const maxSide = Math.max(srcW, srcH) > 1050 ? 1280 : 960;
   const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
@@ -1167,6 +1440,7 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
     visited[start] = 1;
     queue[qt++] = start;
     let minX = nw, maxX = 0, minY = nh, maxY = 0, cnt = 0, scoreSum = 0;
+    let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
     while (qh < qt) {
       const cur = queue[qh++];
       const x = cur % nw;
@@ -1177,6 +1451,11 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
       if (y > maxY) maxY = y;
       cnt++;
       scoreSum += prob[cur];
+      sumX += x;
+      sumY += y;
+      sumXX += x * x;
+      sumYY += y * y;
+      sumXY += x * y;
       if (x > 0 && prob[cur - 1] >= 0.28 && !visited[cur - 1]) { visited[cur - 1] = 1; queue[qt++] = cur - 1; }
       if (x < nw - 1 && prob[cur + 1] >= 0.28 && !visited[cur + 1]) { visited[cur + 1] = 1; queue[qt++] = cur + 1; }
       if (y > 0 && prob[cur - nw] >= 0.28 && !visited[cur - nw]) { visited[cur - nw] = 1; queue[qt++] = cur - nw; }
@@ -1197,12 +1476,74 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
     const ux1 = Math.min(nw, maxX + 1 + dist * 0.95);
     const uy1 = Math.min(nh, maxY + 1 + dist * 0.90);
 
+    let boxX0 = Math.round((ux0 * srcW) / nw);
+    let boxY0 = Math.round((uy0 * srcH) / nh);
+    let boxX1 = Math.round((ux1 * srcW) / nw);
+    let boxY1 = Math.round((uy1 * srcH) / nh);
+    let obbMeta = null;
+
+    if (qt >= 10) {
+      const sx = srcW / nw;
+      const sy = srcH / nh;
+      const meanX = (sumX / cnt) * sx;
+      const meanY = (sumY / cnt) * sy;
+      const varX = Math.max(0, (sumXX / cnt) * sx * sx - meanX * meanX);
+      const varY = Math.max(0, (sumYY / cnt) * sy * sy - meanY * meanY);
+      const covXY = (sumXY / cnt) * sx * sy - meanX * meanY;
+      const trace = varX + varY;
+      const diff = varX - varY;
+      const disc = Math.sqrt(diff * diff + 4 * covXY * covXY);
+      const l1 = (trace + disc) * 0.5;
+      const l2 = Math.max(0, (trace - disc) * 0.5);
+      const angle = 0.5 * Math.atan2(2 * covXY, diff);
+
+      if (l1 / Math.max(1e-3, l2) >= 3.0 && Math.abs(angle) >= 0.075 && Math.abs(angle) <= 0.72) {
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+        for (let k = 0; k < qt; k++) {
+          const idx = queue[k];
+          const px = (idx % nw) * sx;
+          const py = ((idx - (idx % nw)) / nw) * sy;
+          const u = px * ca + py * sa;
+          const v = -px * sa + py * ca;
+          if (u < minU) minU = u;
+          if (u > maxU) maxU = u;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+        const uSpan = Math.max(4, maxU - minU);
+        const vSpan = Math.max(3, maxV - minV);
+        const obbDist = (uSpan * vSpan * 1.65) / Math.max(1, 2 * (uSpan + vSpan));
+        const uMin = minU - obbDist * 0.95;
+        const uMax = maxU + obbDist * 0.95 + sx;
+        const vMin = minV - obbDist * 0.72;
+        const vMax = maxV + obbDist * 0.72 + sy;
+        const obbW = Math.max(8, uMax - uMin);
+        const obbH = Math.max(6, vMax - vMin);
+        if (obbW >= obbH * 1.15) {
+          const cu = (uMin + uMax) * 0.5;
+          const cv = (vMin + vMax) * 0.5;
+          const cx = cu * ca - cv * sa;
+          const cy = cu * sa + cv * ca;
+          const ax = obbW * 0.5 * Math.abs(ca) + obbH * 0.5 * Math.abs(sa);
+          const ay = obbW * 0.5 * Math.abs(sa) + obbH * 0.5 * Math.abs(ca);
+          boxX0 = Math.max(0, Math.min(srcW - 1, Math.round(cx - ax)));
+          boxY0 = Math.max(0, Math.min(srcH - 1, Math.round(cy - ay)));
+          boxX1 = Math.max(boxX0 + 1, Math.min(srcW, Math.round(cx + ax)));
+          boxY1 = Math.max(boxY0 + 1, Math.min(srcH, Math.round(cy + ay)));
+          obbMeta = { angle, cx, cy, obbW, obbH };
+        }
+      }
+    }
+
     boxes.push({
-      x0: Math.round((ux0 * srcW) / nw),
-      y0: Math.round((uy0 * srcH) / nh),
-      x1: Math.round((ux1 * srcW) / nw),
-      y1: Math.round((uy1 * srcH) / nh),
-      score: meanScore
+      x0: boxX0,
+      y0: boxY0,
+      x1: boxX1,
+      y1: boxY1,
+      score: meanScore,
+      ...(obbMeta || {})
     });
   }
   return boxes;
@@ -1222,8 +1563,9 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
   const ch = Math.max(4, sy1 - sy0);
 
   const rotateVertical = langKey === 'jp' && ch > cw * 1.45 && ch > 50;
-  const effW = rotateVertical ? ch : cw;
-  const effH = rotateVertical ? cw : ch;
+  const isTilted = Boolean(!rotateVertical && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
+  const effW = rotateVertical ? ch : isTilted ? Math.max(8, box.obbW + 4) : cw;
+  const effH = rotateVertical ? cw : isTilted ? Math.max(6, box.obbH + 4) : ch;
   const targetH = meta.recH;
   const targetW = Math.max(16, Math.min(1024, Math.ceil(effW * (targetH / effH))));
 
@@ -1241,6 +1583,19 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
       ctx.translate(targetW / 2, targetH / 2);
       ctx.rotate(-Math.PI / 2);
       ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, -targetH / 2, -targetW / 2, targetH, targetW);
+    } else if (isTilted) {
+      const sc = targetH / effH;
+      const rx0 = Math.max(0, Math.floor(sx0 - 6));
+      const ry0 = Math.max(0, Math.floor(sy0 - 6));
+      const rx1 = Math.min(srcW, Math.ceil(sx1 + 6));
+      const ry1 = Math.min(srcH, Math.ceil(sy1 + 6));
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.rotate(-box.angle);
+      ctx.scale(sc, sc);
+      ctx.translate(-box.cx, -box.cy);
+      ctx.drawImage(sliceCanvas, rx0, ry0, rx1 - rx0, ry1 - ry0, rx0, ry0, rx1 - rx0, ry1 - ry0);
     } else {
       ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, 0, 0, targetW, targetH);
     }
@@ -1310,7 +1665,7 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
 function buildSmartSlices(img) {
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
-  if (imgH <= 2650) return [{ y: 0, h: imgH }];
+  if (imgH <= 1650) return [{ y: 0, h: imgH }];
 
   // Probe low-res vertical profile to cut cleanly along blank gutters whenever possible
   const probeW = 160;
@@ -1350,7 +1705,7 @@ function buildSmartSlices(img) {
   };
 
   const slices = [];
-  const sliceH = 1600;
+  const sliceH = 1350;
   let y = 0;
   while (y < imgH) {
     if (y + sliceH >= imgH) {
@@ -1425,6 +1780,13 @@ export async function recognizePageWithPaddle(img, options = {}) {
           y0: box.y0,
           x1: box.x1,
           y1: box.y1,
+          ...(box.angle ? {
+            angle: box.angle,
+            cx: box.cx,
+            cy: box.cy,
+            obbW: box.obbW,
+            obbH: box.obbH
+          } : {}),
           text: rec.text,
           conf: rec.conf,
           inBubble
@@ -1448,8 +1810,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
       const fy0 = y + wm.y0;
       const fy1 = y + wm.y1;
       const area = Math.max(1, (wm.x1 - wm.x0) * (fy1 - fy0));
-      const candWm = { x0: wm.x0, y0: fy0, x1: wm.x1, y1: fy1, text: wm.text, area };
+      const candWm = { sliceIdx: sIdx, x0: wm.x0, y0: fy0, x1: wm.x1, y1: fy1, text: wm.text, area };
       const dupIdx = pageWatermarks.findIndex((prev) => {
+        if (prev.sliceIdx === sIdx) return false;
         const ix0 = Math.max(candWm.x0, prev.x0);
         const iy0 = Math.max(candWm.y0, prev.y0);
         const ix1 = Math.min(candWm.x1, prev.x1);
@@ -1469,12 +1832,31 @@ export async function recognizePageWithPaddle(img, options = {}) {
       const fy1 = y + g.y1;
       const clippedEdge = (y > 0 && g.y0 <= 4) || (y + h < imgH && g.y1 >= h - 4);
       const area = Math.max(1, (g.x1 - g.x0) * (fy1 - fy0));
-      const cand = { ...g, y0: fy0, y1: fy1, area, clippedEdge };
+      const shiftedCy = Number.isFinite(g.cy) ? y + g.cy : undefined;
+      const shiftedEraseLines = Array.isArray(g.eraseLines)
+        ? g.eraseLines.map((el) => ({ x0: el.x0, y0: y + el.y0, x1: el.x1, y1: y + el.y1 }))
+        : undefined;
+      const cand = {
+        ...g,
+        sliceIdx: sIdx,
+        y0: fy0,
+        y1: fy1,
+        ...(shiftedCy !== undefined ? { cy: shiftedCy } : {}),
+        ...(shiftedEraseLines ? { eraseLines: shiftedEraseLines } : {}),
+        area,
+        clippedEdge
+      };
 
-      // Deduplicate across overlapping slices, preferring unclipped & more complete groups
+      // Deduplicate ONLY across overlapping slices (never drop distinct overlapping-AABB lines inside same slice)
       const matchIndices = [];
       for (let i = 0; i < pageGroups.length; i++) {
         const prev = pageGroups[i];
+        if (prev.sliceIdx === sIdx) continue;
+        if (Math.abs(cand.angleDeg || 0) >= 4 && Math.abs(prev.angleDeg || 0) >= 4) {
+          if (Math.hypot((cand.cx || 0) - (prev.cx || 0), (cand.cy || 0) - (prev.cy || 0)) > Math.max(24, Math.min(cand.obbH || 24, prev.obbH || 24) * 1.1)) {
+            continue;
+          }
+        }
         const ix0 = Math.max(cand.x0, prev.x0);
         const iy0 = Math.max(cand.y0, prev.y0);
         const ix1 = Math.min(cand.x1, prev.x1);
@@ -1515,7 +1897,22 @@ export async function recognizePageWithPaddle(img, options = {}) {
       original: g.text,
       shape: g.shape,
       bgColor: g.bgColor,
-      textColor: g.textColor
+      textColor: g.textColor,
+      ...(Array.isArray(g.eraseLines) && g.eraseLines.length ? {
+        eraseLines: g.eraseLines.map((el) => ({
+          xmin: Math.max(0, Math.min(998, Math.round(((el.x0 / imgW) * 1000) * 10) / 10)),
+          ymin: Math.max(0, Math.min(998, Math.round(((el.y0 / imgH) * 1000) * 10) / 10)),
+          xmax: Math.max(2, Math.min(1000, Math.round(((el.x1 / imgW) * 1000) * 10) / 10)),
+          ymax: Math.max(2, Math.min(1000, Math.round(((el.y1 / imgH) * 1000) * 10) / 10))
+        }))
+      } : {}),
+      ...(Math.abs(g.angleDeg || 0) >= 4 && g.obbW > 0 && g.obbH > 0 ? {
+        angleDeg: g.angleDeg,
+        cx: Math.round(((g.cx / imgW) * 1000) * 10) / 10,
+        cy: Math.round(((g.cy / imgH) * 1000) * 10) / 10,
+        obbW: Math.round(((g.obbW / imgW) * 1000) * 10) / 10,
+        obbH: Math.round(((g.obbH / imgH) * 1000) * 10) / 10
+      } : {})
     }))
     .filter((b) => b.ymax > b.ymin + 3 && b.xmax > b.xmin + 3);
 

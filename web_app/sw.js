@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v7.0 (5-Lang Gender AI + Visual Watermark Erasure + Docked UI)
-const CACHE_NAME = 'mangathai-x-v7.0.0';
+// MangaThai X — Offline-First Service Worker v7.1.0 (Newtoki Mascot Erasure + Multi-Lobe Cleaning + PCA Rotated OCR)
+const CACHE_NAME = 'mangathai-x-v7.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',

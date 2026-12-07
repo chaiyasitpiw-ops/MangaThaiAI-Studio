@@ -246,7 +246,7 @@ function medianSmoothEdge(samples) {
  * - 'seamless': 4-edge median-smoothed bilinear interpolation with smoothstep feathering
  *               and contrast-masked ink removal on detailed artwork
  */
-export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seamless') {
+export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seamless', opts = {}) {
   try {
     if (mode === 'ellipse' || mode === 'rounded') {
       const sx = Math.max(0, Math.floor(x));
@@ -382,20 +382,30 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
     }
     const cnt = Math.max(1, allEdges.length);
     const avgLum = lumSum / cnt;
+    const meanR = rSum / cnt;
+    const meanG = gSum / cnt;
+    const meanB = bSum / cnt;
     let varSum = 0;
-    for (let i = 0; i < lums.length; i++) varSum += (lums[i] - avgLum) ** 2;
+    let colorVarSum = 0;
+    for (let i = 0; i < allEdges.length; i++) {
+      varSum += (lums[i] - avgLum) ** 2;
+      const [er, eg, eb] = allEdges[i];
+      colorVarSum += ((er - meanR) ** 2 + (eg - meanG) ** 2 + (eb - meanB) ** 2) / 3;
+    }
     const edgeStdDev = Math.sqrt(varSum / cnt);
+    const edgeColorStd = Math.sqrt(colorVarSum / cnt);
 
     const bgHex = `#${[
-      Math.round(rSum / cnt),
-      Math.round(gSum / cnt),
-      Math.round(bSum / cnt)
+      Math.round(meanR),
+      Math.round(meanG),
+      Math.round(meanB)
     ].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 
     const interpR = new Float32Array(bw * bh);
     const interpG = new Float32Array(bw * bh);
     const interpB = new Float32Array(bw * bh);
-    const isBusyArt = edgeStdDev > 24;
+    const forceFullBox = Boolean(opts?.fullBox);
+    const isBusyArt = !forceFullBox && (edgeStdDev > 24 || edgeColorStd > 14);
     const inkMask = isBusyArt ? new Uint8Array(bw * bh) : null;
 
     for (let iy = 0; iy < bh; iy++) {
@@ -431,8 +441,8 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
 
         if (isBusyArt) {
           const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
-          const dist = Math.abs(data[idx] - ir) + Math.abs(data[idx + 1] - ig) + Math.abs(data[idx + 2] - ib);
-          if (dist > 82) inkMask[k] = 1;
+          const dist = Math.hypot(data[idx] - ir, data[idx + 1] - ig, data[idx + 2] - ib);
+          if (dist > 40) inkMask[k] = 1;
         }
       }
     }
@@ -452,7 +462,8 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
       }
     }
 
-    const feather = Math.min(6, Math.max(2, Math.min(bw, bh) * 0.11));
+    const featherMax = Number(opts?.featherPx) > 0 ? Number(opts.featherPx) : 6;
+    const feather = Math.min(featherMax, Math.max(2, Math.min(bw, bh) * (forceFullBox ? 0.16 : 0.11)));
     for (let iy = 0; iy < bh; iy++) {
       for (let ix = 0; ix < bw; ix++) {
         const edgeDist = Math.min(ix, bw - 1 - ix, iy, bh - 1 - iy);
@@ -460,7 +471,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
         const smoothAlpha = t * t * (3 - 2 * t);
         const k = iy * bw + ix;
         const blend = isBusyArt
-          ? smoothAlpha * (dilatedMask[k] ? 0.94 : 0.06)
+          ? smoothAlpha * (dilatedMask[k] ? 0.96 : 0.04)
           : smoothAlpha;
         const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
         data[idx] = Math.round(data[idx] * (1 - blend) + interpR[k] * blend);
@@ -471,6 +482,118 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
 
     ctx.putImageData(imgData, px0, py0);
     return { avgLum, bgHex };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Cleanly erase individual OCR line boxes inside a confirmed bubble without overflowing
+ * across pinched waists, outer ink strokes, or surrounding black gutters.
+ */
+export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
+  const lines = bubble?.eraseLines;
+  if (!ctx || !Array.isArray(lines) || !lines.length || !imgW || !imgH) return null;
+  try {
+    const pxBoxes = lines
+      .map((el) => {
+        const x0 = Math.max(0, Math.floor((Number(el.xmin || 0) / 1000) * imgW) - 2);
+        const y0 = Math.max(0, Math.floor((Number(el.ymin || 0) / 1000) * imgH) - 2);
+        const x1 = Math.min(imgW, Math.ceil((Number(el.xmax || 0) / 1000) * imgW) + 2);
+        const y1 = Math.min(imgH, Math.ceil((Number(el.ymax || 0) / 1000) * imgH) + 2);
+        return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+      })
+      .filter((b) => b.w >= 4 && b.h >= 4);
+    if (!pxBoxes.length) return null;
+
+    let minX = imgW, minY = imgH, maxX = 0, maxY = 0;
+    for (const b of pxBoxes) {
+      if (b.x0 < minX) minX = b.x0;
+      if (b.y0 < minY) minY = b.y0;
+      if (b.x1 > maxX) maxX = b.x1;
+      if (b.y1 > maxY) maxY = b.y1;
+    }
+    const rx0 = Math.max(0, minX - 4);
+    const ry0 = Math.max(0, minY - 4);
+    const rx1 = Math.min(imgW, maxX + 4);
+    const ry1 = Math.min(imgH, maxY + 4);
+    const rw = rx1 - rx0;
+    const rh = ry1 - ry0;
+    if (rw < 6 || rh < 6) return null;
+
+    const data = ctx.getImageData(rx0, ry0, rw, rh).data;
+    const insideAnyBox = (gx, gy) =>
+      pxBoxes.some((b) => gx >= b.x0 && gx < b.x1 && gy >= b.y0 && gy < b.y1);
+
+    const samples = [];
+    for (const b of pxBoxes) {
+      const topY = b.y0 - 2;
+      const botY = b.y1 + 1;
+      for (let gx = b.x0; gx < b.x1; gx += 2) {
+        for (const gy of [topY, botY]) {
+          if (gx < rx0 || gx >= rx1 || gy < ry0 || gy >= ry1 || insideAnyBox(gx, gy)) continue;
+          const idx = ((gy - ry0) * rw + (gx - rx0)) * 4;
+          const r = data[idx], g = data[idx + 1], bl = data[idx + 2];
+          samples.push({ l: 0.299 * r + 0.587 * g + 0.114 * bl, r, g, b: bl });
+        }
+      }
+      const leftX = b.x0 - 2;
+      const rightX = b.x1 + 1;
+      for (let gy = b.y0; gy < b.y1; gy += 2) {
+        for (const gx of [leftX, rightX]) {
+          if (gx < rx0 || gx >= rx1 || gy < ry0 || gy >= ry1 || insideAnyBox(gx, gy)) continue;
+          const idx = ((gy - ry0) * rw + (gx - rx0)) * 4;
+          const r = data[idx], g = data[idx + 1], bl = data[idx + 2];
+          samples.push({ l: 0.299 * r + 0.587 * g + 0.114 * bl, r, g, b: bl });
+        }
+      }
+    }
+    if (samples.length < 8) return null;
+
+    samples.sort((a, b) => a.l - b.l);
+    const lo = Math.floor(samples.length * 0.20);
+    const hi = Math.max(lo + 1, Math.ceil(samples.length * 0.80));
+    const mid = samples.slice(lo, hi);
+    const mCnt = mid.length;
+    let lSum = 0, rSum = 0, gSum = 0, bSum = 0;
+    for (const s of mid) {
+      lSum += s.l; rSum += s.r; gSum += s.g; bSum += s.b;
+    }
+    const meanL = lSum / mCnt;
+    const meanR = rSum / mCnt;
+    const meanG = gSum / mCnt;
+    const meanB = bSum / mCnt;
+    let varL = 0, varC = 0;
+    for (const s of mid) {
+      varL += (s.l - meanL) ** 2;
+      varC += ((s.r - meanR) ** 2 + (s.g - meanG) ** 2 + (s.b - meanB) ** 2) / 3;
+    }
+    const stdL = Math.sqrt(varL / mCnt);
+    const stdC = Math.sqrt(varC / mCnt);
+    if (bubble.shape === 'seamless' && (stdL > 12 || stdC > 10)) return null;
+    if (stdL > 22 || stdC > 18) return null;
+
+    let r = medianChannel(mid.map((s) => s.r));
+    let g = medianChannel(mid.map((s) => s.g));
+    let b = medianChannel(mid.map((s) => s.b));
+    const avgLum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (avgLum >= 234 && stdC < 10) {
+      r = 255; g = 255; b = 255;
+    } else if (avgLum <= 24 && stdC < 10) {
+      r = 17; g = 17; b = 17;
+    }
+    const bgHex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+
+    ctx.save();
+    ctx.fillStyle = bgHex;
+    ctx.shadowColor = bgHex;
+    ctx.shadowBlur = 3;
+    for (const box of pxBoxes) {
+      roundRect(ctx, box.x0, box.y0, box.w, box.h, Math.min(4, Math.min(box.w, box.h) * 0.22));
+      ctx.fill();
+    }
+    ctx.restore();
+    return { avgLum: 0.299 * r + 0.587 * g + 0.114 * b, bgHex };
   } catch {
     return null;
   }
@@ -517,6 +640,119 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     shape = 'seamless';
   }
 
+  const fontKey = bubble.fontFamily || defaultFont || 'mali';
+  const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
+  const fontWeight = bubble.bold === false ? '600' : '700';
+  const scaleFactor = Math.max(0.75, Math.min(1.45, Number(fontScale) || 1));
+  const text = (bubble.thai || bubble.text || '').trim();
+
+  // Oriented / Tilted text path (e.g., tilted smartphone screen UI lines)
+  const isTilted = Boolean(
+    !isManual &&
+    !bubble.manualBg &&
+    shape !== 'transparent' &&
+    Math.abs(Number(bubble.angleDeg || 0)) >= 4 &&
+    Number(bubble.obbW || 0) > 0 &&
+    Number(bubble.obbH || 0) > 0 &&
+    typeof document !== 'undefined'
+  );
+  if (isTilted) {
+    const rad = (Number(bubble.angleDeg) * Math.PI) / 180;
+    const cx = Number.isFinite(bubble.cx) ? (bubble.cx / 1000) * imgW : x + w / 2;
+    const cy = Number.isFinite(bubble.cy) ? (bubble.cy / 1000) * imgH : y + h / 2;
+    const ow = Math.max(20, (bubble.obbW / 1000) * imgW);
+    const oh = Math.max(14, (bubble.obbH / 1000) * imgH);
+    const tw = Math.max(24, Math.min(imgW, Math.round(ow) + 16));
+    const th = Math.max(20, Math.min(imgH, Math.round(oh) + 14));
+    const tc = document.createElement('canvas');
+    tc.width = tw;
+    tc.height = th;
+    let erased = null;
+    try {
+      const tctx = tc.getContext('2d', { willReadFrequently: true });
+      if (tctx && ctx.canvas) {
+        const halfSpan = Math.ceil(Math.hypot(tw, th) * 0.5 + 4);
+        const sx = Math.max(0, Math.floor(cx - halfSpan));
+        const sy = Math.max(0, Math.floor(cy - halfSpan));
+        const sx1 = Math.min(imgW, Math.ceil(cx + halfSpan));
+        const sy1 = Math.min(imgH, Math.ceil(cy + halfSpan));
+        tctx.save();
+        tctx.fillStyle = bgColor || '#111111';
+        tctx.fillRect(0, 0, tw, th);
+        tctx.translate(tw / 2, th / 2);
+        tctx.rotate(-rad);
+        tctx.translate(-cx, -cy);
+        tctx.drawImage(ctx.canvas, sx, sy, sx1 - sx, sy1 - sy, sx, sy, sx1 - sx, sy1 - sy);
+        tctx.restore();
+
+        erased = eraseRegionSeamlessly(tctx, 6, 6, tw - 12, th - 12, tw, th, 'seamless');
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rad);
+        ctx.beginPath();
+        roundRect(ctx, -tw / 2 + 6, -th / 2 + 6, tw - 12, th - 12, 3);
+        ctx.clip();
+        ctx.drawImage(tc, 6, 6, tw - 12, th - 12, -tw / 2 + 6, -th / 2 + 6, tw - 12, th - 12);
+        ctx.restore();
+      }
+    } finally {
+      tc.width = 0;
+      tc.height = 0;
+    }
+
+    if (!text) return;
+    let rotTextColor = bubble.textColor && bubble.textColor !== 'auto'
+      ? bubble.textColor
+      : (erased && erased.avgLum > 142 ? '#111111' : '#ffffff');
+    const hexMatch = String(rotTextColor || '').match(/^#([0-9a-f]{6})$/i);
+    let textLum = 255;
+    if (hexMatch) {
+      const v = parseInt(hexMatch[1], 16);
+      textLum = 0.299 * ((v >> 16) & 255) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255);
+    } else if (rotTextColor.toLowerCase() === '#111111') {
+      textLum = 17;
+    }
+    const bgIsDark = erased ? erased.avgLum <= 142 : textLum >= 90;
+    const rotStrokeColor = bgIsDark ? 'rgba(10, 10, 16, 0.86)' : 'rgba(255, 255, 255, 0.88)';
+
+    const fitW = Math.max(16, ow * 1.04);
+    const fitH = Math.max(12, oh * 1.06);
+    let rotFontSize = bubble.fontSize
+      ? Math.max(8, (bubble.fontSize / 1000) * imgW * scaleFactor)
+      : Math.max(9, Math.min(oh * 0.78 * scaleFactor, imgW * 0.048 * scaleFactor));
+    let rotLines, rotLH;
+    const ROT_LH_RATIO = 1.16;
+    while (true) {
+      ctx.font = `${fontWeight} ${rotFontSize}px ${fontCss}`;
+      rotLines = wrapTextLines(ctx, text, fitW);
+      rotLH = rotFontSize * ROT_LH_RATIO;
+      const widest = Math.max(...rotLines.map((l) => ctx.measureText(l).width), 1);
+      if (bubble.fontSize || (rotLines.length * rotLH <= fitH && widest <= fitW) || rotFontSize <= 6) break;
+      rotFontSize = Math.max(6, rotFontSize - Math.max(0.5, rotFontSize * 0.06));
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rad);
+    ctx.font = `${fontWeight} ${rotFontSize}px ${fontCss}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    const totalH = rotLines.length * rotLH;
+    let curY = -totalH / 2 + rotLH / 2;
+    for (const line of rotLines) {
+      ctx.strokeStyle = rotStrokeColor;
+      ctx.lineWidth = Math.max(2.0, rotFontSize * 0.16);
+      ctx.strokeText(line, 0, curY);
+      ctx.fillStyle = rotTextColor;
+      ctx.fillText(line, 0, curY);
+      curY += rotLH;
+    }
+    ctx.restore();
+    return;
+  }
+
   // 1. Clean original foreign text seamlessly (keep solid fill only when user manually chooses a solid bg)
   let realAvgLum = null;
   if (shape !== 'transparent') {
@@ -538,25 +774,33 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       }
       ctx.restore();
     } else {
-      const eraseMode = shape === 'ellipse' ? 'ellipse' : shape === 'rounded' ? 'rounded' : 'seamless';
-      const erased = eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, eraseMode);
-      if (erased) {
-        realAvgLum = erased.avgLum;
+      const isEnclosedShape = shape === 'ellipse' || shape === 'rounded' || shape === 'rect';
+      const lineErased = (isEnclosedShape && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
+        ? eraseBubbleLinesSafely(ctx, bubble, imgW, imgH)
+        : null;
+      if (lineErased) {
+        realAvgLum = lineErased.avgLum;
       } else {
-        ctx.save();
-        ctx.fillStyle = bgColor;
-        ctx.shadowColor = bgColor;
-        ctx.shadowBlur = 4;
-        if (shape === 'ellipse') {
-          ctx.beginPath();
-          ctx.ellipse(x + w / 2, y + h / 2, w * 0.48, h * 0.48, 0, 0, Math.PI * 2);
-          ctx.fill();
+        const eraseMode = shape === 'ellipse' ? 'ellipse' : shape === 'rounded' ? 'rounded' : 'seamless';
+        const erased = eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, eraseMode);
+        if (erased) {
+          realAvgLum = erased.avgLum;
         } else {
-          const r = Math.min(w, h) * 0.18;
-          roundRect(ctx, x, y, w, h, r);
-          ctx.fill();
+          ctx.save();
+          ctx.fillStyle = bgColor;
+          ctx.shadowColor = bgColor;
+          ctx.shadowBlur = 4;
+          if (shape === 'ellipse') {
+            ctx.beginPath();
+            ctx.ellipse(x + w / 2, y + h / 2, w * 0.48, h * 0.48, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const r = Math.min(w, h) * 0.18;
+            roundRect(ctx, x, y, w, h, r);
+            ctx.fill();
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
   }
@@ -566,13 +810,7 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   }
 
   // 2. Render auto-fitted Thai text
-  const text = (bubble.thai || bubble.text || '').trim();
   if (!text) return;
-
-  const fontKey = bubble.fontFamily || defaultFont || 'mali';
-  const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
-  const fontWeight = bubble.bold === false ? '600' : '700';
-  const scaleFactor = Math.max(0.75, Math.min(1.45, Number(fontScale) || 1));
 
   const isSmallBox = w < 90 || h < 55;
   const padX = shape === 'ellipse'
@@ -690,8 +928,8 @@ export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
     const w = Math.min(imgW - x, Math.ceil(((Number(wm.xmax || 0) - Number(wm.xmin || 0)) / 1000) * imgW));
     const h = Math.min(imgH - y, Math.ceil(((Number(wm.ymax || 0) - Number(wm.ymin || 0)) / 1000) * imgH));
     if (w < 4 || h < 4) continue;
-    if (w > imgW * 0.65 && h > imgH * 0.25) continue;
-    eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless');
+    if ((w > imgW * 0.65 && h > imgH * 0.35) || (w * h > imgW * imgH * 0.18)) continue;
+    eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless', { fullBox: true, featherPx: 10 });
     erased++;
   }
   return erased;

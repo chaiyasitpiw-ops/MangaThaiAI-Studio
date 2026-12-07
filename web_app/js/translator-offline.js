@@ -765,7 +765,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender = 'auto') {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v5|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v6|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -812,7 +812,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    return `ocr_v3_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    return `ocr_v4_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
   } finally {
@@ -979,9 +979,9 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           result.translations.length === group.length &&
           result.translations.every((t, i) =>
             typeof t === 'string' &&
-            t.trim() &&
-            !hasSourceScriptLeak(t, sourceLang) &&
-            (needsThaiOutput(group[i].text) ? thaiText(t) : true)
+            (t.trim()
+              ? !hasSourceScriptLeak(t, sourceLang) && (needsThaiOutput(group[i].text) ? thaiText(t) : true)
+              : isLlm)
           )
         ) {
           parts = result.translations;
@@ -993,7 +993,12 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       }
       if (parts) {
         group.forEach(({ index }, i) => {
-          const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, isLlm);
+          const rawPart = String(parts[i] || '').trim();
+          if (!rawPart && isLlm) {
+            results[pendingIndices[index]] = '__WM_SKIP__';
+            return;
+          }
+          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm);
           results[pendingIndices[index]] = polished;
           setTranslationCache(pendingCacheKeys[index], polished);
         });
@@ -1361,6 +1366,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
   const cleanForOrig = (value, orig) =>
     typeof value === 'string' &&
+    value !== '__WM_SKIP__' &&
     Boolean(value.trim()) &&
     !hasSourceScriptLeak(value, langKey) &&
     (needsThaiOutput(orig) ? hasThai(value) : true);
@@ -1377,6 +1383,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     : [];
   const byText = new Map(phrases.map((phrase, index) => [phrase, translated[index]]));
   for (const [phrase, val] of byText.entries()) {
+    if (val === '__WM_SKIP__') continue;
     if (!cleanForOrig(val, phrase)) {
       const rescued = await translateSingleClient(phrase, langKey, tone, glossary, '', prevContext, meta);
       if (cleanForOrig(rescued, phrase)) byText.set(phrase, rescued);
@@ -1384,8 +1391,19 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     }
   }
   const missing = [];
+  const skippedWatermarks = [];
   for (const bubble of input) {
     const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byText.get(bubble.original);
+    if (rawThai === '__WM_SKIP__') {
+      skippedWatermarks.push({
+        xmin: bubble.xmin,
+        ymin: bubble.ymin,
+        xmax: bubble.xmax,
+        ymax: bubble.ymax,
+        text: bubble.original
+      });
+      continue;
+    }
     if (cleanForOrig(rawThai, bubble.original)) {
       ready.push({ ...bubble, thai: cleanThai(rawThai) ? rawThai : String(rawThai).trim() });
     } else {
@@ -1397,7 +1415,10 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     }
   }
   ready.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
-  const safeWatermarks = Array.isArray(watermarks) ? watermarks : [];
+  const safeWatermarks = [
+    ...(Array.isArray(watermarks) ? watermarks : []),
+    ...skippedWatermarks
+  ];
   return {
     bubbles: ready,
     watermarks: safeWatermarks,

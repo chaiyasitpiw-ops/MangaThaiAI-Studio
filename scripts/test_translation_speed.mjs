@@ -121,6 +121,19 @@ try {
     '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
     '@cf/zai-org/glm-4.7-flash'
   ]);
+
+  // Worker v7.1.0 accepts explicit empty string suppression for pirate watermarks without throwing invalid batch
+  const wmSuppressedRes = await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: ['이게 또 뭔데...', '가장빠른 의문 미리보기 로끼'], sl: 'ko', tl: 'th' })
+  }), {
+    AI: {
+      run: async () => ({ choices: [{ message: { content: '["อะไรอีกเนี่ย?",""]' } }] })
+    }
+  });
+  assert.equal(wmSuppressedRes.status, 200);
+  const wmSuppressedBody = await wmSuppressedRes.json();
+  assert.deepEqual(wmSuppressedBody.translations, ['อะไรอีกเนี่ย?', '']);
 }
 
 // 3. inferLangFromUrl Hangul titleHint & cleanAndValidateOcrText 1-char Hangul
@@ -351,7 +364,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.0.0');
+  assert.equal(health.version, '7.1.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -372,4 +385,62 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.ok(wms[1].x0 >= 328, `Expected watermark left expansion clamped safely outside dialogue right edge 328, got x0=${wms[1].x0}`);
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.0 /health & bridge, watermark extraction, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 10. v7.1.0 Newtoki bunny mascot OCR variants, multi-lobe bubble splitting, tilted UI tags & Worker watermark suppression
+{
+  // 10a. Newtoki OCR misread variants + corner fragments filtered from dialogue & extracted with upward mascot coverage
+  const ntLines = [
+    { x0: 180, y0: 440, x1: 480, y1: 520, text: '아니 무슨 소리야?', conf: 0.96, inBubble: true },
+    { x0: 445, y0: 657, x1: 710, y1: 685, text: '가장빠른 의문 미리보기 로끼', conf: 0.94, inBubble: false },
+    { x0: 448, y0: 690, x1: 705, y1: 717, text: '구을검색뉴 토끼', conf: 0.92, inBubble: false },
+    { x0: 530, y0: 1120, x1: 712, y1: 1152, text: '기장받를 일론 미리보기 구로끼', conf: 0.91, inBubble: false },
+    { x0: 540, y0: 1154, x1: 625, y1: 1185, text: '구글겸', conf: 0.91, inBubble: false },
+    { x0: 590, y0: 1154, x1: 708, y1: 1185, text: '글검색뉴', conf: 0.91, inBubble: false },
+    { x0: 210, y0: 820, x1: 340, y1: 860, text: '<Status>', conf: 0.97, inBubble: false, angle: -0.28, cx: 275, cy: 840, obbW: 130, obbH: 36 }
+  ];
+  const filtered = filterOcrLines(ntLines, 720, 1200, 'ko');
+  const texts = filtered.map((l) => l.text);
+  assert.equal(texts.includes('아니 무슨 소리야?'), true);
+  assert.equal(texts.includes('<Status>'), true, 'Expected tilted <Status> UI tag to survive filterOcrLines');
+  assert.equal(texts.some((t) => /로끼|토끼|글검색뉴|구글겸|기장받를/.test(t)), false, `Expected all Newtoki variants filtered, got ${JSON.stringify(texts)}`);
+
+  const ntWms = extractWatermarkRegions(ntLines, 720, 1200, [
+    { x0: 165, y0: 425, x1: 495, y1: 520, text: '아니 무슨 소리야?' }
+  ]);
+  assert.ok(ntWms.length >= 2, `Expected bottom-right Newtoki mascot + corner fragment extracted, got ${JSON.stringify(ntWms)}`);
+  const mascotWm = ntWms.find((w) => w.y1 >= 710 && w.y0 < 657);
+  assert.ok(mascotWm, 'Expected merged Newtoki mascot watermark covering y=657..717 plus upward bunny');
+  assert.ok(mascotWm.y0 >= 520 + 4, `Expected upward bunny expansion clamped cleanly below dialogue y1=520 (got y0=${mascotWm.y0})`);
+  assert.ok(mascotWm.y0 <= 560, `Expected upward bunny expansion tall enough to cover mascot ears above y=657 (got y0=${mascotWm.y0})`);
+
+  const p32SplitWms = extractWatermarkRegions(
+    [{ x0: 535, y0: 2440, x1: 715, y1: 2485, text: '검색 기장 빠른 일론 미리보기 뉴토끼' }],
+    720,
+    2500,
+    [{ x0: 173, y0: 2182, x1: 547, y1: 2370, text: '모바일..업무 시스템~?' }]
+  );
+  assert.equal(p32SplitWms.length, 2, `Expected split upper bunny + full-width lower watermark rects, got ${JSON.stringify(p32SplitWms)}`);
+  assert.ok(p32SplitWms[0].x0 >= 550 && p32SplitWms[0].y0 <= 2280, `Upper mascot rect should avoid px_5 and cover ears: ${JSON.stringify(p32SplitWms[0])}`);
+  assert.ok(p32SplitWms[1].x0 <= 510 && p32SplitWms[1].y0 >= 2374, `Lower text rect should cover full left text below px_5: ${JSON.stringify(p32SplitWms[1])}`);
+
+  // 10b. Compound double-oval contour splits into 2 separate lobe groups with tight eraseLines
+  const p14LikeContours = [
+    { x0: 100, y0: 50, x1: 540, y1: 490, area: 440 * 440, fill: 255 }
+  ];
+  const p14LikeLines = [
+    { x0: 160, y0: 95, x1: 330, y1: 125, text: '이게 또 원데...', conf: 0.98, inBubble: true },
+    { x0: 250, y0: 245, x1: 480, y1: 278, text: '진짜 별거 다 있네.', conf: 0.97, inBubble: true },
+    { x0: 255, y0: 285, x1: 475, y1: 318, text: '일단 써봐야지.', conf: 0.97, inBubble: true }
+  ];
+  const splitGroups = groupOcrLinesIntoBubbles(p14LikeLines, {
+    imgW: 720,
+    imgH: 1000,
+    contours: p14LikeContours
+  });
+  assert.equal(splitGroups.length, 2, `Expected compound double-oval to split into 2 lobe groups, got ${splitGroups.length}`);
+  assert.equal(splitGroups[0].text, '이게 또 원데...');
+  assert.equal(splitGroups[1].text, '진짜 별거 다 있네. 일단 써봐야지.');
+  assert.ok(Array.isArray(splitGroups[0].eraseLines) && splitGroups[0].eraseLines.length === 1);
+  assert.ok(Array.isArray(splitGroups[1].eraseLines) && splitGroups[1].eraseLines.length === 2);
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.1.0 /health, Newtoki mascot & multi-lobe splitting, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');

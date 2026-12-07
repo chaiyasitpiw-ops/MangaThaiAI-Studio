@@ -511,19 +511,24 @@ async function handleTranslateItems(body, env) {
     '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?"). Use "ครับ" (male/neutral) or "ค่ะ" (ONLY unmistakably female) for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
     '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
     '4) Expressive comic SFX (ALL 5 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!". ' +
-    '5) Silently repair minor OCR typos using surrounding context (하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). ' +
-    '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order.' +
+    '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
+    '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order. ' +
+    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate manga site watermark/slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
+  const isWatermarkSrc = (s) =>
+    /(?:가장\s*빠른|가장빠른|웹툰\s*미리보기|구?글\s*검색|구을검색|글검색|뉴\s*토끼|마나\s*토끼|북\s*토끼|로끼|newtoki|manatoki|booktoki|newxtoon|toonkor|blacktoon|뉴엑스툰|에툰)/i.test(String(s || ''));
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
     arr.every((t, idx) => {
       const src = items[idx];
       if (!src) return true;
-      if (typeof t !== 'string' || !t.trim() || hasSourceScriptLeak(t, sl)) return false;
+      if (typeof t !== 'string') return false;
+      if (!t.trim()) return isWatermarkSrc(src);
+      if (hasSourceScriptLeak(t, sl)) return false;
       return needsThaiTranslation(src) ? hasThai(t) : true;
     });
 
@@ -957,7 +962,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.0.0',
+        version: '7.1.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
