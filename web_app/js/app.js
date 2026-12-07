@@ -31,6 +31,7 @@ import {
   buildLibraryArchiveSnapshot,
   filterArchiveItems
 } from './translation-reliability.js';
+import { TONE_PRESETS } from './slang.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
 
@@ -291,19 +292,63 @@ function applyTheme(theme) {
   }
 }
 
+function getSafeToneKey(tone) {
+  return TONE_PRESETS[tone] ? tone : 'natural';
+}
+
+function renderSettingsTonePicker(activeTone = getSettings().tone) {
+  const host = document.getElementById('settingsTonePicker');
+  if (!host) return;
+  const current = getSafeToneKey(activeTone);
+  host.innerHTML = '';
+  for (const [key, preset] of Object.entries(TONE_PRESETS)) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `tone-card${key === current ? ' active' : ''}`;
+    card.dataset.tone = key;
+    card.setAttribute('role', 'radio');
+    card.setAttribute('aria-checked', String(key === current));
+    card.innerHTML = `
+      <div class="tone-card-head">
+        <span class="tone-card-title">${escapeHtml(preset.label)}</span>
+        ${preset.badge ? `<span class="tone-badge">${escapeHtml(preset.badge)}</span>` : ''}
+      </div>
+      <div class="tone-card-desc">${escapeHtml(preset.desc)}</div>
+      <div class="tone-card-sample">“${escapeHtml(preset.sample)}”</div>
+    `;
+    card.addEventListener('click', () => {
+      saveSettings({ tone: key });
+      const homeToneEl = document.getElementById('homeToneSelect');
+      if (homeToneEl) homeToneEl.value = key;
+      renderSettingsTonePicker(key);
+      readerEditor.syncFromSettings?.();
+      showToast(`เปลี่ยนแนวคำแปลเป็น "${preset.label}" แล้ว`);
+    });
+    host.appendChild(card);
+  }
+}
+
 function syncGlobalControlsFromSettings() {
   const s = getSettings();
   applyTheme(s.theme);
+  const safeTone = getSafeToneKey(s.tone);
   const langEl = document.getElementById('homeLangSelect');
   if (langEl) langEl.value = s.sourceLang;
+  const setLangEl = document.getElementById('setSourceLang');
+  if (setLangEl) setLangEl.value = s.sourceLang;
   const toneEl = document.getElementById('homeToneSelect');
-  if (toneEl) toneEl.value = s.tone;
+  if (toneEl) toneEl.value = safeTone;
+  const genderEl = document.getElementById('setSpeakerGender');
+  if (genderEl) genderEl.value = s.speakerGender || 'auto';
+  renderSettingsTonePicker(safeTone);
   const fontEl = document.getElementById('setFontSelect');
   if (fontEl) fontEl.value = s.fontFamily;
   const modeEl = document.getElementById('setReadingMode');
   if (modeEl) modeEl.value = s.readingMode;
   const aheadEl = document.getElementById('setAutoAhead');
   if (aheadEl) aheadEl.checked = Boolean(s.autoTranslateAhead);
+  const geminiBox = document.getElementById('geminiConfigBox');
+  if (geminiBox) geminiBox.style.display = s.engine === 'gemini' ? 'block' : 'none';
   document.querySelectorAll('#engineSegmented button').forEach((b) => {
     b.classList.toggle('active', b.dataset.engine === s.engine);
   });
@@ -548,6 +593,11 @@ async function refreshHomeAndLibrary() {
   const chaptersBySeriesId = new Map(chaptersEntries);
   const snapshot = buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId);
   latestLibrarySnapshot = snapshot;
+
+  const quickLinksEl = document.getElementById('homeQuickLinks');
+  if (quickLinksEl) {
+    quickLinksEl.style.display = seriesList.some((s) => !s.isDemo) ? 'none' : 'flex';
+  }
 
   if (!seriesList.length) {
     heroTarget = null;
@@ -857,9 +907,16 @@ async function handleFetchUrl(appendToSeriesId = null) {
 function initSettingsUI() {
   const s = getSettings();
   applyTheme(s.theme);
+  const safeTone = getSafeToneKey(s.tone);
 
   document.getElementById('homeLangSelect').value = s.sourceLang;
-  document.getElementById('homeToneSelect').value = s.tone;
+  document.getElementById('homeToneSelect').value = safeTone;
+  const setLangEl = document.getElementById('setSourceLang');
+  if (setLangEl) setLangEl.value = s.sourceLang || 'auto';
+  const setGenderEl = document.getElementById('setSpeakerGender');
+  if (setGenderEl) setGenderEl.value = s.speakerGender || 'auto';
+  renderSettingsTonePicker(safeTone);
+
   document.getElementById('setGeminiKey').value = s.geminiApiKey;
   document.getElementById('setGeminiModel').value = s.geminiModel;
   document.getElementById('setWorkerUrl').value = s.workerUrl;
@@ -872,7 +929,8 @@ function initSettingsUI() {
     document.querySelectorAll('#engineSegmented button').forEach((b) => {
       b.classList.toggle('active', b.dataset.engine === engine);
     });
-    document.getElementById('geminiConfigBox').style.display = 'block';
+    const geminiBox = document.getElementById('geminiConfigBox');
+    if (geminiBox) geminiBox.style.display = engine === 'gemini' ? 'block' : 'none';
     syncHeaderEngineStatus();
   };
   updateEngineSeg(s.engine);
@@ -911,7 +969,7 @@ function initSettingsUI() {
 
   document.getElementById('setGeminiKey').addEventListener('change', (e) => {
     { const k = e.target.value.trim(); saveSettings({ geminiApiKey: k, engine: k ? 'gemini' : 'offline' }); }
-    syncHeaderEngineStatus();
+    updateEngineSeg(getSettings().engine);
     showToast('บันทึก Gemini API Key ลงเครื่องแล้ว');
   });
 
@@ -927,7 +985,7 @@ function initSettingsUI() {
       return;
     }
     saveSettings({ geminiApiKey: key, geminiModel: model, engine: key ? 'gemini' : 'offline' });
-    syncHeaderEngineStatus();
+    updateEngineSeg('gemini');
     showToast('กำลังทดสอบการเชื่อมต่อ Gemini...');
     try {
       await testGeminiApiKey(key, model);
@@ -937,11 +995,6 @@ function initSettingsUI() {
     }
   });
 
-  document.getElementById('setSpaceUrl').value = s.spaceUrl || '';
-  document.getElementById('setSpaceUrl').addEventListener('change', (e) => {
-    saveSettings({ spaceUrl: e.target.value.trim() });
-    showToast('บันทึก Space URL แล้ว');
-  });
   document.getElementById('setGhToken').value = s.ghToken || '';
   document.getElementById('setGhToken').addEventListener('change', (e) => {
     saveSettings({ ghToken: e.target.value.trim() });
@@ -966,6 +1019,17 @@ function initSettingsUI() {
     }
   });
 
+  setLangEl?.addEventListener('change', (e) => {
+    saveSettings({ sourceLang: e.target.value });
+    document.getElementById('homeLangSelect').value = e.target.value;
+    readerEditor.syncFromSettings?.();
+  });
+
+  setGenderEl?.addEventListener('change', (e) => {
+    saveSettings({ speakerGender: e.target.value || 'auto' });
+    readerEditor.syncFromSettings?.();
+  });
+
   document.getElementById('setFontSelect').addEventListener('change', (e) => {
     saveSettings({ fontFamily: e.target.value });
     readerEditor.syncFromSettings?.();
@@ -983,11 +1047,14 @@ function initSettingsUI() {
 
   document.getElementById('homeLangSelect').addEventListener('change', (e) => {
     saveSettings({ sourceLang: e.target.value });
+    if (setLangEl) setLangEl.value = e.target.value;
     readerEditor.syncFromSettings?.();
   });
 
   document.getElementById('homeToneSelect').addEventListener('change', (e) => {
-    saveSettings({ tone: e.target.value });
+    const nextTone = getSafeToneKey(e.target.value);
+    saveSettings({ tone: nextTone });
+    renderSettingsTonePicker(nextTone);
     readerEditor.syncFromSettings?.();
   });
 }

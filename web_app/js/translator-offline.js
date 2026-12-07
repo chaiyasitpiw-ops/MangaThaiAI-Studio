@@ -765,7 +765,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender = 'auto') {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v7|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v8|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -1066,12 +1066,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     titleHint = '',
     seriesTitle = '',
     chapterTitle = '',
-    tone = 'shonen',
+    tone = 'natural',
     speakerGender = 'auto',
     glossary = [],
     prevContext = [],
     workerUrl = '',
-    spaceUrl = '',
     ocrEngine = 'paddle',
     force = false,
     resume = null,
@@ -1090,8 +1089,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  const version = JSON.stringify([langKey, tone, meta.speakerGender, cloudBase, spaceUrl, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
-  if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  if (resume?.version === version && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
       imgH,
@@ -1105,35 +1104,6 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       watermarks: Array.isArray(resume.watermarks) ? resume.watermarks : [],
       onProgress
     });
-  }
-
-  // Optional Free Hugging Face Space backend
-  const space = (spaceUrl || '').trim().replace(/\/+$/, '');
-  if (space) {
-    const scale = Math.min(1, 900 / imgW);
-    const outW = Math.round(imgW * scale);
-    const srcSliceH = Math.round(1400 / scale);
-    const all = [];
-    for (let y = 0; y < imgH; y += srcSliceH) {
-      const h = Math.min(srcSliceH, imgH - y);
-      onProgress?.(`ส่งให้เซิร์ฟเวอร์อ่าน ${Math.floor(y / srcSliceH) + 1}/${Math.ceil(imgH / srcSliceH)}...`);
-      const c = document.createElement('canvas');
-      c.width = outW; c.height = Math.max(1, Math.round(h * scale));
-      c.getContext('2d').drawImage(img, 0, y, imgW, h, 0, 0, c.width, c.height);
-      const dataUrl = c.toDataURL('image/jpeg', 0.85);
-      c.width = 0; c.height = 0;
-      const j = await fetchJsonWithTimeout(space + '/translate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: dataUrl, lang: langKey })
-      });
-      if (!Array.isArray(j?.bubbles)) throw new Error('เซิร์ฟเวอร์ส่งผลไม่ครบ');
-      for (const b of j.bubbles || []) {
-        const fy0 = (y + (b.ymin / 1000) * h) / imgH * 1000;
-        const fy1 = (y + (b.ymax / 1000) * h) / imgH * 1000;
-        all.push({ ...b, ymin: Math.round(fy0), ymax: Math.round(fy1) });
-      }
-    }
-    return { bubbles: all, watermarks: [], width: imgW, height: imgH };
   }
 
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
@@ -1436,7 +1406,8 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
     sourceLang = 'auto',
     sourceUrl = '',
     titleHint = '',
-    tone = 'shonen',
+    tone = 'natural',
+    speakerGender = 'auto',
     glossary = [],
     workerUrl = '',
     ocrEngine = 'paddle'
@@ -1517,7 +1488,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
 
   if (!cleaned) return [];
 
-  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase);
+  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, [], { speakerGender });
   if (!thai || !hasThai(thai)) return [];
 
   return [

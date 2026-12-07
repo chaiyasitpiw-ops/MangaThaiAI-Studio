@@ -394,15 +394,34 @@ async function handleOcr(request, env) {
   }
 }
 
+const STYLE_DIRECTIVES = {
+  natural:
+    'Natural modern Thai webtoon style (Line/Kakao Webtoon Thailand official quality). Write effortless everyday spoken Thai, drop redundant subjects (ฉัน/คุณ/มัน) whenever clear, and use organic particles (นะ/สิ/ล่ะ/เหรอ/เนี่ย/จัง). Voice anchor: "ยังไม่ตื่นอีกเหรอ? รีบไปกันเถอะ เดี๋ยวสายนะ!".',
+  shonen:
+    'Fierce, energetic Thai shonen/action manga style. Bold punchy rhythm with fiery banter/battle voice (เฮ้ย, แก, ฉัน/ข้า, หนอยแน่, ลุยเลย!, เว้ย, บ้าเอ๊ย!). Avoid stiff polite filler ("ครับ/ค่ะ") in casual or combat lines. Voice anchor: "เฮ้ย! มัวแต่นอนอยู่นั่นแหละ รีบลุกได้แล้วเว้ย เดี๋ยวก็สายหรอก!".',
+  fantasy:
+    'Classical Thai fantasy / wuxia / royal period style. ACTIVELY adapt vocabulary, pronouns, and sentence endings into atmospheric period Thai (ข้า, เจ้า, ท่าน, ข้าน้อย, อันใด, เช่นไร, เถิด, รึ, มิอาจ, จง, บังอาจ, ขอรับ) EVEN when the source text is modern English/Korean/Japanese. Strictly avoid modern slang and modern "ครับ/ค่ะ". Voice anchor: "เจ้านี่ยังหลับใหลอยู่อีกหรือ?! จงรีบเร่งเถิด เดี๋ยวจะช้าเกินกาล!".',
+  shojo:
+    'Warm, tender, soft Thai romance/shojo style. Gentle affectionate pronouns & soft endings (นาย, เธอ, ฉัน, นะ, จัง, ล่ะ, บ้าจริง..., สิ). Keep emotional beats warm and soft. Voice anchor: "นายนี่ยังหลับอยู่ได้นะ... รีบหน่อยสิ เดี๋ยวก็สายกันพอดี".',
+  comedy:
+    'Witty, snappy Thai comedy/banter style with lively contemporary Thai slang & punchy comedic rhythm (เอาจริงดิ, โคตร, เรอะ?!, อะไรวะเนี่ย, บ้าไปแล้ว, ปัดโธ่เอ๊ย). Prioritize sharp comedic timing. Voice anchor: "เอาจริงดิ ยังนอนอืดอยู่อีกเรอะ?! รีบพุ่งเลย เดี๋ยวสายยับ!".',
+  seinen:
+    'Grounded, cool, mature Thai seinen/thriller/noir style. Concise, composed adult dialogue with restrained emotion (นาย, ฉัน, เธอ, งั้นเหรอ, ให้ตายสิ, ซะ). Avoid cutesy particles or exaggerated slang. Voice anchor: "ยังไม่ตื่นอีกงั้นเหรอ... รีบจัดการซะ เดี๋ยวจะสายเอา".',
+  polite:
+    'Clean, warm, polite Thai style suitable for all ages. Use courteous gentle spoken Thai (คุณ, ผม/ฉัน, soft polite endings "นะครับ/ครับ" on male/neutral lines, "นะคะ/ค่ะ" ONLY if speaker is unmistakably female, or gentle "นะ/เถอะนะ"). ZERO profanity and ZERO rough pronouns/particles (NEVER แก/กู/มึง/วะ/โว้ย/แม่ง/เชี่ย). Voice anchor: "คุณยังไม่ตื่นอีกเหรอครับ รีบเตรียมตัวกันเถอะนะครับ เดี๋ยวจะสายเอา".',
+  adult_18:
+    'Intimate, emotionally vivid adult romance/manhwa Thai style. Close-up affectionate pronouns (เธอ, ฉัน, พี่, นาย), soft breathy cadence, and natural emotional sighs (อ๊ะ..., อื้อ..., ฮ้า..., อย่านะ..., จังเลยนะ...). Never clinical or stiff. Voice anchor: "เธอนี่ยังนอนขี้เซาอยู่อีกเหรอ... รีบตื่นได้แล้วนะ เดี๋ยวสายหรอก".'
+};
+
+function buildStyleDirective(rawTone) {
+  const key = String(rawTone || 'natural').trim().toLowerCase();
+  const toneKey = STYLE_DIRECTIVES[key] ? key : 'natural';
+  return ` ACTIVE TRANSLATION STYLE (HIGHEST PRIORITY — MUST CLEARLY SHAPE WORD CHOICE, PRONOUNS & ENDINGS) = ${toneKey.toUpperCase()}: ${STYLE_DIRECTIVES[toneKey]}`;
+}
+
 function translationContext(body) {
-  const tones = {
-    shonen: 'energetic punchy action dialogue',
-    adult_18: 'intimate sensual adult webtoon dialogue',
-    comedy: 'playful comedic snappy timing',
-    shojo: 'gentle warm romantic dialogue',
-    seinen: 'grounded mature serious dialogue',
-    fantasy: 'fantasy adventure dialogue'
-  };
+  const rawTone = String(body.tone || 'natural').trim().toLowerCase();
+  const toneKey = STYLE_DIRECTIVES[rawTone] ? rawTone : 'natural';
   const terms = (Array.isArray(body.glossary) ? body.glossary : [])
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
     .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
@@ -412,9 +431,10 @@ function translationContext(body) {
     ? ' LOCKED SPEAKER GENDER = MALE: The main speaker/protagonist is MALE. Use natural male/plain Thai ("ผม/ฉัน/กู/นาย/พี่", casual endings or "ครับ" ONLY if polite/formal). STRICTLY FORBIDDEN for the speaker: "ค่ะ/คะ/ขา/หนู/ดิฉัน".'
     : gender === 'female'
       ? ' LOCKED SPEAKER GENDER = FEMALE: The main speaker/protagonist is FEMALE. Use natural female/casual Thai ("หนู/ฉัน/เธอ/พี่", "ค่ะ/คะ/นะคะ" when polite/formal).'
-      : ' SPEAKER GENDER = AUTO: Honor source-language gender markers strictly. When gender is neutral or ambiguous, NEVER default to female-exclusive particles ("ค่ะ/คะ/ขา/หนู/ดิฉัน") — use gender-neutral casual Thai instead unless the speaker is unmistakably female.';
-  let ctx = genderRule + ' Maintain consistent speaker pronouns, relationships, and a ' + (tones[body.tone] || 'natural conversational') +
-    ' tone. Use these source/Thai glossary pairs verbatim: ' + JSON.stringify(terms).slice(0, 6000) + '.';
+      : ' SPEAKER GENDER = AUTO: Honor source-language gender markers strictly. When gender is neutral or ambiguous, NEVER default to female-exclusive particles ("ค่ะ/คะ/ขา/หนู/ดิฉัน") — use gender-neutral casual Thai (or "ครับ/นะครับ" when POLITE style) unless the speaker is unmistakably female.';
+  let ctx = genderRule +
+    ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + STYLE_DIRECTIVES[toneKey] +
+    ' Maintain consistent speaker pronouns and relationships. Use these source/Thai glossary pairs verbatim: ' + JSON.stringify(terms).slice(0, 6000) + '.';
   if (body.seriesTitle || body.chapterTitle) {
     ctx += ' Series/Chapter metadata: ' + JSON.stringify({
       series: String(body.seriesTitle || '').slice(0, 120),
@@ -488,10 +508,10 @@ function needsThaiTranslation(src) {
 }
 
 const TRANSLATION_AI_MODELS = [
-  { id: '@cf/google/gemma-4-26b-a4b-it', extra: { temperature: 0.25, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
-  { id: '@cf/aisingapore/gemma-sea-lion-v4-27b-it', extra: { temperature: 0.25, max_tokens: 1400 } },
-  { id: '@cf/zai-org/glm-4.7-flash', extra: { temperature: 0.25, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
-  { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', extra: { temperature: 0.25, max_tokens: 1400 } }
+  { id: '@cf/google/gemma-4-26b-a4b-it', extra: { temperature: 0.32, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
+  { id: '@cf/aisingapore/gemma-sea-lion-v4-27b-it', extra: { temperature: 0.32, max_tokens: 1400 } },
+  { id: '@cf/zai-org/glm-4.7-flash', extra: { temperature: 0.32, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
+  { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', extra: { temperature: 0.32, max_tokens: 1400 } }
 ];
 
 async function handleTranslateItems(body, env) {
@@ -504,7 +524,8 @@ async function handleTranslateItems(body, env) {
   const joinedForCtx = items.join('\n');
   const systemPrompt =
     'You are an expert Thai manga/manhwa/manhua/comic localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
-    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai that reads naturally on first glance across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), and English (EN) comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
+    buildStyleDirective(body.tone) + ' ' +
+    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai matching that ACTIVE TRANSLATION STYLE across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), and English (EN) comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
     'CRITICAL RULES: ' +
     '0) STRICT SPEAKER GENDER FIDELITY (ALL 5 LANGUAGES — TOP PRIORITY): NEVER blindly default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines! When casual, use plain/neutral Thai (นะ/สิ/ล่ะ/เหรอ/เนี่ย/เว้ย/ว่ะ) with ZERO "ค่ะ/คะ/หนู"; when formal/polite for a male or neutral speaker, use "ผม/ครับ" (NEVER "ค่ะ/คะ"). Detect speaker gender cues accurately: ' +
     '[KR] "누나/형/매형/형님" ALWAYS indicates a MALE speaker addressing an older sister/brother ("형"->"พี่", "형님"->"ลูกพี่/พี่ใหญ่", "선배"->"รุ่นพี่", NEVER "ค่ะ/คะ/หนู"); "오빠/언니" usually indicates a female speaker unless clearly specified. ' +
@@ -513,12 +534,13 @@ async function handleTranslateItems(body, env) {
     '[RU] Masculine past-tense verbs ending in "-л" (сказал/видел/пошёл/сделал/успел/понял/думал) and masculine adjectives (сам/готов/уверен/рад/должен) = MALE speaker (ZERO "ค่ะ/คะ/หนู"); feminine ("-ла"/сама/готова) = female/neutral. Translate Russian idioms vividly ("Чёрт возьми!"->"บ้าเอ๊ย!", "Да ладно!"->"เอาจริงดิ!", "Офигеть!"->"โคตรอึ้ง!/เหวอเลย!", "Ну и дела..."->"ให้ตายสิ..."). ' +
     '[EN] "bro/dude/man/buddy/pal/guys" or buddy banter = natural casual/male Thai ("เฮ้ยเพื่อน/ไอ้หมอนี่/เว้ย/ดิ/วะ", ZERO "ค่ะ/คะ/หนู"); idiomatic English ("No way!"->"ไม่มีทาง!/เอาจริงดิ!", "Watch out!"->"ระวัง!", "What the hell?!"->"บ้าอะไรกันวะเนี่ย?!", "Screw it!"->"ช่างแม่ง!/เอาวะ!"). ' +
     '1) Korean name & school particles: ALWAYS strip attached particles (은/는/이/가/을/를/야/아/이는/이가/한테/에게) before transliterating names (e.g. "도현이는" -> "โดฮยอน", NEVER "โดฮยอนนี่"; "지원아" -> "จีวอน"). Translate "3반" as "ห้อง 3", "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
-    '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?"). Use "ครับ" (male/neutral) or "ค่ะ" (ONLY unmistakably female) for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
+    '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?") (EXCEPT when ACTIVE TRANSLATION STYLE is POLITE, where gentle polite "ครับ/นะครับ" is encouraged; and for FANTASY, use period endings like "เถิด/รึ/ขอรับ" instead of modern ครับ/ค่ะ). Use "ครับ" (male/neutral) or "ค่ะ" (ONLY unmistakably female) for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
     '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
     '4) Expressive comic SFX (ALL 5 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!". ' +
     '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
     '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order. ' +
-    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "Read at ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -").' +
+    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "Read at ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -"). ' +
+    '8) SMOOTH SPOKEN THAI (NO STIFF TRANSLATIONESE): Rewrite foreign grammar into natural Thai word order instead of word-for-word calques. Omit redundant subjects ("ฉัน/คุณ/เขา/มัน") when clear from context (e.g. "I can\'t believe you did that" -> "ไม่อยากเชื่อเลยว่าจะทำแบบนี้", NOT "ฉันไม่สามารถเชื่อได้ว่าคุณทำสิ่งนั้น"). Avoid wooden textbook phrases ("ไม่สามารถ...ได้" -> "...ไม่ได้/ไม่ไหว", "มันเป็น..." -> natural Thai predicate, "อย่างรวดเร็ว" -> "เร็วๆ/ทันที", "อย่างแท้จริง" -> "จริงๆ", "ในขณะนี้" -> "ตอนนี้", "ทำการ..." -> direct verb). Keep speech bubbles concise, rhythmic, and effortless to read at a glance.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
@@ -639,7 +661,7 @@ async function handleTranslate(request, env) {
           messages: [
             {
               role: 'system',
-              content: 'You are an expert Thai manga/webtoon/manhwa/manhua/comic localization team (Line/Kakao Webtoon quality) handling KR/JP/CN/RU/EN comics. CRITICAL GENDER RULE: NEVER default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines; honor KR (누나/형=male), JP (俺/僕/だぜ=male), CN (老子/本少爷/兄弟/师兄=male), RU (-л/сам/готов=male), EN (bro/dude/man=male) using natural plain/male Thai (ลงท้ายธรรมดา หรือ ผม/ครับ เมื่อสุภาพ). Translate into effortless, crystal-clear spoken Thai: strip Korean name particles (은/는/이/가/야/아/이는 -> 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue, translate SFX by meaning (두근/ドキドキ->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ..., 轰/Бам->ตูม!/ปัง!), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi/Cyrillic.' + translationContext({ ...body, q })
+              content: 'You are an expert Thai manga/webtoon/manhwa/manhua/comic localization team (Line/Kakao Webtoon quality) handling KR/JP/CN/RU/EN comics.' + buildStyleDirective(body.tone) + ' CRITICAL GENDER RULE: NEVER default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines; honor KR (누나/형=male), JP (俺/僕/だぜ=male), CN (老子/本少爷/兄弟/师兄=male), RU (-л/сам/готов=male), EN (bro/dude/man=male) using natural plain/male Thai (ลงท้ายธรรมดา หรือ ผม/ครับ เมื่อสุภาพ/สไตล์สุภาพ). Translate into effortless, crystal-clear spoken Thai matching the ACTIVE TRANSLATION STYLE: rewrite wooden grammar into natural Thai flow, omit redundant subjects ("ฉัน/คุณ/มัน") when clear, avoid stiff textbook phrases ("ไม่สามารถ...ได้"->"...ไม่ได้", "มันเป็น...", "อย่างแท้จริง"->"จริงๆ", "ในขณะนี้"->"ตอนนี้"), strip Korean name particles (은/는/이/가/야/아/이는 -> 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue (EXCEPT polite style -> "ครับ/นะครับ"; fantasy style -> "เถิด/รึ/ขอรับ"), translate SFX by meaning (두근/ドキドキ->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ..., 轰/Бам->ตูม!/ปัง!), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi/Cyrillic.' + translationContext({ ...body, q })
             },
             { role: 'user', content: q }
           ],
@@ -967,7 +989,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.4.0',
+        version: '7.5.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

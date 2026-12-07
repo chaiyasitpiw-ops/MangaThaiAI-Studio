@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   uniqueChapterImageUrls,
   mapLimited,
@@ -15,7 +16,7 @@ import {
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
-import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
+import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
 import {
   getImageFetchCandidates,
@@ -348,7 +349,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.4.0');
+  assert.equal(health.version, '7.5.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -541,6 +542,34 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   });
   assert.equal(enWmSuppressed.status, 200);
   assert.deepEqual((await enWmSuppressed.json()).translations, ['- บทที่ 343 -', '']);
+}
+
+// 11b. v7.5.0 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
+{
+  const promptsByTone = {};
+  for (const tone of ['fantasy', 'polite', 'comedy', undefined]) {
+    let seenSystem = '';
+    const mockEnv = {
+      AI: {
+        run: async (_modelId, payload) => {
+          seenSystem = payload?.messages?.[0]?.content || '';
+          return { response: JSON.stringify(['ทดสอบ']) };
+        }
+      }
+    };
+    const reqBody = { items: ['Wait a second!'], sl: 'en', tl: 'th' };
+    if (tone) reqBody.tone = tone;
+    const res = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify(reqBody)
+    }), mockEnv)).json();
+    assert.deepEqual(res.translations, ['ทดสอบ']);
+    promptsByTone[tone || 'default'] = seenSystem;
+  }
+  assert.ok(promptsByTone.fantasy.includes('TRANSLATION STYLE = FANTASY') && promptsByTone.fantasy.includes('ข้า'));
+  assert.ok(promptsByTone.polite.includes('TRANSLATION STYLE = POLITE') && promptsByTone.polite.includes('ZERO profanity'));
+  assert.ok(promptsByTone.comedy.includes('TRANSLATION STYLE = COMEDY'));
+  assert.ok(promptsByTone.default.includes('TRANSLATION STYLE = NATURAL') && promptsByTone.default.includes('SMOOTH SPOKEN THAI'));
 }
 
 // 12. Worker isolate AI quota cooldown (4006 trips 15m cooldown — must run after all Worker AI tests)
@@ -765,6 +794,47 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.deepEqual(tiltedOut.map((l) => l.text), ['LEVEL UP']);
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.4.0 turbo image cache & route memory, /image fallback, tilted logo guard, v7.3.0 status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 15. v7.5.0 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
+{
+  const expectedTones = ['natural', 'shonen', 'fantasy', 'shojo', 'comedy', 'seinen', 'polite', 'adult_18'];
+  assert.deepEqual(Object.keys(TONE_PRESETS), expectedTones);
+  for (const key of expectedTones) {
+    const preset = TONE_PRESETS[key];
+    assert.ok(preset?.label && preset?.shortLabel && preset?.desc && preset?.sample && preset?.promptRule, `Missing fields on TONE_PRESETS.${key}`);
+  }
+
+  const naturalSmooth = polishThaiDialogue('ฉันไม่สามารถเชื่อได้เลย อย่างแท้จริง ในขณะนี้', 'natural', false);
+  assert.ok(naturalSmooth.includes('ไม่อยากจะเชื่อเลย!'));
+  assert.ok(naturalSmooth.includes('จริงๆ'));
+  assert.ok(naturalSmooth.includes('ตอนนี้'));
+
+  const fantasyLine = polishThaiDialogue('คุณหมายความว่าอย่างไร', 'fantasy', false);
+  assert.ok(fantasyLine.includes('เจ้า') && fantasyLine.includes('เช่นไร'), `Unexpected fantasy line: ${fantasyLine}`);
+  assert.equal(polishThaiDialogue('ฉันขอโทษนะ', 'fantasy', false), 'ขออภัยด้วย');
+
+  const politeThanks = polishThaiDialogue('ขอบคุณมากครับ', 'polite', false);
+  assert.ok(politeThanks.includes('ครับ'), `Polite tone must preserve polite ending: ${politeThanks}`);
+  assert.equal(polishThaiDialogue('ข้าพเจ้าไม่รู้', 'polite', false).includes('ผม'), true);
+  assert.equal(polishThaiDialogue('ฉันไม่สามารถเชื่อได้เลย', 'polite', false), 'ไม่อยากจะเชื่อเลย!');
+
+  const comedyLine = polishThaiDialogue('อะไรกัน จริงเหรอ', 'comedy', false);
+  assert.ok(comedyLine.includes('อะไรวะเนี่ย') && comedyLine.includes('เอาจริงดิ'), `Unexpected comedy line: ${comedyLine}`);
+
+  assert.equal(polishThaiDialogue('มันเป็นไปไม่ได้ อย่างแท้จริง', 'natural', true), 'เป็นไปไม่ได้น่า จริงๆ');
+
+  // Verify index.html decluttering & new style picker controls
+  const indexHtml = fs.readFileSync(new URL('../web_app/index.html', import.meta.url), 'utf8');
+  for (const obsoleteId of ['id="setSpaceUrl"', 'id="readerMascot"', 'id="readerFabWrap"', 'id="btnEffectsPresets"']) {
+    assert.equal(indexHtml.includes(obsoleteId), false, `Expected ${obsoleteId} to be removed from index.html`);
+  }
+  for (const requiredId of ['id="settingsTonePicker"', 'id="btnReaderStylePicker"', 'id="modalToneChips"', 'id="btnModalRetranslatePage"']) {
+    assert.equal(indexHtml.includes(requiredId), true, `Expected ${requiredId} to exist in index.html`);
+  }
+  for (const toneKey of expectedTones) {
+    assert.equal(indexHtml.includes(`value="${toneKey}"`), true, `Expected tone option "${toneKey}" in index.html`);
+  }
+}
+
+console.log('PASS: all v7.5.0 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
 
 

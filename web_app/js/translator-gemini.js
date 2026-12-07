@@ -12,9 +12,14 @@ import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-function buildPrompt({ sourceLang, tone, glossary = [], isRegion = false }) {
-  const toneInfo = TONE_PRESETS[tone] || TONE_PRESETS.shonen;
+function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glossary = [], isRegion = false }) {
+  const toneInfo = TONE_PRESETS[tone] || TONE_PRESETS.natural;
   const langLabel = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).label;
+  const genderRule = speakerGender === 'male'
+    ? 'Speaker Gender LOCKED MALE: use natural male/plain Thai, NEVER use female endings ("ค่ะ/คะ/ขา/หนู").'
+    : speakerGender === 'female'
+      ? 'Speaker Gender LOCKED FEMALE: use natural female/casual Thai as fitting the scene.'
+      : 'Speaker Gender AUTO: honor source cues strictly; never blindly default to "ค่ะ/คะ/หนู" on male or neutral speakers.';
 
   let glossaryText = '';
   if (glossary && glossary.length > 0) {
@@ -28,11 +33,13 @@ function buildPrompt({ sourceLang, tone, glossary = [], isRegion = false }) {
     }
   }
 
-  return `You are a professional Thai manga/manhwa localization translator (like MangaX AI).
-Task: Detect EVERY speech bubble, narration box, and important dialogue text in this ${isRegion ? 'cropped manga region' : 'manga/webtoon image'} (source language hint: ${langLabel}), and translate each complete speech bubble into natural Thai.
+  return `You are a professional Thai manga/manhwa localization translator (Line/Kakao Webtoon Thailand quality).
+Task: Detect EVERY speech bubble, narration box, and important dialogue text in this ${isRegion ? 'cropped manga region' : 'manga/webtoon image'} (source language hint: ${langLabel}), and translate each complete speech bubble into effortless, natural spoken Thai.
 
 Style & Tone rule:
 ${toneInfo.promptRule}
+${genderRule}
+Smooth Spoken Thai rules: Rewrite foreign grammar into natural Thai word order; omit redundant subjects ("ฉัน/คุณ/มัน") when clear from context; NEVER use wooden textbook phrasing ("ไม่สามารถ...ได้", "มันเป็น...", "อย่างแท้จริง", "อย่างรวดเร็ว", "ในขณะนี้"). Keep dialogue concise and rhythmic.
 ${glossaryText}
 Coordinate & Grouping Rules:
 1. Return bounding boxes in normalized 0..1000 integer coordinates: ymin, xmin, ymax, xmax.
@@ -149,7 +156,8 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     apiKey,
     model = 'gemini-2.5-flash',
     sourceLang = 'auto',
-    tone = 'shonen',
+    tone = 'natural',
+    speakerGender = 'auto',
     glossary = [],
     onProgress = null
   } = options;
@@ -161,7 +169,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const img = await loadImageElement(srcOrBlob);
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
-  const promptText = buildPrompt({ sourceLang, tone, glossary, isRegion: false });
+  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, isRegion: false });
 
   // Tall webtoon auto-slicer (ensures razor-sharp detection on long vertical strips!)
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
@@ -208,7 +216,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
  * Re-translate a user-drawn rectangular region (0..1000 normalized rect) on a page.
  */
 export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) {
-  const { apiKey, model = 'gemini-2.5-flash', sourceLang = 'auto', tone = 'shonen', glossary = [] } = options;
+  const { apiKey, model = 'gemini-2.5-flash', sourceLang = 'auto', tone = 'natural', speakerGender = 'auto', glossary = [] } = options;
   if (!apiKey) throw new Error('ต้องใส่ Gemini API Key ก่อนใช้งานแปลเฉพาะจุด');
 
   const img = await loadImageElement(srcOrBlob);
@@ -223,7 +231,7 @@ export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) 
   canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
   const b64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
 
-  const promptText = buildPrompt({ sourceLang, tone, glossary, isRegion: true });
+  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, isRegion: true });
   const localBubbles = await callGeminiVision(b64, apiKey, model, promptText);
 
   const rw = normRect.xmax - normRect.xmin;

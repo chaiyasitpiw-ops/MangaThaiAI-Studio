@@ -100,12 +100,15 @@
               <option value="cn">CN ⇄ TH</option>
               <option value="ru">RU ⇄ TH</option>
             </select>
-            <select id="homeToneSelect" class="pill-select" aria-label="โทนสำนวนแปล">
+            <select id="homeToneSelect" class="pill-select" aria-label="แนวคำแปล">
+              <option value="natural">💬 ธรรมชาติ</option>
               <option value="shonen">⚔️ โชเน็น</option>
-              <option value="adult_18">🔞 18+</option>
+              <option value="fantasy">🗡️ แฟนตาซี</option>
               <option value="shojo">🌸 โรแมนซ์</option>
-              <option value="seinen">🕵️ ดาร์ก</option>
               <option value="comedy">😂 ตลก</option>
+              <option value="seinen">🕵️ ดาร์ก</option>
+              <option value="polite">✨ สุภาพ</option>
+              <option value="adult_18">🔞 18+</option>
             </select>
           </div>
           <div class="mangax-cta-pair">
@@ -118,7 +121,7 @@
           </div>
         </div>
 
-        <div class="quick-links">
+        <div id="homeQuickLinks" class="quick-links">
           <span class="quick-links-label">ทดสอบด่วน:</span>
           <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
           <button id="btnOpenDemo" class="link-pill">⚡ ตัวอย่างพร้อมคำแปล</button>
@@ -233,88 +236,36 @@
     <!-- TAB 4: SETTINGS (Neural OCR, Engine Switcher, Worker, Bookmarklet)  -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
-      <div class="setting-group-title">ระบบอ่านและแปลภาษา (สไตล์ MangaX)</div>
+      <div class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
-        <div class="setting-row">
-          <div class="setting-info">
-            <strong>โหมดแปลภาษา</strong>
-            <span>Neural OCR + แปลทั้งหน้า หรือ Gemini AI เสริม</span>
-          </div>
-          <div class="segmented" id="engineSegmented">
-            <button data-engine="offline" class="active">⚡ MangaX Auto</button>
-            <button data-engine="gemini">✨ Gemini AI</button>
-          </div>
-        </div>
+        <div class="field-label" style="margin-bottom:8px;">เลือกแนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
+        <div id="settingsTonePicker" class="tone-picker-grid" role="radiogroup" aria-label="แนวคำแปลภาษาไทย"></div>
 
-        <div class="setting-row">
+        <div class="setting-row" style="margin-top:12px;">
           <div class="setting-info">
-            <strong>ตัวอ่านข้อความบนเครื่อง (OCR)</strong>
-            <span>Neural ONNX แม่นทุกกล่องข้อความ (เกาหลี/ญี่ปุ่น/อังกฤษ)</span>
+            <strong>ภาษาต้นฉบับเริ่มต้น</strong>
+            <span>ตรวจจับอัตโนมัติ หรือเลือกภาษาเฉพาะ</span>
           </div>
-          <div class="segmented" id="ocrEngineSegmented">
-            <button data-ocr="paddle" class="active">🧠 Neural ONNX</button>
-            <button data-ocr="tesseract">📝 Classic</button>
-          </div>
+          <select id="setSourceLang" class="select-input" style="width:auto; min-width:155px;" aria-label="ภาษาต้นฉบับเริ่มต้น">
+            <option value="auto">🌐 อัตโนมัติ</option>
+            <option value="kr">🇰🇷 เกาหลี</option>
+            <option value="jp">🇯🇵 ญี่ปุ่น</option>
+            <option value="en">🇺🇸 อังกฤษ</option>
+            <option value="cn">🇨🇳 จีน</option>
+            <option value="ru">🇷🇺 รัสเซีย</option>
+          </select>
         </div>
 
         <div class="setting-row">
           <div class="setting-info">
-            <strong>แคชโมเดล Neural OCR</strong>
-            <span id="ocrModelCacheStatus">ตรวจสอบแคชโมเดลในเครื่อง...</span>
+            <strong>เพศตัวเอก / เสียงพูดเริ่มต้น</strong>
+            <span>คุมคำลงท้ายให้ตรงกับตัวเอกทุกเรื่อง</span>
           </div>
-          <button id="btnClearOcrCache" class="btn btn-secondary btn-sm">ล้างแคชโมเดล</button>
-        </div>
-
-        <div id="geminiConfigBox" style="padding-top:12px;">
-          <label for="setGeminiKey" class="field-label">Gemini API Key (เก็บไว้เฉพาะในมือถือคุณ ไม่ส่งไปเซิร์ฟเวอร์อื่น)</label>
-          <div class="input-row">
-            <input id="setGeminiKey" type="password" class="text-input" placeholder="วางคีย์ AIza... ที่นี่">
-            <button id="btnTestGemini" class="btn btn-secondary btn-sm">ทดสอบ</button>
-          </div>
-
-          <div style="margin-top:10px;">
-            <label for="setGeminiModel" class="field-label">โมเดล Gemini</label>
-            <select id="setGeminiModel" class="select-input">
-              <option value="gemini-2.5-flash">gemini-2.5-flash (แนะนำ — เร็วและแม่นที่สุด)</option>
-              <option value="gemini-2.0-flash">gemini-2.0-flash (ประหยัดโควต้าเร็วมาก)</option>
-            </select>
-          </div>
-
-          <div class="help-box">
-            ขอคีย์ฟรีใน 30 วินาที: เข้า <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> → กด <b>Create API Key</b> → คัดลอกมาวางด้านบน (ระบบจัดการคิวและรอโควต้าอัตโนมัติ แปลต่อได้ไม่จำกัดหน้า)
-          </div>
-        </div>
-      </div>
-
-      <div class="setting-group-title">เซิร์ฟเวอร์แปลเสริม (Hugging Face Space)</div>
-      <div class="panel">
-        <label for="setSpaceUrl" class="field-label">Space URL (เช่น https://ชื่อคุณ-mangathai-ocr.hf.space)</label>
-        <input id="setSpaceUrl" type="url" class="text-input" placeholder="https://xxx-mangathai-ocr.hf.space">
-      </div>
-
-      <div class="setting-group-title">แปลบนคลาวด์ฟรี (GitHub Actions)</div>
-      <div class="panel">
-        <label for="setGhToken" class="field-label">GitHub Token (สิทธิ์ Actions: Read and write เฉพาะรีโปนี้ เก็บในมือถือคุณเท่านั้น)</label>
-        <input id="setGhToken" type="password" class="text-input" placeholder="github_pat_...">
-      </div>
-
-      <div class="setting-group-title">การดึงเว็บมังงะข้ามโดเมน & เว็บติด Cloudflare บน iPhone</div>
-      <div class="panel">
-        <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน • ไม่หลับ 24 ชม.)</label>
-        <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
-        <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v7.4.0...</div>
-        <div class="help-box">
-          • ลิงก์ <b>MangaDex</b> ใช้งานได้ทันทีโดยไม่ต้องตั้งค่า Worker<br>
-          • สำหรับเว็บมังงะทั่วไป Worker จะช่วยดึงภาพครบทุกหน้า + ปก + ลิงก์ตอนถัดไปให้อัตโนมัติ<br>
-          • สำหรับเว็บที่ติดหน้าตรวจสอบ Cloudflare: ให้เปิดตอนใน Safari ตามปกติก่อน แล้วกดบุ๊กมาร์ก <b>"ส่งเข้า MangaThai X"</b> ด้านล่างเพื่อส่งภาพทั้งตอนมาแปลได้ทันที
-        </div>
-
-        <div style="margin-top:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span class="field-label" style="margin:0;">สคริปต์บุ๊กมาร์กสำหรับ iPhone Safari</span>
-            <button id="btnCopyBookmarklet" class="btn btn-secondary btn-sm">📋 คัดลอกโค้ดบุ๊กมาร์ก</button>
-          </div>
-          <textarea id="bookmarkletCodeBox" class="textarea-input" rows="2" readonly style="font-size:11px; font-family:monospace;"></textarea>
+          <select id="setSpeakerGender" class="select-input" style="width:auto; min-width:155px;" aria-label="เพศตัวเอกเริ่มต้น">
+            <option value="auto">🤖 อัตโนมัติ (ตามต้นฉบับ)</option>
+            <option value="male">👨 เพศชาย (ผม/ครับ/ไม่หลุดค่ะ)</option>
+            <option value="female">👩 เพศหญิง (หนู/ค่ะ)</option>
+          </select>
         </div>
       </div>
 
@@ -355,10 +306,17 @@
         </div>
       </div>
 
-      <div class="setting-group-title">วิธีเพิ่มลงหน้าจอ iPhone & พื้นที่จัดเก็บ</div>
+      <div class="setting-group-title">พื้นที่จัดเก็บ & เพิ่มลงหน้าจอ iPhone</div>
       <div class="panel">
         <div class="help-box" style="margin-top:0; margin-bottom:12px;">
           <b>📱 iPhone / iPad:</b> เปิดลิงก์นี้ใน <b>Safari</b> → แตะปุ่มแชร์ด้านล่าง → เลือก <b>"เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)"</b> → กดเพิ่ม จะได้ไอคอนเหมือนแอพจริงทันที
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>แคชโมเดล Neural OCR</strong>
+            <span id="ocrModelCacheStatus">ตรวจสอบแคชโมเดลในเครื่อง...</span>
+          </div>
+          <button id="btnClearOcrCache" class="btn btn-secondary btn-sm">ล้างแคชโมเดล</button>
         </div>
         <div class="setting-row">
           <div class="setting-info">
@@ -368,6 +326,72 @@
           <button id="btnClearStorage" class="btn btn-secondary btn-sm">ล้างคลังทั้งหมด</button>
         </div>
       </div>
+
+      <details class="panel advanced-settings">
+        <summary class="advanced-settings-summary">⚙️ ตั้งค่าขั้นสูง (Gemini AI / OCR / คลาวด์ / Worker / บุ๊กมาร์ก Safari)</summary>
+        <div class="advanced-settings-body">
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>โหมดแปลภาษา</strong>
+              <span>Neural OCR + แปลทั้งหน้า หรือ Gemini AI เสริม</span>
+            </div>
+            <div class="segmented" id="engineSegmented">
+              <button data-engine="offline" class="active">⚡ MangaX Auto</button>
+              <button data-engine="gemini">✨ Gemini AI</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>ตัวอ่านข้อความบนเครื่อง (OCR)</strong>
+              <span>Neural ONNX แม่นทุกกล่องข้อความ (เกาหลี/ญี่ปุ่น/อังกฤษ)</span>
+            </div>
+            <div class="segmented" id="ocrEngineSegmented">
+              <button data-ocr="paddle" class="active">🧠 Neural ONNX</button>
+              <button data-ocr="tesseract">📝 Classic</button>
+            </div>
+          </div>
+
+          <div id="geminiConfigBox" style="padding-top:12px; display:none;">
+            <label for="setGeminiKey" class="field-label">Gemini API Key (เก็บไว้เฉพาะในมือถือคุณ ไม่ส่งไปเซิร์ฟเวอร์อื่น)</label>
+            <div class="input-row">
+              <input id="setGeminiKey" type="password" class="text-input" placeholder="วางคีย์ AIza... ที่นี่">
+              <button id="btnTestGemini" class="btn btn-secondary btn-sm">ทดสอบ</button>
+            </div>
+
+            <div style="margin-top:10px;">
+              <label for="setGeminiModel" class="field-label">โมเดล Gemini</label>
+              <select id="setGeminiModel" class="select-input">
+                <option value="gemini-2.5-flash">gemini-2.5-flash (แนะนำ — เร็วและแม่นที่สุด)</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash (ประหยัดโควต้าเร็วมาก)</option>
+              </select>
+            </div>
+
+            <div class="help-box">
+              ขอคีย์ฟรีใน 30 วินาที: เข้า <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> → กด <b>Create API Key</b> → คัดลอกมาวางด้านบน
+            </div>
+          </div>
+
+          <div style="margin-top:14px;">
+            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลบนคลาวด์ฟรี (Actions)</label>
+            <input id="setGhToken" type="password" class="text-input" placeholder="github_pat_...">
+          </div>
+
+          <div style="margin-top:14px;">
+            <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน)</label>
+            <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
+            <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v7.5.0...</div>
+          </div>
+
+          <div style="margin-top:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span class="field-label" style="margin:0;">สคริปต์บุ๊กมาร์กสำหรับ iPhone Safari (แก้เว็บติด Cloudflare)</span>
+              <button id="btnCopyBookmarklet" class="btn btn-secondary btn-sm">📋 คัดลอกโค้ดบุ๊กมาร์ก</button>
+            </div>
+            <textarea id="bookmarkletCodeBox" class="textarea-input" rows="2" readonly style="font-size:11px; font-family:monospace;"></textarea>
+          </div>
+        </div>
+      </details>
     </section>
   </div>
 
@@ -468,21 +492,6 @@
       <div id="readerPages" class="reader-pages"></div>
     </div>
 
-    <!-- Friendly Mascot Buddy (toggleable in Effects) -->
-    <div id="readerMascot" class="reader-mascot" style="display:none;">
-      <div class="mascot-bubble" id="mascotBubbleText">พร้อมแปลทุกหน้าแล้วเมี๊ยว~</div>
-      <div class="mascot-avatar" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="38" height="38">
-          <circle cx="24" cy="26" r="16" fill="#27223c" stroke="#a855f7" stroke-width="2"/>
-          <polygon points="10,16 14,5 21,13" fill="#a855f7"/>
-          <polygon points="38,16 34,5 27,13" fill="#a855f7"/>
-          <circle cx="18" cy="24" r="2.3" fill="#22d3ee"/>
-          <circle cx="30" cy="24" r="2.3" fill="#22d3ee"/>
-          <path d="M21 30 Q24 33 27 30" fill="none" stroke="#f9a8d4" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </div>
-    </div>
-
     <!-- MangaX Browser-Style Bottom Bar (Docked controls, zero floating artwork obstruction) -->
     <div class="reader-bottom">
       <div id="readerSettingsDrawer" class="reader-settings-drawer">
@@ -510,7 +519,6 @@
             <option value="itim">ฟอนต์ Itim</option>
           </select>
         </div>
-        <button id="btnReaderRecheckMissing" class="btn btn-secondary btn-sm btn-block" style="margin-bottom:6px;">🔎 รีเช็คหน้าที่ยังไม่ได้แปล</button>
         <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
       </div>
 
@@ -526,34 +534,8 @@
           <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
         </div>
         <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
-        <!-- Docked + Quick-Menu Trigger & Popup Menu (zero floating overlay) -->
-        <div id="readerFabWrap" class="reader-fab-wrap">
-          <div id="readerFabMenu" class="reader-fab-menu" aria-hidden="true">
-            <div class="fab-quick-card">
-              <button id="btnFabEffects" class="fab-quick-item" type="button">
-                <span class="fab-quick-ico fab-ico-purple">🪄</span>
-                <span>เอฟเฟกต์</span>
-              </button>
-              <button id="btnFabSettings" class="fab-quick-item" type="button">
-                <span class="fab-quick-ico fab-ico-teal">⚙️</span>
-                <span>ตั้งค่า</span>
-              </button>
-              <button id="btnFabEditPage" class="fab-quick-item" type="button">
-                <span class="fab-quick-ico fab-ico-indigo">✏️</span>
-                <span>แก้บับเบิล</span>
-              </button>
-            </div>
-            <div class="fab-action-row">
-              <button id="btnFabFullScanLabel" class="fab-label-pill" type="button">สแกนแบบเต็มบริบท</button>
-              <button id="btnFabFullScan" class="fab-tile fab-tile-coral" type="button" aria-label="สแกนแบบเต็มบริบท">✨</button>
-            </div>
-            <div class="fab-action-row">
-              <button id="btnFabStartScanLabel" class="fab-label-pill" type="button">เริ่มสแกน</button>
-              <button id="btnFabStartScan" class="fab-tile fab-tile-purple" type="button" aria-label="เริ่มสแกน">▣</button>
-            </div>
-          </div>
-          <button id="btnReaderFab" class="reader-fab-btn" type="button" aria-label="เมนูเครื่องมือ">+</button>
-        </div>
+        <button id="btnReaderStylePicker" class="mini-btn reader-style-btn" type="button" title="เลือกแนวคำแปลและตั้งค่าการแปล"><span id="readerStyleChipLabel">💬 ธรรมชาติ</span></button>
+        <button id="btnReaderEditPage" class="mini-btn reader-edit-btn" type="button" title="แก้บับเบิลหน้าปัจจุบัน">✏️</button>
       </div>
 
       <div class="reader-bottom-row">
@@ -565,7 +547,7 @@
       </div>
     </div>
 
-    <!-- Effects Bottom Sheet (IMG_2416 exact design) -->
+    <!-- Effects Bottom Sheet -->
     <div id="readerEffectsSheet" class="sheet-overlay" aria-hidden="true">
       <div id="readerEffectsBackdrop" class="sheet-backdrop"></div>
       <div class="effects-sheet" role="dialog" aria-label="เอฟเฟกต์">
@@ -575,7 +557,7 @@
           <div id="effectsDomainLabel" class="effects-domain">mangathai-x</div>
           <div class="effects-tabs">
             <button id="btnEffectsTabSite" class="effects-tab active" type="button">เว็บนี้</button>
-            <button id="btnEffectsTabAll" class="effects-tab" type="button">ทั้งหมด</button>
+            <button id="btnEffectsTabAll" class="effects-tab" type="button">โหมดสำเร็จรูป</button>
           </div>
         </div>
 
@@ -591,33 +573,6 @@
             </div>
             <label class="mx-switch" aria-label="ซ่อนแถบคั่นหน้า">
               <input id="effHideBarsToggle" type="checkbox" checked>
-              <span class="mx-slider"></span>
-            </label>
-          </div>
-
-          <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">✕</div>
-            <div class="effect-body">
-              <div class="effect-title-row">
-                <strong>รีเช็คหน้าที่ยังไม่ได้แปล</strong>
-                <span class="official-badge">✓ Official</span>
-              </div>
-              <p>คำสั่ง · อัตโนมัติ · ตรวจและแปลซ้ำทุกหน้าที่ค้างหรือ 0 บับเบิล</p>
-            </div>
-            <button id="effRunRecheckBtn" class="effect-run-pill" type="button">รัน</button>
-          </div>
-
-          <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">🐾</div>
-            <div class="effect-body">
-              <div class="effect-title-row">
-                <strong>สัตว์เลี้ยง MangaX</strong>
-                <span class="official-badge">✓ Official</span>
-              </div>
-              <p>เปิด-ปิด · มาสคอตน่ารักคอยบอกสถานะการแปลระหว่างอ่าน</p>
-            </div>
-            <label class="mx-switch" aria-label="สัตว์เลี้ยง MangaX">
-              <input id="effPetToggle" type="checkbox">
               <span class="mx-slider"></span>
             </label>
           </div>
@@ -697,10 +652,6 @@
             <span>ใช้ ›</span>
           </button>
         </div>
-
-        <button id="btnEffectsPresets" class="effects-market-btn" type="button">
-          🏪 เลือกดูโหมดเอฟเฟกต์เพิ่มเติม
-        </button>
       </div>
     </div>
 
@@ -784,19 +735,24 @@
                 <span class="mx-chev">›</span>
               </div>
 
-              <div class="mx-group-row">
-                <div class="mx-row-ico mx-ico-cyan">◎</div>
+              <div class="mx-group-row" style="align-items:flex-start;">
+                <div class="mx-row-ico mx-ico-cyan" style="margin-top:2px;">🎨</div>
                 <div class="mx-group-text">
-                  <strong>โทนการแปล</strong>
-                  <select id="modalToneSelect" class="mx-sub-select" aria-label="โทนการแปล">
-                    <option value="shonen">⚔️ Shonen (โชเน็น)</option>
-                    <option value="adult_18">🔞 18+ (เป็นธรรมชาติสมจริง)</option>
-                    <option value="shojo">🌸 Romance (โรแมนซ์)</option>
-                    <option value="seinen">🕵️ Dark (ดาร์ก/ซีเน็น)</option>
-                    <option value="comedy">😂 Comedy (ตลก)</option>
+                  <strong>แนวคำแปล (สไตล์ภาษาไทย)</strong>
+                  <select id="modalToneSelect" class="mx-sub-select" aria-label="แนวคำแปล">
+                    <option value="natural">💬 ธรรมชาติ / เว็บตูน (แนะนำ)</option>
+                    <option value="shonen">⚔️ แอ็กชัน / โชเน็น</option>
+                    <option value="fantasy">🗡️ แฟนตาซี / กำลังภายใน</option>
+                    <option value="shojo">🌸 โรแมนซ์ / ละมุน</option>
+                    <option value="comedy">😂 ตลก / กวนๆ</option>
+                    <option value="seinen">🕵️ จริงจัง / ดาร์ก</option>
+                    <option value="polite">✨ สุภาพ / อ่านสบาย</option>
+                    <option value="adult_18">🔞 18+ / เร้าอารมณ์</option>
                   </select>
+                  <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
+                  <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
+                  <button id="btnModalRetranslatePage" class="btn btn-primary btn-sm btn-block" type="button" style="margin-top:8px;">🔄 แปลหน้านี้ใหม่ด้วยแนวนี้</button>
                 </div>
-                <span class="mx-chev">›</span>
               </div>
 
               <div class="mx-group-row">
@@ -870,15 +826,6 @@
                   <span class="mx-slider"></span>
                 </label>
               </div>
-
-              <button id="btnModalRecheckMissing" class="mx-group-row mx-btn-row" type="button">
-                <div class="mx-row-ico mx-ico-cyan">🔎</div>
-                <div class="mx-group-text">
-                  <strong>รีเช็คหน้าที่ยังไม่ได้แปล</strong>
-                  <span>ตรวจซ้ำหน้าที่ค้างหรือเคยบันทึก 0 บับเบิล</span>
-                </div>
-                <span class="mx-chev">›</span>
-              </button>
 
               <button id="btnModalClearHistory" class="mx-group-row mx-btn-row" type="button">
                 <div class="mx-row-ico mx-ico-muted">🕒</div>

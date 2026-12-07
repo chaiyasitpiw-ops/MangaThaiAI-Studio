@@ -40,6 +40,7 @@ import {
 } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
+import { TONE_PRESETS } from './slang.js';
 
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -172,20 +173,9 @@ export function createReaderEditor({
   const btnReaderAutoScroll = document.getElementById('btnReaderAutoScroll');
   const btnReaderTabs = document.getElementById('btnReaderTabs');
   const btnReaderEffectsBtn = document.getElementById('btnReaderEffectsBtn');
-
-  const readerMascot = document.getElementById('readerMascot');
-  const mascotBubbleText = document.getElementById('mascotBubbleText');
-
-  const fabWrap = document.getElementById('readerFabWrap');
-  const fabMenu = document.getElementById('readerFabMenu');
-  const btnFab = document.getElementById('btnReaderFab');
-  const btnFabEffects = document.getElementById('btnFabEffects');
-  const btnFabSettings = document.getElementById('btnFabSettings');
-  const btnFabEditPage = document.getElementById('btnFabEditPage');
-  const btnFabFullScan = document.getElementById('btnFabFullScan');
-  const btnFabFullScanLabel = document.getElementById('btnFabFullScanLabel');
-  const btnFabStartScan = document.getElementById('btnFabStartScan');
-  const btnFabStartScanLabel = document.getElementById('btnFabStartScanLabel');
+  const btnReaderStylePicker = document.getElementById('btnReaderStylePicker');
+  const readerStyleChipLabel = document.getElementById('readerStyleChipLabel');
+  const btnReaderEditPage = document.getElementById('btnReaderEditPage');
 
   const effectsSheet = document.getElementById('readerEffectsSheet');
   const effectsBackdrop = document.getElementById('readerEffectsBackdrop');
@@ -194,8 +184,6 @@ export function createReaderEditor({
   const effectsListSite = document.getElementById('effectsListSite');
   const effectsListAll = document.getElementById('effectsListAll');
   const effHideBarsToggle = document.getElementById('effHideBarsToggle');
-  const effRunRecheckBtn = document.getElementById('effRunRecheckBtn');
-  const effPetToggle = document.getElementById('effPetToggle');
   const effAutoScrollConfigBtn = document.getElementById('effAutoScrollConfigBtn');
   const effAutoScrollConfigRow = document.getElementById('effAutoScrollConfigRow');
   const effAutoScrollToggle = document.getElementById('effAutoScrollToggle');
@@ -209,7 +197,6 @@ export function createReaderEditor({
   const btnPresetComfort = document.getElementById('btnPresetComfort');
   const btnPresetOledSeamless = document.getElementById('btnPresetOledSeamless');
   const btnPresetShowEditBars = document.getElementById('btnPresetShowEditBars');
-  const btnEffectsPresets = document.getElementById('btnEffectsPresets');
 
   const settingsModal = document.getElementById('readerSettingsModal');
   const settingsModalBackdrop = document.getElementById('readerSettingsModalBackdrop');
@@ -218,6 +205,9 @@ export function createReaderEditor({
   const btnModalLangSwap = document.getElementById('btnModalLangSwap');
   const modalEngineSelect = document.getElementById('modalEngineSelect');
   const modalToneSelect = document.getElementById('modalToneSelect');
+  const modalToneChips = document.getElementById('modalToneChips');
+  const modalToneSample = document.getElementById('modalToneSample');
+  const btnModalRetranslatePage = document.getElementById('btnModalRetranslatePage');
   const modalGenderSelect = document.getElementById('modalGenderSelect');
   const btnModalOpenGlossary = document.getElementById('btnModalOpenGlossary');
   const modalGlossaryMeta = document.getElementById('modalGlossaryMeta');
@@ -228,7 +218,6 @@ export function createReaderEditor({
   const modalFontSizeRange = document.getElementById('modalFontSizeRange');
   const modalHideBarsToggle = document.getElementById('modalHideBarsToggle');
   const modalHideBarsSub = document.getElementById('modalHideBarsSub');
-  const btnModalRecheckMissing = document.getElementById('btnModalRecheckMissing');
   const btnModalClearHistory = document.getElementById('btnModalClearHistory');
   const modalHistoryMeta = document.getElementById('modalHistoryMeta');
   const btnModalClearTxCache = document.getElementById('btnModalClearTxCache');
@@ -466,30 +455,51 @@ export function createReaderEditor({
     return host;
   }
 
-  function setFabOpen(open) {
-    if (!fabWrap || !fabMenu) return;
-    fabWrap.classList.toggle('open', Boolean(open));
-    fabMenu.setAttribute('aria-hidden', String(!open));
+  function getActiveTone() {
+    const raw = state.series?.tone || getSettings().tone || 'natural';
+    return TONE_PRESETS[raw] ? raw : 'natural';
   }
 
-  function syncMascot(customText = null) {
-    if (!readerMascot) return;
-    const enabled = Boolean(getSettings().mangaPetEnabled);
-    readerMascot.style.display = enabled ? 'flex' : 'none';
-    if (!enabled || !mascotBubbleText) return;
-    if (customText) {
-      mascotBubbleText.textContent = customText;
-      return;
+  function syncReaderStyleUi(tone = getActiveTone()) {
+    const safe = TONE_PRESETS[tone] ? tone : 'natural';
+    const preset = TONE_PRESETS[safe];
+    if (readerStyleChipLabel) {
+      readerStyleChipLabel.textContent = preset.shortLabel || preset.label;
     }
-    const translated = state.pages.filter((p) => p.translated).length;
-    const total = state.pages.length;
-    if (state.queueRunning) {
-      mascotBubbleText.textContent = `กำลังแปลให้อย่างตั้งใจ~ (${translated}/${total} หน้า)`;
-    } else if (total > 0 && translated >= total) {
-      mascotBubbleText.textContent = `แปลครบ ${total} หน้าแล้ว อ่านเพลินได้เลย!`;
-    } else {
-      mascotBubbleText.textContent = `แปลแล้ว ${translated}/${total} หน้า พร้อมลุยต่อเมี๊ยว~`;
+    if (modalToneSelect) {
+      modalToneSelect.value = safe;
     }
+    if (modalToneSample) {
+      modalToneSample.textContent = `ตัวอย่าง: "${preset.sample}"`;
+    }
+    if (modalToneChips) {
+      modalToneChips.innerHTML = '';
+      for (const [key, item] of Object.entries(TONE_PRESETS)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `modal-tone-chip${key === safe ? ' active' : ''}`;
+        chip.dataset.tone = key;
+        chip.setAttribute('role', 'radio');
+        chip.setAttribute('aria-checked', String(key === safe));
+        chip.textContent = item.shortLabel || item.label;
+        chip.addEventListener('click', () => {
+          applyReaderTone(key);
+        });
+        modalToneChips.appendChild(chip);
+      }
+    }
+  }
+
+  async function applyReaderTone(nextTone) {
+    const safe = TONE_PRESETS[nextTone] ? nextTone : 'natural';
+    saveSettings({ tone: safe });
+    if (state.series) {
+      state.series = await saveSeries({ ...state.series, tone: safe });
+    }
+    syncReaderStyleUi(safe);
+    onSettingsChanged?.();
+    const label = TONE_PRESETS[safe]?.label || safe;
+    showToast(`เปลี่ยนแนวคำแปลเป็น ${label} แล้ว (กดแปลหน้านี้ใหม่เพื่อดูผลทันที)`);
   }
 
   function syncSeamlessClass() {
@@ -633,16 +643,13 @@ export function createReaderEditor({
   function syncEffectsFromSettings() {
     const s = getSettings();
     if (effHideBarsToggle) effHideBarsToggle.checked = Boolean(s.hidePageBars);
-    if (effPetToggle) effPetToggle.checked = Boolean(s.mangaPetEnabled);
     if (effTapScrollToggle) effTapScrollToggle.checked = Boolean(s.tapToScroll);
     if (effEraseWatermarksToggle) effEraseWatermarksToggle.checked = s.eraseWatermarks !== false;
     syncSeamlessClass();
     syncAutoScrollUi();
-    syncMascot();
   }
 
   function openEffectsSheet() {
-    setFabOpen(false);
     drawer?.classList.remove('open');
     closeSettingsModal();
     closeStatusSheet();
@@ -682,7 +689,7 @@ export function createReaderEditor({
       else if (s.ocrEngine === 'tesseract') modalEngineSelect.value = 'tesseract';
       else modalEngineSelect.value = 'paddle';
     }
-    if (modalToneSelect) modalToneSelect.value = s.tone || 'shonen';
+    syncReaderStyleUi();
     if (modalGenderSelect) modalGenderSelect.value = state.series?.speakerGender || s.speakerGender || 'auto';
     if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'Midnight';
     const ff = s.fontFamily || 'mali';
@@ -718,7 +725,6 @@ export function createReaderEditor({
   }
 
   function openSettingsModal() {
-    setFabOpen(false);
     drawer?.classList.remove('open');
     closeEffectsSheet();
     closeStatusSheet();
@@ -856,7 +862,6 @@ export function createReaderEditor({
   }
 
   function openStatusSheet() {
-    setFabOpen(false);
     drawer?.classList.remove('open');
     closeEffectsSheet();
     closeSettingsModal();
@@ -891,7 +896,6 @@ export function createReaderEditor({
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
     stopAutoScroll();
-    setFabOpen(false);
     closeEffectsSheet();
     closeSettingsModal();
     closeStatusSheet();
@@ -934,6 +938,7 @@ export function createReaderEditor({
     applyVisualFilters();
     getChapterHost();
     syncEffectsFromSettings();
+    syncReaderStyleUi();
 
     titleEl.textContent = series.title;
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
@@ -980,7 +985,6 @@ export function createReaderEditor({
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
     stopAutoScroll();
-    setFabOpen(false);
     closeEffectsSheet();
     closeSettingsModal();
     closeStatusSheet();
@@ -1088,7 +1092,6 @@ export function createReaderEditor({
     }
 
     syncRealtimeButton();
-    syncMascot();
     if (statusSheet?.classList.contains('open')) renderReaderStatusSheet();
   }
 
@@ -1426,19 +1429,16 @@ export function createReaderEditor({
           const sr = stageEl.getBoundingClientRect();
           const relY = sr.height > 0 ? (e.clientY - sr.top) / sr.height : 0.5;
           if (relY > 0.66) {
-            setFabOpen(false);
             stepViewportPage(1);
             return;
           }
           if (relY < 0.22) {
-            setFabOpen(false);
             stepViewportPage(-1);
             return;
           }
         }
         overlay.classList.toggle('chrome-hidden');
         drawer.classList.remove('open');
-        setFabOpen(false);
       });
     }
 
@@ -1529,7 +1529,8 @@ export function createReaderEditor({
           apiKey: settings.geminiApiKey,
           model: settings.geminiModel || 'gemini-2.5-flash',
           sourceLang: series?.sourceLang || settings.sourceLang,
-          tone: series?.tone || settings.tone,
+          tone: getActiveTone(),
+          speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
           glossary,
           onProgress: (msg) => {
             if (!isCurrent()) return;
@@ -1555,12 +1556,11 @@ export function createReaderEditor({
           titleHint: `${series?.title || ''} ${chapter?.title || ''}`.trim(),
           seriesTitle: series?.title || '',
           chapterTitle: chapter?.title || '',
-          tone: series?.tone || settings.tone,
+          tone: getActiveTone(),
           speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
           glossary,
           prevContext: prevContext.slice(-8),
           workerUrl: settings.workerUrl,
-          spaceUrl: settings.spaceUrl,
           ocrEngine: settings.ocrEngine || 'paddle',
           force: force || rescuingLegacyZero,
           resume: force ? null : page.translationDraft,
@@ -1969,7 +1969,8 @@ export function createReaderEditor({
             apiKey: settings.geminiApiKey,
             model: settings.geminiModel || 'gemini-2.5-flash',
             sourceLang: state.series?.sourceLang || settings.sourceLang,
-            tone: state.series?.tone || settings.tone,
+            tone: getActiveTone(),
+            speakerGender: state.series?.speakerGender || settings.speakerGender || 'auto',
             glossary
           });
         } else {
@@ -1978,7 +1979,8 @@ export function createReaderEditor({
             sourceLang: state.series?.sourceLang || settings.sourceLang,
             sourceUrl: state.chapter?.sourceUrl || '',
             titleHint: `${state.series?.title || ''} ${state.chapter?.title || ''}`.trim(),
-            tone: state.series?.tone || settings.tone,
+            tone: getActiveTone(),
+            speakerGender: state.series?.speakerGender || settings.speakerGender || 'auto',
             glossary,
             workerUrl: settings.workerUrl,
             ocrEngine: settings.ocrEngine || 'paddle'
@@ -2173,7 +2175,6 @@ export function createReaderEditor({
     closeEffectsSheet();
     closeSettingsModal();
     closeStatusSheet();
-    setFabOpen(false);
     repaintVisibleTranslatedPages();
     const targets = [];
     state.pages.forEach((p, idx) => {
@@ -2204,7 +2205,6 @@ export function createReaderEditor({
     translateAllPages(targets[0]);
   }
 
-  document.getElementById('btnReaderRecheckMissing')?.addEventListener('click', runRecheckMissing);
   btnReaderDomainRecheck?.addEventListener('click', (e) => {
     e.stopPropagation();
     runRecheckMissing();
@@ -2220,8 +2220,6 @@ export function createReaderEditor({
     closeReader();
     onOpenTabsSwitcher?.();
   });
-  effRunRecheckBtn?.addEventListener('click', runRecheckMissing);
-  btnModalRecheckMissing?.addEventListener('click', runRecheckMissing);
 
   document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', async () => {
     if (state.queueRunning || state.translatingSet.size || state.cloudController || state.restarting) {
@@ -2329,7 +2327,6 @@ export function createReaderEditor({
   stageEl?.addEventListener('wheel', pauseAutoScrollOnTouch, { passive: true });
 
   btnReaderAutoScroll?.addEventListener('click', () => {
-    setFabOpen(false);
     toggleAutoScroll();
   });
 
@@ -2365,44 +2362,13 @@ export function createReaderEditor({
     stopAutoScroll();
   });
 
-  // ─── MANGAX + FAB SPEED-DIAL MENU ────────────────────────────────────────
+  // ─── DIRECT ADDRESS-STRIP TOOLS (STYLE PICKER & EDIT BUBBLE) ───────────
 
-  btnFab?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const nextOpen = !fabWrap?.classList.contains('open');
-    setFabOpen(nextOpen);
-    if (nextOpen) drawer?.classList.remove('open');
-  });
-
-  overlay?.addEventListener('click', (e) => {
-    if (fabWrap?.classList.contains('open') && !fabWrap.contains(e.target)) {
-      setFabOpen(false);
-    }
-  });
-
-  btnFabEffects?.addEventListener('click', openEffectsSheet);
   btnReaderEffectsBtn?.addEventListener('click', openEffectsSheet);
-  btnFabSettings?.addEventListener('click', openSettingsModal);
-
-  btnFabEditPage?.addEventListener('click', () => {
-    setFabOpen(false);
-    const idx = getVisiblePageIndex();
-    openBubbleEditor(idx);
+  btnReaderStylePicker?.addEventListener('click', openSettingsModal);
+  btnReaderEditPage?.addEventListener('click', () => {
+    openBubbleEditor(getVisiblePageIndex());
   });
-
-  const handleFabFullScan = () => {
-    setFabOpen(false);
-    runRecheckMissing();
-  };
-  btnFabFullScan?.addEventListener('click', handleFabFullScan);
-  btnFabFullScanLabel?.addEventListener('click', handleFabFullScan);
-
-  const handleFabStartScan = () => {
-    setFabOpen(false);
-    btnTranslateAll?.click();
-  };
-  btnFabStartScan?.addEventListener('click', handleFabStartScan);
-  btnFabStartScanLabel?.addEventListener('click', handleFabStartScan);
 
   // ─── EFFECTS BOTTOM SHEET ────────────────────────────────────────────────
 
@@ -2418,19 +2384,12 @@ export function createReaderEditor({
 
   btnEffectsTabSite?.addEventListener('click', () => setEffectsTab('site'));
   btnEffectsTabAll?.addEventListener('click', () => setEffectsTab('all'));
-  btnEffectsPresets?.addEventListener('click', () => setEffectsTab('all'));
 
   effHideBarsToggle?.addEventListener('change', () => {
     const checked = Boolean(effHideBarsToggle.checked);
     saveSettings({ hidePageBars: checked });
     syncSeamlessClass();
     syncModalFromSettings();
-    onSettingsChanged?.();
-  });
-
-  effPetToggle?.addEventListener('change', () => {
-    saveSettings({ mangaPetEnabled: Boolean(effPetToggle.checked) });
-    syncMascot();
     onSettingsChanged?.();
   });
 
@@ -2546,8 +2505,20 @@ export function createReaderEditor({
   });
 
   modalToneSelect?.addEventListener('change', () => {
-    saveSettings({ tone: modalToneSelect.value });
-    onSettingsChanged?.();
+    applyReaderTone(modalToneSelect.value);
+  });
+
+  btnModalRetranslatePage?.addEventListener('click', async () => {
+    closeSettingsModal();
+    const idx = getVisiblePageIndex();
+    const styleLabel = TONE_PRESETS[getActiveTone()]?.shortLabel || getActiveTone();
+    showToast(`🔄 กำลังแปลหน้า ${idx + 1} ใหม่ด้วยแนว ${styleLabel}...`);
+    try {
+      await translateSinglePage(idx, true);
+      showToast(`✅ แปลหน้า ${idx + 1} ใหม่ด้วยแนว ${styleLabel} เสร็จแล้ว!`);
+    } catch (err) {
+      showToast(err?.message || 'แปลใหม่ไม่สำเร็จ', 3500);
+    }
   });
 
   modalGenderSelect?.addEventListener('change', async () => {
@@ -2759,6 +2730,7 @@ export function createReaderEditor({
     openChapter,
     syncFromSettings: () => {
       syncEffectsFromSettings();
+      syncReaderStyleUi();
       syncModalFromSettings();
       syncCloudButtonVisibility();
       applyVisualFilters();

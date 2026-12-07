@@ -380,10 +380,9 @@ export const DEFAULT_SETTINGS = {
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
   ghToken: '',
-  spaceUrl: '',
   workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (contextual AI + web crawling)
   sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
-  tone: 'shonen',               // 'shonen' | 'adult_18' | 'shojo' | 'seinen' | 'comedy'
+  tone: 'natural',              // 'natural' | 'shonen' | 'fantasy' | 'shojo' | 'comedy' | 'seinen' | 'polite' | 'adult_18'
   speakerGender: 'auto',        // 'auto' | 'male' | 'female'
   eraseWatermarks: true,        // visually erase site watermarks (TOON/뉴엑스툰/ATOON etc.)
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
@@ -397,7 +396,6 @@ export const DEFAULT_SETTINGS = {
   autoScrollMode: 'step',       // 'step' (page-by-page) | 'smooth' (continuous)
   autoScrollSpeed: 4,           // seconds per step (2..12) or speed level (1..5)
   tapToScroll: true,            // tap bottom/top of screen to scroll
-  mangaPetEnabled: false,       // friendly reading status mascot buddy
   searchHistory: []
 };
 
@@ -406,7 +404,6 @@ export function getSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    if (merged.spaceUrl === 'https://chaiyasit2545-mangathai-ocr.hf.space') merged.spaceUrl = '';
     if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
     return merged;
   } catch {
