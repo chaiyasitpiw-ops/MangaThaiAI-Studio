@@ -550,7 +550,8 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     const nonSpaceLen = text.replace(/\s/g, '').length;
     if (nonSpaceLen > 0 && alnumCount / nonSpaceLen < 0.35 && cjkChars.length === 0) continue;
 
-    const isOrientedUiTag = Math.abs(line.angle || 0) >= 0.075 && conf >= 0.90 && latinChars.length >= 4;
+    const orientedH = Number(line.obbH || lineH);
+    const isOrientedUiTag = Math.abs(line.angle || 0) >= 0.075 && conf >= 0.90 && latinChars.length >= 4 && orientedH <= imgW * 0.11;
     const isBracketedTag = /^<[^<>]{2,18}>$|^\[[^\[\]]{2,24}\]$/.test(text) && conf >= 0.85;
     const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
     const words = text.split(/\s+/).filter(Boolean);
@@ -1912,6 +1913,8 @@ function buildSmartSlices(img) {
   return slices;
 }
 
+const yieldToMain = () => new Promise((r) => setTimeout(r, 0));
+
 /**
  * Full-page on-device PaddleOCR recognition + MangaX line-to-bubble grouping.
  * Returns normalized 0..1000 regions ready for contextual page-batch translation.
@@ -1929,6 +1932,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
   const pageWatermarks = [];
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
+    if (sIdx > 0) await yieldToMain();
     const { y, h } = slices[sIdx];
     onProgress?.(slices.length > 1
       ? `อ่านข้อความ Neural OCR ช่วงที่ ${sIdx + 1}/${slices.length}...`
@@ -1947,9 +1951,11 @@ export async function recognizePageWithPaddle(img, options = {}) {
 
       const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession);
       if (!rawDetBoxes.length) continue;
+      await yieldToMain();
 
       sliceImgData = sctx.getImageData(0, 0, imgW, h);
       contours = findEnclosedBubbleContours(sc);
+      await yieldToMain();
       const detBoxes = mergeSplitDetBoxes(rawDetBoxes, {
         imgW,
         imgH: h,
@@ -1958,7 +1964,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
       });
 
       rawLines = [];
-      for (const box of detBoxes) {
+      for (let boxIdx = 0; boxIdx < detBoxes.length; boxIdx++) {
+        if (boxIdx > 0 && boxIdx % 2 === 0) await yieldToMain();
+        const box = detBoxes[boxIdx];
         const rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
         if (!rec.text) continue;
         const cx = (box.x0 + box.x1) / 2;

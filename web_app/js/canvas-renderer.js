@@ -966,8 +966,15 @@ export function loadImageElement(srcOrBlob) {
       img.src = srcOrBlob;
     }
     img.onload = () => {
-      if (revoke) URL.revokeObjectURL(revoke);
-      resolve(img);
+      const done = () => {
+        if (revoke) URL.revokeObjectURL(revoke);
+        resolve(img);
+      };
+      if (typeof img.decode === 'function') {
+        img.decode().then(done, done);
+      } else {
+        done();
+      }
     };
     img.onerror = (err) => {
       if (revoke) URL.revokeObjectURL(revoke);

@@ -422,7 +422,7 @@ export function createReaderEditor({
   }
 
   function updateEtaDisplay() {
-    if (!etaEl || !state.queueRunning) return;
+    if (!etaEl || (!state.queueRunning && !state.restarting)) return;
     const elapsedSec = (Date.now() - state.queueStartedAt) / 1000;
     const remaining = Math.max(0, state.queueTotalThisRun - state.queueDoneThisRun);
     if (state.queueDoneThisRun === 0) {
@@ -444,7 +444,7 @@ export function createReaderEditor({
       etaEl.style.display = 'inline-block';
       etaEl.textContent = doneText;
       setTimeout(() => {
-        if (!state.queueRunning && etaEl) etaEl.style.display = 'none';
+        if (!state.queueRunning && !state.restarting && etaEl) etaEl.style.display = 'none';
       }, 4500);
     } else {
       etaEl.style.display = 'none';
@@ -758,7 +758,7 @@ export function createReaderEditor({
       activeIndex: state.activeTranslatingPageIndex,
       errorMap: state.pageErrors
     });
-    const isBusy = Boolean(state.queueRunning || state.realtimeBusy || state.translatingSet.size > 0 || state.cloudController);
+    const isBusy = Boolean(state.queueRunning || state.restarting || state.realtimeBusy || state.translatingSet.size > 0 || state.cloudController);
 
     if (statusChapterLabel) {
       statusChapterLabel.textContent = `${state.series?.title || ''} • ${state.chapter?.title || ''}`.trim();
@@ -794,7 +794,7 @@ export function createReaderEditor({
     }
 
     if (btnStatusTranslateMissing) {
-      if (state.queueRunning) {
+      if (state.queueRunning || state.restarting) {
         btnStatusTranslateMissing.style.display = '';
         btnStatusTranslateMissing.textContent = '⏸ หยุดแปลชั่วคราว';
       } else if (info.isComplete || info.total === 0) {
@@ -953,6 +953,9 @@ export function createReaderEditor({
 
     await renderReaderView();
     if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
+    if (generation === state.readerGeneration && state.pages.length) {
+      prefetchNextPages(Math.max(-1, state.currentPageIndex - 1), 3);
+    }
 
     if (generation === state.readerGeneration && options?.autoTranslateMissing) {
       const firstMissingIdx = state.pages.findIndex(needsTranslation);
@@ -1022,7 +1025,7 @@ export function createReaderEditor({
     const translatedCount = info.translatedCount;
     const pct = info.pct;
     const curPage = total > 0 ? Math.min(total, (state.currentPageIndex || 0) + 1) : 1;
-    const isBusy = Boolean(state.queueRunning || state.realtimeBusy || state.translatingSet.size > 0 || state.cloudController);
+    const isBusy = Boolean(state.queueRunning || state.restarting || state.realtimeBusy || state.translatingSet.size > 0 || state.cloudController);
 
     subEl.textContent = total > 0
       ? `หน้า ${curPage}/${total} • แปลแล้ว ${translatedCount}/${total} หน้า (${pct}%)`
@@ -1119,10 +1122,18 @@ export function createReaderEditor({
       const img = await loadImageElement(blob || page.imageUrl);
       if (generation !== state.readerGeneration) return img;
       cache.set(page.id, img);
-      while (cache.size > 4) {
-        const oldest = cache.keys().next().value;
-        cache.delete(oldest);
-        const evicted = state.pages.find(p => p.id === oldest);
+      while (cache.size > 8) {
+        let evictKey = null;
+        for (const key of cache.keys()) {
+          const kIdx = state.pages.findIndex((p) => p.id === key);
+          if (kIdx < 0 || Math.abs(kIdx - (state.currentPageIndex || 0)) > 2) {
+            evictKey = key;
+            break;
+          }
+        }
+        if (!evictKey) evictKey = cache.keys().next().value;
+        cache.delete(evictKey);
+        const evicted = state.pages.find((p) => p.id === evictKey);
         if (evicted) delete evicted._runtimeBlob;
       }
       return img;
@@ -1149,7 +1160,7 @@ export function createReaderEditor({
     return r.bottom >= stageRect.top - marginPx && r.top <= stageRect.bottom + marginPx;
   }
 
-  function pruneOffscreenCanvases(keepCard = null, maxPainted = 6) {
+  function pruneOffscreenCanvases(keepCard = null, maxPainted = 10) {
     if (!pagesEl) return;
     const cards = Array.from(pagesEl.querySelectorAll('.reader-page-card'));
     const painted = [];
@@ -1188,15 +1199,34 @@ export function createReaderEditor({
   }
 
   async function paintPageCanvas(canvas, page, showOriginalOverride = null) {
+    const useOrig = showOriginalOverride !== null ? showOriginalOverride : state.showOriginal;
+    const s = getSettings();
+    const defaultFont = fontSelect.value || s.fontFamily || 'mali';
+    const fontScale = (Number(s.fontSize) || 16) / 16;
+    const expectedSig = buildPageRenderSig(page, useOrig, s, defaultFont, fontScale);
+    if (
+      showOriginalOverride === null &&
+      canvas.dataset.painted === '1' &&
+      canvas.dataset.bubblesSig === expectedSig &&
+      canvas.style.display !== 'none'
+    ) {
+      return;
+    }
+
     const paintToken = (canvas._paintToken = (canvas._paintToken || 0) + 1);
     const card = canvas.closest('.reader-page-card');
     const oldFallback = card?.querySelector('.reader-fallback-img');
     if (oldFallback) oldFallback.remove();
     canvas.style.display = 'block';
+    card?.classList.add('is-loading');
 
     try {
       const img = await ensurePageImage(page);
       if (canvas._paintToken !== paintToken) return;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
+        page.width = img.naturalWidth;
+        page.height = img.naturalHeight;
+      }
       // iOS-safe: cap width 900px and total pixels ~3.5M per canvas
       const maxRenderW = Math.min(img.naturalWidth, 900);
       let scale = maxRenderW / img.naturalWidth;
@@ -1204,8 +1234,9 @@ export function createReaderEditor({
       if (px > 3500000) scale *= Math.sqrt(3500000 / px);
       canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
       canvas.style.aspectRatio = canvas.dataset.ratio;
+      canvas.style.minHeight = '';
 
-      pruneOffscreenCanvases(card, 6);
+      pruneOffscreenCanvases(card, 10);
       if (canvas._paintToken !== paintToken) return;
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
@@ -1220,10 +1251,6 @@ export function createReaderEditor({
       }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      const useOrig = showOriginalOverride !== null ? showOriginalOverride : state.showOriginal;
-      const s = getSettings();
-      const defaultFont = fontSelect.value || s.fontFamily || 'mali';
-      const fontScale = (Number(s.fontSize) || 16) / 16;
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
       if (eraseWm && Array.isArray(page.watermarks) && page.watermarks.length) {
         eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
@@ -1236,7 +1263,7 @@ export function createReaderEditor({
         }
       }
       canvas.dataset.painted = '1';
-      canvas.dataset.bubblesSig = buildPageRenderSig(page, useOrig, s, defaultFont, fontScale);
+      canvas.dataset.bubblesSig = expectedSig;
     } catch {
       if (canvas._paintToken !== paintToken) return;
       canvas.dataset.painted = '0';
@@ -1265,6 +1292,10 @@ export function createReaderEditor({
           ctx.textAlign = 'center';
           ctx.fillText('โหลดภาพไม่สำเร็จ (แตะ "แปลหน้านี้" เพื่อลองใหม่)', 320, 105);
         }
+      }
+    } finally {
+      if (canvas._paintToken === paintToken) {
+        card?.classList.remove('is-loading');
       }
     }
   }
@@ -1302,15 +1333,10 @@ export function createReaderEditor({
           const c = e.target;
           if (e.isIntersecting) {
             if (c.dataset.painted !== '1' && c._page) paintPageCanvas(c, c._page);
-          } else if (c.dataset.painted === '1') {
-            // release backing store of far-away pages
-            c._paintToken = (c._paintToken || 0) + 1;
-            c.dataset.painted = '0';
-            c.dataset.bubblesSig = '';
-            c.width = 0; c.height = 0;
           }
         }
-      }, { rootMargin: '900px 0px' });
+        pruneOffscreenCanvases(null, 10);
+      }, { root: stageEl || null, rootMargin: '1800px 0px' });
     }
     lazyIO.observe(canvas);
   }
@@ -1354,6 +1380,7 @@ export function createReaderEditor({
             <button class="mini-btn" data-action="edit" data-idx="${idx}">✏️ แก้บับเบิล</button>
           </div>
         </div>
+        <div class="reader-page-loader"><span class="reader-spinner"></span><span>กำลังโหลดภาพหน้า ${idx + 1}...</span></div>
         <canvas id="readerCanvas_${idx}" class="reader-canvas"></canvas>
       `;
 
@@ -1362,7 +1389,14 @@ export function createReaderEditor({
       canvas.width = 0;
       canvas.height = 0;
       canvas.dataset.painted = '0';
-      canvas.style.minHeight = '240px';
+      if (page.width > 0 && page.height > 0) {
+        const ratioStr = (page.width / page.height).toFixed(5);
+        canvas.dataset.ratio = ratioStr;
+        canvas.style.aspectRatio = ratioStr;
+        canvas.style.minHeight = '';
+      } else {
+        canvas.style.minHeight = '320px';
+      }
       if (isPaged) paintPageCanvas(canvas, page);
       else lazyObserve(canvas, page);
 
@@ -1983,7 +2017,8 @@ export function createReaderEditor({
         updateSubtitle();
       }
       repaintVisibleTranslatedPages();
-      pruneOffscreenCanvases(null, 6);
+      pruneOffscreenCanvases(null, 10);
+      prefetchNextPages(state.currentPageIndex, 2);
       if (state.realtimeScanActive) enqueueRealtimeWindow(state.currentPageIndex);
     }, 140);
   }, { passive: true });
@@ -1993,6 +2028,11 @@ export function createReaderEditor({
   btnCloseStatusSheet?.addEventListener('click', closeStatusSheet);
   btnStatusTranslateMissing?.addEventListener('click', () => {
     closeStatusSheet();
+    if (state.restarting) {
+      state.cancelQueue = true;
+      showToast('กำลังหยุดการแปลใหม่...');
+      return;
+    }
     if (state.queueRunning) {
       translateAllPages(state.currentPageIndex);
       return;
@@ -2016,6 +2056,11 @@ export function createReaderEditor({
   });
 
   btnTranslateAll.addEventListener('click', () => {
+    if (state.restarting) {
+      state.cancelQueue = true;
+      showToast('กำลังหยุดการแปลใหม่...');
+      return;
+    }
     if (!state.queueRunning && state.pages.length > 0 && !state.pages.some(needsTranslation)) {
       openStatusSheet();
       return;
@@ -2183,20 +2228,50 @@ export function createReaderEditor({
       return showToast('รอการแปลที่กำลังทำงานให้เสร็จก่อน');
     }
     drawer.classList.remove('open');
+    if (state.realtimeScanActive) {
+      state.realtimeScanActive = false;
+      syncRealtimeButton();
+      stopRealtimeScanWatchdog();
+    }
     const generation = state.readerGeneration;
     const pages = state.pages.slice();
     state.restarting = true;
+    state.cancelQueue = false;
+    if (btnTranslateAll) {
+      btnTranslateAll.textContent = '⏸ หยุดแปล';
+      btnTranslateAll.classList.add('accent');
+      btnTranslateAll.classList.remove('done');
+    }
+    if (queueBar) queueBar.style.display = 'block';
+    startEtaTicker(pages.length);
+    updateSubtitle();
     let checked = 0;
     try {
       for (let idx = 0; idx < pages.length; idx++) {
-        if (generation !== state.readerGeneration) return;
+        if (generation !== state.readerGeneration || state.cancelQueue) break;
+        prefetchNextPages(idx, 2);
         try { if (await translateSinglePage(idx, true)) checked++; } catch { /* Keep the previous translation. */ }
+        if (generation === state.readerGeneration) {
+          state.queueDoneThisRun++;
+          updateEtaDisplay();
+        }
       }
       if (generation === state.readerGeneration) {
-        showToast(`อัปเดตคำแปล ${checked}/${pages.length} หน้า • หน้าที่แปลซ้ำไม่สำเร็จยังเก็บของเดิม`, 4500);
+        if (state.cancelQueue) {
+          showToast(`⏸ หยุดแปลใหม่แล้ว (อัปเดตไป ${checked}/${pages.length} หน้า)`);
+        } else {
+          showToast(`อัปเดตคำแปล ${checked}/${pages.length} หน้า • หน้าที่แปลซ้ำไม่สำเร็จยังเก็บของเดิม`, 4500);
+        }
       }
     } finally {
-      if (generation === state.readerGeneration) state.restarting = false;
+      if (generation === state.readerGeneration) {
+        const wasCanceled = state.cancelQueue;
+        state.restarting = false;
+        state.activeTranslatingPageIndex = -1;
+        state.activeTranslatingStage = '';
+        stopEtaTicker(wasCanceled ? '⏸ หยุดแปลใหม่แล้ว' : `✅ อัปเดตแล้ว ${checked}/${pages.length} หน้า`);
+        updateSubtitle();
+      }
     }
   });
   btnPrev.addEventListener('click', () => stepPage(-1));

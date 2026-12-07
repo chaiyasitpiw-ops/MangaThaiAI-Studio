@@ -384,80 +384,274 @@ async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000, readBody = nu
   }
 }
 
+export const IMAGE_CACHE_NAME = 'mangathai-images-v1';
+const MAX_CACHED_IMAGES = 140;
+
 const directBlockedHosts = new Set();
+const hostRouteHealth = new Map();
+const inFlightImageFetches = new Map();
+
+function extractHost(urlOrHost) {
+  try {
+    const raw = String(urlOrHost || '').trim();
+    if (!raw) return '';
+    return raw.includes('://') ? new URL(raw).hostname.toLowerCase() : raw.toLowerCase();
+  } catch {
+    return '';
+  }
+}
 
 export function isHostDirectBlocked(urlOrHost) {
+  const h = extractHost(urlOrHost);
+  return Boolean(h && (directBlockedHosts.has(h) || hostRouteHealth.get(h)?.directFailed));
+}
+
+export function markImageHostRouteFailed(urlOrHost, route) {
+  const h = extractHost(urlOrHost);
+  if (!h) return;
+  const cur = hostRouteHealth.get(h) || { directFailed: false, workerFailed: false, preferred: '', updatedAt: 0 };
+  if (route === 'direct') {
+    if (directBlockedHosts.size >= 200) directBlockedHosts.clear();
+    directBlockedHosts.add(h);
+    cur.directFailed = true;
+    if (cur.preferred === 'direct') cur.preferred = '';
+  } else if (route === 'worker') {
+    cur.workerFailed = true;
+    if (cur.preferred === 'worker') cur.preferred = '';
+  }
+  cur.updatedAt = Date.now();
+  if (hostRouteHealth.size >= 200 && !hostRouteHealth.has(h)) hostRouteHealth.clear();
+  hostRouteHealth.set(h, cur);
+}
+
+export function markImageHostRouteSuccess(urlOrHost, route) {
+  const h = extractHost(urlOrHost);
+  if (!h) return;
+  const cur = hostRouteHealth.get(h) || { directFailed: false, workerFailed: false, preferred: '', updatedAt: 0 };
+  cur.preferred = route || cur.preferred;
+  if (route === 'worker') cur.workerFailed = false;
+  if (route === 'direct') {
+    cur.directFailed = false;
+    directBlockedHosts.delete(h);
+  }
+  cur.updatedAt = Date.now();
+  if (hostRouteHealth.size >= 200 && !hostRouteHealth.has(h)) hostRouteHealth.clear();
+  hostRouteHealth.set(h, cur);
+}
+
+export function resetImageHostRoutes() {
+  directBlockedHosts.clear();
+  hostRouteHealth.clear();
+  inFlightImageFetches.clear();
+}
+
+export function getImageFetchCandidates(imageUrl, referer = '', workerUrl = '') {
+  const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
+  const enc = encodeURIComponent(imageUrl);
+  const host = extractHost(imageUrl);
+  const health = host ? hostRouteHealth.get(host) : null;
+
+  const directCand = { route: 'direct', url: imageUrl, opts: { mode: 'cors' }, timeout: 3500, isDirect: true };
+  const workerCand = cleanWorker ? {
+    route: 'worker',
+    url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
+    opts: { mode: 'cors' },
+    timeout: 7500,
+    isDirect: false
+  } : null;
+  const wsrvCand = {
+    route: 'wsrv',
+    url: `https://wsrv.nl/?url=${enc}&w=1400&we&output=jpg&q=85`,
+    opts: { mode: 'cors' },
+    timeout: 8000,
+    isDirect: false
+  };
+  const weservCand = {
+    route: 'weserv',
+    url: `https://images.weserv.nl/?url=${enc}&w=1100&we&output=jpg&q=80`,
+    opts: { mode: 'cors' },
+    timeout: 7500,
+    isDirect: false
+  };
+
+  if (health?.preferred === 'wsrv') {
+    return [wsrvCand, ...(workerCand ? [workerCand] : []), weservCand];
+  }
+  if (health?.preferred === 'worker' && workerCand) {
+    return [workerCand, wsrvCand, weservCand];
+  }
+  if ((health?.directFailed || (host && directBlockedHosts.has(host)))) {
+    if (workerCand && !health?.workerFailed) {
+      return [workerCand, wsrvCand, weservCand];
+    }
+    return [wsrvCand, weservCand, ...(workerCand ? [workerCand] : [])];
+  }
+
+  return [directCand, ...(workerCand ? [workerCand] : []), wsrvCand, weservCand];
+}
+
+async function readCachedImageBlob(imageUrl) {
+  if (!/^https?:\/\//i.test(imageUrl || '') || typeof caches === 'undefined') return null;
   try {
-    const h = urlOrHost.includes('://') ? new URL(urlOrHost).hostname.toLowerCase() : String(urlOrHost || '').toLowerCase();
-    return Boolean(h && directBlockedHosts.has(h));
+    const cache = await caches.open(IMAGE_CACHE_NAME);
+    const hit = await cache.match(imageUrl);
+    if (!hit || !hit.ok) return null;
+    const blob = await hit.blob();
+    return (blob && blob.size > 500) ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedImageBlob(imageUrl, blob) {
+  if (!/^https?:\/\//i.test(imageUrl || '') || !blob || blob.size <= 500 || typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(IMAGE_CACHE_NAME);
+    await cache.put(imageUrl, new Response(blob, {
+      status: 200,
+      headers: { 'Content-Type': blob.type || 'image/jpeg' }
+    }));
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_IMAGES) {
+      const toDelete = Math.max(1, keys.length - MAX_CACHED_IMAGES + 25);
+      await Promise.all(keys.slice(0, toDelete).map((k) => cache.delete(k)));
+    }
+  } catch {}
+}
+
+export async function clearImageCache() {
+  if (typeof caches === 'undefined') return false;
+  try {
+    return await caches.delete(IMAGE_CACHE_NAME);
   } catch {
     return false;
   }
 }
 
+async function tryFetchImageCandidate(cand, host, externalSignal = null) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), cand.timeout);
+  const onExternalAbort = () => ctrl.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  try {
+    const res = await fetch(cand.url, { ...cand.opts, signal: ctrl.signal });
+    if (!res.ok) {
+      if ((cand.isDirect || cand.route === 'worker') && host && (res.status === 401 || res.status === 403 || (cand.route === 'worker' && res.status >= 500))) {
+        markImageHostRouteFailed(host, cand.route);
+      }
+      return { ok: false, status: res.status };
+    }
+    const blob = await res.blob();
+    if (blob && blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) {
+      return { ok: true, blob, route: cand.route };
+    }
+    return { ok: false, status: res.status };
+  } catch {
+    if (!externalSignal?.aborted && (cand.isDirect || cand.route === 'worker') && host) {
+      markImageHostRouteFailed(host, cand.route);
+    }
+    return { ok: false, status: 0 };
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function fetchWorkerAndWsrvHedged(workerCand, wsrvCand, host) {
+  const workerCtrl = new AbortController();
+  const wsrvCtrl = new AbortController();
+  let hedgeTimer = null;
+
+  const pWorker = tryFetchImageCandidate(workerCand, host, workerCtrl.signal).finally(() => {
+    if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+  });
+
+  const pHedge = new Promise((resolve) => {
+    let started = false;
+    const startWsrv = () => {
+      if (started) return;
+      started = true;
+      resolve(tryFetchImageCandidate(wsrvCand, host, wsrvCtrl.signal));
+    };
+    hedgeTimer = setTimeout(startWsrv, 2800);
+    pWorker.then((res) => {
+      if (!res?.ok) startWsrv();
+    });
+  });
+
+  const winner = await new Promise((resolve) => {
+    let pending = 2;
+    let settled = false;
+    const handle = (res, source) => {
+      if (settled) return;
+      if (res?.ok) {
+        settled = true;
+        resolve({ ...res, source });
+        return;
+      }
+      pending--;
+      if (pending === 0) {
+        settled = true;
+        resolve(null);
+      }
+    };
+    pWorker.then((res) => handle(res, 'worker'));
+    pHedge.then((res) => handle(res, 'wsrv'));
+  });
+
+  if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+  if (winner?.ok) {
+    if (winner.source === 'worker') wsrvCtrl.abort();
+    else workerCtrl.abort();
+    return winner;
+  }
+  return null;
+}
+
 /**
  * Fetch a remote image URL as a clean Blob so Canvas & AI can read pixels without CORS taint.
- * Resilient fallback chain with width-safe sizing & retry for tall webtoon strips.
+ * Uses persistent CacheStorage, in-flight deduplication, per-host route memory, and hedged fallback.
  */
 export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
-  const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
-  const enc = encodeURIComponent(imageUrl);
-  let host = '';
-  try {
-    host = new URL(imageUrl).hostname.toLowerCase();
-  } catch {}
+  const cachedBlob = await readCachedImageBlob(imageUrl);
+  if (cachedBlob) return cachedBlob;
 
-  const workerCandidate = cleanWorker ? {
-    url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
-    opts: { mode: 'cors' },
-    timeout: 14000,
-    isDirect: false
-  } : null;
-
-  const directCandidate = { url: imageUrl, opts: { mode: 'cors' }, timeout: 9000, isDirect: true };
-
-  const candidates = [];
-  if (cleanWorker && host && directBlockedHosts.has(host)) {
-    candidates.push(workerCandidate);
-  } else {
-    candidates.push(directCandidate);
-    if (workerCandidate) candidates.push(workerCandidate);
+  if (inFlightImageFetches.has(imageUrl)) {
+    return inFlightImageFetches.get(imageUrl);
   }
-  // 3. wsrv.nl global CDN (width-capped cleanly so huge 10000px webtoon strips never fail!)
-  candidates.push({
-    url: `https://wsrv.nl/?url=${enc}&w=1400&we&output=jpg&q=85`,
-    opts: { mode: 'cors' },
-    timeout: 14000,
-    isDirect: false
-  });
-  // 4. Secondary images.weserv.nl mirror with lighter compression
-  candidates.push({
-    url: `https://images.weserv.nl/?url=${enc}&w=1100&we&output=jpg&q=80`,
-    opts: { mode: 'cors' },
-    timeout: 14000,
-    isDirect: false
-  });
 
-  for (const c of candidates) {
-    try {
-      const out = await fetchWithTimeout(c.url, c.opts, c.timeout, async (res) => {
-        if (!res.ok) return { status: res.status, blob: null };
-        return { status: res.status, blob: await res.blob() };
-      });
-      if (out?.blob && out.blob.size > 500 && (!out.blob.type || out.blob.type.startsWith('image/'))) {
+  const job = (async () => {
+    const host = extractHost(imageUrl);
+    const candidates = getImageFetchCandidates(imageUrl, referer, workerUrl);
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const next = candidates[i + 1];
+      let out = null;
+
+      if (c.route === 'worker' && next?.route === 'wsrv') {
+        out = await fetchWorkerAndWsrvHedged(c, next, host);
+        i++; // consumed next
+      } else {
+        out = await tryFetchImageCandidate(c, host);
+      }
+
+      if (out?.ok && out.blob) {
+        markImageHostRouteSuccess(host, out.route);
+        writeCachedImageBlob(imageUrl, out.blob);
         return out.blob;
       }
-      if (c.isDirect && host && (out?.status === 401 || out?.status === 403)) {
-        if (directBlockedHosts.size >= 200) directBlockedHosts.clear();
-        directBlockedHosts.add(host);
-      }
-    } catch {
-      if (c.isDirect && host && cleanWorker) {
-        if (directBlockedHosts.size >= 200) directBlockedHosts.clear();
-        directBlockedHosts.add(host);
-      }
+    }
+
+    throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });
+  })();
+
+  inFlightImageFetches.set(imageUrl, job);
+  try {
+    return await job;
+  } finally {
+    if (inFlightImageFetches.get(imageUrl) === job) {
+      inFlightImageFetches.delete(imageUrl);
     }
   }
-
-  throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });
 }

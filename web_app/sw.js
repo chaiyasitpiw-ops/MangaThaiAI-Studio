@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v7.3.0 (Translation Status Sheet + Translated Library Archive)
-const CACHE_NAME = 'mangathai-x-v7.3.0';
+// MangaThai X — Offline-First Service Worker v7.4.0 (Turbo Image Cache + Smooth UI + Cancellable Retranslate)
+const CACHE_NAME = 'mangathai-x-v7.4.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -33,7 +33,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== 'mangathai-ocr-models-v1').map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== 'mangathai-ocr-models-v1' && k !== 'mangathai-images-v1')
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();

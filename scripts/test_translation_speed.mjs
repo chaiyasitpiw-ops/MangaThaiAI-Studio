@@ -17,6 +17,12 @@ import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extr
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
+import {
+  getImageFetchCandidates,
+  markImageHostRouteFailed,
+  markImageHostRouteSuccess,
+  resetImageHostRoutes
+} from '../web_app/js/url-fetcher.js';
 import worker from '../cloudflare_worker/worker.js';
 
 for (const empty of ['EMPTY', '*no text*', '**Empty**', '"No visible text in the image."', '```text\nEMPTY\n```']) {
@@ -342,7 +348,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.2.0');
+  assert.equal(health.version, '7.4.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -690,5 +696,75 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(detailInfo.items[3].status, 'translating');
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.3.0 status sheet & library archive helpers, logo-art protection, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 14. v7.4.0 Image route memory, Worker /image fallback & SSRF, and tilted stylized logo guard
+{
+  resetImageHostRoutes();
+  const sampleImg = 'https://cdn.example.org/series/page-1.webp';
+  const ref = 'https://example.org/chapter/1';
+  const wUrl = 'https://worker.example.workers.dev';
+
+  // Unknown host must keep direct first (preserves Playwright fixture expectations)
+  assert.deepEqual(
+    getImageFetchCandidates(sampleImg, ref, wUrl).map((c) => c.route),
+    ['direct', 'worker', 'wsrv', 'weserv']
+  );
+
+  // After direct fails on a CDN host, skip direct on page 2..N -> go straight to worker
+  markImageHostRouteFailed(sampleImg, 'direct');
+  assert.deepEqual(
+    getImageFetchCandidates(sampleImg, ref, wUrl).map((c) => c.route),
+    ['worker', 'wsrv', 'weserv']
+  );
+
+  // If worker fails on that CDN too, try wsrv before weserv/worker
+  markImageHostRouteFailed(sampleImg, 'worker');
+  assert.deepEqual(
+    getImageFetchCandidates(sampleImg, ref, wUrl).map((c) => c.route),
+    ['wsrv', 'weserv', 'worker']
+  );
+
+  // Once wsrv succeeds, prefer wsrv directly
+  markImageHostRouteSuccess(sampleImg, 'wsrv');
+  assert.deepEqual(
+    getImageFetchCandidates(sampleImg, ref, wUrl).map((c) => c.route),
+    ['wsrv', 'worker', 'weserv']
+  );
+  resetImageHostRoutes();
+
+  // Worker /image SSRF guard + 403 referer fallback retry
+  const ssrfImg = await worker.fetch(new Request('https://example.org/image?url=' + encodeURIComponent('http://127.0.0.1/secret.png')), {});
+  assert.equal(ssrfImg.status, 403);
+
+  const prevFetch = globalThis.fetch;
+  let imgAttempts = 0;
+  try {
+    globalThis.fetch = async (target, init) => {
+      imgAttempts++;
+      assert.equal(target, sampleImg);
+      if (imgAttempts === 1) {
+        assert.equal(init.headers.Referer, ref);
+        return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain' } });
+      }
+      assert.equal(init.headers.Referer, 'https://cdn.example.org/');
+      return new Response(new Uint8Array(1024), { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    };
+    const imgRes = await worker.fetch(new Request(`https://example.org/image?url=${encodeURIComponent(sampleImg)}&referer=${encodeURIComponent(ref)}`), {});
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('Content-Type'), 'image/webp');
+    assert.equal(imgRes.headers.get('Cache-Control'), 'public, max-age=86400');
+    assert.equal(imgAttempts, 2);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Tilted stylized logo guard (IMG_2429 Solo Leveling "EVELING" vs normal tilted UI "LEVEL UP")
+  const tiltedOut = filterOcrLines([
+    { x0: 140, y0: 400, x1: 620, y1: 520, angle: -0.14, obbW: 460, obbH: 108, text: 'EVELING', conf: 0.96, inBubble: false },
+    { x0: 200, y0: 400, x1: 420, y1: 444, angle: -0.14, obbW: 210, obbH: 36, text: 'LEVEL UP', conf: 0.95, inBubble: false }
+  ], 720, 1200, 'en');
+  assert.deepEqual(tiltedOut.map((l) => l.text), ['LEVEL UP']);
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.4.0 turbo image cache & route memory, /image fallback, tilted logo guard, v7.3.0 status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+
 

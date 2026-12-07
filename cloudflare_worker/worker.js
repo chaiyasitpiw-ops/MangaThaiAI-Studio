@@ -967,7 +967,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.2.0',
+        version: '7.4.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
@@ -1099,6 +1099,30 @@ export default {
       if (!imgUrl) return new Response('Missing url', { status: 400, headers: CORS_HEADERS });
       if (!isSafePublicHttpUrl(imgUrl)) return new Response('Forbidden url', { status: 403, headers: CORS_HEADERS });
 
+      let refHost = '';
+      try { refHost = referer ? new URL(referer).hostname : ''; } catch {}
+      const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      const cacheKey = new Request(
+        `${reqUrl.origin}/image?url=${encodeURIComponent(imgUrl)}&ref=${encodeURIComponent(refHost)}`,
+        { method: 'GET' }
+      );
+      if (edgeCache) {
+        try {
+          const hit = await edgeCache.match(cacheKey);
+          if (hit) return hit;
+        } catch {}
+      }
+
+      const fetchImgWithTimeout = async (target, headers, timeoutMs) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          return await fetch(target, { headers, redirect: 'follow', signal: ctrl.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
       try {
         const headers = {
           'User-Agent': IPHONE_UA,
@@ -1110,19 +1134,36 @@ export default {
         let lastErr = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            imgRes = await fetch(imgUrl, { headers, redirect: 'follow' });
-            if (imgRes.ok || imgRes.status < 500) break;
+            const reqHeaders = { ...headers };
+            if (attempt === 1) {
+              let imgOrigin = '';
+              try { imgOrigin = new URL(imgUrl).origin + '/'; } catch {}
+              if (referer && imgOrigin && referer !== imgOrigin) {
+                reqHeaders['Referer'] = imgOrigin;
+              } else {
+                delete reqHeaders['Referer'];
+              }
+            }
+            imgRes = await fetchImgWithTimeout(imgUrl, reqHeaders, attempt === 0 ? 6500 : 5500);
+            const ctype = (imgRes.headers.get('Content-Type') || '').toLowerCase();
+            if (imgRes.ok && !/text\/html/i.test(ctype)) break;
+            if (imgRes.status < 500 && imgRes.status !== 401 && imgRes.status !== 403 && imgRes.ok) break;
+            if (attempt === 0 && !(imgRes.status >= 500 || ((imgRes.status === 401 || imgRes.status === 403) && referer) || /text\/html/i.test(ctype))) {
+              break;
+            }
           } catch (e) {
             lastErr = e;
           }
-          if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 150));
         }
         if (!imgRes) throw lastErr || new Error('Upstream fetch failed');
-        if (!imgRes.ok) {
-          return new Response(`Upstream HTTP ${imgRes.status}`, { status: 502, headers: CORS_HEADERS });
+        const ctype = (imgRes.headers.get('Content-Type') || '').toLowerCase();
+        if (!imgRes.ok || /text\/html/i.test(ctype)) {
+          return new Response(`Upstream HTTP ${imgRes.ok ? 502 : imgRes.status}`, { status: 502, headers: CORS_HEADERS });
         }
 
-        return new Response(imgRes.body, {
+        const contentLen = Number(imgRes.headers.get('Content-Length') || 0);
+        const out = new Response(imgRes.body, {
           status: 200,
           headers: {
             'Content-Type': imgRes.headers.get('Content-Type') || 'image/jpeg',
@@ -1130,6 +1171,11 @@ export default {
             ...CORS_HEADERS
           }
         });
+        if (edgeCache && (!contentLen || contentLen <= 15 * 1024 * 1024)) {
+          const putPromise = edgeCache.put(cacheKey, out.clone()).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+        }
+        return out;
       } catch (err) {
         return new Response(String(err), { status: 500, headers: CORS_HEADERS });
       }

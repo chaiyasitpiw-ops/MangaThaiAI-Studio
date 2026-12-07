@@ -21,7 +21,7 @@ import {
 } from './db.js';
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
-import { fetchMangaFromUrl, fetchImageAsBlob } from './url-fetcher.js';
+import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
@@ -41,6 +41,8 @@ let libraryViewMode = 'chapters'; // 'chapters' | 'series'
 let libraryStatusFilter = 'all';  // 'all' | 'done' | 'partial' | 'untranslated'
 let librarySearchQuery = '';
 let latestLibrarySnapshot = null;
+let libraryRefreshTimer = null;
+let libraryDirtyWhileReading = false;
 
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
@@ -93,12 +95,24 @@ function showUrlNotice(message = '') {
 
 let browserTabs = null;
 
+function flushLibraryRefreshNow() {
+  clearTimeout(libraryRefreshTimer);
+  libraryRefreshTimer = null;
+  libraryDirtyWhileReading = false;
+  refreshHomeAndLibrary();
+  refreshGlossary();
+  refreshStorageInfo();
+}
+
 const readerEditor = createReaderEditor({
   showToast,
   onLibraryChanged: () => {
-    refreshHomeAndLibrary();
-    refreshGlossary();
-    refreshStorageInfo();
+    const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
+    if (readerOpen) {
+      libraryDirtyWhileReading = true;
+      return;
+    }
+    flushLibraryRefreshNow();
   },
   onOpenNextUrl: (nextUrl, existingSeriesId) => {
     document.getElementById('homeUrlInput').value = nextUrl;
@@ -256,7 +270,11 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-view').forEach((view) => {
     view.classList.toggle('active', view.id === `view${tabName[0].toUpperCase()}${tabName.slice(1)}`);
   });
-  if (tabName === 'library') refreshHomeAndLibrary();
+  if (libraryDirtyWhileReading && (tabName === 'home' || tabName === 'library' || tabName === 'glossary')) {
+    flushLibraryRefreshNow();
+  } else if (tabName === 'library') {
+    refreshHomeAndLibrary();
+  }
   if (tabName === 'settings') {
     refreshStorageInfo();
     refreshOcrCacheInfo();
@@ -1191,6 +1209,7 @@ document.getElementById('btnDeleteSeries').addEventListener('click', async () =>
 document.getElementById('btnClearStorage').addEventListener('click', async () => {
   if (!confirm('ล้างมังงะและคลังคำแปลทั้งหมดในเครื่องนี้ใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
   await clearAllData();
+  await clearImageCache().catch(() => {});
   await ensureDemoChapter();
   await refreshHomeAndLibrary();
   await refreshGlossary();
