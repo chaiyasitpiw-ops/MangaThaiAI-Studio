@@ -65,21 +65,45 @@ export function segmentThaiWords(text) {
 }
 
 /**
- * Split an overlong token cleanly by Thai grapheme clusters so tone marks/vowels never detach from base consonants.
+ * Split an overlong token cleanly by Thai visual syllable units so leading vowels (เ แ โ ไ ใ),
+ * following spacing vowels/marks (ะ า ำ ๆ ฯ ฯลฯ), tone marks, and sticky punctuation never orphan.
  */
+const THAI_LEAD_VOWEL_RE = /^[\u0E40-\u0E44(["'“‘«]+$/;
+const THAI_FOLLOW_ATTACH_RE = /^[\u0E2F\u0E30-\u0E3A\u0E45-\u0E4E!?.,…)"'”’»\]}%]+$/;
+
 export function splitLongToken(ctx, token, maxWidth) {
-  const graphemes = graphemeSegmenter
+  const rawGraphemes = graphemeSegmenter
     ? Array.from(graphemeSegmenter.segment(token), (s) => s.segment)
     : Array.from(token);
+  const units = [];
+  let pendingLead = '';
+  for (const g of rawGraphemes) {
+    if (!g) continue;
+    if (THAI_LEAD_VOWEL_RE.test(g)) {
+      pendingLead += g;
+      continue;
+    }
+    if (THAI_FOLLOW_ATTACH_RE.test(g) && units.length > 0 && !pendingLead) {
+      units[units.length - 1] += g;
+      continue;
+    }
+    units.push(pendingLead + g);
+    pendingLead = '';
+  }
+  if (pendingLead) {
+    if (units.length > 0) units[units.length - 1] += pendingLead;
+    else units.push(pendingLead);
+  }
+
   const parts = [];
   let cur = '';
-  for (const g of graphemes) {
-    const cand = cur + g;
+  for (const u of units) {
+    const cand = cur + u;
     if (ctx.measureText(cand).width <= maxWidth || !cur) {
       cur = cand;
     } else {
       parts.push(cur);
-      cur = g;
+      cur = u;
     }
   }
   if (cur) parts.push(cur);
@@ -87,11 +111,12 @@ export function splitLongToken(ctx, token, maxWidth) {
 }
 
 /**
- * Wrap text into lines that fit maxWidth on a Canvas 2D context.
+ * Wrap text into lines that fit maxWidth on a Canvas 2D context, reporting whether any token had to be mid-split.
  */
-export function wrapTextLines(ctx, text, maxWidth) {
+export function wrapTextLinesWithInfo(ctx, text, maxWidth) {
   const paragraphs = String(text || '').split(/\r?\n/);
   const lines = [];
+  let hadForcedSplit = false;
 
   for (const para of paragraphs) {
     const tokens = segmentThaiWords(para.trim());
@@ -106,6 +131,7 @@ export function wrapTextLines(ctx, text, maxWidth) {
         current = candidate;
       } else if (!current) {
         const parts = splitLongToken(ctx, tok.trimStart(), maxWidth);
+        if (parts.length > 1) hadForcedSplit = true;
         for (let p = 0; p < parts.length - 1; p++) {
           if (parts[p].trim()) lines.push(parts[p].trim());
         }
@@ -115,6 +141,7 @@ export function wrapTextLines(ctx, text, maxWidth) {
         const tokTrim = tok.trimStart();
         if (ctx.measureText(tokTrim).width > maxWidth) {
           const parts = splitLongToken(ctx, tokTrim, maxWidth);
+          if (parts.length > 1) hadForcedSplit = true;
           for (let p = 0; p < parts.length - 1; p++) {
             if (parts[p].trim()) lines.push(parts[p].trim());
           }
@@ -126,7 +153,14 @@ export function wrapTextLines(ctx, text, maxWidth) {
     }
     if (current.trim()) lines.push(current.trim());
   }
-  return lines;
+  return { lines, hadForcedSplit };
+}
+
+/**
+ * Wrap text into lines that fit maxWidth on a Canvas 2D context.
+ */
+export function wrapTextLines(ctx, text, maxWidth) {
+  return wrapTextLinesWithInfo(ctx, text, maxWidth).lines;
 }
 
 /**
@@ -136,8 +170,10 @@ export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
   if (!Array.isArray(baseLines) || baseLines.length < 2) return baseLines;
   let best = baseLines;
   for (const factor of [0.88, 0.78]) {
-    const cand = wrapTextLines(ctx, text, maxWidth * factor);
+    const candInfo = wrapTextLinesWithInfo(ctx, text, maxWidth * factor);
+    const cand = candInfo.lines;
     if (
+      !candInfo.hadForcedSplit &&
       cand.length === baseLines.length &&
       cand.every((l) => ctx.measureText(l).width <= maxWidth)
     ) {
@@ -405,7 +441,26 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
     const interpG = new Float32Array(bw * bh);
     const interpB = new Float32Array(bw * bh);
     const forceFullBox = Boolean(opts?.fullBox);
-    const isBusyArt = !forceFullBox && (edgeStdDev > 24 || edgeColorStd > 14);
+    let isBusyArt = !forceFullBox && (edgeStdDev > 24 || edgeColorStd > 14);
+    if (!forceFullBox && !isBusyArt) {
+      const meanChroma = Math.max(meanR, meanG, meanB) - Math.min(meanR, meanG, meanB);
+      if (meanChroma < 22) {
+        const stride = Math.max(2, Math.min(3, Math.floor(Math.min(bw, bh) / 12) || 2));
+        let totalSamp = 0;
+        let vibrantSamp = 0;
+        for (let iy = 1; iy < bh - 1; iy += stride) {
+          for (let ix = 1; ix < bw - 1; ix += stride) {
+            const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+            if (Math.max(r, g, b) - Math.min(r, g, b) > 52) vibrantSamp++;
+            totalSamp++;
+          }
+        }
+        if (totalSamp > 0 && vibrantSamp / totalSamp > 0.08) {
+          isBusyArt = true;
+        }
+      }
+    }
     const inkMask = isBusyArt ? new Uint8Array(bw * bh) : null;
 
     for (let iy = 0; iy < bh; iy++) {
@@ -718,6 +773,7 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
 
     const fitW = Math.max(16, ow * 1.04);
     const fitH = Math.max(12, oh * 1.06);
+    const rotMinNoSplit = Math.max(7, Math.min(10, imgW * 0.012));
     let rotFontSize = bubble.fontSize
       ? Math.max(8, (bubble.fontSize / 1000) * imgW * scaleFactor)
       : Math.max(9, Math.min(oh * 0.78 * scaleFactor, imgW * 0.048 * scaleFactor));
@@ -725,10 +781,12 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     const ROT_LH_RATIO = 1.16;
     while (true) {
       ctx.font = `${fontWeight} ${rotFontSize}px ${fontCss}`;
-      rotLines = wrapTextLines(ctx, text, fitW);
+      const rotInfo = wrapTextLinesWithInfo(ctx, text, fitW);
+      rotLines = rotInfo.lines;
       rotLH = rotFontSize * ROT_LH_RATIO;
       const widest = Math.max(...rotLines.map((l) => ctx.measureText(l).width), 1);
-      if (bubble.fontSize || (rotLines.length * rotLH <= fitH && widest <= fitW) || rotFontSize <= 6) break;
+      const fits = rotLines.length * rotLH <= fitH && widest <= fitW && (!rotInfo.hadForcedSplit || rotFontSize <= rotMinNoSplit);
+      if (bubble.fontSize || fits || rotFontSize <= 6) break;
       rotFontSize = Math.max(6, rotFontSize - Math.max(0.5, rotFontSize * 0.06));
     }
 
@@ -774,8 +832,8 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       }
       ctx.restore();
     } else {
-      const isEnclosedShape = shape === 'ellipse' || shape === 'rounded' || shape === 'rect';
-      const lineErased = (isEnclosedShape && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
+      const canLineErase = shape === 'ellipse' || shape === 'rounded' || shape === 'rect' || shape === 'seamless';
+      const lineErased = (canLineErase && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
         ? eraseBubbleLinesSafely(ctx, bubble, imgW, imgH)
         : null;
       if (lineErased) {
@@ -822,7 +880,7 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const innerW = Math.max(12, w - padX * 2);
   const innerH = Math.max(12, h - padY * 2);
 
-  // Auto-size font from max down to min so Thai text never overflows bubble
+  // Auto-size font from max down to min so Thai text never overflows bubble or splits words unnecessarily
   let fontSize = bubble.fontSize
     ? Math.max(10, (bubble.fontSize / 1000) * imgW * scaleFactor)
     : Math.max(11, Math.min(imgW * 0.055 * scaleFactor, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72)) * scaleFactor));
@@ -831,12 +889,15 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const LINE_HEIGHT_RATIO = isSmallBox ? 1.24 : 1.30;
   const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
   const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
+  const minNoSplitFont = Math.max(9, Math.min(12, imgW * 0.015));
   while (true) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
-    lines = wrapTextLines(ctx, text, fitW);
+    const wrapInfo = wrapTextLinesWithInfo(ctx, text, fitW);
+    lines = wrapInfo.lines;
     lineHeight = fontSize * LINE_HEIGHT_RATIO;
     const widest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
-    if (bubble.fontSize || (lines.length * lineHeight <= fitH && widest <= fitW) || fontSize <= 1) break;
+    const fits = lines.length * lineHeight <= fitH && widest <= fitW && (!wrapInfo.hadForcedSplit || fontSize <= minNoSplitFont);
+    if (bubble.fontSize || fits || fontSize <= 1) break;
     fontSize = Math.max(1, fontSize - Math.max(0.5, fontSize * 0.05));
   }
   if (!bubble.fontSize && lines.length >= 2) {

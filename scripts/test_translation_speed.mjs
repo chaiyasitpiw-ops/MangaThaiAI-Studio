@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableTranslationError } from '../web_app/js/translation-reliability.js';
+import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableTranslationError, isValidTranslatedBubble } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
-import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions } from '../web_app/js/ocr-paddle.js';
+import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
+import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
 import worker from '../cloudflare_worker/worker.js';
@@ -255,43 +256,8 @@ assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส�
   }
 }
 
-// 7. OCR_RETRYABLE & Worker isolate AI quota cooldown
+// 7. OCR_RETRYABLE check (Worker isolate AI quota cooldown runs at end of suite)
 assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
-{
-  const prevFetch = globalThis.fetch;
-  let aiRunCalls = 0;
-  try {
-    globalThis.fetch = async (url) => {
-      assert.match(String(url), /translate\.googleapis\.com\/translate_a\/single/);
-      return new Response(JSON.stringify([[['สวัสดี']]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    };
-    const mockEnv = {
-      AI: {
-        run: async () => {
-          aiRunCalls++;
-          throw new Error('4006 daily free allocation of 10000 neurons reached');
-        }
-      }
-    };
-    const first = await (await worker.fetch(new Request('https://example.org/translate', {
-      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
-    }), mockEnv)).json();
-    assert.deepEqual(first.translations, ['สวัสดี']);
-    assert.equal(first.quotaFallback, true);
-    assert.equal(first.model, 'gtx');
-    assert.equal(aiRunCalls, 1);
-
-    const second = await (await worker.fetch(new Request('https://example.org/translate', {
-      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
-    }), mockEnv)).json();
-    assert.deepEqual(second.translations, ['สวัสดี']);
-    assert.equal(second.quotaFallback, true);
-    assert.equal(second.model, 'gtx');
-    assert.equal(aiRunCalls, 1, 'Expected Worker cooldown to skip second env.AI.run call');
-  } finally {
-    globalThis.fetch = prevFetch;
-  }
-}
 
 // 8. v6.0 polishThaiDialogue isLlmOutput, classifyOmniboxInput, /search, /browse & SSRF guard
 assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', true), 'ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย ห้อง 3');
@@ -364,7 +330,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.1.0');
+  assert.equal(health.version, '7.2.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -443,4 +409,157 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.ok(Array.isArray(splitGroups[1].eraseLines) && splitGroups[1].eraseLines.length === 2);
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.1.0 /health, Newtoki mascot & multi-lobe splitting, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 11. v7.2.0 Stylized logo guard, horizontal split-line pre-merge, Thai cluster wrap, numeric validation & Asura title/watermark rules
+{
+  // 11a. mergeSplitDetBoxes: merges split baseline text, respects separate contours & vertical wall dividers
+  const splitBoxes = [
+    { x0: 150, y0: 400, x1: 270, y1: 428, score: 0.90 },
+    { x0: 278, y0: 401, x1: 410, y1: 429, score: 0.92 }
+  ];
+  const merged = mergeSplitDetBoxes(splitBoxes, { imgW: 720, imgH: 1000 });
+  assert.equal(merged.length, 1, `Expected horizontally split box to merge into 1, got ${JSON.stringify(merged)}`);
+  assert.deepEqual({ x0: merged[0].x0, y0: merged[0].y0, x1: merged[0].x1, y1: merged[0].y1 }, { x0: 150, y0: 400, x1: 410, y1: 429 });
+
+  const sepContours = mergeSplitDetBoxes(splitBoxes, {
+    imgW: 720,
+    imgH: 1000,
+    contours: [
+      { x0: 40, y0: 380, x1: 272, y1: 445, area: 232 * 65 },
+      { x0: 276, y0: 380, x1: 450, y1: 445, area: 174 * 65 }
+    ]
+  });
+  assert.equal(sepContours.length, 2, 'Expected boxes in distinct enclosed contours NOT to merge');
+
+  const w = 120, h = 40;
+  const makeImgData = (withWall) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const v = (withWall && x >= 58 && x <= 61) ? 0 : 255;
+        data[idx] = data[idx + 1] = data[idx + 2] = v;
+        data[idx + 3] = 255;
+      }
+    }
+    return { data };
+  };
+  const wallPair = [
+    { x0: 10, y0: 8, x1: 54, y1: 30, score: 0.9 },
+    { x0: 66, y0: 8, x1: 110, y1: 30, score: 0.9 }
+  ];
+  assert.equal(mergeSplitDetBoxes(wallPair, { imgW: w, imgH: h, imgData: makeImgData(false) }).length, 1);
+  assert.equal(mergeSplitDetBoxes(wallPair, { imgW: w, imgH: h, imgData: makeImgData(true) }).length, 2, 'Expected vertical dark border to block horizontal merge');
+
+  // 11b. filterOcrLines English stylized logo fragments & gibberish vs valid dialogue/titles
+  const enLines = [
+    { x0: 380, y0: 150, x1: 570, y1: 340, text: 'vi', conf: 0.95, inBubble: false },
+    { x0: 280, y0: 350, x1: 470, y1: 540, text: 'sir', conf: 0.95, inBubble: false },
+    { x0: 260, y0: 120, x1: 325, y1: 215, text: 'infrared', conf: 0.95, inBubble: false },
+    { x0: 140, y0: 130, x1: 185, y1: 180, text: "by'", conf: 0.95, inBubble: false },
+    { x0: 160, y0: 650, x1: 230, y1: 682, text: 'PPS', conf: 0.92, inBubble: false },
+    { x0: 240, y0: 650, x1: 360, y1: 682, text: 'laratik', conf: 0.75, inBubble: false },
+    { x0: 100, y0: 1060, x1: 460, y1: 1090, text: 'Read at Asura Scans', conf: 0.98, inBubble: false },
+    { x0: 160, y0: 590, x1: 560, y1: 626, text: '- CHAPTER 343 -', conf: 0.96, inBubble: false },
+    { x0: 200, y0: 640, x1: 520, y1: 676, text: 'GOD OF WAR', conf: 0.96, inBubble: false },
+    { x0: 180, y0: 710, x1: 310, y1: 742, text: '<Status>', conf: 0.92, inBubble: false },
+    { x0: 180, y0: 760, x1: 300, y1: 790, text: 'LV. 550', conf: 0.92, inBubble: false },
+    { x0: 120, y0: 900, x1: 180, y1: 932, text: 'NO!', conf: 0.95, inBubble: true },
+    { x0: 200, y0: 960, x1: 440, y1: 996, text: 'WAIT A SECOND!', conf: 0.97, inBubble: true }
+  ];
+  const enKept = filterOcrLines(enLines, 720, 1200, 'en').map((l) => l.text);
+  assert.deepEqual(enKept, ['- CHAPTER 343 -', 'GOD OF WAR', '<Status>', 'LV. 550', 'NO!', 'WAIT A SECOND!']);
+
+  // 11c. canvas-renderer Thai visual cluster wrap & balanceWrappedLines
+  const mockCtx = { measureText: (s) => ({ width: [...String(s)].length * 10 }) };
+  const infraParts = splitLongToken(mockCtx, 'อินฟราเรด', 45);
+  assert.ok(infraParts.every((p) => !/^[าำะๆฯ]/.test(p) && !/[เแโไใ]$/.test(p)), `Invalid Thai split parts: ${JSON.stringify(infraParts)}`);
+  assert.deepEqual(splitLongToken(mockCtx, "โดย'", 25), ['โด', "ย'"]);
+  assert.equal(wrapTextLinesWithInfo(mockCtx, 'อินฟราเรด', 50).hadForcedSplit, true);
+  assert.equal(wrapTextLinesWithInfo(mockCtx, 'อินฟราเรด', 100).hadForcedSplit, false);
+  assert.deepEqual(
+    balanceWrappedLines(mockCtx, 'ทดสอบ อินฟราเรด', 100, ['ทดสอบ', 'อินฟราเรด']),
+    ['ทดสอบ', 'อินฟราเรด']
+  );
+
+  // 11d. isValidTranslatedBubble numeric/short-code & script-leak guard
+  assert.equal(isValidTranslatedBubble({ original: '1000', thai: '1000' }), true);
+  assert.equal(isValidTranslatedBubble({ original: 'LV. 550', thai: 'LV. 550' }), true);
+  assert.equal(isValidTranslatedBubble({ original: 'Hi', thai: 'สวัสดี' }), true);
+  assert.equal(isValidTranslatedBubble({ original: '안녕', thai: 'สวัสดี 안녕' }), false);
+  assert.equal(isValidTranslatedBubble({ original: 'What are you doing?', thai: 'What are you doing?' }), false);
+  assert.equal(isValidTranslatedBubble({ original: 'Hi', thai: '' }), false);
+
+  // 11e. Worker /extract title grouping (Asura vs Fixture) + /translate English scanlation suppression
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('asura.example')) {
+        return new Response(
+          '<!doctype html><html><head><title>Overgeared Chapter 343 - Read Online - Asura Scans</title></head><body><div class="reading-content"><img src="https://cdn.asura.example/01.jpg"></div></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      return new Response(
+        '<!doctype html><html><head><title>Fixture chapter 42</title></head><body><div class="reading-content"><img src="https://cdn.fixture.example/01.jpg"></div></body></html>',
+        { status: 200, headers: { 'Content-Type': 'text/html' } }
+      );
+    };
+    const asuraRes = await (await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('https://asura.example/series/overgeared-chapter-343')), {})).json();
+    assert.equal(asuraRes.seriesTitle, 'Overgeared');
+    assert.equal(asuraRes.title, 'Overgeared Chapter 343');
+
+    const fixtureRes = await (await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('https://fixture.example/chapter/42')), {})).json();
+    assert.equal(fixtureRes.seriesTitle, 'Fixture chapter 42');
+    assert.equal(fixtureRes.title, 'Fixture chapter 42');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  const enWmSuppressed = await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: ['- CHAPTER 343 -', 'Read at Asura Scans'], sl: 'en', tl: 'th' })
+  }), {
+    AI: { run: async () => ({ choices: [{ message: { content: '["- บทที่ 343 -",""]' } }] }) }
+  });
+  assert.equal(enWmSuppressed.status, 200);
+  assert.deepEqual((await enWmSuppressed.json()).translations, ['- บทที่ 343 -', '']);
+}
+
+// 12. Worker isolate AI quota cooldown (4006 trips 15m cooldown — must run after all Worker AI tests)
+{
+  const prevFetch = globalThis.fetch;
+  let aiRunCalls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /translate\.googleapis\.com\/translate_a\/single/);
+      return new Response(JSON.stringify([[['สวัสดี']]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const mockEnv = {
+      AI: {
+        run: async () => {
+          aiRunCalls++;
+          throw new Error('4006 daily free allocation of 10000 neurons reached');
+        }
+      }
+    };
+    const first = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
+    }), mockEnv)).json();
+    assert.deepEqual(first.translations, ['สวัสดี']);
+    assert.equal(first.quotaFallback, true);
+    assert.equal(first.model, 'gtx');
+    assert.equal(aiRunCalls, 1);
+
+    const second = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
+    }), mockEnv)).json();
+    assert.deepEqual(second.translations, ['สวัสดี']);
+    assert.equal(second.quotaFallback, true);
+    assert.equal(second.model, 'gtx');
+    assert.equal(aiRunCalls, 1, 'Expected Worker cooldown to skip second env.AI.run call');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.2.0 /health, logo-art protection, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');

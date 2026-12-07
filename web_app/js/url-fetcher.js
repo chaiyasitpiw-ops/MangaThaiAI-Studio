@@ -99,6 +99,7 @@ function parseChapterTitles(rawTitle, pageUrl) {
     return { seriesTitle: host, title: host };
   }
   clean = clean.replace(/\s+(?:—|\|)\s+[^—|]+$/, '').trim();
+  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
   const koEpMatch = clean.match(/^(제\s*\d+(?:\.\d+)?\s*화)\s*[·:\-–—]\s*(.+)$/);
   if (koEpMatch) {
     const series = koEpMatch[2].trim();
@@ -107,6 +108,10 @@ function parseChapterTitles(rawTitle, pageUrl) {
   const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
   if (chMatch) {
     return { seriesTitle: chMatch[1].trim(), title: clean };
+  }
+  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
+  if (spaceChMatch) {
+    return { seriesTitle: spaceChMatch[1].trim(), title: clean };
   }
   return { seriesTitle: clean, title: clean };
 }

@@ -76,7 +76,8 @@ const WATERMARK_ANYWHERE_RES = [
   /(?:구?글|구을|글)\s*(?:검색|겸색|겸)\s*(?:뉴|마나|북)?[토로도]?[끼기]?/i,
   /(?:검색\s*뉴|뉴\s*토끼|마나\s*토끼|북\s*토끼|밤\s*토끼|[뉴노누마북밤구][토로도][끼기])/i,
   /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan)\d*/i,
-  /(?:호두코믹스|펀비|아지툰|늑대닷컴|툰코|블랙툰|조아툰|오케이툰|카피툰|마루마루|와우코믹스|뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰)/i
+  /(?:호두코믹스|펀비|아지툰|늑대닷컴|툰코|블랙툰|조아툰|오케이툰|카피툰|마루마루|와우코믹스|뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰)/i,
+  /(?:asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|luminous\s*scans?|void\s*scans?|hive\s*toons?|rizz\s*fables?|manhuaplus|discord\.gg\/\S+|read\s+(?:only\s+)?(?:at|on)\s+[a-z0-9.-]+)/i
 ];
 const WATERMARK_CORNER_FRAGMENT_RE =
   /^(?:가장빠른|기장빠른|기장받를|미리보기|일론|웹툰|구?글검색|구을검색|글검색|구글겸|겸색|검색뉴|검색|로끼|구로끼|토끼|뉴토|뉴토끼|마나토끼|북토끼)$/i;
@@ -84,8 +85,11 @@ const WATERMARK_DOMAIN_RE =
   /(?:https?:\/\/|www\.|\.(?:com|net|org|xyz|top|kr|jp|io|gg)\b)/i;
 
 const SHORT_VALID_WORDS_EN = new Set([
-  'no', 'ok', 'oh', 'ah', 'ha', 'go', 'hi', 'no', 'yes', 'why', 'who', 'how',
-  'hey', 'run', 'die', 'now', 'you', 'wow', 'ugh', 'huh', 'hmm', 'oof', 'yay'
+  'no', 'ok', 'oh', 'ah', 'ha', 'go', 'hi', 'yes', 'why', 'who', 'how',
+  'hey', 'run', 'die', 'now', 'you', 'wow', 'ugh', 'huh', 'hmm', 'oof', 'yay',
+  'to', 'of', 'in', 'on', 'is', 'it', 'at', 'by', 'we', 'he', 'me', 'my',
+  'us', 'up', 'so', 'do', 'be', 'as', 'or', 'if', 'an', 'am', 'eh', 'ow',
+  'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr'
 ]);
 
 // ─── RUNTIME SINGLETONS (lazy-initialized inside browser only) ───────────────
@@ -294,7 +298,7 @@ function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
   const compact = clean.replace(/\s+/g, '');
   if (!compact) return false;
   if (WATERMARK_RE.test(compact) || WATERMARK_DOMAIN_RE.test(compact)) return true;
-  if (compact.length <= 28 && WATERMARK_ANYWHERE_RES.some((re) => re.test(clean) || re.test(compact))) return true;
+  if (compact.length <= 36 && WATERMARK_ANYWHERE_RES.some((re) => re.test(clean) || re.test(compact))) return true;
   // Partial logo strings like "TOON 뉴엑스툰", "CA TOON", "ATOON", "ETOON", "NEWXTOON5", "TOONKOR"
   if (/(?:^|\b)(?:new|ca|a|e|x)?toon\d*(?:\b|$)/i.test(clean) && compact.length <= 18) return true;
   if (/^(?:newxtoon|xtoon|newtoon|toonkor|blacktoon|mangat)\d*$/i.test(compact)) return true;
@@ -507,7 +511,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     }
   });
 
-  const isCjkLang = langKey === 'kr' || langKey === 'jp' || langKey === 'cn';
+  const isCjkLang = ['kr', 'ko', 'jp', 'ja', 'cn', 'zh'].includes(langKey);
   const kept = [];
   for (let i = 0; i < lines.length; i++) {
     if (dropIdx.has(i)) continue;
@@ -546,19 +550,59 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     const nonSpaceLen = text.replace(/\s/g, '').length;
     if (nonSpaceLen > 0 && alnumCount / nonSpaceLen < 0.35 && cjkChars.length === 0) continue;
 
-    // Latin validation (single letters like 'K' and CJK background Latin props like IHE/THE/Nunez)
     const isOrientedUiTag = Math.abs(line.angle || 0) >= 0.075 && conf >= 0.90 && latinChars.length >= 4;
     const isBracketedTag = /^<[^<>]{2,18}>$|^\[[^\[\]]{2,24}\]$/.test(text) && conf >= 0.85;
+    const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
+    const words = text.split(/\s+/).filter(Boolean);
+    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()]/g, '').length;
+
+    // Oversized non-bubble graphic/logo guards (giant stylized letters / title splash art)
+    if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
+      if (lineH > imgW * 0.145) continue;
+      if (lineH > imgW * 0.105 && cleanChars <= 8) continue;
+    }
+
+    // Latin validation (single letters like 'K', CJK props, stylized logo fragments & vowel-less OCR gibberish)
     if (cjkChars.length === 0 && cyrillicChars.length === 0) {
       if (latinChars.length === 1) continue;
       if (isCjkLang && !inBubble && !isOrientedUiTag && !isBracketedTag && latinChars.length <= 6 && !/\s/.test(text)) continue;
-      if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(text.toLowerCase().replace(/[^a-z]/g, ''))) {
+
+      const cleanAlpha = text.replace(/[^a-zA-Z]/g, '');
+      const cleanAlphaLower = cleanAlpha.toLowerCase();
+      if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(cleanAlphaLower)) {
         continue;
+      }
+
+      if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
+        const aspect = lineW / lineH;
+        if (cleanChars >= 5 && aspect < 1.35) continue;
+        if (cleanChars >= 3 && aspect < 0.95) continue;
+        if (cleanChars <= 4 && lineH > imgW * 0.085) continue;
+
+        if (words.length === 1 && !isRpgStat) {
+          if (conf < 0.80) continue;
+          if (latinChars.length === 2) {
+            const hasQuote = /['"“”‘’]/.test(text);
+            if (!SHORT_VALID_WORDS_EN.has(cleanAlphaLower) || conf < 0.86 || lineH > imgW * 0.065 || hasQuote) {
+              continue;
+            }
+          }
+          if (
+            latinChars.length >= 3 &&
+            !/[aeiouy]/i.test(text) &&
+            !/^(?:sh+h*|h+m+|z+z+|tsk|tch|gr+r*|br+r*|ps+h*|pff+t*|mm+m*|ngh+|ffs|wtf|omg|lv|hp|mp|sp|exp|npc|pvp|rpg|sfx|mr|ms|mrs|dr|vs|tv|pc|vr|id|pm|am)$/i.test(cleanAlphaLower)
+          ) {
+            continue;
+          }
+          if (/[a-z][A-Z]/.test(cleanAlpha)) continue;
+          if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(cleanAlpha) && !/([a-z])\1\1/i.test(cleanAlpha)) {
+            continue;
+          }
+        }
       }
     }
 
     // Giant or noisy 1-2 char SFX outside bubbles (preserve edge-clipped 1-char dialogue)
-    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()]/g, '').length;
     if (!inBubble && cleanChars <= 1) {
       if (atEdge) {
         if (conf < 0.72 || lineH > imgW * 0.11) continue;
@@ -742,18 +786,22 @@ function findEnclosedBubbleContours(sliceCanvas) {
       const rowInk = new Uint16Array(bh);
       const colInk = new Uint16Array(bw);
       let innerTotal = 0;
+      let inkCount = 0;
       for (let ly = 0; ly < bh; ly++) {
         for (let lx = 0; lx < bw; lx++) {
           if (!outside[(ly + 1) * pw + (lx + 1)]) {
             rowCounts[ly]++; colCounts[lx]++; innerTotal++;
             const l = lum[(minY + ly) * gw + (minX + lx)];
             if (isDark ? l >= 180 : l <= 160) {
+              inkCount++;
               rowInk[ly]++; colInk[lx]++;
             }
           }
         }
       }
-      if (!innerTotal) continue;
+      if (!innerTotal || inkCount < 8) continue;
+      const inkRatio = inkCount / innerTotal;
+      if (inkRatio < (isDark ? 0.012 : 0.005) || inkRatio > 0.52) continue;
 
       let maxRowC = 0, maxColC = 0;
       for (let ly = 0; ly < bh; ly++) if (rowCounts[ly] > maxRowC) maxRowC = rowCounts[ly];
@@ -869,6 +917,140 @@ function hasHorizontalDivider(imgData, imgW, imgH, x0, y1A, y0B, x1, bgLum) {
     if (wallCount / totalCols > 0.70) return true;
   }
   return false;
+}
+
+function hasVerticalDivider(imgData, imgW, imgH, x1A, x0B, y0, y1, bgLum) {
+  if (!imgData || x0B - x1A <= 3) return false;
+  const data = imgData.data;
+  const sx0 = Math.max(0, Math.floor(x1A + 1));
+  const sx1 = Math.min(imgW - 1, Math.floor(x0B - 1));
+  const sy0 = Math.max(0, Math.floor(y0));
+  const sy1 = Math.min(imgH - 1, Math.ceil(y1));
+  if (sy1 - sy0 < 8 || sx1 < sx0) return false;
+  const totalRows = Math.floor((sy1 - sy0) / 2) + 1;
+  for (let x = sx0; x <= sx1; x++) {
+    let wallCount = 0;
+    for (let y = sy0; y <= sy1; y += 2) {
+      const idx = (y * imgW + x) * 4;
+      const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      if (Math.abs(lum - bgLum) >= 62) wallCount++;
+    }
+    if (wallCount / totalRows > 0.70) return true;
+  }
+  return false;
+}
+
+/**
+ * Pre-merge horizontally split text-detector boxes on the same baseline BEFORE recognition,
+ * preventing single English words like "- CHAPTER 343 -" from being cut into "- CHAPT" / "ER 343 -".
+ */
+export function mergeSplitDetBoxes(boxes, options = {}) {
+  if (!Array.isArray(boxes) || boxes.length < 2) return Array.isArray(boxes) ? boxes : [];
+  const {
+    imgW = 720,
+    imgH = 2500,
+    contours = [],
+    imgData = null
+  } = options;
+
+  const sliceArea = Math.max(1, imgW * imgH);
+  const findContourIdx = (box) => {
+    const cx = (box.x0 + box.x1) / 2;
+    const cy = (box.y0 + box.y1) / 2;
+    let bestIdx = -1;
+    let bestArea = Infinity;
+    for (let idx = 0; idx < contours.length; idx++) {
+      const c = contours[idx];
+      if ((c.area ?? ((c.x1 - c.x0) * (c.y1 - c.y0))) >= sliceArea * 0.42) continue;
+      if (cx >= c.x0 && cx <= c.x1 && cy >= c.y0 && cy <= c.y1) {
+        const area = c.area ?? ((c.x1 - c.x0) * (c.y1 - c.y0));
+        if (area < bestArea) {
+          bestArea = area;
+          bestIdx = idx;
+        }
+      }
+    }
+    return bestIdx;
+  };
+
+  const tilted = [];
+  const axis = [];
+  for (const b of boxes) {
+    if (!b) continue;
+    if (Math.abs(b.angle || 0) >= 0.075) {
+      tilted.push(b);
+    } else {
+      const bd = imgData ? sampleBackdropAtBox(imgData, imgW, imgH, b.x0, b.y0, b.x1, b.y1) : null;
+      axis.push({
+        ...b,
+        contourIdx: findContourIdx(b),
+        bgLum: bd ? bd.avgLum : null
+      });
+    }
+  }
+
+  axis.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const merged = [];
+
+  for (const next of axis) {
+    const hB = Math.max(1, next.y1 - next.y0);
+    const wB = Math.max(1, next.x1 - next.x0);
+    const cyB = (next.y0 + next.y1) / 2;
+    let mergedInto = false;
+
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const cur = merged[i];
+      if (cur.contourIdx !== next.contourIdx) continue;
+      const hA = Math.max(1, cur.y1 - cur.y0);
+      const wA = Math.max(1, cur.x1 - cur.x0);
+      if (Math.max(hA, hB) / Math.max(1, Math.min(hA, hB)) > 1.38) continue;
+
+      const vertOverlap = Math.min(cur.y1, next.y1) - Math.max(cur.y0, next.y0);
+      if (vertOverlap < 0.62 * Math.min(hA, hB)) continue;
+      const cyA = (cur.y0 + cur.y1) / 2;
+      if (Math.abs(cyA - cyB) > 0.28 * Math.max(hA, hB)) continue;
+
+      const horizGap = Math.max(next.x0 - cur.x1, cur.x0 - next.x1);
+      if (horizGap < -0.35 * Math.min(wA, wB) || horizGap > Math.max(hA, hB) * 0.65) continue;
+
+      const newX0 = Math.min(cur.x0, next.x0);
+      const newY0 = Math.min(cur.y0, next.y0);
+      const newX1 = Math.max(cur.x1, next.x1);
+      const newY1 = Math.max(cur.y1, next.y1);
+      if (newX1 - newX0 > imgW * 0.94 || newY1 - newY0 > Math.max(hA, hB) * 1.45) continue;
+
+      if (imgData && cur.bgLum !== null && next.bgLum !== null) {
+        if (Math.abs(cur.bgLum - next.bgLum) >= 42) continue;
+        if (horizGap > 2) {
+          const gapX0 = Math.min(cur.x1, next.x1);
+          const gapX1 = Math.max(cur.x0, next.x0);
+          const ovY0 = Math.max(cur.y0, next.y0);
+          const ovY1 = Math.min(cur.y1, next.y1);
+          if (hasVerticalDivider(imgData, imgW, imgH, gapX0, gapX1, ovY0, ovY1, (cur.bgLum + next.bgLum) / 2)) {
+            continue;
+          }
+        }
+      }
+
+      cur.x0 = newX0;
+      cur.y0 = newY0;
+      cur.x1 = newX1;
+      cur.y1 = newY1;
+      cur.score = Math.max(cur.score || 0, next.score || 0);
+      if (cur.bgLum !== null && next.bgLum !== null) {
+        cur.bgLum = (cur.bgLum + next.bgLum) / 2;
+      }
+      mergedInto = true;
+      break;
+    }
+
+    if (!mergedInto) {
+      merged.push({ ...next });
+    }
+  }
+
+  const cleanMerged = merged.map(({ contourIdx, bgLum, ...rest }) => rest);
+  return [...cleanMerged, ...tilted].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 }
 
 // ─── LINE-TO-BUBBLE GROUPING & COLLISION RESOLUTION (PURE) ───────────────────
@@ -1190,11 +1372,13 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const hB = line.y1 - line.y0;
       const vertOverlap = Math.min(g.y1, line.y1) - Math.max(g.y0, line.y0);
       const horizGap = line.x0 - g.x1;
+      const midLum = (g.bgLum + line.bgLum) / 2;
       if (
         vertOverlap >= 0.50 * Math.min(hA, hB) &&
         horizGap >= -Math.min(g.x1 - g.x0, line.x1 - line.x0) * 0.25 &&
         horizGap <= Math.max(hA, hB) * 1.4 &&
-        Math.abs(g.bgLum - line.bgLum) < 45
+        Math.abs(g.bgLum - line.bgLum) < 45 &&
+        !(imgData && horizGap > 2 && hasVerticalDivider(imgData, imgW, imgH, g.x1, line.x0, Math.max(g.y0, line.y0), Math.min(g.y1, line.y1), midLum))
       ) {
         g.lines.push(line);
         g.x0 = Math.min(g.x0, line.x0);
@@ -1284,10 +1468,10 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
         });
 
     const isUniformGutter = bd.stdDev < 18 && g.lines.length >= 1;
-    const padX = isUniformGutter
-      ? Math.max(18, Math.round(avgLineH * 0.65))
-      : Math.max(12, Math.round(avgLineH * 0.38));
-    const padY = Math.max(11, Math.round(avgLineH * 0.34));
+    const padX = Math.min(32, isUniformGutter
+      ? Math.max(14, Math.round(avgLineH * 0.50))
+      : Math.max(10, Math.round(avgLineH * 0.34)));
+    const padY = Math.min(20, Math.max(8, Math.round(avgLineH * 0.28)));
     const x0 = Math.max(0, Math.round(g.x0 - padX));
     const y0 = Math.max(0, Math.round(g.y0 - padY));
     const x1 = Math.min(imgW, Math.round(g.x1 + padX));
@@ -1467,14 +1651,15 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
     const meanScore = scoreSum / cnt;
     if (meanScore < 0.48) continue;
 
-    // DBNet unclip expansion
+    // DBNet unclip expansion (capped on large square blobs so logo graphics do not bloat)
     const area = bw * bh;
     const perim = 2 * (bw + bh);
     const dist = (area * 1.65) / Math.max(1, perim);
-    const ux0 = Math.max(0, minX - dist * 0.95);
-    const uy0 = Math.max(0, minY - dist * 0.90);
-    const ux1 = Math.min(nw, maxX + 1 + dist * 0.95);
-    const uy1 = Math.min(nh, maxY + 1 + dist * 0.90);
+    const cappedDist = Math.min(dist, Math.max(18, Math.min(bw, bh) * 0.35), 26);
+    const ux0 = Math.max(0, minX - cappedDist * 0.95);
+    const uy0 = Math.max(0, minY - cappedDist * 0.90);
+    const ux1 = Math.min(nw, maxX + 1 + cappedDist * 0.95);
+    const uy1 = Math.min(nh, maxY + 1 + cappedDist * 0.90);
 
     let boxX0 = Math.round((ux0 * srcW) / nw);
     let boxY0 = Math.round((uy0 * srcH) / nh);
@@ -1760,11 +1945,17 @@ export async function recognizePageWithPaddle(img, options = {}) {
       }
       sctx.drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
 
-      const detBoxes = await detectTextLinesOnSlice(sc, detSession);
-      if (!detBoxes.length) continue;
+      const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession);
+      if (!rawDetBoxes.length) continue;
 
       sliceImgData = sctx.getImageData(0, 0, imgW, h);
       contours = findEnclosedBubbleContours(sc);
+      const detBoxes = mergeSplitDetBoxes(rawDetBoxes, {
+        imgW,
+        imgH: h,
+        contours,
+        imgData: sliceImgData
+      });
 
       rawLines = [];
       for (const box of detBoxes) {

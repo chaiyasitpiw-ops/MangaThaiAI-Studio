@@ -88,6 +88,7 @@ export async function saveSeries(series) {
     coverDataUrl: series.coverDataUrl || '',
     sourceLang: series.sourceLang || 'auto',
     tone: series.tone || 'shonen',
+    speakerGender: series.speakerGender || 'auto',
     createdAt: series.createdAt || now,
     updatedAt: now,
     lastReadAt: series.lastReadAt || now,
@@ -198,6 +199,7 @@ export async function savePage(page) {
     imageUrl: page.imageUrl || '',         // Fallback URL if remote
     referer: page.referer || '',
     bubbles: page.bubbles || [],           // Array of editable bubble objects
+    watermarks: Array.isArray(page.watermarks) ? page.watermarks : [],
     translated: Boolean(page.translated),
     ocrVersion: Number(page.ocrVersion || 0),
     engineUsed: page.engineUsed || '',

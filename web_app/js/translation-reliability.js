@@ -26,6 +26,20 @@ export function summarizeTranslation(pages) {
   return { translated, remaining, total: pages.length, complete: pages.length > 0 && remaining === 0 };
 }
 
+export function isValidTranslatedBubble(bubble) {
+  const thai = bubble?.thai;
+  if (typeof thai !== 'string' || !thai.trim()) return false;
+  if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(thai)) return false;
+  if (/[\u0E00-\u0E7F]/.test(thai)) return true;
+
+  const orig = String(bubble?.original || '').trim();
+  if (!orig || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(orig)) return false;
+  const origLetters = orig.match(/[a-zA-Z]/g) || [];
+  if (origLetters.length < 3) return true;
+  if (/^[A-Z0-9._\-+:%/]+$/.test(orig)) return true;
+  return false;
+}
+
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

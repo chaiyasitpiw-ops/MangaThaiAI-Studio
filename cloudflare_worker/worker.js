@@ -178,8 +178,9 @@ function parseChapterTitles(rawTitle, pageUrl) {
     const host = new URL(pageUrl).hostname.replace(/^www\./, '');
     return { seriesTitle: host, title: host };
   }
-  // Strip trailing site brand after " — " or " | "
+  // Strip trailing site brand after " — " or " | " and trailing "- Read ... / - Asura Scans"
   clean = clean.replace(/\s+(?:—|\|)\s+[^—|]+$/, '').trim();
+  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
   const koEpMatch = clean.match(/^(제\s*\d+(?:\.\d+)?\s*화)\s*[·:\-–—]\s*(.+)$/);
   if (koEpMatch) {
     const series = koEpMatch[2].trim();
@@ -188,6 +189,10 @@ function parseChapterTitles(rawTitle, pageUrl) {
   const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
   if (chMatch) {
     return { seriesTitle: chMatch[1].trim(), title: clean };
+  }
+  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
+  if (spaceChMatch) {
+    return { seriesTitle: spaceChMatch[1].trim(), title: clean };
   }
   return { seriesTitle: clean, title: clean };
 }
@@ -513,13 +518,13 @@ async function handleTranslateItems(body, env) {
     '4) Expressive comic SFX (ALL 5 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!". ' +
     '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
     '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order. ' +
-    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate manga site watermark/slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text.' +
+    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "Read at ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -").' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
   const isWatermarkSrc = (s) =>
-    /(?:가장\s*빠른|가장빠른|웹툰\s*미리보기|구?글\s*검색|구을검색|글검색|뉴\s*토끼|마나\s*토끼|북\s*토끼|로끼|newtoki|manatoki|booktoki|newxtoon|toonkor|blacktoon|뉴엑스툰|에툰)/i.test(String(s || ''));
+    /(?:가장\s*빠른|가장빠른|웹툰\s*미리보기|구?글\s*검색|구을검색|글검색|뉴\s*토끼|마나\s*토끼|북\s*토끼|로끼|newtoki|manatoki|booktoki|newxtoon|toonkor|blacktoon|뉴엑스툰|에툰|asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|void\s*scans?|hive\s*toons?|discord\.gg\/|read\s+(?:only\s+)?(?:at|on)\s+[a-z0-9.-]+)/i.test(String(s || ''));
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
@@ -962,7 +967,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.1.0',
+        version: '7.2.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

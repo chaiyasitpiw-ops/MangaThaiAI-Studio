@@ -30,7 +30,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
-import { createCloudPagePlan, summarizeTranslation, retryableTranslationError } from './translation-reliability.js';
+import { createCloudPagePlan, summarizeTranslation, retryableTranslationError, isValidTranslatedBubble } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -113,7 +113,8 @@ export function createReaderEditor({
     editingBubbles: [],
     selectedBubbleId: null,
     regionScanMode: false,
-    activeTranslatingPageIndex: -1
+    activeTranslatingPageIndex: -1,
+    activeTranslatingStage: ''
   };
 
   // DOM refs
@@ -809,14 +810,16 @@ export function createReaderEditor({
     const isBusy = Boolean(state.queueRunning || state.realtimeBusy || state.translatingSet.size > 0 || state.cloudController);
 
     subEl.textContent = total > 0
-      ? `แปลแล้ว ${translatedCount}/${total} หน้า (${pct}%) • หน้า ${curPage}/${total}`
+      ? `หน้า ${curPage}/${total} • แปลแล้ว ${translatedCount}/${total} หน้า (${pct}%)`
       : `${state.chapter?.title || ''} • 0/0 หน้า`;
 
     if (progressSummaryEl) {
       if (total === 0) {
         progressSummaryEl.textContent = '📄 ยังไม่มีหน้าในตอนนี้';
       } else if (isBusy && state.activeTranslatingPageIndex >= 0) {
-        progressSummaryEl.textContent = `⏳ กำลังแปลหน้า ${state.activeTranslatingPageIndex + 1}/${total} • เสร็จแล้ว ${translatedCount}/${total} หน้า (${pct}%)`;
+        progressSummaryEl.textContent = state.activeTranslatingStage
+          ? `⏳ หน้า ${state.activeTranslatingPageIndex + 1}/${total} • ${state.activeTranslatingStage}`
+          : `⏳ กำลังแปลหน้า ${state.activeTranslatingPageIndex + 1}/${total}...`;
       } else if (isBusy) {
         progressSummaryEl.textContent = `⏳ กำลังแปล... เสร็จแล้ว ${translatedCount}/${total} หน้า (${pct}%)`;
       } else if (translatedCount >= total) {
@@ -940,6 +943,11 @@ export function createReaderEditor({
     }
   }
 
+  function buildPageRenderSig(page, useOrig, settings, defaultFont, fontScale) {
+    const wmCount = (!useOrig && settings.eraseWatermarks !== false) ? (page.watermarks?.length || 0) : 0;
+    return `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}`;
+  }
+
   async function paintPageCanvas(canvas, page, showOriginalOverride = null) {
     const paintToken = (canvas._paintToken = (canvas._paintToken || 0) + 1);
     const card = canvas.closest('.reader-page-card');
@@ -989,7 +997,7 @@ export function createReaderEditor({
         }
       }
       canvas.dataset.painted = '1';
-      canvas.dataset.bubblesSig = `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:wm:${eraseWm ? (page.watermarks?.length || 0) : 0}:${defaultFont}:${fontScale.toFixed(2)}`;
+      canvas.dataset.bubblesSig = buildPageRenderSig(page, useOrig, s, defaultFont, fontScale);
     } catch {
       if (canvas._paintToken !== paintToken) return;
       canvas.dataset.painted = '0';
@@ -1037,7 +1045,7 @@ export function createReaderEditor({
       if (!page?.translated) continue;
       const canvas = card.querySelector('canvas');
       if (!canvas) continue;
-      const expectedSig = `${state.showOriginal ? 'orig' : 'th'}:1:${page.bubbles?.length || 0}:${defaultFont}:${fontScale.toFixed(2)}`;
+      const expectedSig = buildPageRenderSig(page, state.showOriginal, s, defaultFont, fontScale);
       if (canvas.dataset.painted !== '1' || canvas.dataset.bubblesSig !== expectedSig || canvas.style.display === 'none') {
         paintPageCanvas(canvas, page);
       }
@@ -1230,6 +1238,7 @@ export function createReaderEditor({
     const statusEl = document.getElementById(`pgStatus_${idx}`);
     translatingSet.add(page.id);
     state.activeTranslatingPageIndex = idx;
+    state.activeTranslatingStage = 'กำลังโหลดภาพ...';
     updateSubtitle();
     if (statusEl) statusEl.textContent = '⏳ กำลังโหลดภาพ...';
 
@@ -1250,7 +1259,10 @@ export function createReaderEditor({
           tone: series?.tone || settings.tone,
           glossary,
           onProgress: (msg) => {
-            if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
+            if (!isCurrent()) return;
+            state.activeTranslatingStage = msg;
+            if (statusEl) statusEl.textContent = `⏳ ${msg}`;
+            updateSubtitle();
           }
         });
       } else {
@@ -1280,7 +1292,10 @@ export function createReaderEditor({
           force: force || rescuingLegacyZero,
           resume: force ? null : page.translationDraft,
           onProgress: (msg) => {
-            if (isCurrent() && statusEl) statusEl.textContent = `⏳ ${msg}`;
+            if (!isCurrent()) return;
+            state.activeTranslatingStage = msg;
+            if (statusEl) statusEl.textContent = `⏳ ${msg}`;
+            updateSubtitle();
           }
         });
       }
@@ -1300,7 +1315,7 @@ export function createReaderEditor({
         throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
       }
       if (!Array.isArray(result.bubbles)
-          || result.bubbles.some(b => typeof b?.thai !== 'string' || !/[\u0E00-\u0E7F]/.test(b.thai))) {
+          || result.bubbles.some(b => !isValidTranslatedBubble(b))) {
         throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       }
       if (!result.bubbles.length && page.translated && page.bubbles?.length) {
@@ -1343,7 +1358,10 @@ export function createReaderEditor({
     } finally {
       translatingSet.delete(page.id);
       if (isCurrent()) {
-        if (state.activeTranslatingPageIndex === idx) state.activeTranslatingPageIndex = -1;
+        if (state.activeTranslatingPageIndex === idx) {
+          state.activeTranslatingPageIndex = -1;
+          state.activeTranslatingStage = '';
+        }
         updateSubtitle();
       }
     }
@@ -1454,6 +1472,7 @@ export function createReaderEditor({
     const totalElapsed = (Date.now() - state.queueStartedAt) / 1000;
     state.queueRunning = false;
     state.activeTranslatingPageIndex = -1;
+    state.activeTranslatingStage = '';
     btnTranslateAll.textContent = '⚡ แปลทั้งตอน';
     if (!wasCanceled && summary.complete) {
       updateSubtitle();
@@ -1499,8 +1518,13 @@ export function createReaderEditor({
     const s = getSettings();
     const defaultFont = fontSelect.value || s.fontFamily || 'mali';
     const fontScale = (Number(s.fontSize) || 16) / 16;
+    if (s.eraseWatermarks !== false && Array.isArray(page.watermarks) && page.watermarks.length) {
+      eraseWatermarksOnCanvas(ctx, page.watermarks, edCanvas.width, edCanvas.height);
+    }
     for (const b of state.editingBubbles) {
-      drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont, fontScale);
+      if (!b.hidden) {
+        drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont, fontScale);
+      }
     }
 
     renderEditorBubbleHandles();
@@ -1543,6 +1567,15 @@ export function createReaderEditor({
     const startX = e.clientX;
     const startY = e.clientY;
     const init = { xmin: bubble.xmin, ymin: bubble.ymin, xmax: bubble.xmax, ymax: bubble.ymax };
+    let rafId = 0;
+
+    function scheduleRepaint() {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        repaintEditor();
+      });
+    }
 
     function onMove(ev) {
       const dx = ((ev.clientX - startX) / rect.width) * 1000;
@@ -1558,12 +1591,23 @@ export function createReaderEditor({
         bubble.xmax = Math.max(init.xmin + 35, Math.min(1000, Math.round(init.xmax + dx)));
         bubble.ymax = Math.max(init.ymin + 30, Math.min(1000, Math.round(init.ymax + dy)));
       }
-      repaintEditor();
+      delete bubble.eraseLines;
+      delete bubble.angleDeg;
+      delete bubble.cx;
+      delete bubble.cy;
+      delete bubble.obbW;
+      delete bubble.obbH;
+      scheduleRepaint();
     }
 
     function onUp() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      repaintEditor();
     }
 
     window.addEventListener('pointermove', onMove);
