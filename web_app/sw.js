@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v7.2.0 (Stylized Logo Guard + Horizontal Split-Line Merge + Thai Cluster Wrap)
-const CACHE_NAME = 'mangathai-x-v7.2.0';
+// MangaThai X — Offline-First Service Worker v7.3.0 (Translation Status Sheet + Translated Library Archive)
+const CACHE_NAME = 'mangathai-x-v7.3.0';
 const CORE_ASSETS = [
   './',
   './index.html',

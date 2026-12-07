@@ -151,10 +151,50 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewLibrary" class="tab-view">
       <div class="section-head">
-        <h2 class="section-title">คลังอ่านออฟไลน์ของฉัน</h2>
+        <h2 class="section-title">คลังแปลของฉัน</h2>
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
-      <div id="libraryGrid" class="bookshelf-grid"></div>
+
+      <!-- Translation Archive Summary Dashboard -->
+      <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
+        <div class="lib-stat-grid">
+          <div class="lib-stat-tile is-done">
+            <span class="lib-stat-lbl">✅ แปลครบแล้ว</span>
+            <strong id="libStatDone">0 ตอน</strong>
+          </div>
+          <div class="lib-stat-tile is-partial">
+            <span class="lib-stat-lbl">⏳ ยังไม่ครบ</span>
+            <strong id="libStatPartial">0 ตอน</strong>
+          </div>
+          <div class="lib-stat-tile is-pages">
+            <span class="lib-stat-lbl">📄 หน้าแปลแล้ว</span>
+            <strong id="libStatPages">0/0 หน้า</strong>
+          </div>
+        </div>
+        <div class="lib-overall-bar">
+          <div id="libOverallFill" class="lib-overall-fill" style="width:0%;"></div>
+        </div>
+      </div>
+
+      <!-- View Mode + Search + Status Filter Controls -->
+      <div id="libraryControls" class="library-controls" style="display:none;">
+        <div class="library-toolbar-row">
+          <div class="segmented" id="libraryViewSegmented" style="flex:1;">
+            <button type="button" data-lib-view="chapters" class="active">📑 คลังตอนที่แปล</button>
+            <button type="button" data-lib-view="series">📚 ตามเรื่อง</button>
+          </div>
+        </div>
+        <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง หรือชื่อตอนในคลัง...">
+        <div id="libraryFilterPills" class="library-filter-pills">
+          <button type="button" class="lib-filter-pill active" data-lib-filter="all">ทั้งหมด <span class="pill-cnt" data-cnt="all">0</span></button>
+          <button type="button" class="lib-filter-pill" data-lib-filter="done">✅ แปลครบ <span class="pill-cnt" data-cnt="done">0</span></button>
+          <button type="button" class="lib-filter-pill" data-lib-filter="partial">⏳ ยังไม่ครบ <span class="pill-cnt" data-cnt="partial">0</span></button>
+          <button type="button" class="lib-filter-pill" data-lib-filter="untranslated">📄 ยังไม่แปล <span class="pill-cnt" data-cnt="untranslated">0</span></button>
+        </div>
+      </div>
+
+      <div id="libraryChapterList" class="archive-chapter-list"></div>
+      <div id="libraryGrid" class="bookshelf-grid" style="display:none;"></div>
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
@@ -376,6 +416,7 @@
         <input id="seriesRenameInput" type="text" class="text-input" placeholder="ชื่อเรื่อง">
         <button id="btnSaveSeriesRename" class="btn btn-secondary btn-sm">เปลี่ยนชื่อ</button>
       </div>
+      <div id="seriesModalSummary" class="series-modal-summary"></div>
       <div id="seriesChaptersList"></div>
       <div style="display:flex; justify-content:space-between; margin-top:14px; gap:8px;">
         <button id="btnDeleteSeries" class="btn btn-ghost btn-sm" style="color:var(--accent);">ลบเรื่องนี้</button>
@@ -403,10 +444,11 @@
           <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
         </div>
       </div>
-      <div id="readerProgressStrip" class="reader-progress-strip">
+      <button id="readerProgressStrip" class="reader-progress-strip" type="button" aria-label="ดูสรุปสถานะการแปลทุกหน้า">
         <span id="readerProgressSummary" class="reader-progress-summary">📄 แปลเสร็จแล้ว 0/1 หน้า (0%)</span>
         <span id="readerEtaLine" class="reader-eta" style="display:none;"></span>
-      </div>
+        <span class="reader-progress-chevron">สรุป ›</span>
+      </button>
       <div id="readerQueueBar" class="reader-queue-bar" style="display:none;">
         <div id="readerQueueFill" class="reader-queue-fill"></div>
       </div>
@@ -659,6 +701,35 @@
         <button id="btnEffectsPresets" class="effects-market-btn" type="button">
           🏪 เลือกดูโหมดเอฟเฟกต์เพิ่มเติม
         </button>
+      </div>
+    </div>
+
+    <!-- Chapter Translation Status Bottom Sheet (v7.3.0) -->
+    <div id="readerStatusSheet" class="sheet-overlay" aria-hidden="true">
+      <div id="readerStatusBackdrop" class="sheet-backdrop"></div>
+      <div class="effects-sheet status-sheet" role="dialog" aria-label="สรุปสถานะการแปล">
+        <div class="sheet-grabber"></div>
+        <div class="status-sheet-head">
+          <div>
+            <h2>สรุปสถานะการแปล</h2>
+            <div id="readerStatusChapterLabel" class="effects-domain">ตอนที่ 1</div>
+          </div>
+          <button id="btnCloseReaderStatusSheet" class="icon-btn" type="button" aria-label="ปิด">✕</button>
+        </div>
+        <div id="readerStatusBanner" class="status-verdict-banner">
+          <div id="readerStatusVerdictText" class="status-verdict-text">⏳ กำลังตรวจสอบ...</div>
+          <div id="readerStatusVerdictSub" class="status-verdict-sub"></div>
+          <div class="status-verdict-bar">
+            <div id="readerStatusBarFill" class="status-verdict-fill" style="width:0%;"></div>
+          </div>
+        </div>
+        <div class="status-sheet-actions">
+          <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
+          <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง/0 บับเบิล</button>
+          <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>
+        </div>
+        <div class="status-grid-hint">แตะหมายเลขหน้าเพื่อกระโดดไปอ่าน หรือแตะ ⚡ เพื่อแปลเฉพาะหน้านั้น</div>
+        <div id="readerStatusPageGrid" class="status-page-grid"></div>
       </div>
     </div>
 

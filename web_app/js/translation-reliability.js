@@ -122,3 +122,197 @@ export function retryableTranslationError(error) {
     || ['TIMEOUT', 'IMAGE_UNAVAILABLE', 'THAI_INCOMPLETE', 'OCR_RETRYABLE'].includes(error?.code)
     || (error instanceof TypeError && /failed to fetch|network/i.test(error.message));
 }
+
+export function getChapterTranslationStatus(chapter) {
+  const total = Math.max(0, Number(chapter?.pageCount || 0));
+  const rawTranslated = Math.max(0, Number(chapter?.translatedCount || 0));
+  const translated = total > 0 ? Math.min(total, rawTranslated) : rawTranslated;
+  const remaining = Math.max(0, total - translated);
+  const pct = total > 0 ? Math.round((translated / total) * 100) : 0;
+  const status = (total > 0 && remaining === 0) ? 'done' : (translated > 0 ? 'partial' : 'untranslated');
+  return { status, translated, total, remaining, pct, isComplete: status === 'done' };
+}
+
+export function getSeriesTranslationSummary(chapters) {
+  const list = Array.isArray(chapters) ? chapters : [];
+  let totalChapters = 0;
+  let doneChapters = 0;
+  let partialChapters = 0;
+  let untranslatedChapters = 0;
+  let totalPages = 0;
+  let translatedPages = 0;
+  let remainingPages = 0;
+
+  for (const ch of list) {
+    totalChapters++;
+    const st = getChapterTranslationStatus(ch);
+    if (st.status === 'done') doneChapters++;
+    else if (st.status === 'partial') partialChapters++;
+    else untranslatedChapters++;
+    totalPages += st.total;
+    translatedPages += st.translated;
+    remainingPages += st.remaining;
+  }
+
+  const pct = totalPages > 0 ? Math.round((translatedPages / totalPages) * 100) : 0;
+  const status = (totalChapters > 0 && doneChapters === totalChapters)
+    ? 'done'
+    : ((translatedPages > 0 || doneChapters > 0 || partialChapters > 0) ? 'partial' : 'untranslated');
+
+  return {
+    status,
+    totalChapters,
+    doneChapters,
+    partialChapters,
+    untranslatedChapters,
+    totalPages,
+    translatedPages,
+    remainingPages,
+    pct,
+    isComplete: status === 'done'
+  };
+}
+
+export function buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId) {
+  const list = Array.isArray(seriesList) ? seriesList : [];
+  const getChapters = (seriesId) => {
+    if (chaptersBySeriesId instanceof Map) return chaptersBySeriesId.get(seriesId) || [];
+    return chaptersBySeriesId?.[seriesId] || [];
+  };
+
+  const seriesItems = [];
+  const chapterItems = [];
+  let totalChapters = 0;
+  let doneChapters = 0;
+  let partialChapters = 0;
+  let untranslatedChapters = 0;
+  let totalPages = 0;
+  let translatedPages = 0;
+  let remainingPages = 0;
+
+  for (const series of list) {
+    const chapters = Array.isArray(getChapters(series?.id)) ? getChapters(series.id) : [];
+    const activeChapter = chapters.find((c) => c.id === series.lastChapterId) || chapters[0] || null;
+    const summary = getSeriesTranslationSummary(chapters);
+    const updatedAt = Number(series?.lastReadAt || series?.updatedAt || activeChapter?.updatedAt || 0);
+
+    seriesItems.push({ series, chapters, activeChapter, summary, updatedAt });
+
+    totalChapters += summary.totalChapters;
+    doneChapters += summary.doneChapters;
+    partialChapters += summary.partialChapters;
+    untranslatedChapters += summary.untranslatedChapters;
+    totalPages += summary.totalPages;
+    translatedPages += summary.translatedPages;
+    remainingPages += summary.remainingPages;
+
+    for (const chapter of chapters) {
+      const statusInfo = getChapterTranslationStatus(chapter);
+      const chUpdatedAt = Number(chapter?.updatedAt || chapter?.createdAt || series?.lastReadAt || 0);
+      chapterItems.push({ series, chapter, statusInfo, updatedAt: chUpdatedAt });
+    }
+  }
+
+  chapterItems.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const pct = totalPages > 0 ? Math.round((translatedPages / totalPages) * 100) : 0;
+  return {
+    totals: {
+      totalSeries: seriesItems.length,
+      totalChapters,
+      doneChapters,
+      partialChapters,
+      untranslatedChapters,
+      totalPages,
+      translatedPages,
+      remainingPages,
+      pct
+    },
+    seriesItems,
+    chapterItems
+  };
+}
+
+export function filterArchiveItems(items, filter = 'all', query = '') {
+  const list = Array.isArray(items) ? items : [];
+  const f = filter || 'all';
+  const q = String(query || '').trim().toLowerCase();
+
+  return list.filter((item) => {
+    const status = item?.statusInfo?.status || item?.summary?.status || 'untranslated';
+    if (f !== 'all' && status !== f) return false;
+    if (!q) return true;
+    const seriesTitle = String(item?.series?.title || '').toLowerCase();
+    const chapterTitle = String(item?.chapter?.title || '').toLowerCase();
+    if (seriesTitle.includes(q) || chapterTitle.includes(q)) return true;
+    if (Array.isArray(item?.chapters)) {
+      return item.chapters.some((c) => String(c?.title || '').toLowerCase().includes(q));
+    }
+    return false;
+  });
+}
+
+export function summarizeChapterPages(pages, { translatingIds = null, activeIndex = -1, errorMap = null } = {}) {
+  const list = Array.isArray(pages) ? pages : [];
+  const hasTranslating = (id) => (
+    translatingIds instanceof Set
+      ? translatingIds.has(id)
+      : (Array.isArray(translatingIds) ? translatingIds.includes(id) : false)
+  );
+  const getError = (id) => (
+    errorMap instanceof Map
+      ? (errorMap.get(id) || '')
+      : (errorMap?.[id] || '')
+  );
+
+  const items = list.map((page, index) => {
+    const pageNumber = index + 1;
+    const translated = Boolean(page?.translated);
+    const isTranslating = hasTranslating(page?.id);
+    const bubbleCount = Array.isArray(page?.bubbles) ? page.bubbles.length : 0;
+    const draftMissing = Array.isArray(page?.translationDraft?.missing) ? page.translationDraft.missing.length : 0;
+    const errorMessage = String(getError(page?.id) || '');
+    const status = isTranslating
+      ? 'translating'
+      : (translated ? 'done' : (draftMissing > 0 ? 'draft' : (errorMessage ? 'error' : 'pending')));
+    const isEmptyChecked = Boolean(translated && bubbleCount === 0);
+
+    return {
+      index,
+      pageNumber,
+      pageId: page?.id || '',
+      status,
+      translated,
+      bubbleCount,
+      draftMissing,
+      errorMessage,
+      isEmptyChecked
+    };
+  });
+
+  const translatedCount = items.filter((it) => it.translated).length;
+  const total = items.length;
+  const remainingCount = Math.max(0, total - translatedCount);
+  const pct = total > 0 ? Math.round((translatedCount / total) * 100) : 0;
+  const missingPageNumbers = items.filter((it) => !it.translated).map((it) => it.pageNumber);
+  const activePageNumber = (activeIndex >= 0 && activeIndex < total) ? activeIndex + 1 : null;
+
+  return {
+    total,
+    translatedCount,
+    remainingCount,
+    pct,
+    isComplete: total > 0 && remainingCount === 0,
+    missingPageNumbers,
+    activePageNumber,
+    items
+  };
+}
+
+export function formatMissingPagesTh(missingPageNumbers, maxShow = 3) {
+  const nums = Array.isArray(missingPageNumbers) ? missingPageNumbers : [];
+  if (!nums.length) return '';
+  if (nums.length <= maxShow) return 'เหลือหน้า ' + nums.join(', ');
+  return `เหลือ ${nums.length} หน้า (หน้า ${nums.slice(0, maxShow).join(', ')}...)`;
+}
+

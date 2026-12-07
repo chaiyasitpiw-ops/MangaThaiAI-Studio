@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict';
-import { uniqueChapterImageUrls, mapLimited, splitTranslationBatches, retryableTranslationError, isValidTranslatedBubble } from '../web_app/js/translation-reliability.js';
+import {
+  uniqueChapterImageUrls,
+  mapLimited,
+  splitTranslationBatches,
+  retryableTranslationError,
+  isValidTranslatedBubble,
+  getChapterTranslationStatus,
+  getSeriesTranslationSummary,
+  buildLibraryArchiveSnapshot,
+  filterArchiveItems,
+  summarizeChapterPages,
+  formatMissingPagesTh
+} from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
@@ -562,4 +574,121 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.2.0 /health, logo-art protection, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 13. Translation status verdict & Library archive helpers (v7.3.0)
+{
+  assert.deepEqual(getChapterTranslationStatus({ pageCount: 21, translatedCount: 21 }), {
+    status: 'done', translated: 21, total: 21, remaining: 0, pct: 100, isComplete: true
+  });
+  assert.deepEqual(getChapterTranslationStatus({ pageCount: 21, translatedCount: 20 }), {
+    status: 'partial', translated: 20, total: 21, remaining: 1, pct: 95, isComplete: false
+  });
+  assert.deepEqual(getChapterTranslationStatus({ pageCount: 19, translatedCount: 0 }), {
+    status: 'untranslated', translated: 0, total: 19, remaining: 19, pct: 0, isComplete: false
+  });
+  assert.deepEqual(getChapterTranslationStatus({ pageCount: 0, translatedCount: 0 }), {
+    status: 'untranslated', translated: 0, total: 0, remaining: 0, pct: 0, isComplete: false
+  });
+  assert.deepEqual(getChapterTranslationStatus({ pageCount: 21, translatedCount: 25 }), {
+    status: 'done', translated: 21, total: 21, remaining: 0, pct: 100, isComplete: true
+  });
+
+  const mixedSeriesSummary = getSeriesTranslationSummary([
+    { pageCount: 21, translatedCount: 21 },
+    { pageCount: 21, translatedCount: 20 },
+    { pageCount: 19, translatedCount: 0 }
+  ]);
+  assert.deepEqual(mixedSeriesSummary, {
+    status: 'partial',
+    totalChapters: 3,
+    doneChapters: 1,
+    partialChapters: 1,
+    untranslatedChapters: 1,
+    totalPages: 61,
+    translatedPages: 41,
+    remainingPages: 20,
+    pct: 67,
+    isComplete: false
+  });
+
+  assert.equal(getSeriesTranslationSummary([
+    { pageCount: 10, translatedCount: 10 },
+    { pageCount: 5, translatedCount: 5 }
+  ]).isComplete, true);
+  assert.equal(getSeriesTranslationSummary([]).status, 'untranslated');
+
+  const s1 = { id: 's1', title: 'Overgeared', lastChapterId: 'c2', lastReadAt: 200 };
+  const s2 = { id: 's2', title: 'Solo Leveling', lastChapterId: 'c3', lastReadAt: 100 };
+  const chMap = new Map([
+    ['s1', [
+      { id: 'c1', seriesId: 's1', title: 'Chapter 342', pageCount: 20, translatedCount: 20, updatedAt: 150 },
+      { id: 'c2', seriesId: 's1', title: 'Chapter 343', pageCount: 21, translatedCount: 20, updatedAt: 300 }
+    ]],
+    ['s2', [
+      { id: 'c3', seriesId: 's2', title: 'Chapter 1', pageCount: 19, translatedCount: 0, updatedAt: 100 }
+    ]]
+  ]);
+  const snapshot = buildLibraryArchiveSnapshot([s1, s2], chMap);
+  assert.deepEqual(snapshot.totals, {
+    totalSeries: 2,
+    totalChapters: 3,
+    doneChapters: 1,
+    partialChapters: 1,
+    untranslatedChapters: 1,
+    totalPages: 60,
+    translatedPages: 40,
+    remainingPages: 20,
+    pct: 67
+  });
+  assert.deepEqual(snapshot.chapterItems.map((it) => it.chapter.id), ['c2', 'c1', 'c3']);
+  assert.equal(snapshot.seriesItems[0].activeChapter.id, 'c2');
+  assert.equal(snapshot.seriesItems[0].summary.status, 'partial');
+  assert.equal(snapshot.seriesItems[1].summary.status, 'untranslated');
+
+  assert.equal(filterArchiveItems(snapshot.chapterItems, 'all', '').length, 3);
+  assert.deepEqual(filterArchiveItems(snapshot.chapterItems, 'done', '').map((x) => x.chapter.id), ['c1']);
+  assert.deepEqual(filterArchiveItems(snapshot.chapterItems, 'partial', '').map((x) => x.chapter.id), ['c2']);
+  assert.deepEqual(filterArchiveItems(snapshot.chapterItems, 'untranslated', '').map((x) => x.chapter.id), ['c3']);
+  assert.deepEqual(filterArchiveItems(snapshot.chapterItems, 'all', 'chapter 343').map((x) => x.chapter.id), ['c2']);
+  assert.deepEqual(filterArchiveItems(snapshot.seriesItems, 'all', 'overgeared').map((x) => x.series.id), ['s1']);
+  assert.deepEqual(filterArchiveItems(snapshot.seriesItems, 'all', 'chapter 342').map((x) => x.series.id), ['s1']);
+
+  // Exact IMG_2426 scenario: 20/21 translated, page 21 untranslated
+  const pages21 = Array.from({ length: 21 }, (_, idx) => ({
+    id: `pg${idx}`,
+    translated: idx < 20,
+    bubbles: idx < 20 ? [{ id: `b${idx}`, thai: 'โอเค' }] : []
+  }));
+  const info21 = summarizeChapterPages(pages21);
+  assert.equal(info21.total, 21);
+  assert.equal(info21.translatedCount, 20);
+  assert.equal(info21.remainingCount, 1);
+  assert.equal(info21.pct, 95);
+  assert.equal(info21.isComplete, false);
+  assert.deepEqual(info21.missingPageNumbers, [21]);
+  assert.equal(formatMissingPagesTh(info21.missingPageNumbers), 'เหลือหน้า 21');
+  assert.equal(formatMissingPagesTh([1, 2, 3, 4, 5], 3), 'เหลือ 5 หน้า (หน้า 1, 2, 3...)');
+
+  // Detailed per-page states: translating, empty-checked, draft, error
+  const detailPages = [
+    { id: 'p0', translated: true, bubbles: [] },
+    { id: 'p1', translated: false, bubbles: [], translationDraft: { missing: [{ id: 'm1' }, { id: 'm2' }] } },
+    { id: 'p2', translated: false, bubbles: [] },
+    { id: 'p3', translated: false, bubbles: [] }
+  ];
+  const detailInfo = summarizeChapterPages(detailPages, {
+    translatingIds: new Set(['p3']),
+    activeIndex: 3,
+    errorMap: new Map([['p2', 'HTTP 503']])
+  });
+  assert.equal(detailInfo.activePageNumber, 4);
+  assert.equal(detailInfo.items[0].status, 'done');
+  assert.equal(detailInfo.items[0].isEmptyChecked, true);
+  assert.equal(detailInfo.items[1].status, 'draft');
+  assert.equal(detailInfo.items[1].draftMissing, 2);
+  assert.equal(detailInfo.items[2].status, 'error');
+  assert.equal(detailInfo.items[2].errorMessage, 'HTTP 503');
+  assert.equal(detailInfo.items[3].status, 'translating');
+}
+
+console.log('PASS: all Worker AI Gemma-4/GLM-4.7, v7.3.0 status sheet & library archive helpers, logo-art protection, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+

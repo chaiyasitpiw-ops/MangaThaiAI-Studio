@@ -9,6 +9,7 @@ import {
   saveSeries,
   deleteSeries,
   saveChapter,
+  deleteChapter,
   savePage,
   getGlossary,
   saveGlossaryEntry,
@@ -24,12 +25,22 @@ import { fetchMangaFromUrl, fetchImageAsBlob } from './url-fetcher.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
+import {
+  getChapterTranslationStatus,
+  getSeriesTranslationSummary,
+  buildLibraryArchiveSnapshot,
+  filterArchiveItems
+} from './translation-reliability.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
 
 let deferredInstallPrompt = null;
 let activeModalSeries = null;
 let heroTarget = null;
+let libraryViewMode = 'chapters'; // 'chapters' | 'series'
+let libraryStatusFilter = 'all';  // 'all' | 'done' | 'partial' | 'untranslated'
+let librarySearchQuery = '';
+let latestLibrarySnapshot = null;
 
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
@@ -98,6 +109,9 @@ const readerEditor = createReaderEditor({
   },
   onOpenGlossary: () => {
     switchTab('glossary');
+  },
+  onOpenLibrary: () => {
+    switchTab('library');
   },
   onOpenBrowserUrl: (url) => {
     browserTabs?.openUrl(url);
@@ -242,6 +256,7 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-view').forEach((view) => {
     view.classList.toggle('active', view.id === `view${tabName[0].toUpperCase()}${tabName.slice(1)}`);
   });
+  if (tabName === 'library') refreshHomeAndLibrary();
   if (tabName === 'settings') {
     refreshStorageInfo();
     refreshOcrCacheInfo();
@@ -299,10 +314,202 @@ function syncHeaderEngineStatus() {
 
 // ─── HOME & LIBRARY RENDERING ────────────────────────────────────────────────
 
+function getStatusBadgeInfo(st) {
+  if (!st || st.status === 'untranslated') {
+    return { cls: 'is-untranslated', label: '📄 ยังไม่แปล' };
+  }
+  if (st.status === 'done') {
+    return { cls: 'is-done', label: '✅ แปลครบแล้ว' };
+  }
+  return { cls: 'is-partial', label: `⏳ เหลือ ${st.remaining} หน้า (${st.pct}%)` };
+}
+
+function renderLibraryView(snapshot) {
+  const summaryCard = document.getElementById('librarySummaryCard');
+  const controls = document.getElementById('libraryControls');
+  const chapterListEl = document.getElementById('libraryChapterList');
+  const grid = document.getElementById('libraryGrid');
+  if (!chapterListEl || !grid) return;
+
+  if (!snapshot || !snapshot.seriesItems.length) {
+    if (summaryCard) summaryCard.style.display = 'none';
+    if (controls) controls.style.display = 'none';
+    grid.style.display = 'none';
+    grid.innerHTML = '';
+    chapterListEl.style.display = 'block';
+    chapterListEl.innerHTML = `
+      <div class="empty-state" style="width:100%;">
+        <h3>ยังไม่มีมังงะในคลัง</h3>
+        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
+      </div>`;
+    return;
+  }
+
+  const { totals, seriesItems, chapterItems } = snapshot;
+  if (summaryCard) summaryCard.style.display = 'block';
+  if (controls) controls.style.display = 'flex';
+
+  const statDone = document.getElementById('libStatDone');
+  const statPartial = document.getElementById('libStatPartial');
+  const statPages = document.getElementById('libStatPages');
+  const overallFill = document.getElementById('libOverallFill');
+  if (statDone) statDone.textContent = `${totals.doneChapters} ตอน`;
+  if (statPartial) statPartial.textContent = `${totals.partialChapters} ตอน`;
+  if (statPages) statPages.textContent = `${totals.translatedPages}/${totals.totalPages} (${totals.pct}%)`;
+  if (overallFill) overallFill.style.width = `${totals.pct}%`;
+
+  document.querySelectorAll('#libraryViewSegmented button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.libView === libraryViewMode);
+  });
+  document.querySelectorAll('#libraryFilterPills button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.libFilter === libraryStatusFilter);
+  });
+
+  const isChapters = libraryViewMode === 'chapters';
+  const countMap = isChapters
+    ? {
+        all: chapterItems.length,
+        done: totals.doneChapters,
+        partial: totals.partialChapters,
+        untranslated: totals.untranslatedChapters
+      }
+    : {
+        all: seriesItems.length,
+        done: seriesItems.filter((it) => it.summary.status === 'done').length,
+        partial: seriesItems.filter((it) => it.summary.status === 'partial').length,
+        untranslated: seriesItems.filter((it) => it.summary.status === 'untranslated').length
+      };
+  for (const [key, val] of Object.entries(countMap)) {
+    const cntEl = document.querySelector(`#libraryFilterPills [data-cnt="${key}"]`);
+    if (cntEl) cntEl.textContent = String(val);
+  }
+
+  if (isChapters) {
+    grid.style.display = 'none';
+    chapterListEl.style.display = 'flex';
+    chapterListEl.innerHTML = '';
+
+    const filtered = filterArchiveItems(chapterItems, libraryStatusFilter, librarySearchQuery);
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.style.width = '100%';
+      empty.innerHTML = `
+        <h3>ไม่พบตอนที่ตรงกับเงื่อนไข</h3>
+        <p>ลองเปลี่ยนตัวกรองสถานะ หรือล้างคำค้นหาดูครับ</p>
+        <button type="button" class="btn btn-secondary btn-sm">ดูทั้งหมด</button>`;
+      empty.querySelector('button')?.addEventListener('click', () => {
+        libraryStatusFilter = 'all';
+        librarySearchQuery = '';
+        const searchEl = document.getElementById('librarySearchInput');
+        if (searchEl) searchEl.value = '';
+        renderLibraryView(latestLibrarySnapshot);
+      });
+      chapterListEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of filtered) {
+      const { series, chapter, statusInfo: st } = item;
+      const coverSrc = series.coverDataUrl || './assets/demo_page_1.jpg';
+      const badge = getStatusBadgeInfo(st);
+      const curPageNum = st.total > 0 ? Math.min(st.total, (chapter.lastPageIndex || 0) + 1) : 1;
+
+      const card = document.createElement('div');
+      card.className = 'archive-chapter-card';
+      card.innerHTML = `
+        <img class="archive-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+        <div class="archive-body">
+          <div class="archive-top-row">
+            <span class="archive-series">${escapeHtml(series.title)}</span>
+            <span class="status-badge ${badge.cls}">${badge.label}</span>
+          </div>
+          <div class="archive-title">${escapeHtml(chapter.title)}</div>
+          <div class="archive-progress-bar">
+            <div class="archive-progress-fill is-${st.status}" style="width:${st.pct}%;"></div>
+          </div>
+          <div class="archive-meta">แปลแล้ว ${st.translated}/${st.total} หน้า (${st.pct}%) • อ่านถึงหน้า ${curPageNum}/${st.total || 1}</div>
+          <div class="archive-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-act="read">เปิดอ่าน</button>
+            ${!st.isComplete && st.total > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-act="translate">⚡ แปลต่อ</button>' : ''}
+            <button type="button" class="btn btn-ghost btn-sm" data-act="series" title="ดูทุกตอนของเรื่องนี้">⋯</button>
+          </div>
+        </div>`;
+
+      card.querySelector('[data-act="read"]')?.addEventListener('click', () => {
+        readerEditor.openChapter(series, chapter);
+      });
+      card.querySelector('[data-act="translate"]')?.addEventListener('click', () => {
+        readerEditor.openChapter(series, chapter, { autoTranslateMissing: true });
+      });
+      card.querySelector('[data-act="series"]')?.addEventListener('click', () => {
+        openSeriesModal(series);
+      });
+      chapterListEl.appendChild(card);
+    }
+  } else {
+    chapterListEl.style.display = 'none';
+    grid.style.display = 'grid';
+    grid.innerHTML = '';
+
+    const filtered = filterArchiveItems(seriesItems, libraryStatusFilter, librarySearchQuery);
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.style.gridColumn = '1 / -1';
+      empty.innerHTML = `
+        <h3>ไม่พบเรื่องที่ตรงกับเงื่อนไข</h3>
+        <p>ลองเปลี่ยนตัวกรองสถานะ หรือล้างคำค้นหาดูครับ</p>
+        <button type="button" class="btn btn-secondary btn-sm">ดูทั้งหมด</button>`;
+      empty.querySelector('button')?.addEventListener('click', () => {
+        libraryStatusFilter = 'all';
+        librarySearchQuery = '';
+        const searchEl = document.getElementById('librarySearchInput');
+        if (searchEl) searchEl.value = '';
+        renderLibraryView(latestLibrarySnapshot);
+      });
+      grid.appendChild(empty);
+      return;
+    }
+
+    for (const item of filtered) {
+      const { series, activeChapter, summary } = item;
+      const coverSrc = series.coverDataUrl || './assets/demo_page_1.jpg';
+      const badgeLabel = summary.status === 'done'
+        ? '✅ แปลครบ'
+        : summary.status === 'partial'
+          ? `⏳ ${summary.pct}%`
+          : 'ยังไม่แปล';
+      const libCard = document.createElement('div');
+      libCard.className = 'bookshelf-card';
+      libCard.innerHTML = `
+        <div class="cover-thumb-wrap" style="cursor:pointer;">
+          <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+          <span class="cover-badge status-${summary.status}">${badgeLabel}</span>
+          <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
+          <div class="cover-progress-strip"><div class="cover-progress-fill is-${summary.status}" style="width:${summary.pct}%;"></div></div>
+        </div>
+        <div class="cover-title" style="cursor:pointer;">${escapeHtml(series.title)}</div>
+        <div class="cover-meta">แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน • ${summary.translatedPages}/${summary.totalPages} หน้า</div>`;
+
+      libCard.querySelector('.cover-thumb-wrap').addEventListener('click', (e) => {
+        if (e.target.closest('.bookshelf-menu-btn')) {
+          openSeriesModal(series);
+        } else if (activeChapter) {
+          readerEditor.openChapter(series, activeChapter);
+        } else {
+          openSeriesModal(series);
+        }
+      });
+      libCard.querySelector('.cover-title').addEventListener('click', () => openSeriesModal(series));
+      grid.appendChild(libCard);
+    }
+  }
+}
+
 async function refreshHomeAndLibrary() {
   const seriesList = await getAllSeries();
   const rail = document.getElementById('recentCoverRail');
-  const grid = document.getElementById('libraryGrid');
   const gloSelect = document.getElementById('gloSeriesSelect');
   const heroSec = document.getElementById('heroContinueSection');
   const offlineCard = document.getElementById('offlineLibraryCard');
@@ -317,6 +524,13 @@ async function refreshHomeAndLibrary() {
   }
   if (prevGloVal) gloSelect.value = prevGloVal;
 
+  const chaptersEntries = await Promise.all(
+    seriesList.map(async (ser) => [ser.id, await getChaptersBySeries(ser.id)])
+  );
+  const chaptersBySeriesId = new Map(chaptersEntries);
+  const snapshot = buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId);
+  latestLibrarySnapshot = snapshot;
+
   if (!seriesList.length) {
     heroTarget = null;
     if (heroSec) heroSec.style.display = 'none';
@@ -326,19 +540,21 @@ async function refreshHomeAndLibrary() {
         <h3>ยังไม่มีมังงะในคลัง</h3>
         <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
       </div>`;
-    grid.innerHTML = rail.innerHTML;
+    renderLibraryView(snapshot);
     return;
   }
 
   rail.innerHTML = '';
-  grid.innerHTML = '';
   let heroPopulated = false;
 
-  for (const ser of seriesList) {
-    const chapters = await getChaptersBySeries(ser.id);
-    const activeCh = chapters.find((c) => c.id === ser.lastChapterId) || chapters[0];
-    const progressText = activeCh
-      ? `${activeCh.translatedCount || 0}/${activeCh.pageCount || 1} หน้า`
+  for (const item of snapshot.seriesItems) {
+    const { series: ser, chapters, activeChapter: activeCh, summary } = item;
+    const chStatus = activeCh ? getChapterTranslationStatus(activeCh) : null;
+    const badgeStatus = chStatus ? chStatus.status : summary.status;
+    const badgeText = chStatus
+      ? (chStatus.status === 'done'
+          ? `✅ ครบ ${chStatus.total} หน้า`
+          : `${chStatus.translated}/${chStatus.total} หน้า`)
       : '0 ตอน';
     const coverSrc = ser.coverDataUrl || './assets/demo_page_1.jpg';
 
@@ -355,9 +571,15 @@ async function refreshHomeAndLibrary() {
         if (heroTitle) heroTitle.textContent = ser.title;
         const heroMeta = document.getElementById('heroMeta');
         if (heroMeta) {
-          heroMeta.textContent = activeCh
-            ? `${activeCh.title} • แปลแล้ว ${activeCh.translatedCount || 0}/${activeCh.pageCount || 1} หน้า`
-            : `${chapters.length} ตอน`;
+          if (!activeCh) {
+            heroMeta.textContent = `${chapters.length} ตอน`;
+          } else if (chStatus.isComplete) {
+            heroMeta.textContent = `${activeCh.title} • ✅ แปลครบ ${chStatus.total} หน้าแล้ว`;
+          } else if (chStatus.translated > 0) {
+            heroMeta.textContent = `${activeCh.title} • ⏳ แปลแล้ว ${chStatus.translated}/${chStatus.total} หน้า (เหลือ ${chStatus.remaining} หน้า)`;
+          } else {
+            heroMeta.textContent = `${activeCh.title} • 📄 ยังไม่แปล (0/${chStatus.total} หน้า)`;
+          }
         }
       }
       if (offlineCard) {
@@ -365,9 +587,11 @@ async function refreshHomeAndLibrary() {
         const thumb = document.getElementById('offlineCardThumb');
         if (thumb) thumb.src = coverSrc;
         const cnt = document.getElementById('offlineCardCount');
-        if (cnt) cnt.textContent = `${seriesList.length} เรื่อง · อ่านได้แม้ไม่มีเน็ต`;
+        if (cnt) {
+          cnt.textContent = `แปลครบ ${snapshot.totals.doneChapters}/${snapshot.totals.totalChapters} ตอน · ${seriesList.length} เรื่อง`;
+        }
         const sub = document.getElementById('offlineCardSub');
-        if (sub) sub.textContent = activeCh ? `อ่านต่อ · ${activeCh.title}` : 'เปิดคลังออฟไลน์';
+        if (sub) sub.textContent = activeCh ? `อ่านต่อ · ${activeCh.title}` : 'เปิดคลังแปล';
       }
     }
 
@@ -376,40 +600,20 @@ async function refreshHomeAndLibrary() {
     card.innerHTML = `
       <div class="cover-thumb-wrap">
         <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
-        <span class="cover-badge">${progressText}</span>
+        <span class="cover-badge status-${badgeStatus}">${badgeText}</span>
+        <div class="cover-progress-strip"><div class="cover-progress-fill is-${badgeStatus}" style="width:${chStatus ? chStatus.pct : summary.pct}%;"></div></div>
       </div>
       <div class="cover-title">${escapeHtml(ser.title)}</div>
-      <div class="cover-meta">${chapters.length} ตอน</div>
+      <div class="cover-meta">แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน</div>
     `;
     card.addEventListener('click', () => {
       if (activeCh) readerEditor.openChapter(ser, activeCh);
       else openSeriesModal(ser);
     });
     rail.appendChild(card);
-
-    const libCard = document.createElement('div');
-    libCard.className = 'bookshelf-card';
-    libCard.innerHTML = `
-      <div class="cover-thumb-wrap" style="cursor:pointer;">
-        <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
-        <span class="cover-badge">${chapters.length} ตอน</span>
-        <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
-      </div>
-      <div class="cover-title" style="cursor:pointer;">${escapeHtml(ser.title)}</div>
-      <div class="cover-meta">${progressText}</div>
-    `;
-    libCard.querySelector('.cover-thumb-wrap').addEventListener('click', (e) => {
-      if (e.target.closest('.bookshelf-menu-btn')) {
-        openSeriesModal(ser);
-      } else if (activeCh) {
-        readerEditor.openChapter(ser, activeCh);
-      } else {
-        openSeriesModal(ser);
-      }
-    });
-    libCard.querySelector('.cover-title').addEventListener('click', () => openSeriesModal(ser));
-    grid.appendChild(libCard);
   }
+
+  renderLibraryView(snapshot);
 }
 
 async function openSeriesModal(series) {
@@ -418,25 +622,68 @@ async function openSeriesModal(series) {
   document.getElementById('seriesRenameInput').value = series.title;
 
   const chapters = await getChaptersBySeries(series.id);
+  const summaryEl = document.getElementById('seriesModalSummary');
   const listEl = document.getElementById('seriesChaptersList');
   listEl.innerHTML = '';
+
+  const summary = getSeriesTranslationSummary(chapters);
+  if (summaryEl) {
+    if (!chapters.length) {
+      summaryEl.innerHTML = '';
+    } else {
+      const badge = summary.isComplete
+        ? { cls: 'is-done', label: '✅ แปลครบทุกตอน' }
+        : (summary.status === 'partial'
+            ? { cls: 'is-partial', label: `⏳ แปลแล้ว ${summary.pct}%` }
+            : { cls: 'is-untranslated', label: '📄 ยังไม่แปล' });
+      summaryEl.innerHTML = `
+        <div class="series-summary-top">
+          <span class="status-badge ${badge.cls}">${badge.label}</span>
+          <span>แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน • ${summary.translatedPages}/${summary.totalPages} หน้า</span>
+        </div>
+        <div class="archive-progress-bar"><div class="archive-progress-fill is-${summary.status}" style="width:${summary.pct}%;"></div></div>`;
+    }
+  }
 
   if (!chapters.length) {
     listEl.innerHTML = '<p style="font-size:13px; color:var(--text-muted);">ยังไม่มีตอนในเรื่องนี้</p>';
   } else {
     for (const ch of chapters) {
+      const st = getChapterTranslationStatus(ch);
+      const badge = getStatusBadgeInfo(st);
       const row = document.createElement('div');
       row.className = 'chapter-row';
       row.innerHTML = `
-        <div style="min-width:0;">
-          <strong style="font-size:13px; display:block;">${escapeHtml(ch.title)}</strong>
-          <span style="font-size:11px; color:var(--text-muted);">${ch.pageCount} หน้า • แปลแล้ว ${ch.translatedCount || 0} หน้า</span>
+        <div style="min-width:0; flex:1;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+            <strong style="font-size:13px;">${escapeHtml(ch.title)}</strong>
+            <span class="status-badge ${badge.cls}">${badge.label}</span>
+          </div>
+          <div class="archive-progress-bar" style="margin-bottom:4px;">
+            <div class="archive-progress-fill is-${st.status}" style="width:${st.pct}%;"></div>
+          </div>
+          <span style="font-size:11px; color:var(--text-muted);">${st.translated}/${st.total} หน้า (${st.pct}%)</span>
         </div>
-        <button class="btn btn-primary btn-sm">เปิดอ่าน</button>
+        <div class="chapter-row-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-ch-act="read">เปิดอ่าน</button>
+          ${!st.isComplete && st.total > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-ch-act="translate" title="แปลเฉพาะหน้าที่เหลือ">⚡ แปลต่อ</button>' : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-ch-act="delete" title="ลบตอนนี้">🗑️</button>
+        </div>
       `;
-      row.querySelector('button').addEventListener('click', () => {
+      row.querySelector('[data-ch-act="read"]')?.addEventListener('click', () => {
         document.getElementById('seriesModal').classList.remove('open');
         readerEditor.openChapter(series, ch);
+      });
+      row.querySelector('[data-ch-act="translate"]')?.addEventListener('click', () => {
+        document.getElementById('seriesModal').classList.remove('open');
+        readerEditor.openChapter(series, ch, { autoTranslateMissing: true });
+      });
+      row.querySelector('[data-ch-act="delete"]')?.addEventListener('click', async () => {
+        if (!confirm(`ต้องการลบตอน "${ch.title}" ออกจากคลังใช่ไหม?`)) return;
+        await deleteChapter(ch.id);
+        await openSeriesModal(series);
+        await refreshHomeAndLibrary();
+        showToast('ลบตอนออกจากคลังแล้ว');
       });
       listEl.appendChild(row);
     }
@@ -868,6 +1115,25 @@ document.getElementById('btnTryMangaDex').addEventListener('click', () => {
 document.getElementById('btnLibNewLink').addEventListener('click', () => {
   switchTab('home');
   document.getElementById('homeUrlInput').focus();
+});
+
+document.getElementById('libraryViewSegmented')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-lib-view]');
+  if (!btn) return;
+  libraryViewMode = btn.dataset.libView === 'series' ? 'series' : 'chapters';
+  renderLibraryView(latestLibrarySnapshot);
+});
+
+document.getElementById('libraryFilterPills')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-lib-filter]');
+  if (!btn) return;
+  libraryStatusFilter = btn.dataset.libFilter || 'all';
+  renderLibraryView(latestLibrarySnapshot);
+});
+
+document.getElementById('librarySearchInput')?.addEventListener('input', (e) => {
+  librarySearchQuery = e.target.value || '';
+  renderLibraryView(latestLibrarySnapshot);
 });
 
 document.getElementById('btnSeriesAddLink').addEventListener('click', () => {

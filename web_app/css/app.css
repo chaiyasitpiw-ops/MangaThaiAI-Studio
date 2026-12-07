@@ -3458,6 +3458,557 @@ body.overlay-active .bottom-nav {
   color: #fca5a5;
 }
 
+/* ─── MangaThai X v7.3.0 — Translation Status Sheet & Archive Library ─── */
+
+.reader-progress-strip {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.reader-progress-strip:active {
+  transform: scale(0.99);
+}
+
+.reader-progress-strip.is-complete {
+  background: rgba(34, 197, 94, 0.15);
+  border-color: rgba(34, 197, 94, 0.38);
+}
+
+.reader-progress-strip.is-complete .reader-progress-summary {
+  color: #86efac;
+}
+
+.reader-progress-strip.is-partial {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.reader-progress-strip.is-partial .reader-progress-summary {
+  color: #fde68a;
+}
+
+.reader-progress-strip.is-busy {
+  background: rgba(168, 85, 247, 0.22);
+  border-color: rgba(168, 85, 247, 0.45);
+}
+
+.reader-progress-chevron {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mini-btn.done {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+
+.reader-dock-btn.done {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.48);
+  color: #bbf7d0;
+}
+
+/* Chapter Translation Status Bottom Sheet */
+.status-sheet {
+  padding-top: 12px;
+}
+
+.status-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.status-sheet-head h2 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0 0 2px;
+}
+
+.status-sheet-head .effects-domain {
+  margin-bottom: 0;
+}
+
+.status-verdict-banner {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 12px 13px;
+  margin-bottom: 10px;
+}
+
+.status-verdict-banner.is-complete {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.38);
+}
+
+.status-verdict-banner.is-partial {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.status-verdict-banner.is-busy {
+  background: rgba(168, 85, 247, 0.16);
+  border-color: rgba(168, 85, 247, 0.42);
+}
+
+.status-verdict-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.status-verdict-sub {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.status-verdict-bar {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 9px;
+}
+
+.status-verdict-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #a855f7, #22c55e);
+  transition: width 0.25s ease;
+}
+
+.status-sheet-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.status-grid-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.status-page-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.status-page-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 7px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.status-page-tile:active {
+  transform: scale(0.97);
+}
+
+.status-page-tile.is-current {
+  box-shadow: 0 0 0 2px #a855f7;
+}
+
+.status-page-tile.is-done {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.34);
+}
+
+.status-page-tile.is-translating {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(168, 85, 247, 0.55);
+}
+
+.status-page-tile.is-draft,
+.status-page-tile.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.status-page-tile.is-pending {
+  background: rgba(245, 158, 11, 0.11);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.status-tile-num {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.status-tile-lbl {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  line-height: 1.25;
+}
+
+.status-tile-retry {
+  margin-top: 2px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: rgba(168, 85, 247, 0.26);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #f3e8ff;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Library Archive Dashboard, Filters & Chapter Cards */
+.library-summary-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.lib-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lib-stat-tile {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lib-stat-tile.is-done {
+  border-color: rgba(34, 197, 94, 0.3);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.lib-stat-tile.is-partial {
+  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.lib-stat-tile.is-pages {
+  border-color: rgba(168, 85, 247, 0.3);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.lib-stat-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-stat-tile strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-overall-bar {
+  height: 5px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.lib-overall-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #a855f7, #22c55e);
+  transition: width 0.25s ease;
+}
+
+.library-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.library-toolbar-row {
+  display: flex;
+  gap: 8px;
+}
+
+.library-search-input {
+  width: 100%;
+}
+
+.library-filter-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.library-filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.lib-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lib-filter-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.lib-filter-pill .pill-cnt {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.archive-chapter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.archive-chapter-card {
+  display: flex;
+  gap: 11px;
+  padding: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  align-items: stretch;
+}
+
+.archive-thumb {
+  width: 66px;
+  height: 92px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.archive-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.archive-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.archive-series {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.archive-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.archive-progress-bar {
+  height: 5px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.archive-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.archive-progress-fill.is-done {
+  background: #22c55e;
+}
+
+.archive-progress-fill.is-partial {
+  background: linear-gradient(90deg, #a855f7, #f59e0b);
+}
+
+.archive-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.archive-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.status-badge.is-done {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.status-badge.is-partial {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.status-badge.is-untranslated {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.cover-badge.status-done {
+  background: rgba(22, 163, 74, 0.9);
+  color: #ffffff;
+}
+
+.cover-badge.status-partial {
+  background: rgba(217, 119, 6, 0.9);
+  color: #ffffff;
+}
+
+.cover-progress-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3.5px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cover-progress-fill {
+  height: 100%;
+  background: #a855f7;
+}
+
+.cover-progress-fill.is-done {
+  background: #22c55e;
+}
+
+.cover-progress-fill.is-partial {
+  background: #f59e0b;
+}
+
+.series-modal-summary {
+  margin-bottom: 12px;
+}
+
+.series-modal-summary:empty {
+  display: none;
+}
+
+.series-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.chapter-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Light Paper Theme Overrides */
+[data-theme="paper"] .status-badge.is-done {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.35);
+}
+
+[data-theme="paper"] .status-badge.is-partial {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+[data-theme="paper"] .status-badge.is-untranslated {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+  border-color: rgba(100, 116, 139, 0.28);
+}
+
+[data-theme="paper"] .lib-filter-pill .pill-cnt {
+  background: rgba(20, 22, 26, 0.08);
+}
+
+
 
 
 
