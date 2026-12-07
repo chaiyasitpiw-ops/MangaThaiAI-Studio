@@ -27,7 +27,7 @@ import {
   retranslateRegionWithGemini
 } from './translator-gemini.js';
 import { runCloudTranslate } from './cloud-actions.js';
-import { createCloudPagePlan, dailyAiQuotaError, summarizeTranslation, retryableTranslationError, verifiedPageOutcome, pageTranslationLabel } from './translation-reliability.js';
+import { createCloudPagePlan, dailyAiQuotaError, summarizeTranslation, retryableTranslationError, verifiedPageOutcome, pageTranslationLabel, preservePageBubbles } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 
@@ -411,9 +411,7 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
 
       const statusText = state.translatingSet.has(page.id)
         ? '⏳ กำลังแปล...'
-        : page.translated
-          ? pageTranslationLabel(page)
-          : page.translationDraft ? `⚠️ เหลือ ${page.translationDraft.missing.length} กล่องคำพูด` : 'ยังไม่แปล';
+        : pageTranslationLabel(page);
 
       card.innerHTML = `
         <div class="reader-page-bar">
@@ -557,26 +555,33 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       }
 
       if (!isCurrent()) return false;
-      if (result.draft?.missing?.length) {
-        if (!page.translated) {
-          const partial = { ...page, bubbles: result.bubbles, width: result.width || page.width,
-            height: result.height || page.height, translationDraft: result.draft };
+      const previous = page.bubbles || [];
+      const legacyManual = page.manuallyEdited && !previous.some(b => b.userEdited);
+      const deleted = page.translationDraft?.deleted || [];
+      if (result.coverageUncertain || result.draft?.missing?.length) {
+        if (!page.translated && result.draft && (result.bubbles?.length || previous.length || result.draft.missing?.length)) {
+          const bubbles = preservePageBubbles(result.bubbles || [], previous, {
+            keepPartial:result.coverageUncertain, legacyManual, deleted
+          });
+          const partial = { ...page, bubbles, width:result.width || page.width,
+            height:result.height || page.height,
+            translationDraft:{...result.draft, ready:bubbles, deleted} };
           await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
           if (!isCurrent()) return false;
           Object.assign(page, partial);
           const canvas = document.getElementById(`readerCanvas_${idx}`);
           if (canvas?.dataset.painted) await paintPageCanvas(canvas, page);
         }
-        throw Object.assign(new Error(`ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`), { code: 'THAI_INCOMPLETE' });
+        const message = result.coverageUncertain ? 'ยังอ่านข้อความไม่ครบ • ลองตรวจหน้านี้ใหม่ได้'
+          : `ยังเหลือ ${result.draft.missing.length} กล่องคำพูด`;
+        throw Object.assign(new Error(message), { code: 'THAI_INCOMPLETE' });
       }
-      if (result.coverageUncertain) throw Object.assign(
-        new Error('ยังอ่านข้อความได้ไม่ครบ ลองแปลหน้านี้ใหม่ได้'), {code:'THAI_INCOMPLETE'});
       const outcome = verifiedPageOutcome(result);
       if (!outcome) throw new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้');
       if (outcome === 'no_dialogue' && (page.manuallyEdited || page.bubbles?.some(b => b.id?.startsWith('manual_')))) {
         throw new Error('ตรวจว่าไม่มีบทพูด แต่คงบับเบิลที่คุณแก้เองไว้');
       }
-      const updated = { ...page, bubbles: result.bubbles, translationDraft: null, translated: true,
+      const updated = { ...page, bubbles: preservePageBubbles(result.bubbles, previous, {legacyManual,deleted}), translationDraft: null, translated: true,
         translationOutcome: outcome,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini ? 'gemini' : 'smart_auto' };
@@ -595,7 +600,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
       return true;
     } catch (err) {
       if (!isCurrent()) return false;
-      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้' : `⚠️ ${err?.message || 'รอลองใหม่'}`;
+      if (statusEl) statusEl.textContent = page.translated ? '⚠️ คงคำแปลเดิมไว้'
+        : page.translationDraft?.coverageUncertain ? pageTranslationLabel(page) : `⚠️ ${err?.message || 'รอลองใหม่'}`;
       throw err;
     } finally {
       translatingSet.delete(page.id);
@@ -664,7 +670,8 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
         if (pass === 0 && retryableTranslationError(err)) {
           retryPages.push(idx);
           const el = document.getElementById(`pgStatus_${idx}`);
-          if (el) el.textContent = '⏳ จะลองหน้านี้ใหม่หลังจบคิว';
+          if (el) el.textContent = state.pages[idx]?.translationDraft?.coverageUncertain
+            ? pageTranslationLabel(state.pages[idx]) : '⏳ จะลองหน้านี้ใหม่หลังจบคิว';
           if (err.status === 429) {
             const wait = Math.min(30, Math.max(4, err.retryAfter || 0));
             await sleep(wait * 1000);
@@ -1046,11 +1053,32 @@ export function createReaderEditor({ showToast, onLibraryChanged, onOpenNextUrl 
   document.getElementById('btnEditorSave').addEventListener('click', async () => {
     const page = state.pages[state.editingPageIndex];
     if (!page) return;
-    page.bubbles = state.editingBubbles;
-    if (page.bubbles.length) page.translationOutcome = 'translated';
-    page.translated = page.bubbles.length > 0 || page.translationOutcome === 'no_dialogue';
-    if (!page.translated) page.translationOutcome = null;
-    page.manuallyEdited = page.bubbles.length > 0;
+    const pendingCoverage = page.translationDraft?.coverageUncertain;
+    const before = new Map((page.bubbles || []).map(b => [b.id,b]));
+    page.bubbles = state.editingBubbles.map(b => {
+      const old = before.get(b.id);
+      if (old && JSON.stringify(old) === JSON.stringify(b)) return b;
+      const editedFrom = old?.editedFrom || (old && {
+        xmin:old.xmin, ymin:old.ymin, xmax:old.xmax, ymax:old.ymax
+      });
+      return {...b,userEdited:true,editedFrom};
+    });
+    if (pendingCoverage) {
+      const kept = new Set(page.bubbles.map(b=>b.id));
+      const deleted = [...(page.translationDraft.deleted || [])];
+      for (const old of before.values()) if (!kept.has(old.id) && old.original) {
+        deleted.push({original:old.original, xmin:old.xmin, ymin:old.ymin,
+          xmax:old.xmax, ymax:old.ymax, ...old.editedFrom});
+      }
+      page.translationDraft = {...page.translationDraft, deleted, ready:page.bubbles.filter(b => !b.userEdited)};
+      page.translated = false;
+      page.translationOutcome = null;
+    } else {
+      if (page.bubbles.length) page.translationOutcome = 'translated';
+      page.translated = page.bubbles.length > 0 || page.translationOutcome === 'no_dialogue';
+      if (!page.translated) page.translationOutcome = null;
+    }
+    page.manuallyEdited = page.bubbles.some(b => b.userEdited || b.id?.startsWith('manual_'));
     await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
     await saveReadingProgress();
     edOverlay.classList.remove('open');

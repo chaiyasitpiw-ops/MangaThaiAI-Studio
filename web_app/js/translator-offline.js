@@ -16,7 +16,7 @@ import {
   normalizeEnglishComicText
 } from './slang.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { dailyAiQuotaError, mergeStoryBlocks, hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { dailyAiQuotaError, mergeStoryBlocks, preservePageBubbles, hasFaithfulQuantities, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -546,9 +546,18 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const langKey = inferLangFromUrl(sourceUrl, sourceLang);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const version = JSON.stringify([langKey,tone,cloudBase,spaceUrl,glossary.map(({source,target})=>[source,target])]);
-  if (resume?.version === version && Array.isArray(resume.missing) && !spaceUrl) {
-    return finishThaiBubbles(resume.missing, resume.ready, {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
+  const savedDraft = resume?.version === version && !spaceUrl ? resume : null;
+  if (savedDraft && !savedDraft.coverageUncertain && Array.isArray(savedDraft.missing)) {
+    return finishThaiBubbles(savedDraft.missing, savedDraft.ready || [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
   }
+  const priorReady = Array.isArray(savedDraft?.ready) ? savedDraft.ready : [];
+  const rememberCoverage = finished => {
+    const bubbles = preservePageBubbles(finished.bubbles, priorReady, {keepPartial:true});
+    return {...finished, bubbles, coverageUncertain:true,
+      draft:{version, missing:finished.draft?.missing || [], ready:bubbles, coverageUncertain:true}};
+  };
+  const resolveSilence = result => result?.outcome === 'no_dialogue' && priorReady.length
+    ? rememberCoverage({...result, outcome:undefined}) : result;
 
 
   // 🚀 Free Hugging Face Space backend: strong OCR + translation in the cloud
@@ -672,10 +681,10 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
   if (hasScan && !coverageUncertain && !storyFound && (!detectedRegions.length || reviewArtworkFirst)) {
     freeSlices();
-    return {bubbles:[], width:imgW, height:imgH, outcome:'no_dialogue'};
+    return resolveSilence({bubbles:[], width:imgW, height:imgH, outcome:'no_dialogue'});
   }
   if (!detectedRegions.length && !storyFound && !coverageUncertain) {
-    try { return await resolveEmptyPage(); }
+    try { return resolveSilence(await resolveEmptyPage()); }
     finally { freeSlices(); }
   }
   if (reviewArtworkFirst && cloudBase && !hasScan) {
@@ -688,7 +697,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
     if (checkedArtwork?.outcome === 'no_dialogue') {
       freeSlices();
-      return checkedArtwork;
+      return resolveSilence(checkedArtwork);
     }
   }
 
@@ -803,7 +812,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     } else {
       await mapLimited(detectedRegions, cloudBase ? 4 : 1, async (_, index) => recognize(index));
     }
-    if (!hits.some(Boolean) && !storyFound && !coverageUncertain) return checkedArtwork || await resolveEmptyPage();
+    if (!hits.some(Boolean) && !storyFound && !coverageUncertain) return resolveSilence(checkedArtwork || await resolveEmptyPage());
   } finally {
     freeSlices();
   }
@@ -816,9 +825,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     original: text, thai, shape: reg.shape, bgColor: reg.bgColor, textColor: reg.textColor
   }));
   const merged = mergeStoryBlocks(localized, storyRows, imgH);
+  // Only reuse Thai for an exact transcription in the same translation configuration.
+  const tried = new Map(priorReady.filter(b => !b.userEdited && !b.id?.startsWith('manual_') &&
+    hasThai(b.thai) && hasFaithfulQuantities(b.original, b.thai)).map(b => [b.original, b.thai]));
+  for (const bubble of merged) if (tried.has(bubble.original)) bubble.thai = tried.get(bubble.original);
   const finished = await finishThaiBubbles(merged, [], {imgW,imgH,langKey,tone,glossary,cloudBase,version,onProgress});
-  // Never resume just a translation draft when OCR coverage itself needs retrying.
-  return coverageUncertain ? {...finished, coverageUncertain, draft:null} : finished;
+  return coverageUncertain ? rememberCoverage(finished) : finished;
 }
 
 const hasThai = value => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);

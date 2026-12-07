@@ -38,6 +38,38 @@ export function mergeStoryBlocks(localized, scanRows, imageHeight) {
   return out;
 }
 
+function sameBubbleRegion(a, b) {
+  if (!a.original || a.original !== b.original) return false;
+  const w = Math.max(0, Math.min(a.xmax, b.xmax) - Math.max(a.xmin, b.xmin));
+  const h = Math.max(0, Math.min(a.ymax, b.ymax) - Math.max(a.ymin, b.ymin));
+  const area = r => (r.xmax - r.xmin) * (r.ymax - r.ymin);
+  const smaller = Math.min(area(a), area(b));
+  return smaller > 0 && w * h >= 0.45 * smaller;
+}
+
+/** Uncertain rescans can supplement a draft, but cannot remove existing Thai or user edits. */
+export function preservePageBubbles(incoming, previous, { keepPartial = false, legacyManual = false, deleted = [] } = {}) {
+  const merged = incoming.filter(item => !deleted.some(removed => sameBubbleRegion(item,removed)));
+  const matched = new Set();
+  for (const bubble of previous || []) {
+    const manual = legacyManual || bubble.userEdited === true || bubble.id?.startsWith('manual_');
+    if (!manual && !keepPartial) continue;
+    const index = merged.findIndex((item, ix) => !matched.has(ix) && sameBubbleRegion(item,
+      bubble.editedFrom ? {...bubble, ...bubble.editedFrom} : bubble));
+    if (index >= 0) {
+      matched.add(index);
+      if (manual) merged[index] = {...bubble, id:merged[index].id};
+    } else {
+      const ids = new Set(merged.map(item => item.id));
+      let id = bubble.id;
+      while (ids.has(id)) id = 'retained_' + id;
+      matched.add(merged.length);
+      merged.push({...bubble, id});
+    }
+  }
+  return merged.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
+}
+
 export function verifiedPageOutcome(result) {
   if (result?.coverageUncertain || !Array.isArray(result?.bubbles) || result.draft?.missing?.length) return null;
   if (result.outcome === 'no_dialogue') return result.bubbles.length === 0 ? 'no_dialogue' : null;
@@ -47,7 +79,12 @@ export function verifiedPageOutcome(result) {
 }
 
 export function pageTranslationLabel(page) {
-  if (!page.translated) return 'ยังไม่แปล';
+  if (!page.translated) {
+    if (page.translationDraft?.coverageUncertain) {
+      return page.bubbles?.length ? `⚠️ บันทึกคำแปลแล้ว ${page.bubbles.length} ข้อความ • รอตรวจทั้งหน้า` : '⚠️ รอตรวจข้อความทั้งหน้า';
+    }
+    return page.translationDraft?.missing?.length ? `⚠️ เหลือ ${page.translationDraft.missing.length} กล่องคำพูด` : 'ยังไม่แปล';
+  }
   return page.translationOutcome === 'no_dialogue'
     ? '✅ ตรวจแล้ว (ไม่มีบทพูด)'
     : `✅ แปลแล้ว (${page.bubbles?.length || 0} บับเบิล)`;
