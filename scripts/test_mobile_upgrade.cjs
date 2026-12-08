@@ -1,0 +1,141 @@
+// Exercise a real service-worker upgrade on the same origin, keeping the browser's storage.
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { readFile } = require('node:fs/promises');
+const path = require('node:path');
+const { chromium, webkit } = require('playwright');
+
+async function main() {
+  const previous = process.env.PREVIOUS_WEB_APP;
+  assert.ok(previous, 'PREVIOUS_WEB_APP must point to the previously deployed web_app');
+  let root = previous;
+  const mime = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
+    '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css' };
+  const server = createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    let file = pathname === '/' ? 'index.html' : pathname.slice(1);
+    if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
+    try {
+      const body = await readFile(path.join(root, file));
+      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'no-store' });
+      res.end(body);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const isWebKit = process.env.TEST_BROWSER === 'webkit';
+  const browser = await (isWebKit ? webkit : chromium).launch(isWebKit ? {} : {
+    executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox']
+  });
+  try {
+    const ctx = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+    await ctx.route(/^https:\/\/(?!generativelanguage\.googleapis\.com)/, route => route.abort());
+    let page = await ctx.newPage();
+    await page.goto(origin);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.evaluate(async () => {
+      const db = await import('./js/db.js');
+      db.saveSettings({ readingMode: 'manga_ltr', autoTranslateAhead: false, workerUrl: '', engine: 'gemini', geminiApiKey: 'test-key' });
+      const series = await db.saveSeries({ id: 'series', title: 'เรื่องเดิม', lastReadAt: Date.now(), lastChapterId: 'old' });
+      await db.saveChapter({ id: 'old', seriesId: series.id, title: 'ตอนเดิม', pageCount: 2, translatedCount: 2, lastPageIndex: 1 });
+      const blob = await (await fetch('./assets/demo_page_1.jpg')).blob();
+      for (let i = 0; i < 2; i++) {
+        await db.savePage({ id: 'old' + i, chapterId: 'old', index: i, imageBlob: blob, translated: true, bubbles: [{xmin:20,ymin:20,xmax:180,ymax:150,thai:'คำแปลเดิม'}] });
+      }
+      await db.saveGlossaryEntry({seriesId: series.id, source:'Alex', target:'อเล็กซ์'});
+    });
+    root = path.resolve('web_app');
+    // Close the old client so the next load also covers updates while the app is closed.
+    await page.close();
+    page = await ctx.newPage();
+    await page.goto(origin + '/fixture/upgrade.jpg');
+    await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.update();
+      const worker = reg.installing || reg.waiting;
+      if (worker && worker.state !== 'activated') await new Promise((resolve, reject) => {
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'activated') resolve();
+          if (worker.state === 'redundant') reject(new Error('Update failed'));
+        });
+      });
+    });
+    await page.goto(origin);
+    await page.waitForFunction(() => document.getElementById('btnPinChapter'));
+    await page.locator('#btnHeroResume').click();
+    await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('หน้า 2/2'));
+    await page.evaluate(async () => {
+      const db = await import('./js/db.js');
+      const pages = await db.getPagesByChapter('old');
+      if (pages.length !== 2 || pages.some(p => !p.imageBlob.size || p.bubbles[0].thai !== 'คำแปลเดิม')) throw Error('Legacy pages changed');
+      if (!(await db.getGlossary('series')).some(g => g.target === 'อเล็กซ์')) throw Error('Glossary lost');
+    });
+    await page.locator('#btnReaderClose').click();
+    await page.evaluate(async () => {
+      const db = await import('./js/db.js');
+      await db.saveChapter({id:'queue',seriesId:'series',title:'ตอนใหม่',pageCount:20});
+      for (let i=0; i<20; i++) await db.savePage({id:'p'+i,index:i,chapterId:'queue',imageUrl:location.origin+'/fixture/'+i+'.jpg'});
+      await db.saveSeries({...await db.getSeries('series'),lastChapterId:'queue',lastReadAt:Date.now()});
+    });
+    await page.reload();
+    await page.locator('#btnHeroResume').click();
+    await page.locator('#readerProgressStrip').click();
+    await page.locator('#btnPinChapter').click();
+    await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('20/20'));
+    assert.doesNotMatch(await page.locator('#offlineImageStatus').innerText(),/ฉบับแปลออฟไลน์ได้/);
+    await page.locator('#btnCloseReaderStatusSheet').click();
+    let successes = 0;
+    let issue = 'quota';
+    let retryAt = 0;
+    await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
+      const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Expose-Headers':'Retry-After'};
+      if (route.request().method() === 'OPTIONS') return route.fulfill({status:204,headers});
+      if (issue === 'quota') {
+        retryAt = Date.now() + 2000;
+        issue = 'key';
+        return route.fulfill({status:429,headers:{...headers,'Retry-After':'2'},json:{error:{message:'Quota'}}});
+      }
+      if (issue === 'key') {
+        assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
+        issue = '';
+        return route.fulfill({status:400,headers,json:{error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}});
+      }
+      if (successes === 8 && issue !== 'restored') {
+        await ctx.setOffline(true);
+        return route.abort();
+      }
+      successes++;
+      const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
+      return route.fulfill({headers,json:{candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]}});
+    });
+    await page.locator('#btnReaderTranslateAll').click();
+    await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
+    await page.locator('#btnReaderTranslateAll').click();
+    await page.locator('#setGeminiKey').fill('replacement-test-key');
+    await page.locator('#setGeminiKey').dispatchEvent('change');
+    await page.locator('[data-tab="home"]').click();
+    await page.locator('#btnHeroResume').click();
+    await page.locator('#btnReaderTranslateAll').click();
+    await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
+    assert.equal(successes,8);
+    await page.close();
+    page = await ctx.newPage();
+    await page.goto(origin);
+    await page.locator('#btnHeroResume').click();
+    await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('12 หน้า'));
+    issue = 'restored';
+    await ctx.setOffline(false);
+    await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
+    assert.equal(successes,20);
+    await ctx.setOffline(true);
+    await page.reload();
+    await page.locator('#btnHeroResume').click();
+    await page.locator('#readerProgressStrip').click();
+    await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('อ่านฉบับแปลออฟไลน์ได้'));
+    const saved = await page.evaluate(async () => (await (await import('./js/db.js')).getPagesByChapter('queue')).map(p=>[p.bubbles[0].thai, p.imageBlob.size>0]));
+    assert.deepEqual(saved, Array.from({length:20},(_,i)=>['แปลหน้า '+(i+1),true]));
+    console.log('PASS upgrade, library, glossary, position, 429 deadline, key settings, 8+12 queue recovery, offline images and translations');
+  } finally { await browser.close(); server.close(); }
+}
+main().catch(err=>{console.error(err);process.exit(1);});

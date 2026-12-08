@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v7.5.2
-const CACHE_NAME = 'hanru-v7.5.2';
+// Hanru — Offline-First Service Worker v7.6.0
+const CACHE_NAME = 'hanru-v7.6.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -35,7 +35,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== CACHE_NAME && k !== 'mangathai-ocr-models-v1' && k !== 'mangathai-images-v1')
+          .filter((k) => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
           .map((k) => caches.delete(k))
       )
     )

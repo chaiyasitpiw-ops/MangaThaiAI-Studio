@@ -135,8 +135,8 @@
       <button id="offlineLibraryCard" class="offline-shortcut-card" style="display:none" type="button">
         <img id="offlineCardThumb" class="offline-shortcut-thumb" src="./assets/demo_page_1.jpg" alt="">
         <div class="offline-shortcut-body">
-          <strong>คลังอ่านออฟไลน์</strong>
-          <span id="offlineCardCount" class="offline-shortcut-meta">1 เรื่อง · อ่านได้แม้ไม่มีเน็ต</span>
+          <strong>คลังตอนที่บันทึกไว้</strong>
+          <span id="offlineCardCount" class="offline-shortcut-meta"></span>
           <span id="offlineCardSub" class="offline-shortcut-sub">อ่านต่อ · ตอนที่ 1</span>
         </div>
         <span class="offline-shortcut-arrow">›</span>
@@ -671,11 +671,13 @@
         <div id="readerStatusBanner" class="status-verdict-banner">
           <div id="readerStatusVerdictText" class="status-verdict-text">⏳ กำลังตรวจสอบ...</div>
           <div id="readerStatusVerdictSub" class="status-verdict-sub"></div>
+          <div id="offlineImageStatus" class="status-verdict-sub" role="status"></div>
           <div class="status-verdict-bar">
             <div id="readerStatusBarFill" class="status-verdict-fill" style="width:0%;"></div>
           </div>
         </div>
         <div class="status-sheet-actions">
+          <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง/0 บับเบิล</button>
           <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>

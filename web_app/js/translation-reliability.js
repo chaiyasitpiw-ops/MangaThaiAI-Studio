@@ -40,13 +40,20 @@ export function isValidTranslatedBubble(bubble) {
   return false;
 }
 
+export function retryAfterSeconds(value) {
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+  return Math.max(0, (Date.parse(value) - Date.now()) / 1000) || 0;
+}
+
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) {
-      const delay = Number(response.headers.get('Retry-After'));
+      const delay = retryAfterSeconds(response.headers.get('Retry-After'));
       const errBody = await response.json().catch(() => null);
       throw Object.assign(new Error('HTTP ' + response.status), {
         status: response.status,

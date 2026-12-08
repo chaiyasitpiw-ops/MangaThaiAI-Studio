@@ -8,6 +8,7 @@
  */
 
 import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
+import { retryAfterSeconds } from './translation-reliability.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -83,12 +84,17 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
   });
 
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      detail = errJson?.error?.message || detail;
-    } catch {}
-    throw new Error(`Gemini API Error: ${detail}`);
+    const body = await res.json().catch(() => null);
+    const detail = body?.error?.message || `HTTP ${res.status}`;
+    const details = body?.error?.details || [];
+    const invalidKey = res.status === 401 || details.some(d => d.reason === 'API_KEY_INVALID')
+      || /api key not valid|invalid api key/i.test(detail);
+    const delay = details.find(d => d.retryDelay)?.retryDelay;
+    throw Object.assign(new Error(detail), {
+      code: invalidKey ? 'API_KEY_INVALID' : '',
+      status: res.status,
+      retryAfter: retryAfterSeconds(res.headers.get('Retry-After')) || parseFloat(delay) || 0
+    });
   }
 
   const data = await res.json();

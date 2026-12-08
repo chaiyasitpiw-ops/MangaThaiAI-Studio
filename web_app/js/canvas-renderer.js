@@ -659,6 +659,8 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
  * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
  */
 export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali', fontScale = 1) {
+  // A legacy or incomplete box can have no geometry. NaN would never finish font fitting.
+  if (![bubble?.xmin, bubble?.ymin, bubble?.xmax, bubble?.ymax].every(v => v != null && Number.isFinite(Number(v)))) return;
   const x = (bubble.xmin / 1000) * imgW;
   const y = (bubble.ymin / 1000) * imgH;
   const w = Math.max(16, ((bubble.xmax - bubble.xmin) / 1000) * imgW);

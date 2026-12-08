@@ -152,6 +152,18 @@ export async function saveChapter(chapter) {
   return record;
 }
 
+const QUEUE_PREFIX = 'hanru.queue.';
+
+export function getChapterQueue(id) {
+  try { return JSON.parse(localStorage.getItem(QUEUE_PREFIX + id)); }
+  catch { return null; }
+}
+
+export function setChapterQueue(id, queue) {
+  if (queue) localStorage.setItem(QUEUE_PREFIX + id, JSON.stringify(queue));
+  else localStorage.removeItem(QUEUE_PREFIX + id);
+}
+
 export async function deleteChapter(chapterId) {
   const pages = await getPagesByChapter(chapterId);
   const db = await openDB();
@@ -165,6 +177,7 @@ export async function deleteChapter(chapterId) {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+  setChapterQueue(chapterId, null);
 }
 
 // ─── PAGES ───────────────────────────────────────────────────────────────────
@@ -206,8 +219,33 @@ export async function savePage(page) {
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()
   };
-  await tx('pages', 'readwrite', (s) => s.put(record));
+  if (page.id && !record.imageBlob) {
+    await updateStoredPage(page.id, existing => ({ ...record, imageBlob: existing?.imageBlob || null }));
+  } else {
+    await tx('pages', 'readwrite', (s) => s.put(record));
+  }
   return record;
+}
+
+// Serialize a download and an edit of the same page in one IndexedDB transaction.
+async function updateStoredPage(id, update) {
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction('pages', 'readwrite');
+    const store = transaction.objectStore('pages');
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const next = update(req.result);
+      if (next) store.put(next);
+      else transaction.abort();
+    };
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error || new Error('ไม่พบหน้าในคลัง'));
+  });
+}
+
+export function pinPageImage(id, blob) {
+  return updateStoredPage(id, page => page && { ...page, imageBlob: blob });
 }
 
 // ─── PERSISTENT OCR & TRANSLATION CACHES ─────────────────────────────────────
@@ -443,4 +481,7 @@ export async function clearAllData() {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(QUEUE_PREFIX)) localStorage.removeItem(key);
+  }
 }

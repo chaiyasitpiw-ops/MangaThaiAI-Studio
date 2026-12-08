@@ -124,6 +124,10 @@ const readerEditor = createReaderEditor({
   onSettingsChanged: () => {
     syncGlobalControlsFromSettings();
   },
+  onFixTranslationKey: () => {
+    document.getElementById('engineStatusChip').click();
+    document.getElementById('setGeminiKey').focus();
+  },
   onOpenGlossary: () => {
     switchTab('glossary');
   },

@@ -877,6 +877,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
         return out;
       }
     } catch (err) {
+      if (err.status === 429 && err.retryAfter) throw err;
       if (isQuotaError(err)) markCloudQuotaExhausted();
     }
   }
@@ -892,7 +893,9 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
         return out;
       }
     }
-  } catch {}
+  } catch (err) {
+    if (err.status === 429) throw err;
+  }
 
   return preGlossary;
 }
@@ -993,6 +996,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           parts = parse(result.translated, group.length);
         }
       } catch (err) {
+        if (err.status === 429 && err.retryAfter) throw err;
         if (isQuotaError(err)) markCloudQuotaExhausted();
       }
       if (parts) {
@@ -1033,7 +1037,9 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       if (Array.isArray(json?.[0])) {
         parts = parse(json[0].map((seg) => seg?.[0] || '').join(''), origItems.length);
       }
-    } catch {}
+    } catch (err) {
+      if (err.status === 429) throw err;
+    }
     if (!parts) {
       fallback.push(...origItems);
       return;
