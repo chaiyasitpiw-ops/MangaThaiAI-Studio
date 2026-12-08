@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v7.6.0
-const CACHE_NAME = 'hanru-v7.6.0';
+// Hanru — Offline-First Service Worker
+const CACHE_NAME = 'hanru-v7.6.1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -23,24 +23,99 @@ const CORE_ASSETS = [
   './assets/demo_page_1.jpg'
 ];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
-  );
-  self.skipWaiting();
+// Some WebKit builds accept CacheStorage writes but return no entries on read-back.
+// The fallback stores only versioned public app files, never the reader's library,
+// translation data, configuration, or network responses from third-party sites.
+const SHELL_DB = 'hanru-public-app-shell';
+const SHELL_STORE = 'versions';
+const appFile = file => new URL(file, self.registration.scope).href;
+
+function openShellDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(SHELL_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(SHELL_STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function shellTransaction(mode, operation) {
+  const db = await openShellDB();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHELL_STORE, mode);
+      const request = operation(tx.objectStore(SHELL_STORE));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function installShell() {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(CORE_ASSETS);
+    const results = await Promise.all(CORE_ASSETS.map(file => cache.match(appFile(file))));
+    if (results.every(Boolean)) return;
+  } catch {
+    // Try the independent storage backend before allowing activation.
+  }
+  const files = await Promise.all(CORE_ASSETS.map(async file => {
+    const url = appFile(file);
+    const response = await fetch(url, { cache: 'reload', mode: 'same-origin' });
+    if (response.status !== 200) throw new Error('Could not cache Hanru asset: ' + file);
+    const headers = new Headers(response.headers);
+    // Fetch returns decoded bytes, so skip the original transport headers.
+    for (const name of ['content-encoding', 'content-length', 'transfer-encoding']) headers.delete(name);
+    return [url, { headers: [...headers], bytes: await response.arrayBuffer() }];
+  }));
+  await shellTransaction('readwrite', store => store.put(files, CACHE_NAME));
+}
+
+let fallbackShell;
+async function cachedAppFile(url) {
+  try {
+    const cached = await caches.match(url, {cacheName:CACHE_NAME});
+    if (cached) return cached;
+  } catch { /* CacheStorage can also throw during offline use. */ }
+  fallbackShell ||= shellTransaction('readonly', store => store.get(CACHE_NAME))
+    .then(rows => new Map(rows || [])).catch(() => { fallbackShell = null; return new Map(); });
+  const saved = (await fallbackShell).get(url);
+  return saved ? new Response(saved.bytes, {headers:saved.headers}) : null;
+}
+
+async function deleteOldShellRecords() {
+  const db = await openShellDB();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHELL_STORE, 'readwrite');
+      const cursor = tx.objectStore(SHELL_STORE).openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        if (row.key !== CACHE_NAME) row.delete();
+        row.continue();
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(installShell().then(() => self.skipWaiting()));
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
-          .map((k) => caches.delete(k))
-      )
-    )
-  );
-  self.clients.claim();
+self.addEventListener('activate', event => {
+  const clearCaches = caches.keys().then(keys => Promise.all(keys
+    .filter(k => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
+    .map(k => caches.delete(k))));
+  event.waitUntil(Promise.allSettled([clearCaches, deleteOldShellRecords()])
+    .then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (event) => {
@@ -97,7 +172,15 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./index.html')))
+        .catch(async () => {
+          const exact = await cachedAppFile(req.url);
+          if (exact) return exact;
+          if (req.mode === 'navigate') {
+            const entry = await cachedAppFile(appFile('./index.html'));
+            if (entry) return entry;
+          }
+          return Response.error();
+        })
     );
   }
 });
