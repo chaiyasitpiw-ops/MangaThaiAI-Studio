@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>MangaThai X — แปลมังงะสไตล์ MangaX ไร้โฮส 24 ชม.</title>
-  <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทยแบบ MangaX ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
+  <title>Hanru — อ่านและแปลเป็นภาษาไทย</title>
+  <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทย ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
   <meta name="theme-color" content="#0a0910">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="MangaThai X">
+  <meta name="apple-mobile-web-app-title" content="Hanru">
   <link rel="manifest" href="./manifest.json">
-  <link rel="icon" type="image/png" href="./assets/icon-192.png">
-  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="./assets/hanru-192.png">
+  <link rel="apple-touch-icon" href="./assets/hanru-apple-touch.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,10 +24,10 @@
     <header class="top-bar">
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">
-          <img src="./assets/icon-192.png" alt="MangaThai X" class="brand-icon">
+          <img src="./assets/hanru-192.png" alt="Hanru" class="brand-icon">
         </div>
         <div>
-          <h1 class="brand-title">MangaThai X</h1>
+          <h1 class="brand-title">Hanru</h1>
           <span class="brand-sub">Neural OCR · ไร้โฮส 24 ชม.</span>
         </div>
       </div>
@@ -64,8 +64,8 @@
         <div id="heroAmbientBg" class="hero-ambient"></div>
         <div class="hero-cover-stage">
           <div class="hero-card-back" aria-hidden="true">
-            <span class="hero-back-letter">X</span>
-            <small>MangaThai X<br>AI Reader</small>
+            <span class="hero-back-letter">H</span>
+            <small>Hanru<br>AI Reader</small>
           </div>
           <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
         </div>
@@ -275,7 +275,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>ฟอนต์คำแปลหลัก</strong>
-            <span>เลือกได้ 5 ฟอนต์การ์ตูนไทยแบบ MangaX</span>
+            <span>เลือกได้ 5 ฟอนต์การ์ตูนไทย</span>
           </div>
           <select id="setFontSelect" class="select-input" style="width:auto; min-width:165px;">
             <option value="mali">Mali (การ์ตูนน่ารัก)</option>
@@ -337,7 +337,7 @@
               <span>Neural OCR + แปลทั้งหน้า หรือ Gemini AI เสริม</span>
             </div>
             <div class="segmented" id="engineSegmented">
-              <button data-engine="offline" class="active">⚡ MangaX Auto</button>
+              <button data-engine="offline" class="active">⚡ Hanru Auto</button>
               <button data-engine="gemini">✨ Gemini AI</button>
             </div>
           </div>
@@ -531,7 +531,7 @@
       <div class="reader-address-strip">
         <div id="readerHostPill" class="reader-host-pill" title="แตะเพื่อเปิดเว็บนี้ในเบราว์เซอร์">
           <span class="host-lock">🔒</span>
-          <span id="readerDomainText" class="host-domain">mangathai-x</span>
+          <span id="readerDomainText" class="host-domain">Hanru</span>
           <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
         </div>
         <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
@@ -555,7 +555,7 @@
         <div class="sheet-grabber"></div>
         <div class="effects-head">
           <h2>เอฟเฟกต์</h2>
-          <div id="effectsDomainLabel" class="effects-domain">mangathai-x</div>
+          <div id="effectsDomainLabel" class="effects-domain">Hanru</div>
           <div class="effects-tabs">
             <button id="btnEffectsTabSite" class="effects-tab active" type="button">เว็บนี้</button>
             <button id="btnEffectsTabAll" class="effects-tab" type="button">โหมดสำเร็จรูป</button>
@@ -728,7 +728,7 @@
                 <div class="mx-group-text">
                   <strong>เอนจินการแปล</strong>
                   <select id="modalEngineSelect" class="mx-sub-select" aria-label="เอนจินการแปล">
-                    <option value="paddle">MangaX Neural ONNX + Context</option>
+                    <option value="paddle">Hanru Neural ONNX + Context</option>
                     <option value="tesseract">Classic Local Tesseract</option>
                     <option value="gemini">Gemini AI Pro (ต้องใส่คีย์)</option>
                   </select>
@@ -820,7 +820,7 @@
                 <div class="mx-row-ico mx-ico-purple">🛡️</div>
                 <div class="mx-group-text">
                   <strong>ซ่อนแถบคั่นหน้า</strong>
-                  <span id="modalHideBarsSub">เปิดใช้งาน — อ่านต่อเนื่องสไตล์ MangaX</span>
+                  <span id="modalHideBarsSub">เปิดใช้งาน — อ่านต่อเนื่อง</span>
                 </div>
                 <label class="mx-switch mx-switch-lg" aria-label="ซ่อนแถบคั่นหน้า">
                   <input id="modalHideBarsToggle" type="checkbox" checked>

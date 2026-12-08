@@ -1,4 +1,4 @@
-name: Build Android APK (MangaThai X)
+name: Build Android APK (Hanru)
 
 on:
   workflow_dispatch:
@@ -29,13 +29,33 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Apply Hanru launcher icons
+        run: |
+          res=android/app/src/main/res
+          for spec in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            dir="$res/mipmap-${spec%:*}"
+            size=${spec#*:}
+            convert web_app/assets/hanru-512.png -resize "${size}x${size}" "$dir/ic_launcher.png"
+            cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
+          done
+          mkdir -p "$res/drawable-nodpi"
+          cp web_app/assets/hanru-512.png "$res/drawable-nodpi/hanru_mark.png"
+          cat > "$res/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@color/hanru_background" />
+            <foreground><inset android:drawable="@drawable/hanru_mark" android:inset="18%" /></foreground>
+          </adaptive-icon>
+          XML
+          cp "$res/mipmap-anydpi-v26/ic_launcher.xml" "$res/mipmap-anydpi-v26/ic_launcher_round.xml"
+          echo '<resources><color name="hanru_background">#190740</color></resources>' > "$res/values/hanru_colors.xml"
+
       - name: Build Debug APK
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Upload MangaThaiX-debug.apk artifact
+      - name: Upload Hanru-debug.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MangaThaiX-debug-apk
+          name: Hanru-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

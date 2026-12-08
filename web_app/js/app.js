@@ -1,5 +1,5 @@
 /**
- * MangaThai X — Link-Only Serverless PWA Controller (Unlimited Pages & Chapters)
+ * Hanru — Link-Only Serverless PWA Controller (Unlimited Pages & Chapters)
  * Designed for iPhone Add-to-Home-Screen, Android, and Desktop (Zero Backend Host)
  */
 
@@ -948,7 +948,7 @@ function initSettingsUI() {
       const eng = btn.dataset.engine;
       saveSettings({ engine: eng });
       updateEngineSeg(eng);
-      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด MangaX Auto');
+      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด Hanru Auto');
     });
   });
 

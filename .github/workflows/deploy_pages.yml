@@ -1,4 +1,4 @@
-name: Deploy MangaThai X (24/7 Serverless GitHub Pages)
+name: Deploy Hanru (24/7 Serverless GitHub Pages)
 
 on:
   push:

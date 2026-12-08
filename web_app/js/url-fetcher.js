@@ -1,5 +1,5 @@
 /**
- * MangaThai X — Universal Zero-Host Link Fetcher (v2.1)
+ * Hanru — Universal Zero-Host Link Fetcher (v2.1)
  * Tries multiple import routes for public chapter pages:
  *  Layer 1: Direct single or multi-line image URLs
  *  Layer 2: User's own Free Cloudflare Worker (site and CDN support varies)
@@ -133,7 +133,7 @@ export function extractImagesFromHtml(html, pageUrl) {
     lowerHead.includes('attention required! | cloudflare')
   ) {
     const cfErr = new Error(
-      'เว็บนี้เปิดระบบตรวจสอบ Cloudflare (กันบอท) จึงไม่สามารถดึงหน้าเว็บอัตโนมัติได้\n\nวิธีเปิดอ่านบน iPhone: เปิดลิงก์นี้ใน Safari ตามปกติก่อนให้เห็นรูปการ์ตูน แล้วกดบุ๊กมาร์ก "ส่งเข้า MangaThai X" (คัดลอกได้ในแท็บ ตั้งค่า) เพื่อส่งทุกหน้าเข้ามาแปลได้ไม่จำกัดหน้าครับ'
+      'เว็บนี้เปิดระบบตรวจสอบ Cloudflare (กันบอท) จึงไม่สามารถดึงหน้าเว็บอัตโนมัติได้\n\nวิธีเปิดอ่านบน iPhone: เปิดลิงก์นี้ใน Safari ตามปกติก่อนให้เห็นรูปการ์ตูน แล้วกดบุ๊กมาร์ก "ส่งเข้า Hanru" (คัดลอกได้ในแท็บ ตั้งค่า) เพื่อส่งทุกหน้าเข้ามาแปลได้ไม่จำกัดหน้าครับ'
     );
     cfErr.isCorsOrCloudflare = true;
     throw cfErr;
@@ -271,7 +271,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
       const data = await fetchWithTimeout(`${cleanWorker}/extract?url=${encodeURIComponent(url)}`, {}, 12000, async res => {
         const payload = await res.json().catch(() => ({}));
         if (res.status === 401 || res.status === 403 || /HTTP (401|403)|cloudflare|challenge/i.test(payload?.error || '')) {
-          const err = new Error('เว็บต้นทางไม่อนุญาตให้นำเข้าลิงก์อัตโนมัติ เปิดตอนใน Safari ตามปกติแล้วลองใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า');
+          const err = new Error('เว็บต้นทางไม่อนุญาตให้นำเข้าลิงก์อัตโนมัติ เปิดตอนใน Safari ตามปกติแล้วลองใช้ “ส่งเข้า Hanru” จากแท็บตั้งค่า');
           err.isCorsOrCloudflare = true;
           throw err;
         }
@@ -290,7 +290,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   try {
     const extracted = await fetchWithTimeout(url, {}, 8500, async res => {
       if (res.status === 401 || res.status === 403) {
-        const error = new Error('เว็บต้นทางปฏิเสธการเข้าถึง เปิดตอนใน Safari ตามปกติก่อน แล้วใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า');
+        const error = new Error('เว็บต้นทางปฏิเสธการเข้าถึง เปิดตอนใน Safari ตามปกติก่อน แล้วใช้ “ส่งเข้า Hanru” จากแท็บตั้งค่า');
         error.isCorsOrCloudflare = true;
         throw error;
       }
@@ -336,7 +336,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
       };
     } catch {
       const corsErr = new Error(
-        'MangaDex จำกัด CORS บนโดเมนเว็บออนไลน์\n\nวิธีเปิดอ่านได้ทุกเว็บแบบไร้โฮส 24 ชม.:\n1. เปิดตอนใน Safari ตามปกติแล้วกดบุ๊กมาร์ก "ส่งเข้า MangaThai X" (ในแท็บ ตั้งค่า) หรือ\n2. ดีพลอย Cloudflare Worker ฟรี 1 นาทีแล้ววาง URL ในแท็บ ตั้งค่า'
+        'MangaDex จำกัด CORS บนโดเมนเว็บออนไลน์\n\nวิธีเปิดอ่านได้ทุกเว็บแบบไร้โฮส 24 ชม.:\n1. เปิดตอนใน Safari ตามปกติแล้วกดบุ๊กมาร์ก "ส่งเข้า Hanru" (ในแท็บ ตั้งค่า) หรือ\n2. ดีพลอย Cloudflare Worker ฟรี 1 นาทีแล้ววาง URL ในแท็บ ตั้งค่า'
       );
       corsErr.isCorsOrCloudflare = true;
       throw corsErr;
@@ -367,7 +367,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   // Layer 4: Clear guidance for protected/JS-only sites
   const fallbackErr = new Error(
     (workerUnavailable ? 'เซิร์ฟเวอร์นำเข้าไม่ตอบ และวิธีสำรองยังโหลดภาพไม่ได้' : 'ยังดึงภาพจากลิงก์นี้ไม่ได้') +
-    '\nลองเปิดตอนใน Safari จนเห็นรูป แล้วใช้ “ส่งเข้า MangaThai X” จากแท็บตั้งค่า เว็บที่จำกัดการเข้าถึงบางแห่งอาจยังนำเข้าไม่ได้'
+    '\nลองเปิดตอนใน Safari จนเห็นรูป แล้วใช้ “ส่งเข้า Hanru” จากแท็บตั้งค่า เว็บที่จำกัดการเข้าถึงบางแห่งอาจยังนำเข้าไม่ได้'
   );
   fallbackErr.isCorsOrCloudflare = true;
   throw fallbackErr;

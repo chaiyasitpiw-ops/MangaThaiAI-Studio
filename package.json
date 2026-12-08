@@ -2,7 +2,7 @@
   "name": "mangathai-x",
   "version": "3.0.0",
   "private": true,
-  "description": "MangaThai X — Zero-Host 24/7 Serverless Manga Translator PWA & Capacitor Mobile App",
+  "description": "Hanru — Zero-Host 24/7 Serverless Manga Translator PWA & Capacitor Mobile App",
   "scripts": {
     "preview": "npx serve web_app -l 4173",
     "cap:add:android": "npx cap add android",

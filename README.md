@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-# 🎨 MangaThai X 3.0 & MangaThaiAI-Studio (ไร้โฮส 24 ชม. บน iPhone / Android / PC)
+# 🎨 Hanru & MangaThaiAI-Studio (ไร้โฮส 24 ชม. บน iPhone / Android / PC)
 
 ## ✨ ใหม่! โหมดไร้โฮส 24 ชม. (`web_app/` — สไตล์ MangaX)
 
@@ -25,7 +25,7 @@ pinned: false
 2. ทุกครั้งที่ Push โค้ดขึ้น `main` เวิร์กโฟลว์ `.github/workflows/deploy_pages.yml` จะเผยแพร่แอพขึ้น `https://<username>.github.io/MangaThaiAI-Studio/` อัตโนมัติ (ฟรี 24 ชม. ไม่หลับ!)
 3. **ติดตั้งเป็นแอพบนมือถือ**:
    - **iPhone / iPad**: เปิดใน Safari → แตะแชร์ → **เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)**
-   - **Android**: เปิดใน Chrome → **ติดตั้งแอป** หรือรันเวิร์กโฟลว์ **Actions → Build Android APK (MangaThai X)** เพื่อดาวน์โหลดไฟล์ `.apk` มาติดตั้งโดยตรง
+   - **Android**: เปิดใน Chrome → **ติดตั้งแอป** หรือรันเวิร์กโฟลว์ **Actions → Build Android APK (Hanru)** เพื่อดาวน์โหลดไฟล์ `.apk` มาติดตั้งโดยตรง
 4. **(เสริม) ดึงลิงก์เว็บมังงะข้ามโดเมน 24 ชม. ฟรี**: ดีพลอย `cloudflare_worker/worker.js` ขึ้น Cloudflare Workers (ฟรี 100,000 ครั้ง/วัน) ด้วยคำสั่ง `npm run worker:deploy` แล้วนำ URL ไปวางในหน้า **ตั้งค่า** ของแอพ
 
 ---

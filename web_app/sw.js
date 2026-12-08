@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v7.5.1
-const CACHE_NAME = 'mangathai-x-v7.5.1';
+// Hanru — Offline-First Service Worker v7.5.2
+const CACHE_NAME = 'hanru-v7.5.2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -17,9 +17,9 @@ const CORE_ASSETS = [
   './js/browser-tabs.js',
   './js/reader-editor.js',
   './js/app.js',
-  './assets/icon-192.png',
-  './assets/icon-512.png',
-  './assets/apple-touch-icon.png',
+  './assets/hanru-192.png',
+  './assets/hanru-512.png',
+  './assets/hanru-apple-touch.png',
   './assets/demo_page_1.jpg'
 ];
 

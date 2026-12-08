@@ -1,5 +1,5 @@
 /**
- * MangaThai X — Fullscreen MangaX Reader & Interactive Bubble Editor
+ * Hanru — Fullscreen MangaX Reader & Interactive Bubble Editor
  * Unlimited pages & unlimited chapters:
  * - Webtoon Vertical Scroll + Manga Page-by-Page (RTL / LTR)
  * - Auto-translating queue with automatic 429 rate-limit backoff & Pause/Resume (never capped!)
@@ -443,7 +443,7 @@ export function createReaderEditor({
   // ─── MANGAX UI HELPERS (HOST, FAB, MASCOT, SHEETS, AUTO-SCROLL) ─────────
 
   function getChapterHost() {
-    let host = 'mangathai-x';
+    let host = 'Hanru';
     const raw = state.chapter?.sourceUrl || '';
     if (raw) {
       try {
@@ -701,7 +701,7 @@ export function createReaderEditor({
     if (modalHideBarsToggle) modalHideBarsToggle.checked = hideBars;
     if (modalHideBarsSub) {
       modalHideBarsSub.textContent = hideBars
-        ? 'เปิดใช้งาน — อ่านต่อเนื่องสไตล์ MangaX'
+        ? 'เปิดใช้งาน — อ่านต่อเนื่อง'
         : 'ปิดอยู่ — แสดงแถบคั่นหน้าทุกหน้า';
     }
     if (modalHistoryMeta) {
