@@ -107,8 +107,8 @@ export function cleanAndValidateOcrText(rawText) {
   const raw = String(rawText).normalize('NFC').replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!raw) return null;
 
-  const hardJunk = raw.match(/[@©®™¥€£«»`^_+<>$•◆■□▪▫★☆●○]/g) || [];
-  const junkSymbols = raw.match(/[\\|[\]{}@©®™¥€£«»~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
+  const hardJunk = raw.match(/[@©®™¥€£`^_+<>$•◆■□▪▫★☆●○]/g) || [];
+  const junkSymbols = raw.match(/[\\|[\]{}@©®™¥€£~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
   const rawNonSpace = raw.replace(/\s/g, '').length;
   if (hardJunk.length >= 1 && rawNonSpace < 12) {
     return null;
@@ -118,7 +118,7 @@ export function cleanAndValidateOcrText(rawText) {
   }
 
   let text = raw
-    .replace(/[\\|[\]{}@©®™¥€£«»~`^_=+<>•◆■□▪▫★☆●○]/g, ' ')
+    .replace(/[\\|[\]{}@©®™¥€£~`^_=+<>•◆■□▪▫★☆●○]/g, ' ')
     .replace(/\?\//g, '?!')
     .replace(/^(?:[)/\\]+(?:\s+|$))+/, '')
     .replace(/(?:(?:\s+|^)[(/\\]+)+$/, '')
@@ -141,12 +141,11 @@ export function cleanAndValidateOcrText(rawText) {
     if (ratio >= 0.4) return text;
   }
 
-  // Cyrillic requires at least 2 characters
-  const cyrMatches = text.match(/[\u0400-\u04FF]/g) || [];
-  if (cyrMatches.length >= 2) {
-    const ratio = cyrMatches.length / Math.max(1, text.replace(/\s/g, '').length);
-    if (ratio >= 0.4) return text;
-  }
+  // Russian balloons can use guillemets and one-letter words (e.g. «Я!»).
+  const cyr = [...text].filter(c => /\p{Script=Cyrillic}/u.test(c) && /\p{L}/u.test(c));
+  const cyrContentLength = text.replace(/[\s«»“”"'‘’.,!?…:;—–-]/gu, '').length;
+  if (cyr.length >= 2 && cyr.length / Math.max(1, cyrContentLength) >= 0.4) return text;
+  if (cyr.length === 1 && /^[«»“”"'‘’]*[АВИКОСУЯЭ][.!?…]*[«»“”"'‘’]*$/iu.test(text)) return text;
 
   if (text.length < 2) return null;
 

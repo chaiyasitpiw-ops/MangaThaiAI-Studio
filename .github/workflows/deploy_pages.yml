@@ -7,14 +7,20 @@ on:
       - "web_app/**"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
+      - "scripts/test_translation_speed.mjs"
+      - ".github/workflows/deploy_pages.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "web_app/**"
+      - "scripts/test_mobile_upgrade.cjs"
+      - "scripts/test_reader_reliability.cjs"
+      - "scripts/test_translation_speed.mjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  deployments: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
@@ -22,6 +28,9 @@ concurrency:
 
 jobs:
   verify:
+    permissions:
+      contents: read
+      deployments: read
     timeout-minutes: 12
     runs-on: ubuntu-24.04
     strategy:
@@ -66,11 +75,17 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
           node scripts/test_mobile_upgrade.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
+            node scripts/test_translation_speed.mjs
             python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs
           fi
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: verify
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

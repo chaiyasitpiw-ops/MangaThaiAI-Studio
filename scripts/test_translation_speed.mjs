@@ -33,6 +33,14 @@ for (const dialogue of ['I have no text messages', 'None of us knows', 'Empty yo
   assert.equal(isEmptyOcrText(dialogue), false, dialogue);
 }
 
+for (const dialogue of ['Да!', '«Да!»', '«Не сейчас.»', 'Я!', '«Я!»', 'Он сказал: «Нет».',
+  '他！', '行！', 'え？', 'We found 5,000 coins.']) {
+  assert.equal(cleanAndValidateOcrText(dialogue), dialogue, dialogue);
+}
+for (const noise of ['@#◆', '«»', 'Ъ', '«Я@!»']) {
+  assert.equal(cleanAndValidateOcrText(noise), null, noise);
+}
+
 const base = 'https://cdn.example.org/chap/343/';
 assert.deepEqual(uniqueChapterImageUrls([
   base + 'a.webp?v=5', base + 'b.webp?v=5', base + 'a.webp?v=5&quot;],&quot;width&quot;:[0,1532]',
