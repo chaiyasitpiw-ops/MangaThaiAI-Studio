@@ -24,7 +24,8 @@ import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
-import { getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
+import { loadedTesseractLanguage } from './translator-offline.js';
+import { loadedPaddleLanguage, getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
 import {
   getChapterTranslationStatus,
   getSeriesTranslationSummary,
@@ -97,6 +98,7 @@ function showUrlNotice(message = '') {
 let browserTabs = null;
 
 function flushLibraryRefreshNow() {
+  syncHeaderEngineStatus();
   clearTimeout(libraryRefreshTimer);
   libraryRefreshTimer = null;
   libraryDirtyWhileReading = false;
@@ -360,18 +362,22 @@ function syncGlobalControlsFromSettings() {
 
 function syncHeaderEngineStatus() {
   const s = getSettings();
-  const dot = document.getElementById('engineStatusDot');
-  const label = document.getElementById('engineStatusLabel');
-
-  if (s.geminiApiKey && s.engine !== 'offline') {
-    dot.className = 'engine-dot';
-    label.textContent = 'Gemini AI';
-  } else if (s.ocrEngine === 'tesseract') {
-    dot.className = 'engine-dot';
-    label.textContent = 'Classic OCR';
+  const gemini = s.engine === 'gemini';
+  const classic = s.ocrEngine === 'tesseract';
+  const loaded = classic ? loadedTesseractLanguage() : loadedPaddleLanguage();
+  const ocrName = classic ? 'Tesseract' : 'PaddleOCR';
+  const ocr = document.getElementById('homeOcrStatus');
+  const translation = document.getElementById('homeTranslationStatus');
+  if (gemini && s.geminiApiKey) {
+    ocr.textContent = 'อ่านข้อความจากภาพด้วย Gemini';
+    translation.textContent = 'แปลด้วย Gemini ออนไลน์ · ตั้งค่า API Key แล้ว';
   } else {
-    dot.className = 'engine-dot';
-    label.textContent = 'ONNX AI';
+    ocr.textContent = loaded
+      ? `อ่านข้อความบนเครื่องได้แล้ว (${ocrName} · ${loaded})`
+      : `อ่านข้อความบนเครื่องด้วย ${ocrName} · เตรียมโมเดลเมื่อใช้ครั้งแรก`;
+    translation.textContent = gemini
+      ? 'ยังไม่มี API Key ของ Gemini · ใช้โหมดแปลอัตโนมัติแทน'
+      : 'แปลไทยออนไลน์อัตโนมัติ · ไม่ต้องใส่ API Key';
   }
 }
 
@@ -571,7 +577,9 @@ function renderLibraryView(snapshot) {
 }
 
 async function refreshHomeAndLibrary() {
-  const seriesList = await getAllSeries();
+  const allSeries = await getAllSeries();
+  // Older versions seeded a demo with lastReadAt equal to createdAt.
+  const seriesList = allSeries.filter(s => !s.isDemo || s.lastReadAt > s.createdAt);
   const rail = document.getElementById('recentCoverRail');
   const gloSelect = document.getElementById('gloSeriesSelect');
   const heroSec = document.getElementById('heroContinueSection');
@@ -596,7 +604,7 @@ async function refreshHomeAndLibrary() {
 
   const quickLinksEl = document.getElementById('homeQuickLinks');
   if (quickLinksEl) {
-    quickLinksEl.style.display = seriesList.some((s) => !s.isDemo) ? 'none' : 'flex';
+    quickLinksEl.style.display = seriesList.length ? 'none' : 'flex';
   }
 
   if (!seriesList.length) {
@@ -613,10 +621,11 @@ async function refreshHomeAndLibrary() {
   }
 
   rail.innerHTML = '';
-  let heroPopulated = false;
+  heroTarget = null;
+  heroSec.style.display = 'none';
 
   for (const item of snapshot.seriesItems) {
-    const { series: ser, chapters, activeChapter: activeCh, summary } = item;
+    const { series: ser, activeChapter: activeCh, summary } = item;
     const chStatus = activeCh ? getChapterTranslationStatus(activeCh) : null;
     const badgeStatus = chStatus ? chStatus.status : summary.status;
     const badgeText = chStatus
@@ -626,9 +635,8 @@ async function refreshHomeAndLibrary() {
       : '0 ตอน';
     const coverSrc = ser.coverDataUrl || './assets/demo_page_1.jpg';
 
-    if (!heroPopulated) {
-      heroPopulated = true;
-      heroTarget = activeCh ? { series: ser, chapter: activeCh } : { series: ser, chapter: null };
+    if (!heroTarget && ser.lastReadAt && activeCh && activeCh.id === ser.lastChapterId) {
+      heroTarget = { series: ser, chapter: activeCh };
       if (heroSec) {
         heroSec.style.display = 'block';
         const ambient = document.getElementById('heroAmbientBg');
@@ -639,9 +647,7 @@ async function refreshHomeAndLibrary() {
         if (heroTitle) heroTitle.textContent = ser.title;
         const heroMeta = document.getElementById('heroMeta');
         if (heroMeta) {
-          if (!activeCh) {
-            heroMeta.textContent = `${chapters.length} ตอน`;
-          } else if (chStatus.isComplete) {
+          if (chStatus.isComplete) {
             heroMeta.textContent = `${activeCh.title} • ✅ แปลครบ ${chStatus.total} หน้าแล้ว`;
           } else if (chStatus.translated > 0) {
             heroMeta.textContent = `${activeCh.title} • ⏳ แปลแล้ว ${chStatus.translated}/${chStatus.total} หน้า (เหลือ ${chStatus.remaining} หน้า)`;
@@ -650,17 +656,17 @@ async function refreshHomeAndLibrary() {
           }
         }
       }
-      if (offlineCard) {
-        offlineCard.style.display = 'flex';
-        const thumb = document.getElementById('offlineCardThumb');
-        if (thumb) thumb.src = coverSrc;
-        const cnt = document.getElementById('offlineCardCount');
-        if (cnt) {
-          cnt.textContent = `แปลครบ ${snapshot.totals.doneChapters}/${snapshot.totals.totalChapters} ตอน · ${seriesList.length} เรื่อง`;
-        }
-        const sub = document.getElementById('offlineCardSub');
-        if (sub) sub.textContent = activeCh ? `อ่านต่อ · ${activeCh.title}` : 'เปิดคลังแปล';
+    }
+    if (item === snapshot.seriesItems[0] && offlineCard) {
+      offlineCard.style.display = 'flex';
+      const thumb = document.getElementById('offlineCardThumb');
+      if (thumb) thumb.src = coverSrc;
+      const cnt = document.getElementById('offlineCardCount');
+      if (cnt) {
+        cnt.textContent = `แปลครบ ${snapshot.totals.doneChapters}/${snapshot.totals.totalChapters} ตอน · ${seriesList.length} เรื่อง`;
       }
+      const sub = document.getElementById('offlineCardSub');
+      if (sub) sub.textContent = 'เปิดคลังแปล';
     }
 
     const card = document.createElement('button');
@@ -804,7 +810,7 @@ async function refreshGlossary() {
 
 // ─── LINK-ONLY CHAPTER LOADER (UNLIMITED PAGES & CHAPTERS) ───────────────────
 
-async function openChapterFromImageList(data, appendToSeriesId = null) {
+async function openChapterFromImageList(data, appendToSeriesId = null, readerOptions = {}) {
   const settings = getSettings();
   const total = data.images.length;
   setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
@@ -864,21 +870,22 @@ async function openChapterFromImageList(data, appendToSeriesId = null) {
     });
   }
 
-  await saveSeries({ ...series, lastChapterId: chapter.id, lastReadAt: Date.now() });
   setGlobalProgress(false);
   await refreshHomeAndLibrary();
   showToast(`โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
-  readerEditor.openChapter(series, chapter);
+  await readerEditor.openChapter(series, chapter, readerOptions);
 }
 
-async function handleFetchUrl(appendToSeriesId = null) {
+async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
   const urlInput = document.getElementById('homeUrlInput');
-  const rawUrl = urlInput.value.trim();
+  const raw = urlInput.value.trim();
+  const rawUrl = classifyOmniboxInput(raw).url || raw;
   const settings = getSettings();
-  const btn = document.getElementById('btnFetchUrl');
+  if (homeFetchPending) return;
 
   showUrlNotice('');
-  btn.disabled = true;
+  homeFetchPending = true;
+  syncHomeAction();
   setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 18);
 
   try {
@@ -888,7 +895,7 @@ async function handleFetchUrl(appendToSeriesId = null) {
       const nextHist = [rawUrl, ...prevHist.filter((u) => u !== rawUrl)].slice(0, 30);
       saveSettings({ searchHistory: nextHist });
     }
-    await openChapterFromImageList(data, appendToSeriesId);
+    await openChapterFromImageList(data, appendToSeriesId, readerOptions);
     urlInput.value = '';
   } catch (err) {
     setGlobalProgress(false);
@@ -898,7 +905,8 @@ async function handleFetchUrl(appendToSeriesId = null) {
       showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4200);
     }
   } finally {
-    btn.disabled = false;
+    homeFetchPending = false;
+    syncHomeAction();
   }
 }
 
@@ -963,6 +971,7 @@ function initSettingsUI() {
 
   document.getElementById('btnClearOcrCache')?.addEventListener('click', async () => {
     await clearOcrModelCache();
+    syncHeaderEngineStatus();
     await refreshOcrCacheInfo();
     showToast('ล้างแคชโมเดล OCR แล้ว (จะโหลดใหม่เมื่อแปลครั้งถัดไป)');
   });
@@ -1129,7 +1138,12 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
   });
 });
 
-document.getElementById('engineStatusChip').addEventListener('click', () => switchTab('settings'));
+document.getElementById('engineStatusChip').addEventListener('click', () => {
+  switchTab('settings');
+  const settings = document.querySelector('details.advanced-settings');
+  settings.open = true;
+  settings.scrollIntoView({ block: 'start' });
+});
 document.getElementById('btnGoSettingsFromTip')?.addEventListener('click', () => switchTab('settings'));
 document.getElementById('btnHomeSeeAll').addEventListener('click', () => switchTab('library'));
 document.getElementById('offlineLibraryCard')?.addEventListener('click', () => switchTab('library'));
@@ -1151,10 +1165,23 @@ document.getElementById('btnToggleTheme').addEventListener('click', () => {
   readerEditor.syncFromSettings?.();
 });
 
+let homeFetchPending = false;
+
+function syncHomeAction() {
+  const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
+  const btn = document.getElementById('btnFetchUrl');
+  btn.disabled = homeFetchPending || kind === 'empty';
+  btn.textContent = { empty: 'ค้นหา', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
+  document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
+}
+
+document.getElementById('homeUrlInput').addEventListener('input', syncHomeAction);
+
 function handleHomeOmniboxSubmit() {
   const input = document.getElementById('homeUrlInput');
   const raw = input?.value || '';
   const cls = classifyOmniboxInput(raw);
+  if (homeFetchPending || cls.kind === 'empty') return;
   if (cls.kind === 'search') {
     browserTabs?.openSearch(cls.query);
     return;
@@ -1163,7 +1190,7 @@ function handleHomeOmniboxSubmit() {
     browserTabs?.openUrl(cls.url);
     return;
   }
-  handleFetchUrl(null);
+  handleFetchUrl(null, { autoTranslateMissing: true });
 }
 
 document.getElementById('btnFetchUrl').addEventListener('click', handleHomeOmniboxSubmit);
@@ -1180,6 +1207,7 @@ document.getElementById('btnPasteUrl').addEventListener('click', async () => {
     const text = await navigator.clipboard.readText();
     if (text) {
       document.getElementById('homeUrlInput').value = text.trim();
+      syncHomeAction();
       showToast('วางลิงก์จากคลิปบอร์ดแล้ว');
     } else {
       showToast('ไม่มีข้อความในคลิปบอร์ด');
@@ -1227,10 +1255,17 @@ document.getElementById('btnSeriesAddLink').addEventListener('click', () => {
   document.getElementById('homeUrlInput').focus();
 });
 
-document.getElementById('btnOpenDemo').addEventListener('click', async () => {
-  const { series, chapter } = await ensureDemoChapter();
-  await refreshHomeAndLibrary();
-  readerEditor.openChapter(series, chapter);
+document.getElementById('btnOpenDemo').addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    const { series, chapter } = await ensureDemoChapter();
+    await readerEditor.openChapter(series, chapter);
+  } catch {
+    showToast('เปิดตัวอย่างไม่สำเร็จ กรุณาลองอีกครั้ง');
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 document.getElementById('btnAddGlossary').addEventListener('click', async () => {
@@ -1277,7 +1312,6 @@ document.getElementById('btnClearStorage').addEventListener('click', async () =>
   if (!confirm('ล้างมังงะและคลังคำแปลทั้งหมดในเครื่องนี้ใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
   await clearAllData();
   await clearImageCache().catch(() => {});
-  await ensureDemoChapter();
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();
@@ -1318,7 +1352,6 @@ if ('serviceWorker' in navigator) {
 async function boot() {
   initSettingsUI();
   navigator.storage?.persist?.().catch(() => {});
-  await ensureDemoChapter().catch((e) => console.warn('demo seed skipped:', e));
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();

@@ -952,8 +952,9 @@ export function createReaderEditor({
     document.body.classList.add('overlay-active');
     onOverlayVisibilityChanged?.();
 
-    await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
+    const openedSeries = await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
     if (generation !== state.readerGeneration) return;
+    state.series = openedSeries;
     onLibraryChanged?.();
 
     await renderReaderView();

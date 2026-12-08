@@ -1,5 +1,5 @@
-// MangaThai X — Offline-First Service Worker v7.5.0 (Decluttered UI + Smooth Natural Thai + 8 Translation Styles)
-const CACHE_NAME = 'mangathai-x-v7.5.0';
+// MangaThai X — Offline-First Service Worker v7.5.1
+const CACHE_NAME = 'mangathai-x-v7.5.1';
 const CORE_ASSETS = [
   './',
   './index.html',

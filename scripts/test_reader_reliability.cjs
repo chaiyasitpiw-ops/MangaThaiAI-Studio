@@ -110,19 +110,33 @@ async function main() {
       requestedImages.push(route.request().url());
       return route.fulfill({ path: 'web_app/assets/demo_page_1.jpg', headers: { 'Access-Control-Allow-Origin': '*' } });
     });
+    await importPage.route('**/js/translator-offline.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: `export function loadedTesseractLanguage(){return null}
+        export function inferLangFromUrl(){return 'en'}
+        export async function translatePageOffline(){return {bubbles:[{id:'fixture',xmin:10,ymin:10,xmax:80,ymax:80,thai:'ทดสอบ'}]}}`
+    }));
     await importPage.goto(appUrl);
+    assert.equal(await importPage.locator('#heroContinueSection').isVisible(), false);
+    assert.equal(await importPage.locator('#offlineLibraryCard').isVisible(), false);
+    assert.equal(await importPage.locator('#btnFetchUrl').isDisabled(), true);
+    await importPage.locator('#homeUrlInput').fill('ดวลเดือด');
+    assert.equal(await importPage.locator('#btnFetchUrl').innerText(), 'ค้นหา');
+    await importPage.locator('#homeUrlInput').fill('https://fixture-chapter.test');
+    assert.equal(await importPage.locator('#btnFetchUrl').innerText(), 'เปิดเว็บไซต์');
     await importPage.locator('#homeUrlInput').fill(chapterUrl);
+    assert.equal(await importPage.locator('#btnFetchUrl').innerText(), 'แปลตอนนี้');
     await importPage.locator('#btnFetchUrl').click();
-    await importPage.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('0/3'));
+    await importPage.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('3/3'));
     const savedChapter = await importPage.evaluate(async () => {
       const db = await import(new URL('js/db.js', location.href));
       const series = (await db.getAllSeries()).find(s => s.title === 'Fixture chapter 42');
       const chapter = await db.getChapter(series.lastChapterId);
       const pages = await db.getPagesByChapter(chapter.id);
-      return { ordered: pages.map(p => p.imageUrl), translated: pages.some(p => p.translated) };
+      return { ordered: pages.map(p => p.imageUrl), translated: pages.every(p => p.translated) };
     });
     assert.deepEqual(savedChapter.ordered, [1, 2, 3].map(i => `${imageOrigin}/page-${i}.jpg`));
-    assert.equal(savedChapter.translated, false);
+    assert.equal(savedChapter.translated, true);
     assert.ok(requestedImages.some(url => url.endsWith('/page-1.jpg')));
     const fullPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
@@ -164,7 +178,7 @@ async function main() {
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
     console.log('PASS: 21-page UI queue survives six consecutive transient page failures and recovers all 21');
-    console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; no automatic translation');
+    console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {
     await browser.close();

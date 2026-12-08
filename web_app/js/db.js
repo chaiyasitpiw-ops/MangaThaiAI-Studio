@@ -91,7 +91,7 @@ export async function saveSeries(series) {
     speakerGender: series.speakerGender || 'auto',
     createdAt: series.createdAt || now,
     updatedAt: now,
-    lastReadAt: series.lastReadAt || now,
+    lastReadAt: series.lastReadAt || 0,
     lastChapterId: series.lastChapterId || null,
     isDemo: Boolean(series.isDemo)
   };

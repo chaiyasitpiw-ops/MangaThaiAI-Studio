@@ -270,6 +270,10 @@ export async function getCachedModelInfo() {
   }
 }
 
+export function loadedPaddleLanguage() {
+  return currentRecSession && currentRecMeta ? OCR_MODEL_REGISTRY[currentRecLang]?.label : null;
+}
+
 export async function clearOcrModelCache() {
   memoryModelCache.clear();
   if (typeof caches !== 'undefined') {

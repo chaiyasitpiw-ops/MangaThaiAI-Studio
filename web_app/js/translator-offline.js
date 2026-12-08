@@ -25,6 +25,10 @@ let tesseractScriptPromise = null;
 let cachedWorker = null;
 let cachedLang = null;
 
+export function loadedTesseractLanguage() {
+  return cachedWorker ? cachedLang : null;
+}
+
 function loadTesseractScript() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
   if (tesseractScriptPromise) return tesseractScriptPromise;
