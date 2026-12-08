@@ -1703,18 +1703,20 @@ export function createReaderEditor({
     setChapterQueue(state.chapter.id, queueTicket);
   }
 
-  function scheduleQueueResume() {
+  function scheduleQueueResume(reconnected = false) {
     clearTimeout(retryTimer);
     if (!overlay.classList.contains('open') || !queueTicket || !navigator.onLine) return;
     if (!['quota', 'offline', 'running'].includes(queueTicket.reason)) return;
-    const delay = Math.max(0, queueTicket.until - Date.now());
+    const delay = queueTicket.reason === 'offline' && !reconnected
+      ? 15000
+      : Math.max(0, queueTicket.until - Date.now());
     retryTimer = setTimeout(() => {
       if (delay > 2147483647) return scheduleQueueResume();
       if (!state.queueRunning) translateAllPages();
     }, Math.min(delay, 2147483647));
   }
 
-  window.addEventListener('online', scheduleQueueResume);
+  window.addEventListener('online', () => scheduleQueueResume(true));
 
   async function translateAllPages(startIdx = 0) {
     if (state.queueRunning || !navigator.locks || !state.chapter) return runTranslationQueue(startIdx);
@@ -1801,9 +1803,10 @@ export function createReaderEditor({
         await translateSinglePage(idx, false);
       } catch (err) {
         if (!active()) return;
-        if (!navigator.onLine || err.status === 429 || err.code === 'API_KEY_INVALID' || /API_KEY_INVALID/i.test(err.message)) {
+        const connectionLost = !navigator.onLine || err.code === 'NETWORK_UNAVAILABLE';
+        if (connectionLost || err.status === 429 || err.code === 'API_KEY_INVALID' || /API_KEY_INVALID/i.test(err.message)) {
           if (err.status === 429) rememberQueue('quota', Date.now() + 1000 * (err.retryAfter || 60));
-          else rememberQueue(navigator.onLine ? 'key' : 'offline');
+          else rememberQueue(connectionLost ? 'offline' : 'key');
           state.cancelQueue = true;
           return;
         }

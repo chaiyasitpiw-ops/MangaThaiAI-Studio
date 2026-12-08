@@ -64,6 +64,7 @@ export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
     }
     return await response.json();
   } catch (err) {
+    if (err instanceof TypeError) err.code = 'NETWORK_UNAVAILABLE';
     if (controller.signal.aborted) throw Object.assign(new Error('เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด'), { code: 'TIMEOUT' });
     throw err;
   } finally {

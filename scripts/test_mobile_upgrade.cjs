@@ -120,7 +120,15 @@ async function main() {
     await page.locator('[data-tab="home"]').click();
     await page.locator('#btnHeroResume').click();
     await page.locator('#btnReaderTranslateAll').click();
-    await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
+    try {
+      await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
+    } catch (err) {
+      console.error('Queue after interruption', { successes, issue, state: await page.evaluate(() => ({
+        online: navigator.onLine, summary: document.getElementById('readerProgressSummary').textContent,
+        queue: localStorage.getItem('hanru.queue.queue'), subtitle: document.getElementById('readerSubtitle').textContent
+      })) });
+      throw err;
+    }
     assert.equal(successes,8);
     await page.close();
     page = await ctx.newPage();
