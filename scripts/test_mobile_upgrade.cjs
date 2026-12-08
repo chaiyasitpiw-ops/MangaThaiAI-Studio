@@ -24,11 +24,14 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
   const isWebKit = process.env.TEST_BROWSER === 'webkit';
-  const browser = await (isWebKit ? webkit : chromium).launch(isWebKit ? {} : {
-    executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox']
+  // An installed reader uses disk-backed storage. An ephemeral WebKit profile
+  // cannot persist IndexedDB blobs across the old and new app sessions.
+  const ctx = await (isWebKit ? webkit : chromium).launchPersistentContext('', {
+    executablePath: isWebKit ? undefined : process.env.CHROMIUM_PATH || undefined,
+    args: isWebKit ? [] : ['--no-sandbox'],
+    isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }
   });
   try {
-    const ctx = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
     await ctx.route(/^https:\/\/(?!generativelanguage\.googleapis\.com)/, route => route.abort());
     let page = await ctx.newPage();
     await page.goto(origin);
@@ -136,6 +139,6 @@ async function main() {
     const saved = await page.evaluate(async () => (await (await import('./js/db.js')).getPagesByChapter('queue')).map(p=>[p.bubbles[0].thai, p.imageBlob.size>0]));
     assert.deepEqual(saved, Array.from({length:20},(_,i)=>['แปลหน้า '+(i+1),true]));
     console.log('PASS upgrade, library, glossary, position, 429 deadline, key settings, 8+12 queue recovery, offline images and translations');
-  } finally { await browser.close(); server.close(); }
+  } finally { await ctx.close(); server.close(); }
 }
 main().catch(err=>{console.error(err);process.exit(1);});
