@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 12
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         browser: [chromium, webkit]
     steps:
@@ -73,8 +74,10 @@ jobs:
           PREVIOUS_WEB_APP: previous/web_app
         run: |
           export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
-          node scripts/test_mobile_upgrade.cjs
-          if [ "$TEST_BROWSER" = chromium ]; then
+          if [ "$TEST_BROWSER" = webkit ]; then
+            HANRU_WEBKIT_WINDOWED=1 xvfb-run -a node scripts/test_mobile_upgrade.cjs
+          else
+            node scripts/test_mobile_upgrade.cjs
             node scripts/test_translation_speed.mjs
             python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs

@@ -64,7 +64,7 @@ async function main() {
   const engine = isWebKit ? webkit : chromium;
   const profile = await mkdtemp(path.join(tmpdir(), 'hanru-upgrade-'));
   const contextOptions = { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
-    ...(isWebKit ? {} : { executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] }) };
+    ...(isWebKit ? { headless:process.env.HANRU_WEBKIT_WINDOWED !== '1' } : { executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] }) };
   async function openProfile() {
     // WebKit's nonpersistent Linux test context can reject IndexedDB Blobs even
     // though normal profiles can persist them. Keep the real legacy JPEG fixture.
