@@ -13,7 +13,8 @@ async function main() {
   const expectedImageHash = createHash('sha256').update(await readFile(path.join(previous, 'assets/demo_page_1.jpg'))).digest('hex');
   let root = previous;
   let ctx, successes = 0, issue = 'quota', retryAt = 0, fixtureError;
-  let networkCut = false, blockedRequests = 0;
+  let networkCut = false, blockedRequests = 0, interruptionAttempts = 0;
+  const providerReplies = [];
   const mime = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
     '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css' };
   const server = createServer(async (req, res) => {
@@ -29,6 +30,7 @@ async function main() {
       }).end(JSON.stringify(body));
       try {
         if (issue === 'quota') {
+          providerReplies.push(429);
           retryAt = Date.now() + 2000;
           issue = 'key';
           return send(429, {error:{message:'Quota'}}, {'Retry-After':'2'});
@@ -36,10 +38,12 @@ async function main() {
         if (issue === 'key') {
           assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
           issue = '';
+          providerReplies.push(400);
           return send(400, {error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}});
         }
         if (successes === 8 && issue !== 'restored') {
-          await ctx.setOffline(true);
+          // Drop the provider response before an offline event is emitted.
+          interruptionAttempts++;
           return res.destroy();
         }
         successes++;
@@ -162,21 +166,41 @@ async function main() {
     console.log('Pinned all images without claiming offline translation');
     await page.locator('#btnCloseReaderStatusSheet').click();
     await page.locator('#btnReaderTranslateAll').click();
-    await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
+    try {
+      await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
+    } catch (err) {
+      console.error('Provider fixture before transport test', { providerReplies, issue, successes });
+      throw fixtureError || err;
+    }
+    assert.deepEqual(providerReplies, [429, 400], 'Both quota and invalid-key responses must come from the local provider fixture');
     await page.locator('#btnReaderTranslateAll').click();
     await page.locator('#setGeminiKey').fill('replacement-test-key');
     await page.locator('#setGeminiKey').dispatchEvent('change');
     await page.locator('[data-tab="home"]').click();
     await page.locator('#btnHeroResume').click();
     await page.locator('#btnReaderTranslateAll').click();
-    await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
-    assert.equal(successes,8);
+    try {
+      await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
+    } catch (err) {
+      console.error('Queue after provider transport rejection', { providerReplies, successes, issue, interruptionAttempts,
+        state: await page.evaluate(() => ({
+          online: navigator.onLine, summary: document.getElementById('readerProgressSummary').textContent,
+          queue: localStorage.getItem('hanru.queue.queue')
+        }))
+      });
+      throw fixtureError || err;
+    }
+    assert.equal(successes, 8);
+    assert.ok(interruptionAttempts > 0, 'A mock provider request must actually lose transport');
+    assert.equal(await page.evaluate(() => navigator.onLine), true, 'Pause must precede the browser offline event');
+    console.log('Paused after eight pages despite navigator.onLine remaining true');
     if (isWebKit) {
       // The Playwright WebKit offline emulator rejects new-page navigations
       // before the service worker runs. Keep actual HTTP transport cut instead.
       await page.evaluate(() => localStorage.setItem('__hanruFixtureNetworkCut','1'));
       networkCut = true;
-      await ctx.setOffline(false);
+    } else {
+      await ctx.setOffline(true);
     }
     await page.close();
     page = await ctx.newPage();

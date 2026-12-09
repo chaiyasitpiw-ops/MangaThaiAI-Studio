@@ -81,6 +81,10 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
+  }).catch(err => {
+    // A transport failure can precede an offline event on mobile browsers.
+    if (err instanceof TypeError) err.code = 'NETWORK_UNAVAILABLE';
+    throw err;
   });
 
   if (!res.ok) {
