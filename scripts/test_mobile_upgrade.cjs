@@ -45,7 +45,7 @@ async function main() {
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
       const body = await readFile(path.join(root, file));
-      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'public, max-age=0, must-revalidate' });
+      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], "Content-Security-Policy": "connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'", 'Cache-Control': 'public, max-age=0, must-revalidate' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
   });
@@ -72,7 +72,7 @@ async function main() {
         return fetchFromBrowser(input, init);
       };
     });
-    await ctx.route(/^https:\/\//, route => route.abort());
+    // Keep browser HTTP and service-worker caches enabled throughout the test.
     let page = await ctx.newPage();
     await page.goto(origin);
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
