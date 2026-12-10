@@ -45,7 +45,7 @@ async function main() {
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
       const body = await readFile(path.join(root, file));
-      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'public, max-age=0, must-revalidate' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
   });
@@ -148,7 +148,9 @@ async function main() {
     assert.equal(successes,8);
     const cachedShell = await page.evaluate(async () => ({
       caches: await caches.keys(), index: !!await caches.match(new URL('index.html', location.href).href),
-      worker: navigator.serviceWorker.controller?.scriptURL
+      worker: navigator.serviceWorker.controller?.scriptURL,
+      shellKeys: await Promise.all((await caches.keys()).filter(k=>k.startsWith('hanru-v')).map(async k =>
+        (await (await caches.open(k)).keys()).map(r=>new URL(r.url).pathname)))
     }));
     assert.ok(cachedShell.index, 'Offline shell was not installed: ' + JSON.stringify(cachedShell));
     await page.close();
