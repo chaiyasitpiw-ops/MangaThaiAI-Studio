@@ -45,6 +45,7 @@ async function main() {
       const translated = {candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]};
       return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(translated));
     }
+    if (pathname === '/upgrade-check.html') return res.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html><title>Upgrade</title>');
     let file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
@@ -108,8 +109,12 @@ async function main() {
     // Close the old client so the next load also covers updates while the app is closed.
     await page.close();
     page = await ctx.newPage();
-    await page.goto(origin + '/fixture/upgrade.jpg');
-    await page.evaluate(async () => {
+    await page.goto(origin + '/index.html');
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    // Wait outside the document while its controller changes and the app reloads.
+    const upgradePage = await ctx.newPage();
+    await upgradePage.goto(origin + '/upgrade-check.html');
+    await upgradePage.evaluate(async () => {
       const reg = await navigator.serviceWorker.ready;
       await reg.update();
       const worker = reg.installing || reg.waiting;
@@ -120,6 +125,7 @@ async function main() {
         });
       });
     });
+    await upgradePage.close();
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('btnPinChapter'));
     await page.locator('#btnHeroResume').click();
