@@ -17,6 +17,8 @@ async function main() {
   let disconnected = false;
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
+    // Refuse every request during the outage, including navigation and static assets.
+    // WebKit's protocol-level offline mode can fail navigation before the worker runs.
     if (disconnected) return res.destroy();
     if (pathname.startsWith('/api/test-gemini/')) {
       if (issue === 'quota') {
@@ -31,7 +33,7 @@ async function main() {
       }
       if (successes === 8 && issue !== 'restored') {
         disconnected = true;
-        await ctx.setOffline(true);
+        if (!isWebKit) await ctx.setOffline(true);
         return res.destroy();
       }
       successes++;
@@ -151,11 +153,11 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('12 หน้า'));
     issue = 'restored';
     disconnected = false;
-    await ctx.setOffline(false);
+    if (!isWebKit) await ctx.setOffline(false);
     await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
     assert.equal(successes,20);
     disconnected = true;
-    await ctx.setOffline(true);
+    if (!isWebKit) await ctx.setOffline(true);
     await page.reload();
     await page.locator('#btnHeroResume').click();
     await page.locator('#readerProgressStrip').click();
