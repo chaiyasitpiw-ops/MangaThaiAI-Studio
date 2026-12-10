@@ -20,6 +20,10 @@ async function main() {
     // Refuse every request during the outage, including navigation and static assets.
     // WebKit's protocol-level offline mode can fail navigation before the worker runs.
     if (disconnected) return res.destroy();
+    if (pathname === '/api/worker-test-error') {
+      console.error('Service worker:', new URL(req.url, 'http://localhost').searchParams.get('message'));
+      return res.writeHead(204).end();
+    }
     if (pathname.startsWith('/api/test-gemini/')) {
       if (issue === 'quota') {
         retryAt = Date.now() + 2000;
@@ -44,7 +48,19 @@ async function main() {
     let file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
-      const body = await readFile(path.join(root, file));
+      let body = await readFile(path.join(root, file));
+      if (file === 'sw.js') {
+        // Worker installation errors otherwise surface only as a redundant worker.
+        const report = `const waitUntil = ExtendableEvent.prototype.waitUntil;
+          ExtendableEvent.prototype.waitUntil = function(work) {
+            return waitUntil.call(this, Promise.resolve(work).catch(async err => {
+              await fetch('/api/worker-test-error?message=' + encodeURIComponent(String(err)), {method:'POST'});
+              throw err;
+            }));
+          };
+`;
+        body = Buffer.concat([Buffer.from(report), body]);
+      }
       res.writeHead(200, { 'Content-Type': mime[path.extname(file)], "Content-Security-Policy": "connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'", 'Cache-Control': 'public, max-age=0, must-revalidate' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
