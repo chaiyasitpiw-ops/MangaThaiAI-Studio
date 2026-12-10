@@ -75,10 +75,12 @@ async function main() {
 
     await button.click();
     const partial = await waitForRequest(1);
-    await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble] }, { index: 1, ok: false }]);
+    const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
+    await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลได้ 1/3')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, false, false]);
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
+    assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);
 
     await button.click();
     const retry = await waitForRequest(2);
@@ -138,6 +140,69 @@ async function main() {
     assert.deepEqual(savedChapter.ordered, [1, 2, 3].map(i => `${imageOrigin}/page-${i}.jpg`));
     assert.equal(savedChapter.translated, true);
     assert.ok(requestedImages.some(url => url.endsWith('/page-1.jpg')));
+    await importPage.locator('#btnReaderClose').click();
+    await importPage.locator('#homeUrlInput').fill(chapterUrl + '?utm_source=share#page2');
+    await importPage.locator('#btnFetchUrl').click();
+    await importPage.waitForFunction(() => document.querySelector('#readerOverlay.open') && document.querySelector('#readerSubtitle').textContent.includes('3/3'));
+    assert.equal(await importPage.evaluate(async () => {
+      const db = await import('./js/db.js');
+      const [series] = await db.getAllSeries();
+      return (await db.getChaptersBySeries(series.id)).length;
+    }), 1);
+    await importPage.locator('#readerProgressStrip').click();
+    await importPage.locator('.status-tile-retry').first().click();
+    await importPage.waitForFunction(() => document.querySelector('.status-tile-retry')?.textContent === 'แปลหน้านี้ใหม่');
+    const vision = await importPage.evaluate(async () => {
+      const { translatePageWithGemini } = await import('./js/translator-gemini.js');
+      const { eraseWatermarksOnCanvas } = await import('./js/canvas-renderer.js');
+      const { polishThaiDialogue } = await import('./js/slang.js');
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 400;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, 320, 400);
+      ctx.fillStyle = 'black';
+      ctx.fillRect(36, 44, 48, 12);
+      ctx.fillRect(36, 85, 48, 12);
+      const image = await new Promise(resolve => canvas.toBlob(resolve));
+      const watermark = { xmin: 100, ymin: 100, xmax: 300, ymax: 150 };
+      const caption = { xmin: 100, ymin: 200, xmax: 300, ymax: 250, shape: 'transparent',
+        original: 'That night', thai: 'คืนนั้น' };
+      const complete = JSON.stringify({ bubbles: [caption], watermarks: [watermark] });
+      const replies = [
+        ['STOP', complete], ['MAX_TOKENS', complete], ['STOP', '{'],
+        ['STOP', '{"bubbles":[]}'], ['STOP', '{"bubbles":[],"noReadableText":true}']
+      ];
+      const realFetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url, options);
+        const [finishReason, text] = replies.shift();
+        return Promise.resolve(Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] }));
+      };
+      try {
+        const translate = () => translatePageWithGemini(image, { apiKey: 'fixture' });
+        const result = await translate();
+        const erased = eraseWatermarksOnCanvas(ctx, result.watermarks, canvas.width, canvas.height);
+        const errors = [];
+        for (let i = 0; i < 3; i++) {
+          try { await translate(); } catch (error) { errors.push(error.code); }
+        }
+        return { shape: result.bubbles[0].shape, thai: result.bubbles[0].thai, erased,
+          stampPixel: ctx.getImageData(60, 50, 1, 1).data[0],
+          captionPixel: ctx.getImageData(60, 90, 1, 1).data[0], errors,
+          blank: (await translate()).bubbles.length,
+          polite: polishThaiDialogue('ขอบคุณมากครับ', 'natural', false) };
+      } finally { window.fetch = realFetch; }
+    });
+    assert.equal(vision.shape, 'transparent');
+    assert.equal(vision.thai, 'คืนนั้น');
+    assert.equal(vision.erased, 1);
+    assert.ok(vision.stampPixel > 128);
+    assert.equal(vision.captionPixel, 0);
+    assert.deepEqual(vision.errors, Array(3).fill('OCR_RETRYABLE'));
+    assert.equal(vision.blank, 0);
+    assert.equal(vision.polite, 'ขอบคุณมากครับ');
     const fullPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
     });
@@ -148,12 +213,12 @@ async function main() {
       window.attempts=[]; window.resumedDraft=false;
       export async function translatePageOffline(src,opts) {
         const n=window.attempts.length;
-        const page=n<21?n:n-21;
+        const page=n<2 ? 0 : n<23 ? n-2 : n-22;
         window.attempts.push(page);
         const bubble={id:'fixture'+page,xmin:10,ymin:10,xmax:300,ymax:300,thai:'คำแปลภาษาไทย '+page};
-        if(n===0) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
-        if(n<6) throw Object.assign(new Error('HTTP 503'),{status:503});
-        if(n===21) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        if(n<2) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
+        if(page>0 && n<8) throw Object.assign(new Error('HTTP 503'),{status:503});
+        if(n===2) window.resumedDraft=opts.resume?.missing[0].id==='pending';
         return {bubbles:[bubble]};
       }
     `}));
@@ -165,19 +230,23 @@ async function main() {
       const series=await db.saveSeries({id:'whole',title:'Whole'});
       const chapter=await db.saveChapter({id:'whole',seriesId:series.id,pageCount:21});
       for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageUrl:new URL('assets/demo_page_1.jpg?page='+i,location.href).href});
-      const reader=createReaderEditor({showToast:()=>{}});
+      window.testMessages=[];
+      const reader=createReaderEditor({showToast:m=>window.testMessages.push(m)});
       await reader.openChapter(series,chapter);
     });
+    await fullPage.locator('#btnReaderTranslateAll').click();
+    await fullPage.waitForFunction(() => document.querySelector('#readerEta')?.textContent.includes('หน้า 1 ยังแปลไม่ครบ') || window.testMessages.some(m => m.includes('หยุดที่หน้า 1')));
+    assert.deepEqual(await fullPage.evaluate(() => window.attempts), [0, 0]);
     await fullPage.locator('#btnReaderTranslateAll').click();
     await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('21/21'));
     const coverage=await fullPage.evaluate(async()=>{
       const db=await import(new URL('js/db.js',location.href));
       return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
     });
-    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5]);
+    assert.deepEqual(coverage.attempts,[0,0,...Array.from({length:21},(_,i)=>i),1,2,3,4,5]);
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
-    console.log('PASS: 21-page UI queue survives six consecutive transient page failures and recovers all 21');
+    console.log('PASS: partial page pauses and resumes its draft; 21-page queue recovers all five transient network errors');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {

@@ -5,6 +5,8 @@
 
 import {
   getAllSeries,
+  findSavedChapter,
+  importChapter,
   getChaptersBySeries,
   saveSeries,
   deleteSeries,
@@ -828,55 +830,15 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
     } catch {}
   }
 
-  let series = null;
-  if (appendToSeriesId) {
-    const all = await getAllSeries();
-    series = all.find((s) => s.id === appendToSeriesId) || null;
-  }
-
-  if (!series) {
-    const all = await getAllSeries();
-    series = all.find((s) => !s.isDemo && s.title === (data.seriesTitle || data.title)) || null;
-  }
-
-  if (!series) {
-    series = await saveSeries({
-      title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
-      coverDataUrl,
-      sourceLang: document.getElementById('homeLangSelect').value,
-      tone: document.getElementById('homeToneSelect').value
-    });
-  } else if (coverDataUrl && !series.coverDataUrl) {
-    series = await saveSeries({ ...series, coverDataUrl });
-  }
-
-  const chapter = await saveChapter({
-    seriesId: series.id,
-    title: data.title || `ตอนใหม่ (${total} หน้า)`,
-    sourceUrl: data.sourceUrl || '',
-    coverUrl: data.coverUrl || '',
-    nextChapterUrl: data.nextChapterUrl || '',
-    prevChapterUrl: data.prevChapterUrl || '',
-    pageCount: total,
-    translatedCount: 0
-  });
-
-  setGlobalProgress(true, `กำลังบันทึก ${total} หน้าลงคิวอ่าน...`, 75);
-  for (let i = 0; i < total; i++) {
-    await savePage({
-      chapterId: chapter.id,
-      index: i,
-      imageBlob: null,
-      imageUrl: data.images[i],
-      referer: data.referer || '',
-      bubbles: [],
-      translated: false
-    });
-  }
-
+  const { series, chapter, reused } = await importChapter(data, {
+    title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
+    coverDataUrl,
+    sourceLang: document.getElementById('homeLangSelect').value,
+    tone: document.getElementById('homeToneSelect').value
+  }, appendToSeriesId);
   setGlobalProgress(false);
   await refreshHomeAndLibrary();
-  showToast(`โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
+  showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
   await readerEditor.openChapter(series, chapter, readerOptions);
 }
 
@@ -893,6 +855,14 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
   setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 18);
 
   try {
+    const saved = await findSavedChapter(rawUrl);
+    if (saved) {
+      setGlobalProgress(false);
+      await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
+      urlInput.value = '';
+      showToast('เปิดตอนเดิมจากคลังแล้ว');
+      return;
+    }
     const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
     if (rawUrl) {
       const prevHist = Array.isArray(getSettings().searchHistory) ? getSettings().searchHistory : [];

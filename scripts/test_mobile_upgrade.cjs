@@ -126,6 +126,9 @@ async function main() {
       });
     });
     await upgradePage.close();
+    // The old shell can still have a controllerchange reload pending. Open a fresh client.
+    await page.close();
+    page = await ctx.newPage();
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('btnPinChapter'));
     await page.locator('#btnHeroResume').click();

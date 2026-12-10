@@ -243,6 +243,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
       seriesTitle: 'มังงะจากลิงก์ภาพ',
       title: directImgs.length > 1 ? `ตอนจากลิงก์ (${directImgs.length} หน้า)` : 'ภาพมังงะจากลิงก์',
       sourceUrl: directImgs[0],
+      importSource: directImgs.join('\n'),
       images: uniqueChapterImageUrls(directImgs),
       referer: new URL(directImgs[0]).origin + '/'
     };

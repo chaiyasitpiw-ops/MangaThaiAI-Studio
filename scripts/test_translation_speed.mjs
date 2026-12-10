@@ -507,6 +507,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(isValidTranslatedBubble({ original: '안녕', thai: 'สวัสดี 안녕' }), false);
   assert.equal(isValidTranslatedBubble({ original: 'What are you doing?', thai: 'What are you doing?' }), false);
   assert.equal(isValidTranslatedBubble({ original: 'Hi', thai: '' }), false);
+  assert.equal(isValidTranslatedBubble({ original: 'RUN', thai: 'RUN' }), false);
 
   // 11e. Worker /extract title grouping (Asura vs Fixture) + /translate English scanlation suppression
   const prevFetch = globalThis.fetch;

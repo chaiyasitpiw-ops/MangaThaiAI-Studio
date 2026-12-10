@@ -15,6 +15,7 @@ export function createCloudPagePlan(requestPages, reply) {
     return {
       page,
       bubbles: valid ? result.bubbles : null,
+      watermarks: valid && Array.isArray(result.watermarks) ? result.watermarks : null,
       reason: valid ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
     };
   });
@@ -34,10 +35,8 @@ export function isValidTranslatedBubble(bubble) {
 
   const orig = String(bubble?.original || '').trim();
   if (!orig || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(orig)) return false;
-  const origLetters = orig.match(/[a-zA-Z]/g) || [];
-  if (origLetters.length < 3) return true;
-  if (/^[A-Z0-9._\-+:%/]+$/.test(orig)) return true;
-  return false;
+  if (thai.trim() !== orig) return false;
+  return !/[a-zA-Z]/.test(orig) || /^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(orig);
 }
 
 export function retryAfterSeconds(value) {

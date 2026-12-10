@@ -80,9 +80,9 @@ export async function getSeries(id) {
   return tx('series', 'readonly', (s) => s.get(id));
 }
 
-export async function saveSeries(series) {
+function seriesRecord(series) {
   const now = Date.now();
-  const record = {
+  return {
     id: series.id || uid('ser'),
     title: series.title || 'มังงะไม่มีชื่อ',
     coverDataUrl: series.coverDataUrl || '',
@@ -95,6 +95,10 @@ export async function saveSeries(series) {
     lastChapterId: series.lastChapterId || null,
     isDemo: Boolean(series.isDemo)
   };
+}
+
+export async function saveSeries(series) {
+  const record = seriesRecord(series);
   await tx('series', 'readwrite', (s) => s.put(record));
   return record;
 }
@@ -132,12 +136,13 @@ export async function getChapter(id) {
   return tx('chapters', 'readonly', (s) => s.get(id));
 }
 
-export async function saveChapter(chapter) {
+function chapterRecord(chapter) {
   const now = Date.now();
-  const record = {
+  return {
     id: chapter.id || uid('ch'),
     seriesId: chapter.seriesId,
     title: chapter.title || 'ตอนที่ 1',
+    importKey: chapter.importKey || '',
     sourceUrl: chapter.sourceUrl || '',
     coverUrl: chapter.coverUrl || '',
     nextChapterUrl: chapter.nextChapterUrl || '',
@@ -148,8 +153,77 @@ export async function saveChapter(chapter) {
     createdAt: chapter.createdAt || now,
     updatedAt: now
   };
+}
+
+export async function saveChapter(chapter) {
+  const record = chapterRecord(chapter);
   await tx('chapters', 'readwrite', (s) => s.put(record));
   return record;
+}
+
+// Keep routing fragments and chapter/language query parameters. Strip only known tracking and reader position.
+export function chapterSourceKey(raw) {
+  if (!raw) return '';
+  try {
+    return raw.trim().split(/\r?\n/).map(line => {
+      const url = new URL(line.trim());
+      if (!['http:', 'https:'].includes(url.protocol)) return '';
+      for (const name of [...url.searchParams.keys()]) {
+        if (/^(?:utm_.+|fbclid|gclid)$/i.test(name)) url.searchParams.delete(name);
+      }
+      if (/^#(?:page[-=]?)?\d+$/i.test(url.hash)) url.hash = '';
+      if (url.pathname !== '/') url.pathname = url.pathname.replace(/\/$/, '');
+      return url.href;
+    }).join('\n');
+  } catch { return ''; }
+}
+
+function matchingChapter(chapters, key) {
+  if (!key) return null;
+  return chapters.filter(ch => (ch.importKey || chapterSourceKey(ch.sourceUrl)) === key)
+    .sort((a,b) => b.translatedCount - a.translatedCount || b.updatedAt - a.updatedAt)[0];
+}
+
+export async function findSavedChapter(raw) {
+  const ch = matchingChapter(await tx('chapters', 'readonly', s => s.getAll()), chapterSourceKey(raw));
+  if (!ch) return null;
+  const series = await getSeries(ch.seriesId);
+  return series && { series, chapter: ch };
+}
+
+// Search again under the write lock so simultaneous imports cannot create two copies.
+export async function importChapter(data, seriesDefaults, preferredId) {
+  const key = chapterSourceKey(data.importSource || data.sourceUrl);
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction(['chapters','series','pages'], 'readwrite');
+    const chapters = tr.objectStore('chapters');
+    const seriesStore = tr.objectStore('series');
+    const seriesRequest = seriesStore.getAll();
+    const chapterRequest = chapters.getAll();
+    let result;
+    chapterRequest.onsuccess = () => {
+      const saved = matchingChapter(chapterRequest.result, key);
+      const all = seriesRequest.result;
+      const owner = saved && all.find(s => s.id === saved.seriesId);
+      if (owner) {
+        result = { series: owner, chapter: saved, reused: true };
+        return;
+      }
+      const series = all.find(s => s.id === preferredId)
+        || all.find(s => !s.isDemo && s.title === seriesDefaults.title)
+        || seriesRecord(seriesDefaults);
+      if (!series.coverDataUrl) series.coverDataUrl = seriesDefaults.coverDataUrl;
+      seriesStore.put(series);
+      const chapter = chapterRecord({ ...data, seriesId: series.id, importKey: key, pageCount: data.images.length });
+      chapters.add(chapter);
+      const pages = tr.objectStore('pages');
+      data.images.forEach((imageUrl,index) => pages.add(pageRecord({chapterId:chapter.id, imageUrl, index, referer:data.referer})));
+      result = { series, chapter, reused: false };
+    };
+    tr.oncomplete = () => resolve(result);
+    tr.onabort = () => reject(tr.error || new Error('บันทึกตอนไม่สำเร็จ'));
+  });
 }
 
 const QUEUE_PREFIX = 'hanru.queue.';
@@ -201,8 +275,8 @@ export async function getPage(id) {
   return tx('pages', 'readonly', (s) => s.get(id));
 }
 
-export async function savePage(page) {
-  const record = {
+function pageRecord(page) {
+  return {
     id: page.id || uid('pg'),
     chapterId: page.chapterId,
     index: page.index ?? 0,
@@ -219,6 +293,10 @@ export async function savePage(page) {
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()
   };
+}
+
+export async function savePage(page) {
+  const record = pageRecord(page);
   if (page.id && !record.imageBlob) {
     await updateStoredPage(page.id, existing => ({ ...record, imageBlob: existing?.imageBlob || null }));
   } else {

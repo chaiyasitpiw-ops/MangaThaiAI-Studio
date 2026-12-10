@@ -22,6 +22,14 @@ def fix(t):
     if t.isupper() and lang == 'en': t = t.capitalize()
     return t
 
+def is_site_stamp(text):
+    return bool(re.fullmatch(
+        r'(?:(?:read(?: more)?(?: at| on)?|visit)\s+)?'
+        r'(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*'
+        r'\.(?:com|net|org|io|me|xyz|co|to)(?:/\S*)?',
+        text.strip(), re.IGNORECASE))
+
+
 def translate(t):
     for _ in range(3):
         try:
@@ -60,19 +68,24 @@ def ocr_image(img):
 pages = []
 for idx, u in enumerate(urls):
     bubbles = []
+    watermarks = []
     try:
         r = requests.get(u, headers={'Referer': referer, 'User-Agent': 'Mozilla/5.0'}, timeout=40)
         r.raise_for_status()
         img = Image.open(io.BytesIO(r.content)).convert('RGB')
         W, H = img.size
         for i, b in enumerate(ocr_image(img)):
+            box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
+                   'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
+            if is_site_stamp(b['text']):
+                watermarks.append(box)
+                continue
             th = translate(b['text'])
             if not th or not re.search(r'[\u0e00-\u0e7f]', th):
                 raise ValueError('Thai translation incomplete on this page')
-            bubbles.append({'id': f'gh_{idx}_{i}', 'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
-                'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000),
+            bubbles.append({'id': f'gh_{idx}_{i}', **box,
                 'original': b['text'], 'thai': th, 'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
-        pages.append({'index': idx, 'ok': True, 'bubbles': bubbles})
+        pages.append({'index': idx, 'ok': True, 'bubbles': bubbles, 'watermarks': watermarks})
     except Exception as e:
         pages.append({'index': idx, 'ok': False, 'error': str(e)[:120], 'bubbles': []})
     print(f'page {idx+1}/{len(urls)}: {len(bubbles)} bubbles', flush=True)

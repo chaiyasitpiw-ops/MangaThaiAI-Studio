@@ -297,7 +297,7 @@ export async function clearOcrModelCache() {
 
 // ─── TEXT NORMALIZATION, WATERMARK & NOISE FILTERING (PURE) ──────────────────
 
-function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
+export function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
   const clean = String(text || '').trim();
   const compact = clean.replace(/\s+/g, '');
   if (!compact) return false;
@@ -1377,6 +1377,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const hB = line.y1 - line.y0;
       const vertOverlap = Math.min(g.y1, line.y1) - Math.max(g.y0, line.y0);
       const horizGap = line.x0 - g.x1;
+      if (g.lines.some(l => l.isSmallSfx) || line.isSmallSfx) continue;
       const midLum = (g.bgLum + line.bgLum) / 2;
       if (
         vertOverlap >= 0.50 * Math.min(hA, hB) &&
@@ -1416,6 +1417,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
     let bestGap = Infinity;
     for (let i = vGroups.length - 1; i >= 0; i--) {
       const g = vGroups[i];
+      if (g.lines.some(l => l.isSmallSfx) || item.lines.some(l => l.isSmallSfx)) continue;
       const gapY = item.y0 - g.y1;
       if (gapY > Math.max(g.lineH, item.lineH) * 1.45) {
         continue;
@@ -1430,7 +1432,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const horizOverlap = Math.max(0, Math.min(g.x1, item.x1) - Math.max(g.x0, item.x0));
       const cxA = (g.x0 + g.x1) / 2;
       const cxB = (item.x0 + item.x1) / 2;
-      const xAligned = horizOverlap >= 0.18 * Math.min(wA, wB) || Math.abs(cxA - cxB) <= Math.max(wA, wB) * 0.58;
+      const xAligned = horizOverlap >= 0.4 * Math.min(wA, wB) || Math.abs(cxA - cxB) <= refH * 0.75;
       if (!xAligned) continue;
       if (Math.abs(g.bgLum - item.bgLum) >= 55) continue;
       if (hasHorizontalDivider(imgData, imgW, imgH, Math.min(g.x0, item.x0), g.y1, item.y0, Math.max(g.x1, item.x1), g.bgLum)) {
@@ -1934,6 +1936,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
   const slices = buildSmartSlices(img);
   const pageGroups = [];
   const pageWatermarks = [];
+  let detectedText = false;
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
     if (sIdx > 0) await yieldToMain();
@@ -1955,6 +1958,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
 
       const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession);
       if (!rawDetBoxes.length) continue;
+      detectedText = true;
       await yieldToMain();
 
       sliceImgData = sctx.getImageData(0, 0, imgW, h);
@@ -2130,6 +2134,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
     .filter((w) => w.xmax > w.xmin + 2 && w.ymax > w.ymin + 2);
 
   const regions = resolveBubbleCollisions(normalized);
+  if (detectedText && !regions.length && !watermarks.length) {
+    throw Object.assign(new Error('พบข้อความแต่ยังอ่านไม่ออก'), { code: 'OCR_RETRYABLE' });
+  }
   return { regions, watermarks, width: imgW, height: imgH };
 }
 

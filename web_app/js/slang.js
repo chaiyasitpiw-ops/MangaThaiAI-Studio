@@ -392,7 +392,14 @@ export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false) 
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
-  if (isLlmOutput) {
+  if (isLlmOutput || tone === 'natural') {
+    // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
+    if (tone === 'natural' && !isLlmOutput) {
+      t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')
+        .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้น')
+        .replace(/ฉันคิดว่าบางที/g, 'บางที')
+        .replace(/โปรดรอสักครู่/g, 'รอสักครู่นะ');
+    }
     for (const [pattern, replacement] of LLM_SAFE_SMOOTH_RULES) {
       t = t.replace(pattern, replacement);
     }
