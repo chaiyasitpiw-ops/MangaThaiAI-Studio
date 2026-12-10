@@ -26,23 +26,80 @@ const CORE_ASSETS = [
 const assetUrls = CORE_ASSETS.map(asset => new URL(asset, self.registration.scope).href);
 const shellUrl = new URL('index.html', self.registration.scope).href;
 
+// Keep the small application bundle in a single committed IndexedDB record.
+// An offline launch can then load every module from the same installed build.
+let shellDatabase;
+let installedAssets;
+function openShellDatabase() {
+  if (!shellDatabase) shellDatabase = new Promise((resolve, reject) => {
+    const request = indexedDB.open('hanru-app-shell', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('releases');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return shellDatabase;
+}
+
+async function loadInstalledAssets() {
+  if (!installedAssets) {
+    const db = await openShellDatabase();
+    installedAssets = await new Promise((resolve, reject) => {
+      const request = db.transaction('releases').objectStore('releases').get(CACHE_NAME);
+      request.onsuccess = () => resolve(request.result?.assets);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  return installedAssets;
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    for (const url of assetUrls) {
+    const assets = {};
+    await Promise.all(assetUrls.map(async url => {
       const response = await fetch(url, { cache: 'reload' });
       if (!response.ok) throw new Error('Missing app asset: ' + url);
-      await cache.put(url, response);
-    }
-    if (!(await cache.match(shellUrl))) throw new Error('Offline shell missing at ' + shellUrl + '; cached: ' + (await cache.keys()).map(r => r.url).join(', '));
+      const headers = new Headers(response.headers);
+      headers.delete('content-encoding');
+      headers.delete('content-length');
+      assets[url] = { headers: [...headers], body: await response.arrayBuffer() };
+    }));
+    const db = await openShellDatabase();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('releases', 'readwrite');
+      tx.objectStore('releases').put({ assets, installedAt: Date.now() }, CACHE_NAME);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
     await self.skipWaiting();
   })());
 });
+
+async function pruneOlderShells() {
+  const db = await openShellDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('releases', 'readwrite');
+    const store = tx.objectStore('releases');
+    const current = store.get(CACHE_NAME);
+    current.onsuccess = () => {
+      if (!current.result) return;
+      const records = store.openCursor();
+      records.onsuccess = () => {
+        const cursor = records.result;
+        if (!cursor) return;
+        if (cursor.value.installedAt < current.result.installedAt) cursor.delete();
+        cursor.continue();
+      };
+    };
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(k => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k)).map(k => caches.delete(k)));
+    await pruneOlderShells();
     await self.clients.claim();
   })());
 });
@@ -58,13 +115,11 @@ self.addEventListener('fetch', (event) => {
     (url.pathname === new URL(self.registration.scope).pathname || url.pathname === new URL(shellUrl).pathname);
   if (isShell || assetUrls.includes(url.href)) {
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
       const key = isShell ? shellUrl : url.href;
-      const stored = await cache.match(key);
-      if (stored) return stored;
-      const response = await fetch(req);
-      if (response.ok) await cache.put(key, response.clone());
-      return response;
+      const assets = await loadInstalledAssets();
+      const asset = assets?.[key];
+      if (!asset) return fetch(req);
+      return new Response(asset.body, { headers: asset.headers });
     })());
     return;
   }

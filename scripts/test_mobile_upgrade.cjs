@@ -168,13 +168,11 @@ async function main() {
       throw err;
     }
     assert.equal(successes,8);
-    const cachedShell = await page.evaluate(async () => ({
-      caches: await caches.keys(), index: !!await caches.match(new URL('index.html', location.href).href),
-      worker: navigator.serviceWorker.controller?.scriptURL,
-      shellKeys: await Promise.all((await caches.keys()).filter(k=>k.startsWith('hanru-v')).map(async k =>
-        (await (await caches.open(k)).keys()).map(r=>new URL(r.url).pathname)))
-    }));
-    assert.ok(cachedShell.index, 'Offline shell was not installed: ' + JSON.stringify(cachedShell));
+    const offlineShell = await page.evaluate(async () => {
+      const res = await fetch('./index.html', {cache: 'no-store'});
+      return res.ok && (await res.text()).includes('id="btnPinChapter"');
+    });
+    assert.ok(offlineShell, 'The updated reader shell must be available during the outage');
     await page.close();
     page = await ctx.newPage();
     await page.goto(origin);
