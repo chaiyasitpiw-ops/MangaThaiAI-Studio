@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v7.6.0
-const CACHE_NAME = 'hanru-v7.6.0';
+// Hanru — Offline-First Service Worker v7.6.1
+const CACHE_NAME = 'hanru-v7.6.1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -23,24 +23,23 @@ const CORE_ASSETS = [
   './assets/demo_page_1.jpg'
 ];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
-  );
-  self.skipWaiting();
+const assetUrls = CORE_ASSETS.map(asset => new URL(asset, self.registration.scope).href);
+const shellUrl = new URL('index.html', self.registration.scope).href;
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(assetUrls.map(url => new Request(url, { cache: 'reload' })));
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
-          .map((k) => caches.delete(k))
-      )
-    )
-  );
-  self.clients.claim();
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k)).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -48,6 +47,18 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Serve the shell and modules from the same installed release, even on cold offline launches.
+  const isShell = req.mode === 'navigate' &&
+    (url.pathname === new URL(self.registration.scope).pathname || url.pathname === new URL(shellUrl).pathname);
+  if (isShell || assetUrls.includes(url.href)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const response = await cache.match(isShell ? shellUrl : url.href);
+      return response || fetch(req);
+    })());
+    return;
+  }
 
   const isApi =
     url.hostname.includes('generativelanguage.googleapis.com') ||
@@ -81,7 +92,7 @@ self.addEventListener('fetch', (event) => {
             caches.open(CACHE_NAME).then((c) => c.put(req, copy));
           }
           return res;
-        }).catch(() => cached);
+        }).catch(() => cached || Response.error());
       })
     );
     return;
@@ -97,7 +108,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./index.html')))
+        .catch(async () => (await caches.match(req)) || Response.error())
     );
   }
 });

@@ -146,6 +146,11 @@ async function main() {
       throw err;
     }
     assert.equal(successes,8);
+    const cachedShell = await page.evaluate(async () => ({
+      caches: await caches.keys(), index: !!await caches.match(new URL('index.html', location.href).href),
+      worker: navigator.serviceWorker.controller?.scriptURL
+    }));
+    assert.ok(cachedShell.index, 'Offline shell was not installed: ' + JSON.stringify(cachedShell));
     await page.close();
     page = await ctx.newPage();
     await page.goto(origin);
