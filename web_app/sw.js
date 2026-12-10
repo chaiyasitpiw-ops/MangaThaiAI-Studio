@@ -29,7 +29,12 @@ const shellUrl = new URL('index.html', self.registration.scope).href;
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(assetUrls.map(url => new Request(url, { cache: 'reload' })));
+    await Promise.all(assetUrls.map(async url => {
+      const response = await fetch(url, { cache: 'reload' });
+      if (!response.ok) throw new Error('Missing app asset: ' + url);
+      await cache.put(url, response);
+    }));
+    if (!(await cache.match(shellUrl))) throw new Error('Offline app shell was not stored');
     await self.skipWaiting();
   })());
 });
@@ -54,8 +59,12 @@ self.addEventListener('fetch', (event) => {
   if (isShell || assetUrls.includes(url.href)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
-      const response = await cache.match(isShell ? shellUrl : url.href);
-      return response || fetch(req);
+      const key = isShell ? shellUrl : url.href;
+      const stored = await cache.match(key);
+      if (stored) return stored;
+      const response = await fetch(req);
+      if (response.ok) await cache.put(key, response.clone());
+      return response;
     })());
     return;
   }
