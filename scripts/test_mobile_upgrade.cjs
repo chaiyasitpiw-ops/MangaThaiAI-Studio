@@ -11,8 +11,34 @@ async function main() {
   let root = previous;
   const mime = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
     '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css' };
+  let successes = 0;
+  let issue = 'quota';
+  let retryAt = 0;
+  let disconnected = false;
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (disconnected) return res.destroy();
+    if (pathname.startsWith('/api/test-gemini/')) {
+      if (issue === 'quota') {
+        retryAt = Date.now() + 2000;
+        issue = 'key';
+        return res.writeHead(429, {'Retry-After': '2'}).end(JSON.stringify({error:{message:'Quota'}}));
+      }
+      if (issue === 'key') {
+        assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
+        issue = '';
+        return res.writeHead(400).end(JSON.stringify({error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}));
+      }
+      if (successes === 8 && issue !== 'restored') {
+        disconnected = true;
+        await ctx.setOffline(true);
+        return res.destroy();
+      }
+      successes++;
+      const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
+      const translated = {candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]};
+      return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(translated));
+    }
     let file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
@@ -32,7 +58,19 @@ async function main() {
     isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }
   });
   try {
-    await ctx.route(/^https:\/\/(?!generativelanguage\.googleapis\.com)/, route => route.abort());
+    // WebKit's service worker may bypass Playwright request interception.
+    // Redirect only the provider address in the test page to our HTTP fixture.
+    await ctx.addInitScript(() => {
+      const fetchFromBrowser = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.origin === 'https://generativelanguage.googleapis.com') {
+          return fetchFromBrowser('/api/test-gemini' + url.pathname + url.search, init);
+        }
+        return fetchFromBrowser(input, init);
+      };
+    });
+    await ctx.route(/^https:\/\//, route => route.abort());
     let page = await ctx.newPage();
     await page.goto(origin);
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -88,30 +126,6 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('20/20'));
     assert.doesNotMatch(await page.locator('#offlineImageStatus').innerText(),/ฉบับแปลออฟไลน์ได้/);
     await page.locator('#btnCloseReaderStatusSheet').click();
-    let successes = 0;
-    let issue = 'quota';
-    let retryAt = 0;
-    await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
-      const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Expose-Headers':'Retry-After'};
-      if (route.request().method() === 'OPTIONS') return route.fulfill({status:204,headers});
-      if (issue === 'quota') {
-        retryAt = Date.now() + 2000;
-        issue = 'key';
-        return route.fulfill({status:429,headers:{...headers,'Retry-After':'2'},json:{error:{message:'Quota'}}});
-      }
-      if (issue === 'key') {
-        assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
-        issue = '';
-        return route.fulfill({status:400,headers,json:{error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}});
-      }
-      if (successes === 8 && issue !== 'restored') {
-        await ctx.setOffline(true);
-        return route.abort();
-      }
-      successes++;
-      const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
-      return route.fulfill({headers,json:{candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]}});
-    });
     await page.locator('#btnReaderTranslateAll').click();
     await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
     await page.locator('#btnReaderTranslateAll').click();
@@ -136,9 +150,11 @@ async function main() {
     await page.locator('#btnHeroResume').click();
     await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('12 หน้า'));
     issue = 'restored';
+    disconnected = false;
     await ctx.setOffline(false);
     await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
     assert.equal(successes,20);
+    disconnected = true;
     await ctx.setOffline(true);
     await page.reload();
     await page.locator('#btnHeroResume').click();
