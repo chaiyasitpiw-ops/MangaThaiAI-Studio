@@ -1,11 +1,13 @@
-// Hanru — Offline-First Service Worker v7.8.0
-const CACHE_NAME = 'hanru-v7.8.0';
+// Hanru — Offline-First Service Worker v7.9.0
+const CACHE_NAME = 'hanru-v7.9.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/app.css',
   './js/db.js',
+  './js/background-jobs.js',
+  './js/library-backup.js',
   './js/slang.js',
   './js/scene-language.js',
   './js/canvas-renderer.js',
@@ -176,4 +178,27 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => (await caches.match(req)) || Response.error())
     );
   }
+});
+
+self.addEventListener('push', event => {
+  let d = {};
+  try { d = event.data.json(); } catch {}
+  const done = Number(d.done) || 0, total = Number(d.total) || 0;
+  const complete = total > 0 && done === total;
+  event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : 'Hanru ได้ผลแปลเบื้องหลังแล้ว', {
+    body: `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
+    tag: 'hanru-'+d.job, data: {chapter: String(d.chapter || '')}
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const chapter = event.notification.data?.chapter || '';
+  const url = new URL('./', self.registration.scope);
+  url.searchParams.set('hanruChapter',chapter);
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({type:'window'});
+    const win = wins.find(w => w.url.startsWith(self.registration.scope));
+    if (win) { await win.focus(); win.postMessage({type:'hanru-open',chapter}); }
+    else await self.clients.openWindow(url.href);
+  })());
 });

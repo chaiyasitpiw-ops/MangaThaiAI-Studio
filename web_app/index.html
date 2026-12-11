@@ -65,7 +65,7 @@
         <div class="hero-cover-stage">
           <div class="hero-card-back" aria-hidden="true">
             <span class="hero-back-letter">H</span>
-            <small>Hanru<br>AI Reader</small>
+            <small>Hanru</small>
           </div>
           <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
         </div>
@@ -75,7 +75,7 @@
             <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
             <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
           </div>
-          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ">
+          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ"><span>อ่านต่อ</span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
           </button>
         </div>
@@ -83,7 +83,7 @@
 
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <label class="home-input-label" for="homeUrlInput">ค้นหาชื่อเรื่องหรือวางลิงก์ตอน</label>
+        <label class="home-input-label" for="homeUrlInput">วางลิงก์ตอน</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ชื่อเรื่องหรือลิงก์">
@@ -122,15 +122,16 @@
         </div>
 
         <div class="home-engine-status" role="status"><span id="homeOcrStatus"></span><span id="homeTranslationStatus"></span></div>
-        <div id="homeQuickLinks" class="quick-links">
+        <div id="homeQuickLinks"><details><summary>ตัวอย่างสำหรับทดลองอ่าน</summary>
           <span class="quick-links-label">ทดสอบด่วน:</span>
           <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
-          <button id="btnOpenDemo" class="link-pill">ลองอ่านตัวอย่าง</button>
+          <button id="btnOpenDemo" class="link-pill">ลองอ่านตัวอย่าง</button></details>
         </div>
 
         <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
       </section>
 
+      <p id="backgroundNotice" role="status" hidden></p>
       <!-- Offline Library Shortcut Card -->
       <button id="offlineLibraryCard" class="offline-shortcut-card" style="display:none" type="button">
         <img id="offlineCardThumb" class="offline-shortcut-thumb" src="./assets/demo_page_1.jpg" alt="">
@@ -159,6 +160,12 @@
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
 
+      <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
+        <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
+        <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
+        <input type="file" id="backupFile" accept=".hanru" hidden>
+        <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">กู้คืนตอนใหม่</button>
+      </details>
       <!-- Translation Archive Summary Dashboard -->
       <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
         <div class="lib-stat-grid">
@@ -374,7 +381,9 @@
           </div>
 
           <div style="margin-top:14px;">
-            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลบนคลาวด์ฟรี (Actions)</label>
+            <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
+            <p>งานเบื้องหลังส่งลิงก์ภาพไปยัง GitHub Actions และบันทึกผลแปลในสาขา results ของโปรเจกต์สาธารณะ บน iPhone ให้เปิด Hanru จากหน้าจอโฮมเพื่อรับการแจ้งเตือน</p>
+            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลเบื้องหลัง (สิทธิ์ Actions write และ Contents read)</label>
             <input id="setGhToken" type="password" class="text-input" placeholder="github_pat_...">
           </div>
 
@@ -466,6 +475,7 @@
           <div id="readerSubtitle" class="reader-subtitle">แปลแล้ว 0/1 หน้า (0%) • หน้า 1/1</div>
         </div>
         <div class="reader-top-actions">
+          <button id="btnBackgroundJob" class="mini-btn">แปลเบื้องหลัง</button>
           <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
         </div>
       </div>

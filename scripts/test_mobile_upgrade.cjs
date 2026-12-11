@@ -194,6 +194,22 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('อ่านฉบับแปลออฟไลน์ได้'));
     const saved = await page.evaluate(async () => (await (await import('./js/db.js')).getPagesByChapter('queue')).map(p=>[p.bubbles[0].thai, p.imageBlob.size>0]));
     assert.deepEqual(saved, Array.from({length:20},(_,i)=>['แปลหน้า '+(i+1),true]));
+    if (!isWebKit) {
+      await ctx.grantPermissions(['notifications'], {origin});
+      const cdp = await ctx.newCDPSession(page);
+      const registration = new Promise(resolve => cdp.on('ServiceWorker.workerRegistrationUpdated', event => {
+        const item = event.registrations.find(r=>r.scopeURL === origin+'/');
+        if (item) resolve(item.registrationId);
+      }));
+      await cdp.send('ServiceWorker.enable');
+      await cdp.send('ServiceWorker.deliverPushMessage', {origin,registrationId:await registration,
+        data:JSON.stringify({job:'fixture',chapter:'queue',done:20,total:20})});
+      await page.waitForFunction(async()=>{
+        const reg = await navigator.serviceWorker.ready;
+        const notifications = await reg.getNotifications({tag:'hanru-fixture'});
+        return notifications.some(n=>n.title==='Hanru แปลเสร็จแล้ว' && n.data.chapter==='queue');
+      });
+    }
     console.log('PASS upgrade, library, glossary, position, 429 deadline, key settings, 8+12 queue recovery, offline images and translations');
   } finally { await ctx.close(); server.close(); }
 }

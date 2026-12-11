@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       job_id: { description: 'job id', required: true }
+      push_box: { description: 'Encrypted notification envelope', required: false, default: '' }
       images: { description: 'JSON array of image URLs', required: true }
       referer: { description: 'referer', required: false, default: '' }
       lang: { description: 'source language', required: false, default: 'en' }
@@ -19,7 +20,7 @@ jobs:
       - name: Install OCR
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-rus
           pip install -q pytesseract pillow requests
       - name: Translate
         env:
@@ -27,14 +28,12 @@ jobs:
           IMAGES: ${{ github.event.inputs.images }}
           REFERER: ${{ github.event.inputs.referer }}
           LANG_KEY: ${{ github.event.inputs.lang }}
-        run: python scripts/translate_chapter.py
-      - name: Publish result (text + coordinates only)
-        run: |
-          mv results /tmp/results_out
-          git config user.name "mangathai-bot"; git config user.email "bot@users.noreply.github.com"
-          git fetch origin results || true
-          if git rev-parse --verify origin/results >/dev/null 2>&1; then git checkout -B results origin/results; else git checkout --orphan results; git rm -rf . >/dev/null 2>&1 || true; fi
-          mkdir -p results; cp /tmp/results_out/*.json results/
-          git add results
-          git commit -m "result ${{ github.event.inputs.job_id }}"
-          git push origin results
+        run: timeout 22m python scripts/translate_chapter.py
+      - name: Publish translation result
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+          PUSH_BOX: ${{ inputs.push_box }}
+          IMAGES: ${{ inputs.images }}
+        run: python scripts/hanru_job.py publish

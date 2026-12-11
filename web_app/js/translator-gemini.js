@@ -219,10 +219,12 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     if (y + h >= imgH) break;
   }
 
-  const allBubbles = [];
-  const allMarks = [];
-  const unknown = [];
-  for (let i = 0; i < slices.length; i++) {
+  const version = JSON.stringify(['gemini-strip', imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
+  const prior = options.resume?.version === version ? options.resume : null;
+  const allBubbles = [...(prior?.ready || [])];
+  const allMarks = [...(prior?.watermarks || [])];
+  const unknown = [...(prior?.missing || [])];
+  for (let i = prior?.nextSlice || 0; i < slices.length; i++) {
     const { y, h } = slices[i];
     onProgress?.(`กำลังแปลช่วงที่ ${i + 1}/${slices.length}...`);
     const b64 = canvasSliceToBase64(img, y, h, 1150);
@@ -244,6 +246,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
       const isDup = allBubbles.some((prev) => iou(prev, mapped) > 0.45);
       if (!isDup) allBubbles.push(mapped);
     }
+    await options.onCheckpoint?.({ version, ready: [...allBubbles], missing: [...unknown], watermarks: [...allMarks], nextSlice: i + 1 });
   }
 
   const missing = unknown.filter(region => !allBubbles.some(b => iou(b, region) > 0.45));

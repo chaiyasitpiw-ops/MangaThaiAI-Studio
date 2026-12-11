@@ -4,12 +4,15 @@ import requests
 from PIL import Image
 import pytesseract
 
-TESS = {'en': 'eng', 'ko': 'kor', 'ja': 'jpn', 'zh': 'chi_sim', 'auto': 'eng'}
+TESS = {'en': 'eng', 'ko': 'kor', 'ja': 'jpn', 'zh': 'chi_sim', 'ru': 'rus', 'auto': 'eng'}
 job, lang = os.environ['JOB_ID'], os.environ.get('LANG_KEY', 'en')
+lang = {'kr': 'ko', 'jp': 'ja', 'cn': 'zh'}.get(lang, lang)
 referer = os.environ.get('REFERER', '')
+if not re.fullmatch(r'[a-zA-Z0-9_-]{1,76}', job):
+    raise ValueError('Invalid job ID')
 urls = json.loads(os.environ['IMAGES'])
 tess = TESS.get(lang, 'eng')
-SL = {'en': 'en', 'ko': 'ko', 'ja': 'ja', 'zh': 'zh-CN', 'auto': 'auto'}.get(lang, 'en')
+SL = {'en': 'en', 'ko': 'ko', 'ja': 'ja', 'zh': 'zh-CN', 'ru': 'ru', 'auto': 'auto'}.get(lang, 'en')
 
 def good(t):
     t = t.strip()
@@ -66,6 +69,17 @@ def ocr_image(img):
     return out
 
 pages = []
+os.makedirs('results', exist_ok=True)
+output = f'results/{job}.json'
+
+
+def checkpoint():
+    with open(output + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump({'job': job, 'pages': pages, 'total': len(urls)}, f, ensure_ascii=False)
+    os.replace(output + '.tmp', output)
+
+
+checkpoint()
 for idx, u in enumerate(urls):
     bubbles = []
     watermarks = []
@@ -88,8 +102,5 @@ for idx, u in enumerate(urls):
         pages.append({'index': idx, 'ok': True, 'bubbles': bubbles, 'watermarks': watermarks})
     except Exception as e:
         pages.append({'index': idx, 'ok': False, 'error': str(e)[:120], 'bubbles': []})
+    checkpoint()
     print(f'page {idx+1}/{len(urls)}: {len(bubbles)} bubbles', flush=True)
-
-os.makedirs('results', exist_ok=True)
-with open(f'results/{job}.json', 'w', encoding='utf-8') as f:
-    json.dump({'job': job, 'pages': pages}, f, ensure_ascii=False)

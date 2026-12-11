@@ -5,6 +5,8 @@
 
 import {
   getAllSeries,
+  getChapter,
+  getSeries,
   findSavedChapter,
   importChapter,
   getChaptersBySeries,
@@ -24,6 +26,7 @@ import {
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
+import { collectBackground } from './background-jobs.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { loadedTesseractLanguage } from './translator-offline.js';
@@ -493,7 +496,7 @@ function renderLibraryView(snapshot) {
       const card = document.createElement('div');
       card.className = 'archive-chapter-card';
       card.innerHTML = `
-        <img class="archive-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+        <img class="archive-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(series.title)}">
         <div class="archive-body">
           <div class="archive-top-row">
             <span class="archive-series">${escapeHtml(series.title)}</span>
@@ -559,7 +562,7 @@ function renderLibraryView(snapshot) {
       libCard.className = 'bookshelf-card';
       libCard.innerHTML = `
         <div class="cover-thumb-wrap" style="cursor:pointer;">
-          <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+          <img class="cover-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(series.title)}">
           <span class="cover-badge status-${summary.status}">${badgeLabel}</span>
           <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
           <div class="cover-progress-strip"><div class="cover-progress-fill is-${summary.status}" style="width:${summary.pct}%;"></div></div>
@@ -679,7 +682,7 @@ async function refreshHomeAndLibrary() {
     card.className = 'cover-card';
     card.innerHTML = `
       <div class="cover-thumb-wrap">
-        <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
+        <img class="cover-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(ser.title)}">
         <span class="cover-badge status-${badgeStatus}">${badgeText}</span>
         <div class="cover-progress-strip"><div class="cover-progress-fill is-${badgeStatus}" style="width:${chStatus ? chStatus.pct : summary.pct}%;"></div></div>
       </div>
@@ -978,6 +981,16 @@ function initSettingsUI() {
     }
   });
 
+  const notify = document.getElementById('backgroundNotify');
+  notify.checked = Boolean(s.backgroundNotify);
+  notify.onchange = async () => {
+    saveSettings({backgroundNotify:notify.checked});
+    if (!notify.checked) return;
+    if (!('Notification' in window)) return showToast('อุปกรณ์นี้ยังรับการแจ้งเตือนไม่ได้ บน iPhone ให้เพิ่มแอปไปที่หน้าจอโฮม');
+    try {
+      if (await Notification.requestPermission() !== 'granted') showToast('เปิดสิทธิ์แจ้งเตือนในตั้งค่าของอุปกรณ์เพื่อรับผลเมื่อปิดแอป');
+    } catch { showToast('เปิดสิทธิ์แจ้งเตือนไม่สำเร็จ'); }
+  };
   document.getElementById('setGhToken').value = s.ghToken || '';
   document.getElementById('setGhToken').addEventListener('change', (e) => {
     saveSettings({ ghToken: e.target.value.trim() });
@@ -1339,3 +1352,71 @@ boot();
 // Global safety net: never let a stray error freeze the UI
 window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); e.preventDefault(); });
 window.addEventListener('error', (e) => console.warn('error', e.message));
+
+let pendingBackup = null;
+const backupFile = document.getElementById('backupFile');
+const backupStatus = document.getElementById('restorePreview');
+const confirmRestore = document.getElementById('restoreConfirm');
+document.getElementById('exportLibrary').onclick = async () => {
+  try {
+    const { exportLibrary } = await import('./library-backup.js');
+    const url = URL.createObjectURL(await exportLibrary());
+    const a = document.createElement('a');
+    a.href = url; a.download = 'Hanru-' + new Date().toISOString().slice(0,10) + '.hanru';
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) { backupStatus.textContent = err.message; }
+};
+document.getElementById('importLibrary').onclick = () => backupFile.click();
+backupFile.onchange = async () => {
+  const file = backupFile.files[0];
+  if (!file) return;
+  pendingBackup = null; confirmRestore.hidden = true;
+  try {
+    const { readLibraryBackup, restoreLibrary } = await import('./library-backup.js');
+    const data = await readLibraryBackup(file);
+    const count = await restoreLibrary(data, true);
+    pendingBackup = data;
+    backupStatus.textContent = `เพิ่ม ${count} ตอน · ซ้ำ ${data.chapters.length - count} ตอน · เก็บตอนเดิมไว้`;
+    confirmRestore.hidden = false;
+  } catch (err) { backupStatus.textContent = err.message; }
+  backupFile.value = '';
+};
+confirmRestore.onclick = async () => {
+  if (!pendingBackup || confirmRestore.disabled) return;
+  confirmRestore.disabled = true;
+  try {
+    const { restoreLibrary } = await import('./library-backup.js');
+    const count = await restoreLibrary(pendingBackup);
+    pendingBackup = null; confirmRestore.hidden = true;
+    backupStatus.textContent = `กู้คืนแล้ว ${count} ตอน`;
+    await refreshHomeAndLibrary();
+  } catch (err) { backupStatus.textContent = err.message; }
+  finally { confirmRestore.disabled = false; }
+};
+
+async function openNotificationChapter(id) {
+  const chapter = id && await getChapter(id);
+  if (chapter) {
+    const series = await getSeries(chapter.seriesId);
+    if (series) await readerEditor.openChapter(series,chapter);
+  }
+}
+const pollJobs = () => collectBackground().catch(() => {});
+pollJobs();
+setInterval(pollJobs,20000);
+window.addEventListener('online',pollJobs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollJobs(); });
+window.addEventListener('hanru-job-ended', async e => {
+  const notice = document.getElementById('backgroundNotice');
+  notice.hidden = false;
+  notice.textContent = e.detail.expired ? 'ยังไม่ได้ผลแปลจากคลาวด์ เปิดตอนเพื่อลองใหม่' : 'รับผลแปลเบื้องหลังแล้ว';
+  await refreshHomeAndLibrary();
+});
+navigator.serviceWorker?.addEventListener('message', async e => {
+  if (e.data?.type === 'hanru-open') {
+    await pollJobs();
+    await openNotificationChapter(e.data.chapter);
+  }
+});
+const fromNotification = new URL(location.href).searchParams.get('hanruChapter');
+if (fromNotification) pollJobs().then(() => openNotificationChapter(fromNotification));

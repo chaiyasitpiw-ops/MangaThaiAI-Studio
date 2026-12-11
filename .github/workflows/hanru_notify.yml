@@ -1,0 +1,19 @@
+name: Hanru completion notification
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: {description: 'Hanru job', required: true}
+permissions:
+  contents: write
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pywebpush==2.0.3
+      - name: Prepare secure channel and deliver notification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: python scripts/hanru_job.py notify

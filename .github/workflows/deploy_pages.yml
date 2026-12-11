@@ -7,6 +7,7 @@ on:
       - "web_app/**"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
+      - "scripts/test_background_reader.cjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
 
@@ -72,6 +73,7 @@ jobs:
           if [ "$TEST_BROWSER" = chromium ]; then
             python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs
+            node scripts/test_background_reader.cjs
           fi
   deploy:
     needs: verify

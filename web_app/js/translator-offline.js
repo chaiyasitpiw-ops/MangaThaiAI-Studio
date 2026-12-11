@@ -957,6 +957,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
   }
 
+  await meta.checkpoint?.(results);
   if (!pendingTexts.length) return results;
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
@@ -1024,6 +1025,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           results[pendingIndices[index]] = polished;
           setTranslationCache(pendingCacheKeys[index], polished);
         });
+        await meta.checkpoint?.(results);
       } else {
         remainingAfterAi.push(...group);
       }
@@ -1063,10 +1065,12 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[pendingIndices[index]] = polished;
       setTranslationCache(pendingCacheKeys[index], polished);
     });
+    await meta.checkpoint?.(results);
   });
 
   await mapLimited(fallback, 2, async ({ index, text }) => {
     results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta);
+    await meta.checkpoint?.(results);
   });
 
   return results;
@@ -1102,7 +1106,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   } = options;
 
   const meta = {
-    force, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
+    force, onCheckpoint: options.onCheckpoint, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
     seriesTitle: (seriesTitle || titleHint || '').trim(),
     chapterTitle: (chapterTitle || '').trim(),
     speakerGender: speakerGender || 'auto'
@@ -1385,7 +1389,17 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   const positions = outstanding.map(b => scene.indexOf(b));
   const phrases = outstanding.map(b => b.original);
   if (phrases.length) onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
-  const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext, { ...meta, scene, positions });
+  const checkpoint = meta.onCheckpoint && (async results => {
+    const done = [...ready, ...input.filter(b => cleanForOrig(b.thai, b.original))];
+    const missing = [];
+    outstanding.forEach((b,i) => {
+      if (cleanForOrig(results[i], b.original)) done.push({ ...b, thai: results[i] });
+      else missing.push(b);
+    });
+    await meta.onCheckpoint({version, ready: done, missing, watermarks});
+  });
+  const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext,
+    { ...meta, scene, positions, checkpoint });
   const byRegion = new Map();
   for (const [i, bubble] of outstanding.entries()) {
     let value = translated[i];
