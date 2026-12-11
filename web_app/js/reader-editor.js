@@ -16,6 +16,10 @@ import {
   saveChapter,
   saveSeries,
   getGlossary,
+  getVoicePairs,
+  saveVoicePair,
+  rememberSpokenExamples,
+  applyNameToSeries,
   saveGlossaryEntry,
   getCachedTranslationCount,
   clearTranslationCaches,
@@ -43,6 +47,7 @@ import {
 } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
+import { applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { TONE_PRESETS } from './slang.js';
 
 function triggerDownload(blob, filename) {
@@ -128,6 +133,7 @@ export function createReaderEditor({
     // Editor state
     editingPageIndex: -1,
     editingBubbles: [],
+    voices: [],
     selectedBubbleId: null,
     regionScanMode: false,
     activeTranslatingPageIndex: -1,
@@ -848,6 +854,18 @@ export function createReaderEditor({
       else if (item.status === 'error') lbl.textContent = '⚠️ ลองใหม่';
       else lbl.textContent = '📄 รอแปล';
       tile.appendChild(lbl);
+      const flagged = (state.pages[item.index]?.bubbles || []).filter(b => meaningChecks(b.original, b.thai).length);
+      if (flagged.length) {
+        const check = document.createElement('button');
+        check.className = 'mini-btn';
+        check.textContent = `ตรวจความหมาย ${flagged.length} จุด`;
+        check.onclick = e => {
+          e.stopPropagation();
+          closeStatusSheet();
+          openBubbleEditor(item.index, flagged[0].id);
+        };
+        tile.appendChild(check);
+      }
 
       tile.addEventListener('click', () => {
         closeStatusSheet();
@@ -1582,7 +1600,7 @@ export function createReaderEditor({
       await ensurePageImage(page);
       if (!isCurrent()) return false;
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
-      const glossary = await getGlossary(series?.id);
+      const [glossary, voices] = await Promise.all([getGlossary(series.id), getVoicePairs(series.id)]);
       if (!isCurrent()) return false;
 
       const prevContext = [];
@@ -1604,7 +1622,7 @@ export function createReaderEditor({
           sourceLang: series?.sourceLang || settings.sourceLang,
           tone: getActiveTone(),
           speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
-          glossary,
+          glossary, voices,
           prevContext,
           onProgress: (msg) => {
             if (!isCurrent()) return;
@@ -1622,7 +1640,7 @@ export function createReaderEditor({
           chapterTitle: chapter?.title || '',
           tone: getActiveTone(),
           speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
-          glossary,
+          glossary, voices, readingMode: modeSelect.value,
           prevContext: prevContext.slice(-8),
           workerUrl: settings.workerUrl,
           ocrEngine: settings.ocrEngine || 'paddle',
@@ -1660,11 +1678,13 @@ export function createReaderEditor({
       if (!result.bubbles.length && page.translated && page.bubbles?.length) {
         throw Object.assign(new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้'), { code: 'THAI_INCOMPLETE' });
       }
+      preservePreviousReadings(result.bubbles, page.bubbles || []);
       const updated = { ...page, updatedAt: Date.now(), bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
         ocrVersion: CURRENT_OCR_VERSION,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini ? 'gemini' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
+      await rememberSpokenExamples(series.id, result.bubbles);
       if (!isCurrent()) return false;
       state.pageErrors.delete(page.id);
       Object.assign(page, updated, { imageBlob: page.imageBlob || updated.imageBlob });
@@ -1899,12 +1919,19 @@ export function createReaderEditor({
 
   // ─── INTERACTIVE BUBBLE EDITOR ───────────────────────────────────────────
 
-  async function openBubbleEditor(pageIdx) {
+  async function openBubbleEditor(pageIdx, selectedId = null) {
     const page = state.pages[pageIdx];
     if (!page) return;
+    edOverlay.classList.remove('reading-comparison');
+    edReview.hidden = true;
+    reviewSession = null;
     state.editingPageIndex = pageIdx;
     state.editingBubbles = JSON.parse(JSON.stringify(page.bubbles || []));
-    state.selectedBubbleId = state.editingBubbles[0]?.id || null;
+    for (const b of page.translationDraft?.missing || []) {
+      if (!state.editingBubbles.some(old => old.id === b.id)) state.editingBubbles.push({ ...b });
+    }
+    state.selectedBubbleId = selectedId || state.editingBubbles[0]?.id || null;
+    state.voices = await getVoicePairs(state.series.id);
     state.regionScanMode = false;
     document.getElementById('btnEdRegionScan').classList.remove('accent');
 
@@ -2035,13 +2062,25 @@ export function createReaderEditor({
     }
     edEmpty.style.display = 'none';
     edForm.style.display = 'flex';
-    if (edOriginalText) {
-      if (b.original && b.original.trim()) {
-        edOriginalText.textContent = `ต้นฉบับ: ${b.original.trim()}`;
-        edOriginalText.style.display = 'block';
-      } else {
-        edOriginalText.style.display = 'none';
-      }
+    edOriginalText.style.display = 'block';
+    edOriginalText.value = b.original || '';
+    edRole.value = b.role || 'auto';
+    edSpeaker.value = b.speaker || '';
+    edListener.value = b.listener || '';
+    const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
+    if (edRegister.dataset.pair !== pairKey) {
+      edRegister.value = state.voices.find(p => p.speaker === b.speaker && p.listener === b.listener)?.register || '';
+      edRegister.dataset.pair = pairKey;
+    }
+    updateMeaning(b);
+    const previous = previousReading(b);
+    edCompare.hidden = !previous;
+    const score = b.languageReview;
+    document.getElementById('edReviewHistory').textContent = score?.current === b.thai && score.original === b.original
+      ? `คะแนนที่บันทึก · ความหมาย ${score.currentScores[0]}/5 · น้ำเสียง ${score.currentScores[1]}/5` : '';
+    if (reviewSession && (reviewSession.b !== b || reviewSession.current !== b.thai)) {
+      reviewSession = null;
+      edReview.hidden = true;
     }
     edText.value = b.thai || '';
     edShape.value = b.shape || 'ellipse';
@@ -2098,6 +2137,7 @@ export function createReaderEditor({
       try {
         const page = state.pages[state.editingPageIndex];
         const glossary = await getGlossary(state.series?.id);
+        const regionContext = state.editingBubbles.map(sceneLine).slice(-6);
         const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
         let found;
         if (useGemini) {
@@ -2107,7 +2147,7 @@ export function createReaderEditor({
             sourceLang: state.series?.sourceLang || settings.sourceLang,
             tone: getActiveTone(),
             speakerGender: state.series?.speakerGender || settings.speakerGender || 'auto',
-            glossary
+            glossary, prevContext: regionContext, voices: state.voices
           });
         } else {
           const { retranslateRegionOffline } = await import('./translator-offline.js');
@@ -2117,7 +2157,7 @@ export function createReaderEditor({
             titleHint: `${state.series?.title || ''} ${state.chapter?.title || ''}`.trim(),
             tone: getActiveTone(),
             speakerGender: state.series?.speakerGender || settings.speakerGender || 'auto',
-            glossary,
+            glossary, prevContext: regionContext, voices: state.voices,
             workerUrl: settings.workerUrl,
             ocrEngine: settings.ocrEngine || 'paddle'
           });
@@ -2752,11 +2792,18 @@ export function createReaderEditor({
   document.getElementById('btnEditorSave').addEventListener('click', async () => {
     const page = state.pages[state.editingPageIndex];
     if (!page) return;
-    page.bubbles = state.editingBubbles;
+    const draft = page.translationDraft;
+    preservePreviousReadings(state.editingBubbles, page.bubbles || []);
+    page.bubbles = draft ? state.editingBubbles.filter(isValidTranslatedBubble) : state.editingBubbles;
+    if (draft) {
+      const missing = state.editingBubbles.filter(b => !isValidTranslatedBubble(b));
+      page.translationDraft = missing.length ? { ...draft, missing, ready: page.bubbles } : null;
+    }
     page.updatedAt = Date.now();
     page.translated = !page.translationDraft?.missing?.length && page.bubbles.length > 0 && page.bubbles.every(isValidTranslatedBubble);
     if (page.translationDraft) page.translationDraft.ready = page.bubbles.filter(isValidTranslatedBubble);
     await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
+    await rememberSpokenExamples(state.series.id, page.bubbles);
     await saveReadingProgress();
     edOverlay.classList.remove('open');
     const canvas = document.getElementById(`readerCanvas_${state.editingPageIndex}`);
@@ -2823,10 +2870,138 @@ export function createReaderEditor({
     showToast('บันทึกรูป PNG เรียบร้อย!');
   });
 
+  const edCompare = document.getElementById('edCompare');
+  const edReview = document.getElementById('edReview');
+  let reviewSession = null;
+  function previousReading(b) {
+    const saved = state.pages[state.editingPageIndex]?.bubbles?.find(p => p.id === b.id);
+    const previous = saved?.thai !== b.thai && saved?.thai ? saved.thai : b.previousThai;
+    return previous && previous !== b.thai && b.thai ? previous : '';
+  }
+  edCompare.onclick = async () => {
+    const b = selectedBubble();
+    const previous = b && previousReading(b);
+    if (!previous) return;
+    const firstIsNew = Math.random() < 0.5;
+    reviewSession = { b, current: b.thai, firstIsNew };
+    const variants = firstIsNew ? [b.thai, previous] : [previous, b.thai];
+    edReview.replaceChildren();
+    const pos = state.editingBubbles.indexOf(b);
+    const context = document.createElement('p');
+    context.textContent = state.editingBubbles.slice(Math.max(0, pos - 1), pos + 2).map(sceneLine).join(' / ');
+    edReview.appendChild(context);
+    const scores = [];
+    for (const [i, text] of variants.entries()) {
+      const line = document.createElement('p');
+      line.textContent = (i ? 'B · ' : 'A · ') + text;
+      edReview.appendChild(line);
+      const fields = [];
+      for (const axis of ['ความหมายตรงต้นฉบับ', 'ฟังเป็นเสียงของตัวละคร']) {
+        const label = document.createElement('label');
+        const select = document.createElement('select');
+        select.add(new Option('เลือกคะแนน', ''));
+        for (let n = 1; n <= 5; n++) select.add(new Option(String(n), String(n)));
+        label.append(axis + ' ', select);
+        edReview.appendChild(label);
+        fields.push(select);
+      }
+      scores.push(fields);
+    }
+    const reveal = document.createElement('button');
+    reveal.className = 'mini-btn';
+    reveal.textContent = 'ดูผลเปรียบเทียบ';
+    reveal.onclick = () => {
+      if (scores.flat().some(s => !s.value)) return showToast('ให้คะแนนทั้งสองด้านก่อนดูผล');
+      if (b !== selectedBubble() || b.thai !== reviewSession?.current) return;
+      const values = scores.map(pair => pair.map(s => Number(s.value)));
+      b.languageReview = { original: b.original, previous, current: b.thai, previousScores: values[firstIsNew ? 1 : 0], currentScores: values[firstIsNew ? 0 : 1] };
+      reveal.textContent = `คำแปลใหม่คือ ${firstIsNew ? 'A' : 'B'} · ความหมาย ${b.languageReview.currentScores[0]}/5 · น้ำเสียง ${b.languageReview.currentScores[1]}/5`;
+      reveal.disabled = true;
+    };
+    edReview.appendChild(reveal);
+    const done = document.createElement('button');
+    done.className = 'mini-btn';
+    done.textContent = 'กลับไปแก้ข้อความ';
+    done.onclick = () => {
+      reviewSession = null;
+      edReview.hidden = true;
+      edOverlay.classList.remove('reading-comparison');
+      repaintEditor();
+    };
+    edReview.appendChild(done);
+    edReview.hidden = false;
+    edOverlay.classList.add('reading-comparison');
+    const img = await ensurePageImage(state.pages[state.editingPageIndex]);
+    if (reviewSession?.b === b) edCanvas.getContext('2d').drawImage(img, 0, 0, edCanvas.width, edCanvas.height);
+  };
+  const edRole = document.getElementById('edRole');
+  const edSpeaker = document.getElementById('edSpeaker');
+  const edListener = document.getElementById('edListener');
+  const edRegister = document.getElementById('edRegister');
+  for (const [value, label] of Object.entries(roles)) edRole.add(new Option(label, value));
+  const selectedBubble = () => state.editingBubbles.find(b => b.id === state.selectedBubbleId);
+  function updateMeaning(b) {
+    const hints = meaningChecks(b.original, b.thai);
+    document.getElementById('edMeaning').textContent = hints.length ? 'ลองเทียบต้นฉบับอีกครั้ง · ' + hints.join(' · ') : '';
+  }
+  edOriginalText.oninput = () => {
+    const b = selectedBubble();
+    if (b) { b.original = edOriginalText.value; updateMeaning(b); }
+  };
+  edRole.onchange = () => { if (selectedBubble()) selectedBubble().role = edRole.value; };
+  for (const [field, key] of [[edSpeaker, 'speaker'], [edListener, 'listener']]) {
+    field.onchange = () => {
+      if (selectedBubble()) { selectedBubble()[key] = field.value.trim(); syncInspector(); }
+    };
+  }
+  document.getElementById('edRememberVoice').onclick = async () => {
+    const b = selectedBubble();
+    if (!b?.speaker || !b.listener) return showToast('กรอกชื่อผู้พูดและผู้ฟังก่อน');
+    const seriesId = state.series.id;
+    try {
+      await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim());
+      if (state.series?.id === seriesId) state.voices = await getVoicePairs(seriesId);
+      showToast(edRegister.value.trim() ? 'จำวิธีพูดของคู่นี้ในเรื่องแล้ว' : 'ลบวิธีพูดของคู่นี้แล้ว');
+    } catch { showToast('บันทึกวิธีพูดไม่สำเร็จ'); }
+  };
+  document.getElementById('edTranslateSource').onclick = async event => {
+    const button = event.currentTarget;
+    const b = selectedBubble();
+    if (!b?.original?.trim()) return showToast('กรอกต้นฉบับที่ต้องการแปลก่อน');
+    const page = state.pages[state.editingPageIndex];
+    const settings = getSettings();
+    const source = b.original, previousThai = b.thai;
+    const pos = state.editingBubbles.indexOf(b);
+    const pair = state.voices.filter(v => v.speaker === b.speaker && v.listener === b.listener);
+    const context = nearbyContext(state.editingBubbles, pos, pos, [], pair);
+    context.push(sceneLine(b));
+    const options = { sourceLang: inferLangFromUrl(state.chapter.sourceUrl || '', state.series.sourceLang || settings.sourceLang, state.series.title),
+      tone: getActiveTone(), speakerGender: state.series.speakerGender || settings.speakerGender, prevContext: context,
+      voices: pair, corrected: source, apiKey: settings.geminiApiKey, model: settings.geminiModel || 'gemini-2.5-flash' };
+    button.disabled = true;
+    try {
+      options.glossary = await getGlossary(state.series.id);
+      let thai;
+      if (options.apiKey && settings.engine !== 'offline') {
+        const result = await retranslateRegionWithGemini(page.imageBlob || page._runtimeBlob || page.imageUrl, b, options);
+        if (result.length === 1) thai = result[0].thai;
+      } else {
+        const { translateSingleClient } = await import('./translator-offline.js');
+        thai = await translateSingleClient(source, options.sourceLang, options.tone, options.glossary,
+          settings.workerUrl, context, { force: true, speakerGender: options.speakerGender });
+      }
+      if (selectedBubble() !== b || source !== b.original || previousThai !== b.thai || !edOverlay.classList.contains('open')) return;
+      if (!isValidTranslatedBubble({ original: source, thai })) return showToast('ยังแปลข้อความนี้ไม่ได้ ลองอีกครั้งหรือพิมพ์คำแปลเอง');
+      b.thai = thai;
+      await repaintEditor();
+    } catch { showToast('แปลข้อความนี้ไม่สำเร็จ ลองอีกครั้งได้'); }
+    finally { button.disabled = false; }
+  };
   edText.addEventListener('input', () => {
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;
     b.thai = edText.value;
+    updateMeaning(b);
     repaintEditor();
   });
 
@@ -2862,16 +3037,25 @@ export function createReaderEditor({
   document.getElementById('btnEdAddGlossary').addEventListener('click', async () => {
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;
-    const src = prompt('คำต้นฉบับ (เช่น ชื่อตัวละครในต้นฉบับ):', b.original || '');
+    const src = prompt('ชื่อตัวละครในภาษาต้นฉบับ', b.original || '')?.trim();
     if (!src) return;
-    const tgt = prompt('คำแปลภาษาไทยที่ต้องการ:', b.thai || '');
+    const tgt = prompt('สะกดชื่อนี้เป็นภาษาไทยอย่างไร', b.thai || '')?.trim();
     if (!tgt) return;
-    await saveGlossaryEntry({
-      seriesId: state.series?.id || '__global__',
-      source: src,
-      target: tgt
-    });
-    showToast(`บันทึก "${src} → ${tgt}" ลงคลังคำแปลแล้ว!`);
+    const seriesId = state.series.id;
+    try {
+      await saveGlossaryEntry({ seriesId, source: src, target: tgt });
+      const count = await applyNameToSeries(seriesId, src, tgt);
+      if (state.series?.id !== seriesId) return;
+      for (const page of state.pages) {
+        for (const bubble of [...(page.bubbles || []), ...(page.translationDraft?.ready || [])]) {
+          if (applySavedName(bubble, src, tgt)) page.updatedAt = Date.now();
+        }
+      }
+      for (const bubble of state.editingBubbles) applySavedName(bubble, src, tgt);
+      await repaintEditor();
+      repaintVisibleTranslatedPages();
+      showToast(`จำชื่อ “${tgt}” สำหรับเรื่องนี้แล้ว · อัปเดต ${count} หน้า`);
+    } catch { showToast('อัปเดตชื่อไม่สำเร็จ ลองอีกครั้งได้'); }
     onLibraryChanged?.();
   });
 

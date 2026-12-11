@@ -357,7 +357,9 @@ export function applyGlossary(text, glossaryList = []) {
   for (const g of glossaryList) {
     if (!g.source || !g.target) continue;
     const escaped = g.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(escaped, 'gi'), g.target);
+    const left = /^[a-z0-9]/i.test(g.source) ? '(?<![a-z0-9])' : '';
+    const right = /[a-z0-9]$/i.test(g.source) ? '(?![a-z0-9])' : '';
+    out = out.replace(new RegExp(left + escaped + right, 'gi'), () => g.target);
   }
   return out;
 }

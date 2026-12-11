@@ -7,13 +7,14 @@
  * - Single-region crop re-translation
  */
 
+import { roles, voiceNotes } from './scene-language.js';
 import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
 import { retryAfterSeconds } from './translation-reliability.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glossary = [], prevContext = [], isRegion = false }) {
+function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glossary = [], prevContext = [], voices = [], corrected = '', isRegion = false }) {
   const toneInfo = TONE_PRESETS[tone] || TONE_PRESETS.natural;
   const langLabel = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).label;
   const genderRule = speakerGender === 'male'
@@ -44,6 +45,9 @@ Smooth Spoken Thai rules: Rewrite foreign grammar into natural Thai word order; 
 ${glossaryText}
 Use the preceding lines only to resolve speakers, pronouns and repeated names. Translate only text visible in this image. Preserve hesitations, politeness and uncertainty. Read the Thai reply together with the preceding line before finalizing it.
 Preceding dialogue: ${JSON.stringify(prevContext.slice(-8))}
+Read the entire panel before translating individual lines. Infer question/answer pairs, irony and who addresses whom from the artwork. When identities are uncertain, omit optional pronouns and gendered endings. Apply directed relationship notes only to the identified pair: ${JSON.stringify(voiceNotes(voices))}.
+Distinguish speech, inner thoughts, narration, signs and sound effects. Pick sounds for the depicted action. Check negation, nearly vs actually, not yet, quantities, and the agent and recipient of each action against the source.
+${corrected ? 'The reader corrected this single region. Translate this transcription exactly as source: ' + JSON.stringify(corrected) : ''}
 Coordinate & Grouping Rules:
 1. Return bounding boxes in normalized 0..1000 integer coordinates: ymin, xmin, ymax, xmax.
 2. Group all lines belonging to the SAME speech bubble into ONE single item so the Thai translation reads as one cohesive dialogue.
@@ -52,10 +56,10 @@ Coordinate & Grouping Rules:
 5. Detect "bgColor" (hex like "#ffffff" or "#111111" or "auto") and "textColor" ("#111111" or "#ffffff").
 6. Read floating thoughts, captions and meaningful sound effects in their own tight boxes. Follow the panel order. Do not attach a free-standing line to nearby speech or invent a speaker.
 7. Put website stamps, scan-site domains and logos in watermarks with tight xmin, ymin, xmax, ymax coordinates on the same 0..1000 scale. Exclude dialogue, signs within the story and creator signatures from this list.
-8. If a text region is illegible set unreadableText to true. Set noReadableText to true only if the image has no story text.
+8. If a text region is illegible set unreadableText to true and list its tight coordinates and any legible original characters in unreadableRegions. Never guess the missing letters. Set noReadableText to true only if the image has no story text.
 
 Respond strictly as JSON:
-{"bubbles":[{"ymin":0,"xmin":0,"ymax":100,"xmax":100,"original":"source text","thai":"natural Thai translation","shape":"ellipse","bgColor":"#ffffff","textColor":"#111111"}],"watermarks":[],"unreadableText":false,"noReadableText":false}`;
+{"bubbles":[{"ymin":0,"xmin":0,"ymax":100,"xmax":100,"original":"source text","thai":"natural Thai translation","role":"speech|thought|narration|sign|sfx","speaker":"empty string unless identified","listener":"empty string unless identified","shape":"ellipse","bgColor":"#ffffff","textColor":"#111111"}],"watermarks":[],"unreadableText":false,"unreadableRegions":[],"noReadableText":false}`;
 }
 
 async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
@@ -112,11 +116,18 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
   let parsed;
   try { parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
   catch { throw incomplete(); }
-  if (!Array.isArray(parsed?.bubbles) || parsed.unreadableText ||
-      (!parsed.bubbles.length && parsed.noReadableText !== true)) throw incomplete();
+  if (!Array.isArray(parsed?.bubbles)) throw incomplete();
   const validBox = b => b && [b.xmin,b.ymin,b.xmax,b.ymax].every(Number.isFinite)
     && b.xmin >= 0 && b.ymin >= 0 && b.xmax <= 1000 && b.ymax <= 1000
     && b.xmax > b.xmin && b.ymax > b.ymin;
+  const uncertain = parsed.unreadableRegions || [];
+  if (!Array.isArray(uncertain) || uncertain.some(b => !validBox(b)) ||
+      (parsed.unreadableText && !uncertain.length) ||
+      (!parsed.bubbles.length && !uncertain.length && parsed.noReadableText !== true)) throw incomplete();
+  const missing = uncertain.map((b, i) => ({
+    id: `uncertain_${Date.now().toString(36)}_${i}`, xmin: b.xmin, xmax: b.xmax, ymin: b.ymin, ymax: b.ymax,
+    original: typeof b.original === 'string' ? b.original : '', thai: '', shape: 'transparent'
+  }));
   if (parsed.bubbles.some(b => !validBox(b) || typeof b.thai !== 'string' || !b.thai.trim())) throw incomplete();
   const watermarks = (Array.isArray(parsed.watermarks) ? parsed.watermarks : []).filter(validBox);
   const bubbles = parsed.bubbles
@@ -128,11 +139,14 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
       xmax: clamp(Number(b.xmax), 5, 1000),
       original: String(b.original || '').trim(),
       thai: String(b.thai || b.text || '').trim(),
+      role: Object.hasOwn(roles, b.role) ? b.role : 'auto',
+      speaker: typeof b.speaker === 'string' ? b.speaker.trim().slice(0, 60) : '',
+      listener: typeof b.listener === 'string' ? b.listener.trim().slice(0, 60) : '',
       shape: ['ellipse', 'rounded', 'rect', 'transparent'].includes(b.shape) ? b.shape : 'ellipse',
       bgColor: b.bgColor || 'auto',
       textColor: b.textColor || 'auto'
     }));
-  return { bubbles, watermarks };
+  return { bubbles, watermarks, missing };
 }
 
 function clamp(v, min, max) {
@@ -184,7 +198,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const img = await loadImageElement(srcOrBlob);
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
-  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, prevContext, isRegion: false });
+  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, prevContext, voices: options.voices || [], isRegion: false });
 
   // Tall webtoon auto-slicer (ensures razor-sharp detection on long vertical strips!)
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
@@ -192,7 +206,8 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     onProgress?.('กำลังส่งภาพให้ Gemini AI แปล...');
     const b64 = canvasSliceToBase64(img, 0, imgH, 1280);
     const result = await callGeminiVision(b64, apiKey, model, promptText);
-    return { ...result, width: imgW, height: imgH };
+    for (const b of result.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
+    return { ...result, draft: result.missing.length ? { ready: result.bubbles, missing: result.missing } : null, width: imgW, height: imgH };
   }
 
   const sliceH = Math.min(1700, Math.round(imgW * 1.8));
@@ -206,14 +221,20 @@ export async function translatePageWithGemini(srcOrBlob, options) {
 
   const allBubbles = [];
   const allMarks = [];
+  const unknown = [];
   for (let i = 0; i < slices.length; i++) {
     const { y, h } = slices[i];
     onProgress?.(`กำลังแปลช่วงที่ ${i + 1}/${slices.length}...`);
     const b64 = canvasSliceToBase64(img, y, h, 1150);
-    const chunk = await callGeminiVision(b64, apiKey, model, promptText);
+    const slicePrompt = i ? buildPrompt({ ...options, prevContext: [...prevContext, ...allBubbles.slice(-6).map(b => b.original + ' → ' + b.thai)] }) : promptText;
+    const chunk = await callGeminiVision(b64, apiKey, model, slicePrompt);
 
+    for (const b of chunk.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
     // Remap slice 0..1000 Y-coords back to full page 0..1000 Y-coords
     const mapToPage = b => ({ ...b, ymin: (y + b.ymin * h / 1000) * 1000 / imgH, ymax: (y + b.ymax * h / 1000) * 1000 / imgH });
+    for (const region of chunk.missing.map(mapToPage)) {
+      if (!unknown.some(prev => iou(prev, region) > 0.45)) unknown.push(region);
+    }
     for (const mark of chunk.watermarks.map(mapToPage)) {
       if (!allMarks.some(prev => iou(prev, mark) > 0.45)) allMarks.push(mark);
     }
@@ -225,7 +246,8 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     }
   }
 
-  return { bubbles: allBubbles, watermarks: allMarks, width: imgW, height: imgH };
+  const missing = unknown.filter(region => !allBubbles.some(b => iou(b, region) > 0.45));
+  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { ready: allBubbles, missing } : null, width: imgW, height: imgH };
 }
 
 /**
@@ -247,9 +269,10 @@ export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) 
   canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
   const b64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
 
-  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, isRegion: true });
-  const { bubbles: localBubbles } = await callGeminiVision(b64, apiKey, model, promptText);
+  const promptText = buildPrompt({ ...options, sourceLang, tone, speakerGender, glossary, isRegion: true });
+  const { bubbles: localBubbles, missing } = await callGeminiVision(b64, apiKey, model, promptText);
 
+  if (missing.length) throw new Error('อ่านข้อความในกรอบไม่ครบ กรุณาตรวจต้นฉบับ');
   const rw = normRect.xmax - normRect.xmin;
   const rh = normRect.ymax - normRect.ymin;
 

@@ -89,6 +89,87 @@ async function main() {
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลครบ 3 หน้า')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, true, true]);
     assert.deepEqual(errors, []);
+    await page.locator('#btnReaderEditPage').click();
+    await page.locator('#edOriginalText').fill('I almost won.');
+    let correctedRequest;
+    await page.route('**/test-worker/translate', route => {
+      correctedRequest = route.request().postDataJSON();
+      return route.fulfill({json:{model:'fixture', translations:['เกือบชนะแล้ว']}});
+    });
+    await page.evaluate(() => window.db.saveSettings({workerUrl:location.origin + '/test-worker'}));
+    await page.locator('#edTranslateSource').click();
+    await page.waitForFunction(() => document.getElementById('edBubbleText').value === 'เกือบชนะแล้ว');
+    assert.match(correctedRequest.items[0], /almost won/i);
+    await page.locator('#edBubbleText').fill('ชนะแล้ว');
+    assert.match(await page.locator('#edMeaning').innerText(), /เกือบ/);
+    await page.locator('#edCompare').click();
+    for (const sel of await page.locator('#edReview select').all()) await sel.selectOption('4');
+    await page.getByText('ดูผลเปรียบเทียบ', {exact:true}).click();
+    assert.match(await page.locator('#edReview').innerText(), /ความหมาย 4\/5/);
+    await page.getByText('กลับไปแก้ข้อความ', {exact:true}).click();
+    await page.locator('#editorInspectorForm summary').click();
+    await page.locator('#edRole').selectOption('thought');
+    await page.locator('#edSpeaker').fill('มิน');
+    await page.locator('#edListener').fill('ครู');
+    await page.locator('#edRegister').fill('แทนตัวว่าผม');
+    await page.locator('#edRememberVoice').click();
+    await page.locator('#btnEditorSave').click();
+    await page.waitForFunction(() => !document.getElementById('editorOverlay').classList.contains('open'));
+    const review = await page.evaluate(async () => {
+      const b = (await window.db.getPage('A0')).bubbles[0];
+      return [b.original, b.role, b.languageReview.currentScores, (await window.db.getVoicePairs('fixture'))[0].register,
+        (await window.db.getGlossary('fixture')).length];
+    });
+    assert.deepEqual(review, ['I almost won.', 'thought', [4,4], 'แทนตัวว่าผม', 0]);
+    await page.locator('#readerProgressStrip').click();
+    await page.getByRole('button', {name:'ตรวจความหมาย 1 จุด'}).first().click();
+    await page.waitForSelector('#editorOverlay.open');
+    await page.locator('#btnEditorCancel').click();
+
+    const lang = await page.evaluate(async () => {
+      const { meaningChecks, readingOrder } = await import('./js/scene-language.js');
+      const { translatePageOffline } = await import('./js/translator-offline.js');
+      const pairs = await window.db.getVoicePairs('fixture');
+      const workerUrl = location.origin;
+      const missing = ['Great.', 'My phone broke.', 'Great.'].map((original,i) => ({
+        id:'region'+i, xmin:20, xmax:200, ymin:10+120*i, ymax:100+120*i, original, shape:'transparent'
+      }));
+      const version = JSON.stringify(['en','natural','auto',pairs,workerUrl,'paddle',[]]);
+      const realFetch = window.fetch;
+      const calls = [];
+      const image = await (await realFetch('./assets/demo_page_1.jpg')).blob();
+      window.fetch = async (url, init) => {
+        if (String(url) !== workerUrl+'/translate') return realFetch(url, init);
+        calls.push(JSON.parse(init.body));
+        return Response.json({ model:'scene-fixture', translations:['ดีจัง','มือถือพัง','เจริญละ'] });
+      };
+      try {
+        const options = { sourceLang:'en', workerUrl, voices:pairs, resume:{ version, ready:[], missing } };
+        const result = await translatePageOffline(image,options);
+        await window.db.saveGlossaryEntry({seriesId:'fixture',source:'Min',target:'มีน'});
+        await window.db.saveGlossaryEntry({seriesId:'fixture',source:'Min',target:'มิน'});
+        const one = await window.db.getPage('B0');
+        await window.db.savePage({...one, bubbles:[{...missing[0], original:'Min',thai:'มีน'}]});
+        await window.db.applyNameToSeries('fixture','Min','มิน');
+        return {
+          thai: result.bubbles.map(b => b.thai), items:calls[0].items, context:calls[0].prevContext,
+          meaning: [meaningChecks('I helped you.', 'คุณช่วยผม'), meaningChecks('Not yet', 'เสร็จแล้ว'),
+            meaningChecks('15 days', '๑๕ วัน'), meaningChecks('15 days', '๕ วัน')],
+          rtl: readingOrder([{id:1,xmin:10,xmax:30,ymin:0,ymax:50},{id:2,xmin:60,xmax:90,ymin:3,ymax:50}],true).map(b=>b.id),
+          names: (await window.db.getGlossary('fixture')).map(g => g.target),
+          savedName: (await window.db.getPage('B0')).bubbles[0].thai
+        };
+      } finally { window.fetch = realFetch; }
+    });
+    assert.deepEqual(lang.thai, ['ดีจัง','มือถือพัง','เจริญละ']);
+    assert.equal(lang.items[0],lang.items[2]);
+    assert.ok(lang.context.some(line => line.includes('มิน → ครู')));
+    assert.deepEqual(lang.meaning, [['ผู้กระทำและผู้รับการกระทำ'],['ยังไม่','คำปฏิเสธ'],[],['จำนวนหรือตัวเลข']]);
+    assert.deepEqual(lang.rtl,[2,1]);
+    assert.deepEqual(lang.names,['มิน']);
+    assert.equal(lang.savedName,'มิน');
+    assert.deepEqual(errors, []);
+    console.log('PASS: contextual repeat lines, voice memory, RTL reading order, editable OCR, series names, meaning flags, and blind reader scoring');
     const importPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
     });
@@ -172,7 +253,8 @@ async function main() {
       const complete = JSON.stringify({ bubbles: [caption], watermarks: [watermark] });
       const replies = [
         ['STOP', complete], ['MAX_TOKENS', complete], ['STOP', '{'],
-        ['STOP', '{"bubbles":[]}'], ['STOP', '{"bubbles":[],"noReadableText":true}']
+        ['STOP', '{"bubbles":[]}'], ['STOP', '{"bubbles":[],"noReadableText":true}'],
+        ['STOP', JSON.stringify({bubbles:[caption], unreadableText:true, unreadableRegions:[{...watermark, original:'Wai'}]})]
       ];
       const realFetch = window.fetch;
       window.fetch = (url, options) => {
@@ -188,10 +270,12 @@ async function main() {
         for (let i = 0; i < 3; i++) {
           try { await translate(); } catch (error) { errors.push(error.code); }
         }
+        const blank = (await translate()).bubbles.length;
+        const partial = (await translate()).draft;
         return { shape: result.bubbles[0].shape, thai: result.bubbles[0].thai, erased,
           stampPixel: ctx.getImageData(60, 50, 1, 1).data[0],
           captionPixel: ctx.getImageData(60, 90, 1, 1).data[0], errors,
-          blank: (await translate()).bubbles.length,
+          blank, uncertain: partial.missing[0].original, ready: partial.ready.length,
           polite: polishThaiDialogue('ขอบคุณมากครับ', 'natural', false) };
       } finally { window.fetch = realFetch; }
     });
@@ -202,6 +286,8 @@ async function main() {
     assert.equal(vision.captionPixel, 0);
     assert.deepEqual(vision.errors, Array(3).fill('OCR_RETRYABLE'));
     assert.equal(vision.blank, 0);
+    assert.equal(vision.uncertain, 'Wai');
+    assert.equal(vision.ready, 1);
     assert.equal(vision.polite, 'ขอบคุณมากครับ');
     const fullPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'

@@ -16,6 +16,7 @@ import {
   normalizeEnglishComicText,
   normalizeKoreanOcrText
 } from './slang.js';
+import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
 import { isWatermarkText, recognizePageWithPaddle, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
@@ -769,7 +770,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v9|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v10|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -828,7 +829,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
 /**
  * Translate a single text string (fallback when batch split mismatches).
  */
-async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
+export async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
   const normalized = normalizeSourceForLang(text, sourceLang);
   const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
@@ -912,15 +913,28 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
 
+  const scene = meta.scene || texts.map(original => ({ original }));
+  const position = i => meta.positions?.[i] ?? i;
+  const contextFor = (first, last) => {
+    const start = position(first), end = position(last);
+    const context = nearbyContext(scene, start, end, prevContext, meta.voices || []);
+    const cues = scene.slice(start, end + 1).filter(b => b.speaker || b.role && b.role !== 'auto' || b.shape === 'transparent');
+    if (cues.length) context.push('Scene cues: ' + cues.map(sceneLine).join(' / ').slice(0, 125));
+    return context.slice(-8);
+  };
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeSourceForLang(texts[i], sourceLang);
     const preGlossary = applyGlossary(normalized, glossary);
+    if (glossary.some(g => g.source === normalized) && /[ก-๙]/.test(preGlossary)) {
+      results[i] = preGlossary;
+      continue;
+    }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
     if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.chapterTitle, prevContext.slice(-4)]);
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       if (cached && !hasSourceScriptLeak(cached, sourceLang)) {
@@ -976,7 +990,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
-            prevContext: Array.isArray(prevContext) ? prevContext.slice(-8) : []
+            prevContext: contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index])
           })
         }, 35000);
         if (result?.quotaFallback) markCloudQuotaExhausted();
@@ -1088,7 +1102,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   } = options;
 
   const meta = {
-    force,
+    force, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
     seriesTitle: (seriesTitle || titleHint || '').trim(),
     chapterTitle: (chapterTitle || '').trim(),
     speakerGender: speakerGender || 'auto'
@@ -1100,7 +1114,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  const version = JSON.stringify([langKey, tone, meta.speakerGender, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if (resume?.version === version && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
@@ -1366,28 +1380,26 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     (needsThaiOutput(orig) ? hasThai(value) : true);
   const ready = saved.filter((b) => !isEmptyOcrText(b.original));
   input = input.filter((b) => !isEmptyOcrText(b.original));
-  const outstanding = input.filter((b) => !cleanForOrig(b.thai, b.original));
-  // Translate repeated text just once, then fan it back out to the original region IDs.
-  const phrases = [...new Set(outstanding.map((b) => b.original))];
-  if (phrases.length) {
-    onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
-  }
-  const translated = phrases.length
-    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext, meta)
-    : [];
-  const byText = new Map(phrases.map((phrase, index) => [phrase, translated[index]]));
-  for (const [phrase, val] of byText.entries()) {
-    if (val === '__WM_SKIP__' && isWatermarkText(phrase)) continue;
-    if (!cleanForOrig(val, phrase)) {
-      const rescued = await translateSingleClient(phrase, langKey, tone, glossary, '', prevContext, meta);
-      if (cleanForOrig(rescued, phrase)) byText.set(phrase, rescued);
-      else byText.delete(phrase);
+  const scene = readingOrder([...input, ...ready], meta.rtl);
+  const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
+  const positions = outstanding.map(b => scene.indexOf(b));
+  const phrases = outstanding.map(b => b.original);
+  if (phrases.length) onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
+  const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext, { ...meta, scene, positions });
+  const byRegion = new Map();
+  for (const [i, bubble] of outstanding.entries()) {
+    let value = translated[i];
+    if (!(value === '__WM_SKIP__' && isWatermarkText(bubble.original)) && !cleanForOrig(value, bubble.original)) {
+      value = await translateSingleClient(bubble.original, langKey, tone, glossary, '',
+        nearbyContext(scene, positions[i], positions[i], prevContext, meta.voices || []), meta);
+      if (!cleanForOrig(value, bubble.original)) continue;
     }
+    byRegion.set(bubble, value);
   }
   const missing = [];
   const skippedWatermarks = [];
   for (const bubble of input) {
-    const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byText.get(bubble.original);
+    const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byRegion.get(bubble);
     if (rawThai === '__WM_SKIP__') {
       skippedWatermarks.push({
         xmin: bubble.xmin,
@@ -1508,7 +1520,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
 
   if (!cleaned) return [];
 
-  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, [], { speakerGender });
+  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, options.prevContext || [], { speakerGender });
   if (!thai || !hasThai(thai)) return [];
 
   return [

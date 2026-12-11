@@ -943,12 +943,28 @@
         แตะที่บับเบิลบนภาพเพื่อแก้ไขข้อความ ลากย้าย ย่อขยาย หรือกด "🎯 ลากกรอบแปลเฉพาะจุด"
       </div>
       <div id="editorInspectorForm" class="inspector-grid" style="display:none;">
-        <div id="edOriginalText" class="ed-original-preview" style="display:none;"></div>
+        <div>
+          <label for="edOriginalText" class="field-label">ต้นฉบับที่อ่านได้</label>
+          <textarea id="edOriginalText" class="textarea-input" rows="2"></textarea>
+          <button id="edTranslateSource" class="mini-btn" type="button">แปลจากต้นฉบับที่แก้</button>
+          <span id="edMeaning" aria-live="polite"></span>
+          <button id="edCompare" class="mini-btn" hidden>เทียบคำแปล A/B</button>
+          <div id="edReviewHistory"></div>
+          <div id="edReview" hidden></div>
+        </div>
+        <details>
+          <summary>ประเภทข้อความและน้ำเสียงตัวละคร</summary>
+          <label>ประเภทข้อความ <select id="edRole"></select></label>
+          <label>ผู้พูด <input id="edSpeaker" class="text-input" maxlength="60"></label>
+          <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
+          <label>น้ำเสียงที่ใช้กับคนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น เรียกครูว่าอาจารย์ แทนตัวว่าผม"></label>
+          <button id="edRememberVoice" class="mini-btn" type="button">จำวิธีพูดของคู่นี้ในเรื่อง</button>
+        </details>
         <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <label for="edBubbleText" class="field-label" style="margin:0;">ข้อความแปลภาษาไทย</label>
             <div style="display:flex; gap:6px;">
-              <button id="btnEdAddGlossary" class="mini-btn">+ เพิ่มคลังคำแปล</button>
+              <button id="btnEdAddGlossary" class="mini-btn">ใช้ชื่อนี้ทั้งเรื่อง</button>
               <button id="btnEdDeleteBubble" class="mini-btn" style="color:#f87171;">ลบ</button>
             </div>
           </div>

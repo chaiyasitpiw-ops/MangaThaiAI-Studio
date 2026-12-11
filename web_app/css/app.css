@@ -3997,3 +3997,17 @@ body.overlay-active .bottom-nav {
 .home-input-label { display: block; margin-bottom: 8px; font-weight: 600; }
 .home-engine-status { display: grid; gap: 3px; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
 #btnOpenInBrowser[hidden] { display: none; }
+
+.editor-inspector details label,
+#edReview label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+}
+#edMeaning, #edReviewHistory { display: block; font-size: 0.85rem; }
+#edMeaning { color: #fcd69a; }
+.reading-comparison #editorInspectorForm > :not(:first-child),
+.reading-comparison #editorInspectorForm > :first-child > :not(#edReview),
+.reading-comparison #editorBubblesLayer, .reading-comparison .editor-toolbar { display: none; }

@@ -4,6 +4,8 @@
  * 100% locally on the user's phone / browser (zero backend server required).
  */
 
+import { applySavedName, meaningChecks } from './scene-language.js';
+
 const DB_NAME = 'MangaThaiX_DB';
 const DB_VERSION = 2;
 
@@ -108,7 +110,7 @@ export async function deleteSeries(seriesId) {
   for (const ch of chapters) {
     await deleteChapter(ch.id);
   }
-  const glossaryEntries = await getGlossary(seriesId);
+  const glossaryEntries = await tx('glossary', 'readonly', s => s.index('seriesId').getAll(seriesId));
   for (const g of glossaryEntries) {
     await deleteGlossaryEntry(g.id);
   }
@@ -462,11 +464,38 @@ export async function clearTranslationCaches() {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 export async function getGlossary(seriesId = null) {
-  const all = await tx('glossary', 'readonly', (s) => s.getAll());
+  const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(g => g.kind !== 'voice' && g.kind !== 'voiceSample');
   if (seriesId === null) return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return (all || [])
-    .filter((g) => g.seriesId === seriesId || g.seriesId === '__global__')
+    .filter((g) => g.seriesId === seriesId || (g.seriesId === '__global__' && !all.some(local => local.seriesId === seriesId && local.source === g.source)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function getVoicePairs(seriesId) {
+  const all = await tx('glossary', 'readonly', s => s.index('seriesId').getAll(seriesId));
+  const manual = all.filter(row => row.kind === 'voice');
+  return [...manual, ...all.filter(row => row.kind === 'voiceSample' &&
+    !manual.some(p => p.speaker === row.speaker && p.listener === row.listener))];
+}
+
+export async function rememberSpokenExamples(seriesId, bubbles) {
+  const known = name => typeof name === 'string' && name.trim() && !/^(unknown|null|speaker|listener|auto|ไม่ทราบ)$/i.test(name.trim());
+  const examples = bubbles.filter(b => known(b.speaker) && known(b.listener) && b.speaker !== b.listener &&
+    ['auto','speech',undefined].includes(b.role) && b.original && b.thai && !meaningChecks(b.original, b.thai).length);
+  if (!examples.length) return;
+  await tx('glossary', 'readwrite', store => {
+    for (const { speaker, listener, thai } of examples) store.put({
+      id: JSON.stringify(['voiceSample', seriesId, speaker, listener]), kind: 'voiceSample',
+      seriesId, speaker, listener, sample: thai.slice(0, 100)
+    });
+  });
+}
+
+export async function saveVoicePair(seriesId, speaker, listener, register) {
+  const id = JSON.stringify(['voice', seriesId, speaker, listener]);
+  return tx('glossary', 'readwrite', s => register
+    ? s.put({id, kind: 'voice', seriesId, speaker, listener, register})
+    : s.delete(id));
 }
 
 export async function saveGlossaryEntry(entry) {
@@ -478,8 +507,53 @@ export async function saveGlossaryEntry(entry) {
     note: (entry.note || '').trim(),
     createdAt: entry.createdAt || Date.now()
   };
-  await tx('glossary', 'readwrite', (s) => s.put(record));
-  return record;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('glossary', 'readwrite');
+    const store = transaction.objectStore('glossary');
+    const matches = store.index('seriesId').getAll(record.seriesId);
+    matches.onsuccess = () => {
+      for (const old of matches.result) {
+        if (old.kind === 'voice' || old.source !== record.source) continue;
+        if (!entry.id) record.id = old.id;
+      }
+      for (const old of matches.result) {
+        if (old.source === record.source && old.id !== record.id) store.delete(old.id);
+      }
+      store.put(record);
+    };
+    transaction.oncomplete = () => resolve(record);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+// Revisit saved name-only regions and untranslated Latin spellings under the same write lock.
+export async function applyNameToSeries(seriesId, source, target) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction(['chapters', 'pages'], 'readwrite');
+    const chapters = tr.objectStore('chapters').index('seriesId').getAllKeys(seriesId);
+    const pages = tr.objectStore('pages').index('chapterId');
+    let changed = 0;
+    chapters.onsuccess = () => {
+      for (const chapterId of chapters.result) {
+        const cursor = pages.openCursor(chapterId);
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          const page = row.value;
+          let dirty = false;
+          for (const b of [...(page.bubbles || []), ...(page.translationDraft?.ready || [])]) {
+            if (applySavedName(b, source, target)) dirty = true;
+          }
+          if (dirty) { page.updatedAt = Date.now(); row.update(page); changed++; }
+          row.continue();
+        };
+      }
+    };
+    tr.oncomplete = () => resolve(changed);
+    tr.onabort = () => reject(tr.error);
+  });
 }
 
 export async function deleteGlossaryEntry(id) {
