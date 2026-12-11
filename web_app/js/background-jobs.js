@@ -93,13 +93,17 @@ async function mergeResult(ticket,result) {
       const byId = new Map(all.result.map(p=>[p.id,p]));
       for (const entry of plan) {
         const p = byId.get(entry.page.id);
-        if (!entry.bubbles || !p || p.translated || p.updatedAt !== entry.page.updatedAt) continue;
-        const bubbles = [...entry.bubbles];
+        if (!p || p.translated || p.updatedAt !== entry.page.updatedAt) continue;
+        const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
+        const partial = raw.length === 1 && raw[0].ok === false && Array.isArray(raw[0].missing) && raw[0].missing.length && Array.isArray(raw[0].bubbles) ? raw[0] : null;
+        if (!entry.bubbles && !partial) continue;
+        const bubbles = [...(entry.bubbles || partial.bubbles)];
         for (const saved of p.translationDraft?.ready || []) {
           const i = bubbles.findIndex(b=>b.original && b.original === saved.original && b.ymin < saved.ymax && b.ymax > saved.ymin);
           if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
         }
-        Object.assign(p,{translated:true,bubbles,watermarks:entry.watermarks || p.watermarks,translationDraft:null,engineUsed:'github_cloud',updatedAt:Date.now()});
+        const draft = partial ? {version:'github_cloud',ready:bubbles,missing:partial.missing,watermarks:partial.watermarks || []} : null;
+        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,engineUsed:'github_cloud',updatedAt:Date.now()});
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);

@@ -1119,7 +1119,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   const version = JSON.stringify([langKey, tone, meta.speakerGender, meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
-  if (resume?.version === version && Array.isArray(resume.missing)) {
+  if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
       imgH,

@@ -34,14 +34,29 @@ def is_site_stamp(text):
 
 
 def translate(t):
-    for _ in range(3):
-        try:
-            r = requests.get('https://translate.googleapis.com/translate_a/single',
-                params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=20)
-            return ''.join(p[0] for p in r.json()[0] if p[0])
-        except Exception:
-            time.sleep(1)
+    def thai(value):
+        return isinstance(value, str) and re.search(r'[ก-๙]', value)
+
+    try:
+        response = requests.get('https://translate.googleapis.com/translate_a/single',
+            params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
+        response.raise_for_status()
+        value = ''.join(p[0] for p in response.json()[0] if p[0])
+        if thai(value):
+            return value
+    except (requests.RequestException, ValueError, TypeError, IndexError):
+        pass
+    try:
+        response = requests.post('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',
+            json={'items': [t], 'sl': SL, 'tl': 'th', 'tone': 'natural'}, timeout=25)
+        response.raise_for_status()
+        value = response.json()['translations'][0]
+        if thai(value):
+            return value
+    except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
+        pass
     return ''
+
 
 def ocr_image(img):
     W, H = img.size
@@ -83,6 +98,7 @@ checkpoint()
 for idx, u in enumerate(urls):
     bubbles = []
     watermarks = []
+    missing = []
     try:
         r = requests.get(u, headers={'Referer': referer, 'User-Agent': 'Mozilla/5.0'}, timeout=40)
         r.raise_for_status()
@@ -95,11 +111,11 @@ for idx, u in enumerate(urls):
                 watermarks.append(box)
                 continue
             th = translate(b['text'])
-            if not th or not re.search(r'[\u0e00-\u0e7f]', th):
-                raise ValueError('Thai translation incomplete on this page')
-            bubbles.append({'id': f'gh_{idx}_{i}', **box,
-                'original': b['text'], 'thai': th, 'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
-        pages.append({'index': idx, 'ok': True, 'bubbles': bubbles, 'watermarks': watermarks})
+            region = {'id': f'gh_{idx}_{i}', **box, 'original': b['text'], 'thai': th,
+                      'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'}
+            (bubbles if th else missing).append(region)
+        pages.append({'index': idx, 'ok': bool(bubbles) and not missing,
+                      'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks})
     except Exception as e:
         pages.append({'index': idx, 'ok': False, 'error': str(e)[:120], 'bubbles': []})
     checkpoint()

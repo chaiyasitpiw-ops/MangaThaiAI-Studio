@@ -84,7 +84,7 @@ def send(job):
         f.write(pem)
         f.flush()
         webpush(subscription_info=sub, data=json.dumps({'job': job, 'done': info['done'], 'total': info['total'], 'chapter': str(secret.get('chapterId',''))[:128]}),
-                vapid_private_key=f.name, vapid_claims={'sub': 'https://chaiyasitpiw-ops.github.io/MangaThaiAI-Studio/'}, ttl=86400, timeout=15)
+                vapid_private_key=f.name, vapid_claims={'sub': 'https://chaiyasitpiw-ops.github.io'}, ttl=86400, timeout=15)
 
 
 def main():

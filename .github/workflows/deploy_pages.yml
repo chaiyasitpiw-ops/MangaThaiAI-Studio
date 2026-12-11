@@ -74,6 +74,8 @@ jobs:
             python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs
             node scripts/test_background_reader.cjs
+            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
+            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
           fi
   deploy:
     needs: verify
