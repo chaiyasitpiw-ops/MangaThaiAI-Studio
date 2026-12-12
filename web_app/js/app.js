@@ -993,14 +993,22 @@ function initSettingsUI() {
     }
   });
 
+  const autoBackground = document.getElementById('autoBackground');
+  const modeKey = privateSpace ? 'privateAutoBackground' : 'autoBackground';
+  autoBackground.checked = Boolean(s[modeKey]);
+  autoBackground.onchange = () => saveSettings({[modeKey]:autoBackground.checked});
   const notify = document.getElementById('backgroundNotify');
   notify.checked = Boolean(s.backgroundNotify);
   notify.onchange = async () => {
-    saveSettings({backgroundNotify:notify.checked});
+    saveSettings({backgroundNotify:false});
     if (!notify.checked) return;
+    notify.checked = false;
     if (!('Notification' in window)) return showToast('อุปกรณ์นี้ยังรับการแจ้งเตือนไม่ได้ บน iPhone ให้เพิ่มแอปไปที่หน้าจอโฮม');
     try {
-      if (await Notification.requestPermission() !== 'granted') showToast('เปิดสิทธิ์แจ้งเตือนในตั้งค่าของอุปกรณ์เพื่อรับผลเมื่อปิดแอป');
+      if (await Notification.requestPermission() === 'granted') {
+        notify.checked = true;
+        saveSettings({backgroundNotify:true});
+      } else showToast('เปิดสิทธิ์แจ้งเตือนในตั้งค่าของอุปกรณ์เพื่อรับผลเมื่อปิดแอป');
     } catch { showToast('เปิดสิทธิ์แจ้งเตือนไม่สำเร็จ'); }
   };
   document.getElementById('setGhToken').value = s.ghToken || '';
@@ -1500,7 +1508,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 window.addEventListener('hanru-job-ended', async e => {
   const notice = document.getElementById('backgroundNotice');
   notice.hidden = false;
-  notice.textContent = e.detail.expired ? 'ยังไม่ได้ผลแปลจากคลาวด์ เปิดตอนเพื่อลองใหม่' : 'รับผลแปลเบื้องหลังแล้ว';
+  notice.textContent = e.detail.expired ? 'ยังไม่ได้ผลแปลจากคลาวด์ เปิดตอนเพื่อลองใหม่' : e.detail.remaining ? `รับผลแล้ว เหลือ ${e.detail.remaining} หน้า เปิดตอนเพื่อแปลต่อ` : 'แปลเบื้องหลังครบแล้ว';
   await refreshHomeAndLibrary();
 });
 navigator.serviceWorker?.addEventListener('message', async e => {

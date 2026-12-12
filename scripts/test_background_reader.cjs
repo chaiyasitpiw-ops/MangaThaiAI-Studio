@@ -8,7 +8,8 @@ const { chromium } = require('playwright');
   const origin = process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
   const errors = [];
   ctx.on('page', p=>p.on('pageerror',e=>errors.push(e.message)));
-  let job, channelJob;
+  let job, channelJob, channelAvailable = false, resultAvailable = false;
+  const dispatches = [];
   const rsa = crypto.generateKeyPairSync('rsa', {modulusLength:2048});
   const channelKey = rsa.publicKey.export({format:'der',type:'spki'}).toString('base64');
   await ctx.route('https://api.github.com/**', route=>{
@@ -16,11 +17,13 @@ const { chromium } = require('playwright');
     const headers = {'Access-Control-Allow-Origin':'*'};
     if (route.request().method()==='POST') {
       const inputs = route.request().postDataJSON().inputs;
+      dispatches.push(inputs.job_id);
       if (route.request().url().includes('hanru_notify.yml')) channelJob = inputs.job_id;
       else job = inputs;
       return route.fulfill({status:204,headers});
     }
-    if (route.request().url().includes('/channels/')) return route.fulfill({headers,json:{key:channelKey}});
+    if (route.request().url().includes('/channels/')) return route.fulfill(channelAvailable ? {headers,json:{key:channelKey}} : {headers,status:404});
+    if (!resultAvailable || !job) return route.fulfill({headers,status:404});
     return route.fulfill({headers,json:{job:job.job_id,pages:[{index:0,ok:true,bubbles:[{id:'new',xmin:5,ymin:5,xmax:300,ymax:300,thai:'คำแปลใหม่'}]}]}});
   });
   try {
@@ -58,14 +61,27 @@ const { chromium } = require('playwright');
     }
     assert.ok(await page.locator('.reader-canvas[data-painted="1"]').count()<=8);
     await page.evaluate(async()=>{
-      (await import('./js/db.js')).saveSettings({backgroundNotify:true});
-      Object.defineProperty(window,'Notification',{configurable:true,value:{requestPermission:async()=>'granted'}});
-      Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve({
-        pushManager:{getSubscription:async()=>null,subscribe:async()=>({toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/example',keys:{auth:'test',p256dh:'test'}})})}
-      })}});
+      (await import('./js/db.js')).saveSettings({backgroundNotify:true,autoBackground:true});
     });
-    await page.locator('#btnBackgroundJob').click();
+    const mockPush = () => {
+      Object.defineProperty(window,'Notification',{configurable:true,value:{permission:'granted',requestPermission:async()=>'granted'}});
+      const registration = {pushManager:{getSubscription:async()=>null,subscribe:async()=>({toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/example',keys:{auth:'test',p256dh:'test'}})})}};
+      Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration),addEventListener(){},register:async()=>registration}});
+    };
+    await page.evaluate(mockPush);
+    await ctx.addInitScript(mockPush);
+    await page.locator('#btnReaderTranslateAll').click();
+    await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent==='กำลังเตรียมส่งงาน');
+    assert.equal(dispatches.length,1);
+    await page.close();
+    channelAvailable=true;
+    page=await ctx.newPage(); await page.goto(origin);
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('hanru.background.long'))?.phase==='submitted');
+    await page.close();
+    page=await ctx.newPage(); await page.goto(origin);
+    await page.locator('#btnHeroResume').click();
     await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent==='กำลังแปลเบื้องหลัง');
+    assert.deepEqual(dispatches,[channelJob,channelJob]);
     assert.equal(JSON.parse(job.images).length,1);
     assert.equal(channelJob,job.job_id);
     const boxData=JSON.parse(job.push_box);
@@ -78,6 +94,7 @@ const { chromium } = require('playwright');
     assert.equal(device.subscription.keys.auth,'test');
     assert.equal(Buffer.from(device.d,'base64url').length,32);
     await page.close();
+    resultAvailable=true;
     page=await ctx.newPage(); await page.goto(origin);
     await page.waitForFunction(async()=> (await (await import('./js/db.js')).getPage('t99')).translated);
     const archive=await page.evaluate(async()=>{

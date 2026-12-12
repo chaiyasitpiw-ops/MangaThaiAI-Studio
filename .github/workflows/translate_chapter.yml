@@ -14,23 +14,39 @@ concurrency:
 jobs:
   translate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Check for a previously published result
+        id: previous
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const job = context.payload.inputs.job_id;
+            if (!/^[a-zA-Z0-9_-]{1,76}$/.test(job)) throw Error('Invalid job ID');
+            try {
+              await github.rest.repos.getContent({...context.repo, path:'results/'+job+'.json', ref:'results'});
+              return true;
+            } catch (err) {
+              if (err.status !== 404) throw err;
+              return false;
+            }
       - name: Install OCR
+        if: steps.previous.outputs.result == 'false'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-rus
           pip install -q pytesseract pillow requests
       - name: Translate
+        if: steps.previous.outputs.result == 'false'
         env:
           JOB_ID: ${{ github.event.inputs.job_id }}
           IMAGES: ${{ github.event.inputs.images }}
           REFERER: ${{ github.event.inputs.referer }}
           LANG_KEY: ${{ github.event.inputs.lang }}
-        run: timeout 22m python scripts/translate_chapter.py
+        run: timeout 80m python scripts/translate_chapter.py
       - name: Publish translation result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.previous.outputs.result == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}

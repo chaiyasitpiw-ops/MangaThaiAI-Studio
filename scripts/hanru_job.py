@@ -54,7 +54,7 @@ def send(job):
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     publish('channels/' + job + '.json', {'key': base64.b64encode(public).decode()})
-    deadline = time.monotonic() + 35 * 60
+    deadline = time.monotonic() + 105 * 60
     while time.monotonic() < deadline:
         row = api('GET', 'results/' + job + '.json')
         if row:

@@ -350,6 +350,7 @@ async function main() {
     await fullPage.locator('#btnReaderTranslateAll').click();
     await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6]);
+    assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'retry');
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
     await fullPage.evaluate(()=>{
       window.unreadable=null;
@@ -364,6 +365,26 @@ async function main() {
     await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทุกหน้าแล้ว')));
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6,6]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/21\/21/);
+    // An already-started chapter must resume its saved retries on each new reader instance.
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const pages=await db.getPagesByChapter('whole');
+      await db.savePage({...pages[6],translated:false,bubbles:[]});
+      db.setChapterQueue('whole',{reason:'retry',until:Date.now()+30000,retryRound:1});
+    });
+    for(let n=0;n<3;n++) {
+      await fullPage.reload();
+      await fullPage.evaluate(async last=>{
+        const db=await import('./js/db.js');
+        if(last) db.setChapterQueue('whole',{...db.getChapterQueue('whole'),until:Date.now()});
+        const {createReaderEditor}=await import('./js/reader-editor.js');
+        await createReaderEditor({showToast:()=>{}}).openChapter(await db.getSeries('whole'),await db.getChapter('whole'));
+      },n===2);
+      if(n<2) assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[]);
+    }
+    await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 21/21'));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6]);
+    console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
     console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
     console.log('PASS: one click recovers partial drafts and five transient failures; persistent OCR error leaves only the affected page pending');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');

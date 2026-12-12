@@ -1154,8 +1154,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   // Primary Engine: On-Device Neural OCR (PaddleOCR ONNX, zero Cloudflare vision quota!)
-  let paddleFailed = false;
-  if (ocrEngine !== 'tesseract') {
+  let paddleFailed = Boolean(options.allowFallbackOcr && ocrEngine !== 'tesseract');
+  if (ocrEngine !== 'tesseract' && !paddleFailed) {
     try {
       const paddleRes = await recognizePageWithPaddle(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));

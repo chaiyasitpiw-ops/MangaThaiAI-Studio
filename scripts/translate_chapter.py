@@ -1,5 +1,6 @@
 """GitHub Actions backend: OCR + Thai translation for a chapter. Outputs only bubble text/coords (no images stored)."""
-import io, json, os, re, sys, time
+import io, json, os, re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from PIL import Image
 import pytesseract
@@ -16,7 +17,7 @@ SL = {'en': 'en', 'ko': 'ko', 'ja': 'ja', 'zh': 'zh-CN', 'ru': 'ru', 'auto': 'au
 
 def good(t):
     t = t.strip()
-    if len(t) < 2: return False
+    if len(t) < 2: return bool(re.fullmatch(r'[가-힣ぁ-ヿ一-龯]', t))
     letters = sum(ch.isalpha() for ch in t)
     return letters / max(1, len(t)) > 0.6
 
@@ -58,14 +59,14 @@ def translate(t):
     return ''
 
 
-def ocr_image(img):
+def ocr_image(img, sparse=False):
     W, H = img.size
     out, step = [], 1600
     y = 0
     while y < H:
         h = min(step, H - y)
         crop = img.crop((0, y, W, y + h))
-        d = pytesseract.image_to_data(crop, lang=tess, output_type=pytesseract.Output.DICT)
+        d = pytesseract.image_to_data(crop, lang=tess, config='--psm 11' if sparse else '', timeout=90, output_type=pytesseract.Output.DICT)
         groups = {}
         for i, txt in enumerate(d['text']):
             if not txt.strip() or float(d['conf'][i]) < 50: continue
@@ -94,29 +95,50 @@ def checkpoint():
     os.replace(output + '.tmp', output)
 
 
-checkpoint()
-for idx, u in enumerate(urls):
+def translate_page(idx, previous=None):
     bubbles = []
     watermarks = []
     missing = []
     try:
-        r = requests.get(u, headers={'Referer': referer, 'User-Agent': 'Mozilla/5.0'}, timeout=40)
-        r.raise_for_status()
-        img = Image.open(io.BytesIO(r.content)).convert('RGB')
-        W, H = img.size
-        for i, b in enumerate(ocr_image(img)):
-            box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
-                   'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
-            if is_site_stamp(b['text']):
-                watermarks.append(box)
-                continue
-            th = translate(b['text'])
-            region = {'id': f'gh_{idx}_{i}', **box, 'original': b['text'], 'thai': th,
-                      'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'}
-            (bubbles if th else missing).append(region)
-        pages.append({'index': idx, 'ok': bool(bubbles) and not missing,
-                      'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks})
-    except Exception as e:
-        pages.append({'index': idx, 'ok': False, 'error': str(e)[:120], 'bubbles': []})
-    checkpoint()
-    print(f'page {idx+1}/{len(urls)}: {len(bubbles)} bubbles', flush=True)
+        # A partial OCR pass has exact coordinates. Retry only its missing strings.
+        if previous and previous.get('missing'):
+            bubbles = list(previous['bubbles'])
+            watermarks = previous['watermarks']
+            for region in previous['missing']:
+                region = dict(region, thai=translate(region['original']))
+                (bubbles if region['thai'] else missing).append(region)
+        else:
+            r = requests.get(urls[idx], headers={'Referer': referer, 'User-Agent': 'Mozilla/5.0'}, timeout=40)
+            r.raise_for_status()
+            img = Image.open(io.BytesIO(r.content)).convert('RGB')
+            W, H = img.size
+            for i, b in enumerate(ocr_image(img, sparse=previous is not None)):
+                box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
+                       'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
+                if is_site_stamp(b['text']):
+                    watermarks.append(box)
+                    continue
+                th = translate(b['text'])
+                region = {'id': f'gh_{idx}_{i}', **box, 'original': b['text'], 'thai': th,
+                          'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'}
+                (bubbles if th else missing).append(region)
+        return {'index': idx, 'ok': bool(bubbles) and not missing,
+                'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks}
+    except Exception as exc:
+        if previous:
+            return previous
+        return {'index': idx, 'ok': False, 'error': type(exc).__name__, 'bubbles': []}
+
+
+# Only the coordinator writes checkpoints; request indexes never change across retries.
+pages = [{'index': i, 'ok': False, 'bubbles': []} for i in range(len(urls))]
+checkpoint()
+with ThreadPoolExecutor(max_workers=2) as pool:
+    for attempt in range(2):
+        pending = [pool.submit(translate_page, i, page if attempt else None)
+                   for i, page in enumerate(pages) if not page['ok']]
+        for future in as_completed(pending):
+            page = future.result()
+            pages[page['index']] = page
+            checkpoint()
+            print(f"page {page['index']+1}/{len(urls)}: {len(page['bubbles'])} bubbles", flush=True)

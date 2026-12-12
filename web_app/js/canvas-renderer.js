@@ -959,29 +959,28 @@ function roundRect(ctx, x, y, w, h, r) {
 export function loadImageElement(srcOrBlob) {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    let revoke = null;
-    if (srcOrBlob instanceof Blob) {
-      revoke = URL.createObjectURL(srcOrBlob);
-      img.src = revoke;
-    } else {
-      img.crossOrigin = 'anonymous';
-      img.src = srcOrBlob;
-    }
-    img.onload = () => {
-      const done = () => {
-        if (revoke) URL.revokeObjectURL(revoke);
-        resolve(img);
-      };
-      if (typeof img.decode === 'function') {
-        img.decode().then(done, done);
-      } else {
-        done();
-      }
-    };
-    img.onerror = (err) => {
+    const revoke = srcOrBlob instanceof Blob ? URL.createObjectURL(srcOrBlob) : null;
+    function cleanup() {
+      clearTimeout(timer);
+      img.onload = img.onerror = null;
       if (revoke) URL.revokeObjectURL(revoke);
-      reject(err);
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      img.removeAttribute('src');
+      reject(Object.assign(new Error('โหลดภาพไม่ทันเวลา'), {code:'IMAGE_UNAVAILABLE'}));
+    }, 60000);
+    img.onload = () => {
+      // An image that has fired load is already available to drawImage.
+      cleanup();
+      resolve(img);
     };
+    img.onerror = () => {
+      cleanup();
+      reject(Object.assign(new Error('เปิดภาพไม่สำเร็จ'), {code:'IMAGE_UNAVAILABLE'}));
+    };
+    if (!revoke) img.crossOrigin = 'anonymous';
+    img.src = revoke || srcOrBlob;
   });
 }
 

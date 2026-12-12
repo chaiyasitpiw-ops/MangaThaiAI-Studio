@@ -8,7 +8,7 @@ permissions:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
       - run: pip install pywebpush==2.0.3
