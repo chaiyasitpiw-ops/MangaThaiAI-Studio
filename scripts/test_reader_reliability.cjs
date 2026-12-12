@@ -301,6 +301,10 @@ async function main() {
         const [page]=new Uint8Array(await src.slice(-1).arrayBuffer());
         const attempt=window.attempts.filter(i=>i===page).length+1;
         window.attempts.push(page);
+        if(window.holdNext) {
+          window.holdNext=false;
+          await new Promise(resolve=>window.releasePage=resolve);
+        }
         const bubble={id:'fixture'+page,xmin:10,ymin:10,xmax:300,ymax:300,thai:'คำแปลภาษาไทย '+page};
         if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
         if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
@@ -347,6 +351,20 @@ async function main() {
     await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
+    await fullPage.evaluate(()=>{
+      window.unreadable=null;
+      window.holdNext=true;
+    });
+    const queueButton=fullPage.locator('#btnReaderTranslateAll');
+    await queueButton.click();
+    await fullPage.waitForFunction(()=>Boolean(window.releasePage));
+    await queueButton.click();
+    await queueButton.click();
+    await fullPage.evaluate(()=>window.releasePage());
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทุกหน้าแล้ว')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6,6]);
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/21\/21/);
+    console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
     console.log('PASS: one click recovers partial drafts and five transient failures; persistent OCR error leaves only the affected page pending');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');

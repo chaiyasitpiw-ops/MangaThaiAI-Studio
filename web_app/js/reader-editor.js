@@ -96,6 +96,7 @@ export function createReaderEditor({
 }) {
   let queueTicket = null;
   let queuedStartIndex = null;
+  let lockRequestGeneration = null;
   let retryTimer;
   let pinningGeneration = null;
   const state = {
@@ -1799,11 +1800,7 @@ export function createReaderEditor({
           state.activeTranslatingStage = '';
         }
         updateSubtitle();
-        if (!translatingSet.size && queuedStartIndex !== null) {
-          const startIndex = queuedStartIndex;
-          queuedStartIndex = null;
-          translateAllPages(startIndex);
-        }
+        startQueuedTranslation();
       }
     }
   }
@@ -1828,28 +1825,45 @@ export function createReaderEditor({
 
   window.addEventListener('online', () => scheduleQueueResume(true));
 
+  function startQueuedTranslation() {
+    if (queuedStartIndex === null || state.translatingSet.size || lockRequestGeneration === state.readerGeneration) return;
+    const startIndex = queuedStartIndex;
+    queuedStartIndex = null;
+    translateAllPages(startIndex);
+  }
+
   async function translateAllPages(startIdx = 0) {
-    if (!state.queueRunning && state.translatingSet.size) {
-      queuedStartIndex = startIdx;
-      rememberQueue('running');
-      btnTranslateAll.textContent = 'กำลังต่อคิวแปลทั้งตอน';
+    if (state.queueRunning) return runTranslationQueue(startIdx);
+    const generation = state.readerGeneration;
+    if (state.translatingSet.size || lockRequestGeneration === generation) {
+      // Ignore duplicate taps during startup, but keep a resume requested while a paused run drains.
+      if (state.translatingSet.size || state.cancelQueue) {
+        queuedStartIndex = startIdx;
+        rememberQueue('running');
+        btnTranslateAll.textContent = 'กำลังต่อคิวแปลทั้งตอน';
+      }
       return;
     }
-    if (state.queueRunning || !navigator.locks || !state.chapter) return runTranslationQueue(startIdx);
-    const generation = state.readerGeneration;
+    if (!navigator.locks || !state.chapter) return runTranslationQueue(startIdx);
     const chapterId = state.chapter.id;
-    return navigator.locks.request('hanru-translate-' + chapterId, { ifAvailable: true }, async lock => {
-      if (generation !== state.readerGeneration) return;
-      if (!lock) return showToast('ตอนนี้กำลังแปลอยู่ในอีกแท็บ');
-      const saved = await getPagesByChapter(chapterId);
-      if (generation !== state.readerGeneration) return;
-      const byId = new Map(saved.map(page => [page.id, page]));
-      for (const page of state.pages) {
-        if (byId.has(page.id)) Object.assign(page, byId.get(page.id));
-      }
-      queueTicket = getChapterQueue(chapterId);
-      await runTranslationQueue(startIdx);
-    });
+    lockRequestGeneration = generation;
+    try {
+      await navigator.locks.request('hanru-translate-' + chapterId, { ifAvailable: true }, async lock => {
+        if (generation !== state.readerGeneration) return;
+        if (!lock) return showToast('ตอนนี้กำลังแปลอยู่ในอีกแท็บ');
+        const saved = await getPagesByChapter(chapterId);
+        if (generation !== state.readerGeneration) return;
+        const byId = new Map(saved.map(page => [page.id, page]));
+        for (const page of state.pages) {
+          if (byId.has(page.id)) Object.assign(page, byId.get(page.id));
+        }
+        queueTicket = getChapterQueue(chapterId);
+        await runTranslationQueue(startIdx);
+      });
+    } finally {
+      if (lockRequestGeneration === generation) lockRequestGeneration = null;
+      if (generation === state.readerGeneration) startQueuedTranslation();
+    }
   }
 
   async function runTranslationQueue(startIdx = 0) {
