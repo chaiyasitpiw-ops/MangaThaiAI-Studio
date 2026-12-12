@@ -390,8 +390,10 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
   });
 }
 
-export function maleizeThai(text, speakerGender = 'auto') {
+export function maleizeThai(text, speakerGender = 'auto', original = '') {
   if (!text || speakerGender === 'female') return text || '';
+  // Auto mode: respect clear female-speaker cues in the source (오빠/언니, あたし/わよ/かしら).
+  if (speakerGender === 'auto' && /오빠|언니|あたし|わよ|かしら|だわ/.test(String(original))) return text;
   return String(text)
     .replace(/นะ(ค่ะ|คะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
     .replace(/(ค่ะ|คะ|ค่า)(?![ก-ฺเ-๎])/g, 'ครับ')

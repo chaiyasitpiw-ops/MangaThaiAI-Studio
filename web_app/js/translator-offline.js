@@ -1428,7 +1428,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       continue;
     }
     if (cleanForOrig(rawThai, bubble.original)) {
-      ready.push({ ...bubble, thai: maleizeThai(cleanThai(rawThai) ? rawThai : String(rawThai).trim(), meta?.speakerGender || 'auto') });
+      ready.push({ ...bubble, thai: maleizeThai(cleanThai(rawThai) ? rawThai : String(rawThai).trim(), meta?.speakerGender || 'auto', bubble.original) });
     } else {
       missing.push({ ...bubble, thai: '' });
     }

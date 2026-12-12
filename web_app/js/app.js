@@ -1095,28 +1095,56 @@ async function refreshStorageInfo() {
 }
 
 let lastQuota = null;
+async function fetchQuota(base) {
+  try {
+    const r = await fetch(`${base}/quota`);
+    if (!r.ok) return null;
+    lastQuota = await r.json();
+    return lastQuota;
+  } catch { return null; }
+}
+
+function quotaDetailText(q) {
+  const mins = Math.max(1, Math.round((new Date(q.resetAt) - Date.now()) / 60000));
+  const models = (q.byModel || []).map((m) => `• ${String(m.model).split('/').pop()}: ${m.neurons.toLocaleString()}`).join('\n');
+  return `ใช้ไป ${q.used.toLocaleString()} / ${q.limit.toLocaleString()} neurons (${q.percentUsed}%)\nเหลือ ${q.remaining.toLocaleString()} (${(100 - q.percentUsed).toFixed(1)}%)\n\n${models}\n\nรีเซ็ตอีก ${Math.floor(mins / 60)} ชม. ${mins % 60} นาที (07:00 น.)`;
+}
+
+function showQuotaDialog(q) {
+  document.getElementById('quotaDialog')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'quotaDialog';
+  wrap.className = 'modal-backdrop open';
+  const body = q?.available ? quotaDetailText(q) : 'ยังอ่านโควตาไม่ได้ (ตรวจ Worker URL ในตั้งค่า)';
+  wrap.innerHTML = `<div class="effects-sheet" role="dialog" aria-label="โควตา AI" style="padding:18px;max-width:420px;margin:auto;"><h3 style="margin:0 0 10px;">โควตา Cloudflare AI วันนี้</h3><pre style="white-space:pre-wrap;font:inherit;margin:0 0 14px;"></pre><button type="button" class="btn btn-primary" data-close>ปิด</button></div>`;
+  wrap.querySelector('pre').textContent = body;
+  wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.dataset.close !== undefined) wrap.remove(); });
+  document.body.appendChild(wrap);
+}
+
 async function refreshQuotaChip() {
   const chip = document.getElementById('quotaChip');
   if (!chip) return;
   const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
   if (!base) { chip.textContent = 'AI ?'; return; }
-  try {
-    const r = await fetch(`${base}/quota`);
-    lastQuota = await r.json();
-    if (lastQuota?.available) {
-      const left = (100 - lastQuota.percentUsed).toFixed(0);
-      chip.textContent = lastQuota.exhaustedByWorker ? 'AI หมด' : `AI เหลือ ${left}%`;
-    } else {
-      chip.textContent = lastQuota?.exhaustedByWorker ? 'AI หมด' : 'AI ?';
+  const q = await fetchQuota(base);
+  if (q?.available) {
+    chip.textContent = q.exhaustedByWorker || q.percentUsed >= 100 ? 'AI หมด' : `AI เหลือ ${(100 - q.percentUsed).toFixed(0)}%`;
+    const day = new Date().toISOString().slice(0, 10);
+    const warnKey = `hanru_quota_warn_${day}`;
+    if (q.percentUsed >= 80 && !localStorage.getItem(warnKey)) {
+      localStorage.setItem(warnKey, '1');
+      showToast(`⚠️ โควตา AI ใช้ไป ${q.percentUsed}% แล้ว เหลือ ${q.remaining.toLocaleString()} neurons — หมดแล้วจะใช้ Google Translate แทน (คุณภาพต่ำกว่า)`, 6000);
     }
-  } catch { chip.textContent = 'AI ?'; }
+  } else {
+    chip.textContent = q?.exhaustedByWorker ? 'AI หมด' : 'AI ?';
+  }
 }
 document.getElementById('quotaChip')?.addEventListener('click', async () => {
+  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+  const q = base ? await fetchQuota(base) : null;
   await refreshQuotaChip();
-  const q = lastQuota;
-  if (!q?.available) { alert('ยังอ่านโควตาไม่ได้ (ตรวจ Worker URL ในตั้งค่า)'); return; }
-  const mins = Math.max(1, Math.round((new Date(q.resetAt) - Date.now()) / 60000));
-  alert(`โควตา Cloudflare AI วันนี้\nใช้ไป ${q.used.toLocaleString()} / ${q.limit.toLocaleString()} neurons (${q.percentUsed}%)\nเหลือ ${q.remaining.toLocaleString()} (${(100 - q.percentUsed).toFixed(1)}%)\n\n${q.byModel.map((m) => `${String(m.model).split('/').pop()}: ${m.neurons}`).join('\n')}\n\nรีเซ็ตอีก ${Math.floor(mins / 60)} ชม. ${mins % 60} นาที (07:00 น.)`);
+  showQuotaDialog(q);
 });
 setTimeout(refreshQuotaChip, 1500);
 setInterval(refreshQuotaChip, 5 * 60 * 1000);
@@ -1147,11 +1175,7 @@ async function refreshWorkerHealth() {
     const left = `${Math.floor(mins / 60)} ชม. ${mins % 60} นาที`;
     const resetTxt = `รีเซ็ต 00:00 UTC (07:00 น. เวลาไทย) อีก ${left}`;
     const est = await getStorageEstimate().catch(() => null);
-    let q = null;
-    try {
-      const qr = await fetch(`${workerBase}/quota`);
-      if (qr.ok) q = await qr.json();
-    } catch {}
+    const q = await fetchQuota(workerBase);
     const pctLine = q?.available
       ? `  ใช้ไป ${q.used.toLocaleString('th-TH')} / ${q.limit.toLocaleString('th-TH')} neurons (${q.percentUsed}%) • เหลือ ${q.remaining.toLocaleString('th-TH')} (${(100 - q.percentUsed).toFixed(1)}%)\n  ${'█'.repeat(Math.round(q.percentUsed / 10))}${'░'.repeat(10 - Math.round(q.percentUsed / 10))}`
       : '  (ยังไม่เชื่อมสถิติ Cloudflare จึงไม่ทราบเปอร์เซ็นต์ — ต้องตั้ง CF_API_TOKEN ใน Worker)';

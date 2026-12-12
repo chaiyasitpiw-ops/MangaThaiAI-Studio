@@ -364,6 +364,24 @@ function isAiQuotaAvailable() {
   return Date.now() >= aiQuotaExhaustedUntil;
 }
 
+async function hydrateQuotaState(env) {
+  try {
+    if (!env?.QUOTA_KV || isAiQuotaAvailable() === false) return;
+    const until = Number(await env.QUOTA_KV.get('ai_exhausted_until'));
+    if (until > Date.now()) aiQuotaExhaustedUntil = until;
+  } catch {}
+}
+
+function persistQuotaExhausted(env) {
+  try {
+    if (!env?.QUOTA_KV) return;
+    const next = new Date();
+    next.setUTCHours(24, 0, 0, 0);
+    const until = next.getTime();
+    return env.QUOTA_KV.put('ai_exhausted_until', String(until), { expiration: Math.floor(until / 1000) });
+  } catch {}
+}
+
 function markAiQuotaExhausted() {
   aiQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000;
 }
@@ -623,6 +641,7 @@ async function handleTranslateItems(body, env) {
         if (isQuotaError(e)) {
           quotaHit = true;
           markAiQuotaExhausted();
+          await persistQuotaExhausted(env);
         }
       }
     }
@@ -711,6 +730,7 @@ async function handleTranslate(request, env) {
         if (isQuotaError(e)) {
           quotaHit = true;
           markAiQuotaExhausted();
+          await persistQuotaExhausted(env);
         }
       }
     }
@@ -1015,6 +1035,7 @@ async function handleBrowse(reqUrl) {
 
 export default {
   async fetch(request, env, ctx) {
+    await hydrateQuotaState(env);
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -1025,7 +1046,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.5.1',
+        version: '8.0.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

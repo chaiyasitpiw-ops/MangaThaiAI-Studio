@@ -1358,7 +1358,7 @@ export function createReaderEditor({
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
-      if (eraseWm && Array.isArray(page.watermarks) && page.watermarks.length) {
+      if (eraseWm && (page.bubbles?.length || page.watermarks?.length)) {
         eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
       }
       if (!useOrig && page.bubbles && page.bubbles.length) {
@@ -2087,7 +2087,7 @@ export function createReaderEditor({
     const s = getSettings();
     const defaultFont = fontSelect.value || s.fontFamily || 'mali';
     const fontScale = (Number(s.fontSize) || 16) / 16;
-    if (s.eraseWatermarks !== false && Array.isArray(page.watermarks) && page.watermarks.length) {
+    if (s.eraseWatermarks !== false && (page.bubbles?.length || page.watermarks?.length)) {
       eraseWatermarksOnCanvas(ctx, page.watermarks, edCanvas.width, edCanvas.height);
     }
     for (const b of state.editingBubbles) {

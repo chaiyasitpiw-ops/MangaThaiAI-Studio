@@ -987,10 +987,95 @@ export function loadImageElement(srcOrBlob) {
 /**
  * Visually erase detected site watermarks/logos on a page canvas before drawing Thai dialogue.
  */
+function lum(r, g, b) { return 0.299 * r + 0.587 * g + 0.114 * b; }
+
+/**
+ * Median colour of the ring around a box. Returns { r, g, b, flat } where flat=true when the ring is uniform.
+ */
+function sampleRing(ctx, x, y, w, h, imgW, imgH, pad = 6) {
+  const x0 = Math.max(0, x - pad), y0 = Math.max(0, y - pad);
+  const x1 = Math.min(imgW, x + w + pad), y1 = Math.min(imgH, y + h + pad);
+  let data;
+  try { data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data; } catch { return null; }
+  const rs = [], gs = [], bs = [];
+  const W = x1 - x0;
+  for (let j = 0; j < y1 - y0; j++) {
+    for (let i = 0; i < W; i++) {
+      const gx = x0 + i, gy = y0 + j;
+      if (gx >= x && gx < x + w && gy >= y && gy < y + h) continue;
+      const k = (j * W + i) * 4;
+      rs.push(data[k]); gs.push(data[k + 1]); bs.push(data[k + 2]);
+    }
+  }
+  if (rs.length < 8) return null;
+  const med = (a) => a.slice().sort((m, n) => m - n)[a.length >> 1];
+  const r = med(rs), g = med(gs), b = med(bs);
+  const ml = lum(r, g, b);
+  let near = 0;
+  for (let i = 0; i < rs.length; i++) if (Math.abs(lum(rs[i], gs[i], bs[i]) - ml) <= 18) near++;
+  return { r, g, b, flat: near / rs.length >= 0.8 };
+}
+
+/**
+ * Conservative cleaner for faint, speckled site watermarks sitting in the flat bottom/top margin of a page.
+ * Only touches pixels slightly different from the dominant background, and only if the strip is mostly flat.
+ */
+export function cleanEdgeMarginWatermark(ctx, imgW, imgH) {
+  if (!ctx || imgW < 200 || imgH < 400) return 0;
+  const bandH = Math.max(24, Math.round(imgH * 0.06));
+  let cleaned = 0;
+  for (const y0 of [imgH - bandH, 0]) {
+    let img;
+    try { img = ctx.getImageData(0, y0, imgW, bandH); } catch { return cleaned; }
+    const d = img.data;
+    const n = imgW * bandH;
+    const hist = new Map();
+    for (let i = 0; i < n; i++) {
+      const k = i * 4;
+      const key = ((d[k] >> 4) << 8) | ((d[k + 1] >> 4) << 4) | (d[k + 2] >> 4);
+      hist.set(key, (hist.get(key) || 0) + 1);
+    }
+    let bestKey = 0, bestN = 0;
+    for (const [key, c] of hist) if (c > bestN) { bestN = c; bestKey = key; }
+    if (bestN / n < 0.5) continue;
+    // average colour of dominant bucket
+    let sr = 0, sg = 0, sb = 0, sc = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4;
+      const key = ((d[k] >> 4) << 8) | ((d[k + 1] >> 4) << 4) | (d[k + 2] >> 4);
+      if (key === bestKey) { sr += d[k]; sg += d[k + 1]; sb += d[k + 2]; sc++; }
+    }
+    const br = sr / sc, bg = sg / sc, bb = sb / sc;
+    const bl = lum(br, bg, bb);
+    let faint = 0, strong = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4;
+      const diff = Math.abs(lum(d[k], d[k + 1], d[k + 2]) - bl);
+      if (diff > 50) strong++;
+      else if (diff >= 3) faint++;
+    }
+    // Real art/text in the strip => leave it alone.
+    if (strong / n > 0.04 || faint / n < 0.003 || faint / n > 0.4) continue;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4;
+      const diff = Math.abs(lum(d[k], d[k + 1], d[k + 2]) - bl);
+      if (diff >= 3 && diff <= 50) {
+        d[k] = br; d[k + 1] = bg; d[k + 2] = bb;
+        cleaned++;
+      }
+    }
+    ctx.putImageData(img, 0, y0);
+  }
+  return cleaned;
+}
+
+/**
+ * Visually erase detected site watermarks/logos on a page canvas before drawing Thai dialogue.
+ */
 export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
-  if (!ctx || !Array.isArray(watermarks) || !watermarks.length || !imgW || !imgH) return 0;
+  if (!ctx || !imgW || !imgH) return 0;
   let erased = 0;
-  for (const wm of watermarks) {
+  for (const wm of Array.isArray(watermarks) ? watermarks : []) {
     if (!wm) continue;
     const x = Math.max(0, Math.floor((Number(wm.xmin || 0) / 1000) * imgW));
     const y = Math.max(0, Math.floor((Number(wm.ymin || 0) / 1000) * imgH));
@@ -998,9 +1083,20 @@ export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
     const h = Math.min(imgH - y, Math.ceil(((Number(wm.ymax || 0) - Number(wm.ymin || 0)) / 1000) * imgH));
     if (w < 4 || h < 4) continue;
     if ((w > imgW * 0.65 && h > imgH * 0.35) || (w * h > imgW * imgH * 0.18)) continue;
-    eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless', { fullBox: true, featherPx: 10 });
+    const ring = sampleRing(ctx, x, y, w, h, imgW, imgH);
+    const nearEdge = y < imgH * 0.08 || y + h > imgH * 0.92;
+    if (ring?.flat) {
+      // Flat background: solid fill with the ring colour avoids pale smears.
+      ctx.fillStyle = `rgb(${ring.r},${ring.g},${ring.b})`;
+      ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+    } else if (nearEdge) {
+      eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless', { fullBox: true, featherPx: 10 });
+    } else {
+      continue; // busy artwork in the middle of a page: never smear it
+    }
     erased++;
   }
+  erased += cleanEdgeMarginWatermark(ctx, imgW, imgH) ? 1 : 0;
   return erased;
 }
 
@@ -1023,7 +1119,7 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
 
-  if (eraseWatermarks && Array.isArray(watermarks) && watermarks.length) {
+  if (eraseWatermarks) {
     eraseWatermarksOnCanvas(ctx, watermarks, canvas.width, canvas.height);
   }
 

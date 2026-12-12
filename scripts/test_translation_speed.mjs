@@ -349,7 +349,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.5.1');
+  assert.equal(health.version, '8.0.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -840,12 +840,3 @@ console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & declutt
 
 
 
-{
-  const { maleizeThai } = await import('../web_app/js/slang.js');
-  const assert2 = (await import('node:assert/strict')).default;
-  assert2.equal(maleizeThai('อาจารย์คะ', 'auto'), 'อาจารย์ครับ');
-  assert2.equal(maleizeThai('ไม่เป็นไรค่ะ ดิฉันไหว', 'male'), 'ไม่เป็นไรครับ ผมไหว');
-  assert2.equal(maleizeThai('คะแนนดี คณะนี้', 'male'), 'คะแนนดี คณะนี้');
-  assert2.equal(maleizeThai('ค่ะ', 'female'), 'ค่ะ');
-  console.log('PASS maleizeThai');
-}

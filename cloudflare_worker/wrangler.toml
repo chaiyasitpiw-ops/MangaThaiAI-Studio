@@ -7,3 +7,7 @@ binding = "AI"
 
 [vars]
 CF_ACCOUNT_ID = "203ac4edb262ccd65fa861a093641121"
+
+[[kv_namespaces]]
+binding = "QUOTA_KV"
+id = "c36fbe7b049c4d6dbb402de602f9354f"
