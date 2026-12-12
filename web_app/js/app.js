@@ -1112,10 +1112,19 @@ async function refreshWorkerHealth() {
     const left = `${Math.floor(mins / 60)} ชม. ${mins % 60} นาที`;
     const resetTxt = `รีเซ็ต 00:00 UTC (07:00 น. เวลาไทย) อีก ${left}`;
     const est = await getStorageEstimate().catch(() => null);
+    let q = null;
+    try {
+      const qr = await fetch(`${workerBase}/quota`);
+      if (qr.ok) q = await qr.json();
+    } catch {}
+    const pctLine = q?.available
+      ? `  ใช้ไป ${q.used.toLocaleString('th-TH')} / ${q.limit.toLocaleString('th-TH')} neurons (${q.percentUsed}%) • เหลือ ${q.remaining.toLocaleString('th-TH')} (${(100 - q.percentUsed).toFixed(1)}%)\n  ${'█'.repeat(Math.round(q.percentUsed / 10))}${'░'.repeat(10 - Math.round(q.percentUsed / 10))}`
+      : '  (ยังไม่เชื่อมสถิติ Cloudflare จึงไม่ทราบเปอร์เซ็นต์ — ต้องตั้ง CF_API_TOKEN ใน Worker)';
     el.style.whiteSpace = 'pre-line';
     el.textContent = [
       `${quotaOk ? '🟢' : '🟡'} Edge Worker ${ver} ออนไลน์`,
       `• Cloudflare AI (${(data?.models || []).length || 4} โมเดล): โควตาฟรี 10,000 neurons/วัน — ${quotaOk ? 'ยังใช้ได้ (Cloudflare ไม่เปิดเผยจำนวนที่เหลือ)' : 'หมดแล้ววันนี้ ❌'}`,
+      pctLine,
       `  ${resetTxt}`,
       `• Google Translate สำรอง: ไม่มีโควตากำหนด (ไม่ควบคุมเพศ/น้ำเสียง)${quotaOk ? '' : ' ← กำลังใช้อยู่'}`,
       '• OCR ในเครื่อง (PaddleOCR): ไม่จำกัด',

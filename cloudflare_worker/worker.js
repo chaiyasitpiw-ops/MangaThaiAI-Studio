@@ -322,6 +322,42 @@ function extractImagesFromHtml(html, pageUrl) {
   };
 }
 
+const AI_DAILY_NEURON_LIMIT = 10000;
+
+async function handleQuota(env) {
+  const resetAt = new Date();
+  resetAt.setUTCHours(24, 0, 0, 0);
+  const base = { limit: AI_DAILY_NEURON_LIMIT, resetAt: resetAt.toISOString(), exhaustedByWorker: !isAiQuotaAvailable() };
+  const token = env.CF_API_TOKEN;
+  const account = env.CF_ACCOUNT_ID;
+  if (!token || !account) return jsonResponse({ ...base, available: false, reason: 'CF_API_TOKEN/CF_ACCOUNT_ID not configured' });
+  try {
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    const query = `query{viewer{accounts(filter:{accountTag:"${account}"}){aiInferenceAdaptiveGroups(limit:100,filter:{datetime_geq:"${start.toISOString()}"}){sum{totalNeurons} dimensions{modelId}}}}}`;
+    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query })
+    });
+    const json = await res.json();
+    const groups = json?.data?.viewer?.accounts?.[0]?.aiInferenceAdaptiveGroups;
+    if (!Array.isArray(groups)) return jsonResponse({ ...base, available: false, reason: 'analytics_unavailable' });
+    const byModel = groups.map((g) => ({ model: g.dimensions?.modelId, neurons: Math.round(g.sum?.totalNeurons || 0) }));
+    const used = byModel.reduce((a, b) => a + b.neurons, 0);
+    return jsonResponse({
+      ...base,
+      available: true,
+      used,
+      remaining: Math.max(0, AI_DAILY_NEURON_LIMIT - used),
+      percentUsed: Math.min(100, Math.round((used / AI_DAILY_NEURON_LIMIT) * 1000) / 10),
+      byModel
+    });
+  } catch {
+    return jsonResponse({ ...base, available: false, reason: 'analytics_error' });
+  }
+}
+
 let aiQuotaExhaustedUntil = 0;
 
 function isAiQuotaAvailable() {
@@ -993,6 +1029,10 @@ export default {
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
+    }
+
+    if (reqUrl.pathname === '/quota') {
+      return handleQuota(env);
     }
 
     if (reqUrl.pathname === '/search' && request.method === 'GET') {

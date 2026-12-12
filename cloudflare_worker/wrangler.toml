@@ -4,3 +4,6 @@ compatibility_date = "2026-01-01"
 
 [ai]
 binding = "AI"
+
+[vars]
+CF_ACCOUNT_ID = "203ac4edb262ccd65fa861a093641121"
