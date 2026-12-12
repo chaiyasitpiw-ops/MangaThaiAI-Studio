@@ -298,13 +298,14 @@ async function main() {
       export function inferLangFromUrl(){return 'en'}
       window.attempts=[]; window.resumedDraft=false;
       export async function translatePageOffline(src,opts) {
-        const n=window.attempts.length;
-        const page=n<2 ? 0 : n<23 ? n-2 : n-22;
+        const [page]=new Uint8Array(await src.slice(-1).arrayBuffer());
+        const attempt=window.attempts.filter(i=>i===page).length+1;
         window.attempts.push(page);
         const bubble={id:'fixture'+page,xmin:10,ymin:10,xmax:300,ymax:300,thai:'คำแปลภาษาไทย '+page};
-        if(n<2) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
-        if(page>0 && n<8) throw Object.assign(new Error('HTTP 503'),{status:503});
-        if(n===2) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
+        if(page>0 && page<=5 && attempt===1) throw Object.assign(new Error('HTTP 503'),{status:503});
+        if(window.unreadable===page) throw Object.assign(new Error('unreadable'),{code:'OCR_RETRYABLE'});
         return {bubbles:[bubble]};
       }
     `}));
@@ -315,24 +316,38 @@ async function main() {
       db.saveSettings({readingMode:'manga_ltr',autoTranslateAhead:false});
       const series=await db.saveSeries({id:'whole',title:'Whole'});
       const chapter=await db.saveChapter({id:'whole',seriesId:series.id,pageCount:21});
-      for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageUrl:new URL('assets/demo_page_1.jpg?page='+i,location.href).href});
+      const jpeg=await (await fetch('assets/demo_page_1.jpg')).blob();
+      for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageBlob:new Blob([jpeg,Uint8Array.of(i)],{type:'image/jpeg'})});
       window.testMessages=[];
       const reader=createReaderEditor({showToast:m=>window.testMessages.push(m)});
       await reader.openChapter(series,chapter);
     });
-    await fullPage.locator('#btnReaderTranslateAll').click();
-    await fullPage.waitForFunction(() => document.querySelector('#readerEta')?.textContent.includes('หน้า 1 ยังแปลไม่ครบ') || window.testMessages.some(m => m.includes('หยุดที่หน้า 1')));
-    assert.deepEqual(await fullPage.evaluate(() => window.attempts), [0, 0]);
     await fullPage.locator('#btnReaderTranslateAll').click();
     await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('21/21'));
     const coverage=await fullPage.evaluate(async()=>{
       const db=await import(new URL('js/db.js',location.href));
       return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
     });
-    assert.deepEqual(coverage.attempts,[0,0,...Array.from({length:21},(_,i)=>i),1,2,3,4,5]);
+    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5,0]);
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
-    console.log('PASS: partial page pauses and resumes its draft; 21-page queue recovers all five transient network errors');
+    await fullPage.reload();
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const {createReaderEditor}=await import('./js/reader-editor.js');
+      const series=await db.getSeries('whole');
+      const chapter=await db.getChapter('whole');
+      const pages=await db.getPagesByChapter('whole');
+      for(const i of [6,7]) await db.savePage({...pages[i],translated:false,bubbles:[]});
+      window.unreadable=6;
+      window.testMessages=[];
+      await createReaderEditor({showToast:m=>window.testMessages.push(m)}).openChapter(series,chapter);
+    });
+    await fullPage.locator('#btnReaderTranslateAll').click();
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6]);
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
+    console.log('PASS: one click recovers partial drafts and five transient failures; persistent OCR error leaves only the affected page pending');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {

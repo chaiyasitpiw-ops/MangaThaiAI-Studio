@@ -9,7 +9,7 @@
 
 import { roles, voiceNotes } from './scene-language.js';
 import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
-import { retryAfterSeconds } from './translation-reliability.js';
+import { fetchJsonWithTimeout } from './translation-reliability.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -84,31 +84,22 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
     }
   };
 
-  const res = await fetch(url, {
+  const data = await fetchJsonWithTimeout(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
-  }).catch(err => {
-    // A transport failure can precede an offline event on mobile browsers.
-    if (err instanceof TypeError) err.code = 'NETWORK_UNAVAILABLE';
-    throw err;
-  });
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    const detail = body?.error?.message || `HTTP ${res.status}`;
-    const details = body?.error?.details || [];
-    const invalidKey = res.status === 401 || details.some(d => d.reason === 'API_KEY_INVALID')
+  }, 90000).catch(err => {
+    if (!err.status) throw err;
+    const detail = err.apiError?.message || err.message;
+    const details = err.apiError?.details || [];
+    const invalidKey = err.status === 401 || details.some(d => d.reason === 'API_KEY_INVALID')
       || /api key not valid|invalid api key/i.test(detail);
-    const delay = details.find(d => d.retryDelay)?.retryDelay;
-    throw Object.assign(new Error(detail), {
+    throw Object.assign(err, {
+      message: detail,
       code: invalidKey ? 'API_KEY_INVALID' : '',
-      status: res.status,
-      retryAfter: retryAfterSeconds(res.headers.get('Retry-After')) || parseFloat(delay) || 0
+      retryAfter: err.retryAfter || parseFloat(details.find(d => d.retryDelay)?.retryDelay) || 0
     });
-  }
-
-  const data = await res.json();
+  });
   const candidate = data?.candidates?.[0];
   const incomplete = () => Object.assign(new Error('อ่านภาพได้ไม่ครบ กดแปลหน้านี้เพื่อลองใหม่'), { code: 'OCR_RETRYABLE' });
   if (!candidate || (candidate.finishReason && candidate.finishReason !== 'STOP')) throw incomplete();

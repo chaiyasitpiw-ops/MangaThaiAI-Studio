@@ -1174,7 +1174,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     } catch (err) {
       paddleFailed = true;
       console.warn('PaddleOCR error:', err?.message || err);
-      if (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine)) {
+      if (!options.allowFallbackOcr && (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine))) {
         throw Object.assign(new Error(err?.message || 'ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
       }
       onProgress?.('สลับไปตัวอ่านสำรองบนเครื่อง...');

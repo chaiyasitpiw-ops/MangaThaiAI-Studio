@@ -95,6 +95,7 @@ export function createReaderEditor({
   onOverlayVisibilityChanged
 }) {
   let queueTicket = null;
+  let queuedStartIndex = null;
   let retryTimer;
   let pinningGeneration = null;
   const state = {
@@ -384,7 +385,7 @@ export function createReaderEditor({
         const targetPage = state.pages[nextIdx];
         prefetchNextPages(nextIdx, 1);
         try {
-          await translateSinglePage(nextIdx, false);
+          await translateSinglePage(nextIdx, false, state.realtimeRetryCounts.has(targetPage.id));
           translatedAny = true;
           state.realtimeRetryCounts.delete(targetPage.id);
         } catch (err) {
@@ -954,6 +955,7 @@ export function createReaderEditor({
   async function openChapter(series, chapter, options = {}) {
     if (!inShelf(series)) return showToast('ตอนนี้อยู่ในชั้นอื่น');
     const generation = ++state.readerGeneration;
+    queuedStartIndex = null;
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
     stopAutoScroll();
@@ -1068,6 +1070,7 @@ export function createReaderEditor({
     overlay.querySelector('.peek-edit')?.remove();
     clearTimeout(retryTimer);
     ++state.readerGeneration;
+    queuedStartIndex = null;
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
     stopAutoScroll();
@@ -1637,7 +1640,7 @@ export function createReaderEditor({
 
   // ─── UNLIMITED TRANSLATION QUEUE (With Smart Rate-Limit Backoff) ─────────
 
-  async function translateSinglePage(idx, force = false) {
+  async function translateSinglePage(idx, force = false, allowFallbackOcr = false) {
     const page = state.pages[idx];
     if (!page) return false;
     const generation = state.readerGeneration;
@@ -1714,6 +1717,7 @@ export function createReaderEditor({
           prevContext: prevContext.slice(-8),
           workerUrl: settings.workerUrl,
           ocrEngine: settings.ocrEngine || 'paddle',
+          allowFallbackOcr,
           force: force || rescuingLegacyZero,
           resume: force ? null : page.translationDraft,
           onProgress: (msg) => {
@@ -1795,6 +1799,11 @@ export function createReaderEditor({
           state.activeTranslatingStage = '';
         }
         updateSubtitle();
+        if (!translatingSet.size && queuedStartIndex !== null) {
+          const startIndex = queuedStartIndex;
+          queuedStartIndex = null;
+          translateAllPages(startIndex);
+        }
       }
     }
   }
@@ -1820,6 +1829,12 @@ export function createReaderEditor({
   window.addEventListener('online', () => scheduleQueueResume(true));
 
   async function translateAllPages(startIdx = 0) {
+    if (!state.queueRunning && state.translatingSet.size) {
+      queuedStartIndex = startIdx;
+      rememberQueue('running');
+      btnTranslateAll.textContent = 'กำลังต่อคิวแปลทั้งตอน';
+      return;
+    }
     if (state.queueRunning || !navigator.locks || !state.chapter) return runTranslationQueue(startIdx);
     const generation = state.readerGeneration;
     const chapterId = state.chapter.id;
@@ -1840,9 +1855,6 @@ export function createReaderEditor({
   async function runTranslationQueue(startIdx = 0) {
     if (pendingJob(state.chapter?.id)) return showToast('กำลังแปลตอนนี้บนคลาวด์');
     if (state.cloudController || state.restarting || !state.pages.length) return;
-    if (!state.queueRunning && state.translatingSet.size) {
-      return showToast('รอหน้าที่กำลังแปลให้เสร็จก่อน แล้วกดแปลต่อ');
-    }
     const generation = state.readerGeneration;
     const run = ++state.queueGeneration;
     const active = () => generation === state.readerGeneration && run === state.queueGeneration;
@@ -1892,7 +1904,6 @@ export function createReaderEditor({
 
     const retryPages = [];
     const permanentErrors = new Set();
-    let incompletePage = null;
     async function runPage(idx, pass) {
       if (!active() || state.cancelQueue) return;
       if (!needsTranslation(state.pages[idx])) return;
@@ -1903,7 +1914,7 @@ export function createReaderEditor({
       }
       prefetchNextPages(idx, 1);
       try {
-        await translateSinglePage(idx, false);
+        await translateSinglePage(idx, false, pass === 2);
       } catch (err) {
         if (!active()) return;
         const connectionLost = !navigator.onLine || err.code === 'NETWORK_UNAVAILABLE';
@@ -1913,15 +1924,7 @@ export function createReaderEditor({
           state.cancelQueue = true;
           return;
         }
-        if (err.code === 'THAI_INCOMPLETE' || err.code === 'OCR_RETRYABLE') {
-          if (pass === 0) {
-            state.queueTotalThisRun++;
-            await runPage(idx, 1);
-          } else {
-            incompletePage = idx;
-            state.cancelQueue = true;
-          }
-        } else if (!retryableTranslationError(err)) permanentErrors.add(idx);
+        if (!retryableTranslationError(err)) permanentErrors.add(idx);
         else if (pass === 0) retryPages.push(idx);
       }
       if (active()) {
@@ -1972,11 +1975,7 @@ export function createReaderEditor({
       return;
     }
     rememberQueue(summary.complete ? null : 'paused');
-    if (incompletePage !== null) {
-      updateSubtitle();
-      stopEtaTicker(`หน้า ${incompletePage + 1} ยังแปลไม่ครบ`);
-      showToast(`หยุดที่หน้า ${incompletePage + 1} เพราะยังแปลไม่ครบ กดแปลต่อเพื่อลองอีกครั้ง`);
-    } else if (!wasCanceled && summary.complete) {
+    if (!wasCanceled && summary.complete) {
       updateSubtitle();
       stopEtaTicker(`✅ ครบ ${state.pages.length} หน้า (${formatDurationTh(totalElapsed)})`);
       if (document.hidden && getSettings().backgroundNotify && window.Notification?.permission === 'granted') {
@@ -1988,8 +1987,9 @@ export function createReaderEditor({
     } else {
       updateSubtitle();
       if (btnTranslateAll) btnTranslateAll.textContent = `↻ แปลอีก ${summary.remaining} หน้า`;
-      stopEtaTicker(`⚠️ เหลือ ${summary.remaining} หน้า (${summary.translated}/${summary.total})`);
-      showToast(`⚠️ รีเช็คแล้ว เหลือ ${summary.remaining} หน้า — กด ↻ แปลอีก ${summary.remaining} หน้าได้`);
+      const missing = formatMissingPagesTh(summarizeChapterPages(state.pages).missingPageNumbers);
+      stopEtaTicker(missing);
+      showToast(`ลองแปลซ้ำแล้ว ${missing} · แตะแปลอีกครั้งหรือเปิดหน้าเพื่อแก้คำ`);
     }
   }
 
