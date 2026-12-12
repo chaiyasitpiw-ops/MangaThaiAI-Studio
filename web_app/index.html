@@ -62,21 +62,12 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="room-mast gz-mast">
-        <div class="gz-mast-text">
-          <span class="gz-sticker">✨ Hanru Reading Room</span>
-          <h1 id="roomTitle">วันนี้อ่าน<span>เรื่องไหนดี?</span></h1>
-          <button type="button" id="btnMastPaste" class="mast-action">📋 วางลิงก์จากคลิปบอร์ด</button>
-          <div class="gz-feats"><span>♾️ แปลไม่จำกัด</span><span>🧠 OCR ในเครื่อง</span><span>📴 อ่านออฟไลน์</span></div>
-          <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
-        </div>
+      <section class="room-mast gz-mast gz-google">
+        <div class="gz-logo" aria-label="Hanru"><i>H</i><i>a</i><i>n</i><i>r</i><i>u</i></div>
+        <p class="gz-tag">ค้นหามังงะ แล้วอ่านเป็นภาษาไทยได้ทันที</p>
+        <button type="button" id="btnMastPaste" hidden></button>
+        <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
       </section>
-      <div class="gz-tiles" role="group" aria-label="ทางลัด">
-        <button type="button" class="gz-tile gz-t1" data-go="paste"><b>🔗</b><span>วางลิงก์แปล</span></button>
-        <button type="button" class="gz-tile gz-t2" data-go="browser"><b>🌐</b><span>เปิดเบราว์เซอร์</span></button>
-        <button type="button" class="gz-tile gz-t3" data-go="library"><b>📚</b><span>คลังของฉัน</span></button>
-        <button type="button" class="gz-tile gz-t4" data-go="settings"><b>⚙️</b><span>ตั้งค่า</span></button>
-      </div>
       <!-- Continue-Reading Hero (MangaX Style) -->
       <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
         <div id="heroAmbientBg" class="hero-ambient"></div>
@@ -101,11 +92,11 @@
 
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <h2 class="desk-heading">วางลิงก์ แล้วแปลเลย ⚡</h2>
-        <label class="home-input-label" for="homeUrlInput">ลิงก์ตอนที่อยากแปลเป็นไทย</label>
+        <h2 class="desk-heading" hidden>ค้นหา</h2>
+        <label class="home-input-label" for="homeUrlInput" hidden>ค้นหา</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="วางลิงก์ตอนที่นี่ https://…">
+          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
           <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">วาง</button>
         </div>
 
@@ -135,7 +126,7 @@
               เปิดในเบราว์เซอร์
             </button>
             <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">
-              แปลเลย
+              ค้นหา
             </button>
           </div>
         </div>
