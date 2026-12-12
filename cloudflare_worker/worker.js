@@ -989,7 +989,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '7.5.0',
+        version: '7.5.1',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

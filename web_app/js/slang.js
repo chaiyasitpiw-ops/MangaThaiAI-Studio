@@ -390,7 +390,19 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
   });
 }
 
-export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false) {
+export function maleizeThai(text, speakerGender = 'auto') {
+  if (!text || speakerGender === 'female') return text || '';
+  return String(text)
+    .replace(/นะ(ค่ะ|คะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
+    .replace(/(ค่ะ|คะ|ค่า)(?![ก-ฺเ-๎])/g, 'ครับ')
+    .replace(/ดิฉัน/g, 'ผม');
+}
+
+export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto') {
+  return maleizeThai(polishThaiDialogueInner(text, tone, isLlmOutput), speakerGender);
+}
+
+function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 

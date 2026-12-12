@@ -13,6 +13,7 @@ import {
   applyGlossary,
   lookupSlang,
   polishThaiDialogue,
+  maleizeThai,
   normalizeEnglishComicText,
   normalizeKoreanOcrText
 } from './slang.js';
@@ -1415,6 +1416,8 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   for (const bubble of input) {
     const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byRegion.get(bubble);
     if (rawThai === '__WM_SKIP__') {
+      // Only erase when the text really looks like a watermark; otherwise keep the original art/text untouched.
+      if (!isWatermarkText(String(bubble.original || ''))) continue;
       skippedWatermarks.push({
         xmin: bubble.xmin,
         ymin: bubble.ymin,
@@ -1425,7 +1428,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       continue;
     }
     if (cleanForOrig(rawThai, bubble.original)) {
-      ready.push({ ...bubble, thai: cleanThai(rawThai) ? rawThai : String(rawThai).trim() });
+      ready.push({ ...bubble, thai: maleizeThai(cleanThai(rawThai) ? rawThai : String(rawThai).trim(), meta?.speakerGender || 'auto') });
     } else {
       missing.push({ ...bubble, thai: '' });
     }

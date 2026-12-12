@@ -349,7 +349,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.5.0');
+  assert.equal(health.version, '7.5.1');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -545,7 +545,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.deepEqual((await enWmSuppressed.json()).translations, ['- บทที่ 343 -', '']);
 }
 
-// 11b. v7.5.0 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
+// 11b. v7.5.1 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
 {
   const promptsByTone = {};
   for (const tone of ['fantasy', 'polite', 'comedy', undefined]) {
@@ -795,7 +795,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.deepEqual(tiltedOut.map((l) => l.text), ['LEVEL UP']);
 }
 
-// 15. v7.5.0 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
+// 15. v7.5.1 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
 {
   const expectedTones = ['natural', 'shonen', 'fantasy', 'shojo', 'comedy', 'seinen', 'polite', 'adult_18'];
   assert.deepEqual(Object.keys(TONE_PRESETS), expectedTones);
@@ -836,6 +836,16 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-console.log('PASS: all v7.5.0 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
 
 
+
+{
+  const { maleizeThai } = await import('../web_app/js/slang.js');
+  const assert2 = (await import('node:assert/strict')).default;
+  assert2.equal(maleizeThai('อาจารย์คะ', 'auto'), 'อาจารย์ครับ');
+  assert2.equal(maleizeThai('ไม่เป็นไรค่ะ ดิฉันไหว', 'male'), 'ไม่เป็นไรครับ ผมไหว');
+  assert2.equal(maleizeThai('คะแนนดี คณะนี้', 'male'), 'คะแนนดี คณะนี้');
+  assert2.equal(maleizeThai('ค่ะ', 'female'), 'ค่ะ');
+  console.log('PASS maleizeThai');
+}
