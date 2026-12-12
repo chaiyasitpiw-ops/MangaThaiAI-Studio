@@ -1,3 +1,5 @@
+export const CURRENT_OCR_VERSION = 3;
+
 /** Keep a backend reply bound to the exact pages sent in its request. */
 export function createCloudPagePlan(requestPages, reply) {
   if (!Array.isArray(reply?.pages)) throw new Error('ผลแปลจากคลาวด์ไม่สมบูรณ์');
@@ -10,8 +12,9 @@ export function createCloudPagePlan(requestPages, reply) {
   return requestPages.map((page, index) => {
     const result = byIndex.get(index);
     const valid = result?.ok === true && Array.isArray(result.bubbles)
-      && result.bubbles.length > 0
-      && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai));
+      && !result.missing?.length
+      && (result.bubbles.length > 0 || result.verifiedBlank === true)
+      && result.bubbles.every(isValidTranslatedBubble);
     return {
       page,
       bubbles: valid ? result.bubbles : null,

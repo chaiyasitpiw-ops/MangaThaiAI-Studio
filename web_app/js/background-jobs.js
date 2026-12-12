@@ -1,6 +1,6 @@
 import { GH_REPO } from './cloud-actions.js';
 import { openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
-import { createCloudPagePlan } from './translation-reliability.js';
+import { createCloudPagePlan, CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
 
 const prefix = 'hanru.background.';
 const base = 'https://api.github.com/repos/' + GH_REPO;
@@ -141,12 +141,17 @@ async function mergeResult(ticket,result) {
         const partial = raw.length === 1 && raw[0].ok === false && Array.isArray(raw[0].missing) && raw[0].missing.length && Array.isArray(raw[0].bubbles) ? raw[0] : null;
         if (!entry.bubbles && !partial) continue;
         const bubbles = [...(entry.bubbles || partial.bubbles)];
-        for (const saved of p.translationDraft?.ready || []) {
+        const missing = [...(partial?.missing || [])];
+        const overlaps = (a,b) => a.xmin < b.xmax && a.xmax > b.xmin && a.ymin < b.ymax && a.ymax > b.ymin;
+        for (const prior of p.translationDraft?.missing || []) {
+          if (![...bubbles,...missing].some(b => overlaps(b,prior) && b.original === prior.original)) missing.push(prior);
+        }
+        for (const saved of (p.translationDraft?.ready || []).filter(isValidTranslatedBubble)) {
           const i = bubbles.findIndex(b=>b.original && b.original === saved.original && b.ymin < saved.ymax && b.ymax > saved.ymin);
           if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
         }
-        const draft = partial ? {version:'github_cloud',ready:bubbles,missing:partial.missing,watermarks:partial.watermarks || []} : null;
-        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,engineUsed:'github_cloud',updatedAt:Date.now()});
+        const draft = missing.length ? {version:'github_cloud',ready:bubbles,missing,watermarks:partial?.watermarks || entry.watermarks || []} : null;
+        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',updatedAt:Date.now()});
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);

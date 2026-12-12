@@ -21,7 +21,7 @@ import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
 import { isWatermarkText, recognizePageWithPaddle, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -38,7 +38,11 @@ function loadTesseractScript() {
     const s = document.createElement('script');
     s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
     s.onload = () => resolve(window.Tesseract);
-    s.onerror = () => reject(new Error('ไม่สามารถโหลดตัวอ่านข้อความ OCR ได้ กรุณาตรวจสอบอินเทอร์เน็ต'));
+    s.onerror = () => {
+      tesseractScriptPromise = null;
+      s.remove();
+      reject(Object.assign(new Error('โหลดตัวอ่านข้อความไม่สำเร็จ'), {code:'OCR_RETRYABLE'}));
+    };
     document.head.appendChild(s);
   });
   return tesseractScriptPromise;
@@ -842,10 +846,10 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.chapterTitle, prevContext.slice(-4)]);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
-    if (cached && !hasSourceScriptLeak(cached, sourceLang)) return cached;
+    if (isValidTranslatedBubble({original: normalized, thai: cached})) return cached;
   }
   const persisted = !meta.force && await getTxCache(cacheKey);
-  if (persisted && !hasSourceScriptLeak(persisted, sourceLang)) {
+  if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
     translationCache.set(cacheKey, persisted);
     return persisted;
   }
@@ -889,7 +893,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
     const json = await fetchJsonWithTimeout(gtxUrl);
     if (Array.isArray(json?.[0])) {
       const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
-      if (translated && !hasSourceScriptLeak(translated, sourceLang)) {
+      if (isValidTranslatedBubble({original: normalized, thai: translated})) {
         const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false);
         setTranslationCache(cacheKey, out);
         return out;
@@ -938,13 +942,13 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
-      if (cached && !hasSourceScriptLeak(cached, sourceLang)) {
+      if (isValidTranslatedBubble({original: normalized, thai: cached})) {
         results[i] = cached;
         continue;
       }
     }
     const persisted = !meta.force && await getTxCache(cacheKey);
-    if (persisted && !hasSourceScriptLeak(persisted, sourceLang)) {
+    if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
       translationCache.set(cacheKey, persisted);
       results[i] = persisted;
       continue;
@@ -1024,7 +1028,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           }
           const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm);
           results[pendingIndices[index]] = polished;
-          setTranslationCache(pendingCacheKeys[index], polished);
+          if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
         });
         await meta.checkpoint?.(results);
       } else {
@@ -1064,7 +1068,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     origItems.forEach(({ index }, i) => {
       const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false);
       results[pendingIndices[index]] = polished;
-      setTranslationCache(pendingCacheKeys[index], polished);
+      if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
     });
     await meta.checkpoint?.(results);
   });
@@ -1082,8 +1086,27 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
  */
 let ocrChain = Promise.resolve();
 export function translatePageOffline(srcOrBlob, options = {}) {
-  // Serialize ONNX/Tesseract runtime to keep mobile RAM low and prevent iOS tab crashes
-  const run = ocrChain.then(() => translatePageOfflineInner(srcOrBlob, options));
+  // Keep normal page work serialized. An expired attempt must not hold later retries in this lane.
+  const signal = options.signal;
+  const run = ocrChain.then(async () => {
+    if (!signal) return translatePageOfflineInner(srcOrBlob, options);
+    const timeout = () => Object.assign(new Error('ตัวอ่านภาพไม่ตอบสนอง'), {code:'TIMEOUT'});
+    if (signal.aborted) throw timeout();
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(timeout());
+      signal.addEventListener('abort', onAbort, {once:true});
+    });
+    const onProgress = msg => {
+      if (signal.aborted) throw timeout();
+      options.onProgress?.(msg);
+    };
+    try {
+      return await Promise.race([aborted, translatePageOfflineInner(srcOrBlob, {...options, onProgress})]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  });
   ocrChain = run.catch(() => {});
   return run;
 }
@@ -1137,7 +1160,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
-  if (!force && imageHashKey) {
+  if (!force && !options.allowFallbackOcr && imageHashKey) {
     const cachedOcr = await getOcrCache(imageHashKey);
     const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
     const cachedWatermarks = Array.isArray(cachedOcr?.watermarks) ? cachedOcr.watermarks : [];
@@ -1377,13 +1400,10 @@ const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(v
 
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, watermarks = [], onProgress }) {
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
-  const cleanForOrig = (value, orig) =>
-    typeof value === 'string' &&
-    value !== '__WM_SKIP__' &&
-    Boolean(value.trim()) &&
-    !hasSourceScriptLeak(value, langKey) &&
-    (needsThaiOutput(orig) ? hasThai(value) : true);
-  const ready = saved.filter((b) => !isEmptyOcrText(b.original));
+  const cleanForOrig = (value, orig) => value !== '__WM_SKIP__' && isValidTranslatedBubble({original:orig, thai:value});
+  const usableSaved = saved.filter(b => !isEmptyOcrText(b.original));
+  const ready = usableSaved.filter(isValidTranslatedBubble);
+  input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
   input = input.filter((b) => !isEmptyOcrText(b.original));
   const scene = readingOrder([...input, ...ready], meta.rtl);
   const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));

@@ -102,7 +102,7 @@ def main():
     envelope = os.getenv('PUSH_BOX')
     if envelope:
         pages = result['pages']
-        publish('delivery/' + job + '.json', {'box': json.loads(envelope), 'done': sum(bool(p.get('ok') and p.get('bubbles')) for p in pages), 'total': result.get('total', len(pages))})
+        publish('delivery/' + job + '.json', {'box': json.loads(envelope), 'done': sum(bool(p.get('ok') and (p.get('bubbles') or p.get('verifiedBlank'))) for p in pages), 'total': result.get('total', len(pages))})
     publish('results/' + job + '.json', result)
 
 

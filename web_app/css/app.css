@@ -3996,7 +3996,7 @@ body.overlay-active .bottom-nav {
 
 .home-input-label { display: block; margin-bottom: 8px; font-weight: 600; }
 .home-engine-status { display: grid; gap: 3px; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
-#btnOpenInBrowser[hidden] { display: none; }
+#btnOpenInBrowser[hidden], #btnStatusPauseRetry[hidden] { display: none; }
 
 .editor-inspector details label,
 #edReview label {

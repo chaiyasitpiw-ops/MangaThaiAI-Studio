@@ -126,6 +126,33 @@ async function main() {
     await page.waitForSelector('#editorOverlay.open');
     await page.locator('#btnEditorCancel').click();
 
+    // Simulate an image decoder that never resolves. A new page must enter the actual OCR queue after timeout.
+    const imageRequest = page.waitForRequest('**/stalled-image.jpg');
+    let releaseImage;
+    const released = new Promise(resolve=>{ releaseImage=resolve; });
+    await page.route('**/stalled-image.jpg', async route => { await released; await route.abort(); });
+    await page.evaluate(async()=>{
+      const {translatePageOffline} = await import('./js/translator-offline.js');
+      window.stallController = new AbortController();
+      window.stallCode = translatePageOffline('stalled-image.jpg',{signal:window.stallController.signal}).catch(e=>e.code);
+    });
+    await imageRequest;
+    assert.equal(await page.evaluate(()=>{ window.stallController.abort(); return window.stallCode; }), 'TIMEOUT');
+    const cacheRetry = await page.evaluate(async()=>{
+      const {translateSingleClient,translatePageOffline} = await import('./js/translator-offline.js');
+      const realFetch=window.fetch;
+      const jpg=await (await realFetch('./assets/demo_page_1.jpg')).blob();
+      // No OCR required for a saved page whose only remaining operation is draft validation.
+      const empty=await translatePageOffline(jpg,{resume:{version:'github_cloud',missing:[],ready:[]}});
+      const replies=['Retry the translation','ลองแปลอีกครั้ง'];
+      window.fetch=async()=>Response.json([[[replies.shift()]]]);
+      try {
+        const ask=()=>translateSingleClient('Retry the translation','en','natural',[]);
+        return [empty.bubbles.length,await ask(),await ask()];
+      } finally { window.fetch=realFetch; }
+    });
+    releaseImage();
+    assert.deepEqual(cacheRetry,[0,'Retry the translation','ลองแปลอีกครั้ง']);
     const lang = await page.evaluate(async () => {
       const { meaningChecks, readingOrder } = await import('./js/scene-language.js');
       const { translatePageOffline } = await import('./js/translator-offline.js');
@@ -332,7 +359,7 @@ async function main() {
       const db=await import(new URL('js/db.js',location.href));
       return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
     });
-    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5,0]);
+    assert.deepEqual(coverage.attempts,[0,0,0,1,1,2,2,3,3,4,4,5,5,...Array.from({length:15},(_,i)=>i+6)]);
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
     await fullPage.reload();
@@ -348,22 +375,23 @@ async function main() {
       await createReaderEditor({showToast:m=>window.testMessages.push(m)}).openChapter(series,chapter);
     });
     await fullPage.locator('#btnReaderTranslateAll').click();
-    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
-    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6]);
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('ค้างที่หน้า 7')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
     assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'retry');
-    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/19\/21/);
     await fullPage.evaluate(()=>{
       window.unreadable=null;
       window.holdNext=true;
     });
     const queueButton=fullPage.locator('#btnReaderTranslateAll');
-    await queueButton.click();
+    await fullPage.locator('#readerProgressStrip').click();
+    await fullPage.locator('#btnStatusTranslateMissing').click();
     await fullPage.waitForFunction(()=>Boolean(window.releasePage));
     await queueButton.click();
     await queueButton.click();
     await fullPage.evaluate(()=>window.releasePage());
-    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทุกหน้าแล้ว')));
-    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,6,6,6]);
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทั้งหมด 21 หน้า')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6,6,7]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/21\/21/);
     // An already-started chapter must resume its saved retries on each new reader instance.
     await fullPage.evaluate(async()=>{
@@ -386,7 +414,7 @@ async function main() {
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6]);
     console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
     console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
-    console.log('PASS: one click recovers partial drafts and five transient failures; persistent OCR error leaves only the affected page pending');
+    console.log('PASS: one click recovers partial drafts and five transient failures; persistent failure gates the next page until Resume succeeds');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {
