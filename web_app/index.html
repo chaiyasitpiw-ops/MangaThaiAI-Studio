@@ -66,7 +66,9 @@
         <div class="gz-mast-text">
           <span class="gz-sticker">✨ Hanru Reading Room</span>
           <h1 id="roomTitle">วันนี้อ่าน<span>เรื่องไหนดี?</span></h1>
-          <button type="button" id="btnOpenDemo" class="mast-action">ลองอ่านตัวอย่าง <span aria-hidden="true">›</span></button>
+          <button type="button" id="btnMastPaste" class="mast-action">📋 วางลิงก์จากคลิปบอร์ด</button>
+          <div class="gz-feats"><span>♾️ แปลไม่จำกัด</span><span>🧠 OCR ในเครื่อง</span><span>📴 อ่านออฟไลน์</span></div>
+          <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
         </div>
       </section>
       <div class="gz-tiles" role="group" aria-label="ทางลัด">
@@ -1039,6 +1041,7 @@
   <div id="toast" class="toast"></div>
 
   <script>
+  document.getElementById('btnMastPaste').addEventListener('click',function(){document.getElementById('btnPasteUrl').click();var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});});
   document.querySelectorAll('.gz-tile').forEach(function(t){t.addEventListener('click',function(){
     var g=t.dataset.go;
     if(g==='paste'){var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(function(){i.focus()},350);return;}

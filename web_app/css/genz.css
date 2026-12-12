@@ -60,3 +60,5 @@ button, .nav-item { -webkit-tap-highlight-color: transparent; }
   border-radius:20px; font:600 12px Prompt,sans-serif; color:#1b1030; transition:transform .12s; box-shadow:0 4px 0 rgba(27,16,48,.25); }
 .gz-tile b { font-size:26px; } .gz-tile:active { transform:translateY(3px); box-shadow:none; }
 .gz-t1 { background:var(--gz-lime); } .gz-t2 { background:#8fe9ff; } .gz-t3 { background:#ffb3ec; } .gz-t4 { background:#d6c4ff; }
+.gz-feats { display:flex; flex-wrap:wrap; gap:6px; }
+.gz-feats span { background:rgba(255,255,255,.22); color:#fff; font:600 11px Prompt,sans-serif; padding:4px 10px; border-radius:999px; backdrop-filter:blur(6px); }
