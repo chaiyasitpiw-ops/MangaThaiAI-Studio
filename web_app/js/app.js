@@ -1086,6 +1086,33 @@ async function refreshStorageInfo() {
   el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
+let lastQuota = null;
+async function refreshQuotaChip() {
+  const chip = document.getElementById('quotaChip');
+  if (!chip) return;
+  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+  if (!base) { chip.textContent = 'AI ?'; return; }
+  try {
+    const r = await fetch(`${base}/quota`);
+    lastQuota = await r.json();
+    if (lastQuota?.available) {
+      const left = (100 - lastQuota.percentUsed).toFixed(0);
+      chip.textContent = lastQuota.exhaustedByWorker ? 'AI หมด' : `AI เหลือ ${left}%`;
+    } else {
+      chip.textContent = lastQuota?.exhaustedByWorker ? 'AI หมด' : 'AI ?';
+    }
+  } catch { chip.textContent = 'AI ?'; }
+}
+document.getElementById('quotaChip')?.addEventListener('click', async () => {
+  await refreshQuotaChip();
+  const q = lastQuota;
+  if (!q?.available) { alert('ยังอ่านโควตาไม่ได้ (ตรวจ Worker URL ในตั้งค่า)'); return; }
+  const mins = Math.max(1, Math.round((new Date(q.resetAt) - Date.now()) / 60000));
+  alert(`โควตา Cloudflare AI วันนี้\nใช้ไป ${q.used.toLocaleString()} / ${q.limit.toLocaleString()} neurons (${q.percentUsed}%)\nเหลือ ${q.remaining.toLocaleString()} (${(100 - q.percentUsed).toFixed(1)}%)\n\n${q.byModel.map((m) => `${String(m.model).split('/').pop()}: ${m.neurons}`).join('\n')}\n\nรีเซ็ตอีก ${Math.floor(mins / 60)} ชม. ${mins % 60} นาที (07:00 น.)`);
+});
+setTimeout(refreshQuotaChip, 1500);
+setInterval(refreshQuotaChip, 5 * 60 * 1000);
+
 async function refreshWorkerHealth() {
   const el = document.getElementById('workerHealthStatus');
   if (!el) return;
