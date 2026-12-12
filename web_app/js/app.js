@@ -1106,9 +1106,21 @@ async function refreshWorkerHealth() {
     const ver = data?.version ? `v${data.version}` : 'Online';
     const quotaOk = data?.aiQuotaAvailable !== false;
     el.className = quotaOk ? 'health-status-pill ok' : 'health-status-pill warn';
-    el.textContent = quotaOk
-      ? `🟢 Edge Worker ${ver} พร้อมใช้งาน 24/7 • AI Quota ปกติ (${(data?.models || []).length || 4} โมเดล)`
-      : `🟡 Edge Worker ${ver} ออนไลน์ (AI Quota กำลังรีเซ็ต — ใช้ GTX สำรองอัตโนมัติ)`;
+    const now = new Date();
+    const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
+    const mins = Math.max(1, Math.round((reset - now) / 60000));
+    const left = `${Math.floor(mins / 60)} ชม. ${mins % 60} นาที`;
+    const resetTxt = `รีเซ็ต 00:00 UTC (07:00 น. เวลาไทย) อีก ${left}`;
+    const est = await getStorageEstimate().catch(() => null);
+    el.style.whiteSpace = 'pre-line';
+    el.textContent = [
+      `${quotaOk ? '🟢' : '🟡'} Edge Worker ${ver} ออนไลน์`,
+      `• Cloudflare AI (${(data?.models || []).length || 4} โมเดล): โควตาฟรี 10,000 neurons/วัน — ${quotaOk ? 'ยังใช้ได้ (Cloudflare ไม่เปิดเผยจำนวนที่เหลือ)' : 'หมดแล้ววันนี้ ❌'}`,
+      `  ${resetTxt}`,
+      `• Google Translate สำรอง: ไม่มีโควตากำหนด (ไม่ควบคุมเพศ/น้ำเสียง)${quotaOk ? '' : ' ← กำลังใช้อยู่'}`,
+      '• OCR ในเครื่อง (PaddleOCR): ไม่จำกัด',
+      est ? `• พื้นที่เก็บในเบราว์เซอร์: ใช้ ${est.usageMB} / ~${est.quotaMB} MB` : null
+    ].filter(Boolean).join('\n');
   } catch (err) {
     el.className = 'health-status-pill err';
     el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
