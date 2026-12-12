@@ -62,10 +62,19 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="room-mast">
-        <h1 id="roomTitle">ห้องอ่าน<span>ของฉัน</span></h1>
-        <button type="button" id="btnOpenDemo" class="mast-action">ลองอ่านตัวอย่าง <span aria-hidden="true">›</span></button>
+      <section class="room-mast gz-mast">
+        <div class="gz-mast-text">
+          <span class="gz-sticker">✨ Hanru Reading Room</span>
+          <h1 id="roomTitle">วันนี้อ่าน<span>เรื่องไหนดี?</span></h1>
+          <button type="button" id="btnOpenDemo" class="mast-action">ลองอ่านตัวอย่าง <span aria-hidden="true">›</span></button>
+        </div>
       </section>
+      <div class="gz-tiles" role="group" aria-label="ทางลัด">
+        <button type="button" class="gz-tile gz-t1" data-go="paste"><b>🔗</b><span>วางลิงก์แปล</span></button>
+        <button type="button" class="gz-tile gz-t2" data-go="browser"><b>🌐</b><span>เปิดเบราว์เซอร์</span></button>
+        <button type="button" class="gz-tile gz-t3" data-go="library"><b>📚</b><span>คลังของฉัน</span></button>
+        <button type="button" class="gz-tile gz-t4" data-go="settings"><b>⚙️</b><span>ตั้งค่า</span></button>
+      </div>
       <!-- Continue-Reading Hero (MangaX Style) -->
       <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
         <div id="heroAmbientBg" class="hero-ambient"></div>
@@ -90,11 +99,11 @@
 
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <h2 class="desk-heading">เริ่มอ่านตอนใหม่</h2>
-        <label class="home-input-label" for="homeUrlInput">ลิงก์ตอนหรือชื่อเรื่อง</label>
+        <h2 class="desk-heading">วางลิงก์ แล้วแปลเลย ⚡</h2>
+        <label class="home-input-label" for="homeUrlInput">ลิงก์ตอนที่อยากแปลเป็นไทย</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ชื่อเรื่องหรือลิงก์">
+          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="วางลิงก์ตอนที่นี่ https://…">
           <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">วาง</button>
         </div>
 
@@ -124,7 +133,7 @@
               เปิดในเบราว์เซอร์
             </button>
             <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">
-              ค้นหา
+              แปลเลย
             </button>
           </div>
         </div>
@@ -1029,6 +1038,12 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast"></div>
 
+  <script>
+  document.querySelectorAll('.gz-tile').forEach(function(t){t.addEventListener('click',function(){
+    var g=t.dataset.go;
+    if(g==='paste'){var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(function(){i.focus()},350);return;}
+    var n=document.querySelector('.nav-item[data-tab="'+g+'"]');if(n)n.click();});});
+  </script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
