@@ -4,6 +4,7 @@
  * 100% locally on the user's phone / browser (zero backend server required).
  */
 
+import { allowedTone, globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
 import { applySavedName, meaningChecks } from './scene-language.js';
 
 const DB_NAME = 'MangaThaiX_DB';
@@ -95,6 +96,7 @@ function seriesRecord(series) {
     updatedAt: now,
     lastReadAt: series.lastReadAt || 0,
     lastChapterId: series.lastChapterId || null,
+    privateShelf: privateSeries(series),
     isDemo: Boolean(series.isDemo)
   };
 }
@@ -208,12 +210,13 @@ export async function importChapter(data, seriesDefaults, preferredId) {
       const saved = matchingChapter(chapterRequest.result, key);
       const all = seriesRequest.result;
       const owner = saved && all.find(s => s.id === saved.seriesId);
+      if (owner && !inShelf(owner)) { tr.abort(); return; }
       if (owner) {
         result = { series: owner, chapter: saved, reused: true };
         return;
       }
-      const series = all.find(s => s.id === preferredId)
-        || all.find(s => !s.isDemo && s.title === seriesDefaults.title)
+      const series = all.find(s => s.id === preferredId && inShelf(s))
+        || all.find(s => inShelf(s) && !s.isDemo && s.title === seriesDefaults.title)
         || seriesRecord(seriesDefaults);
       if (!series.coverDataUrl) series.coverDataUrl = seriesDefaults.coverDataUrl;
       seriesStore.put(series);
@@ -467,7 +470,7 @@ export async function getGlossary(seriesId = null) {
   const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(g => g.kind !== 'voice' && g.kind !== 'voiceSample');
   if (seriesId === null) return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return (all || [])
-    .filter((g) => g.seriesId === seriesId || (g.seriesId === '__global__' && !all.some(local => local.seriesId === seriesId && local.source === g.source)))
+    .filter((g) => g.seriesId === seriesId || (g.seriesId === globalScope && !all.some(local => local.seriesId === seriesId && local.source === g.source)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
@@ -578,7 +581,7 @@ export const DEFAULT_SETTINGS = {
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
   fontSize: 16,                 // 13 - 22
   readingMode: 'webtoon',       // 'webtoon' | 'manga_rtl' | 'manga_ltr'
-  theme: 'dark',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
+  theme: 'paper',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
   brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
   autoTranslateAhead: false,
@@ -592,19 +595,25 @@ export const DEFAULT_SETTINGS = {
 export function getSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw || '{}') };
     if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
+    if (privateSpace) {
+      merged.tone = merged.privateTone || 'adult_18';
+      merged.searchHistory = merged.privateHistory || [];
+    } else if (!allowedTone(merged.tone)) merged.tone = 'natural';
     return merged;
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  } catch { return { ...DEFAULT_SETTINGS }; }
 }
 
 export function saveSettings(patch) {
-  const next = { ...getSettings(), ...patch };
+  const next = { ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'), ...patch };
+  if (privateSpace) {
+    const old = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if ('tone' in patch) { next.privateTone = patch.tone; next.tone = old.tone || 'natural'; }
+    if ('searchHistory' in patch) { next.privateHistory = patch.searchHistory; next.searchHistory = old.searchHistory || []; }
+  }
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-  return next;
+  return getSettings();
 }
 
 export async function getStorageEstimate() {

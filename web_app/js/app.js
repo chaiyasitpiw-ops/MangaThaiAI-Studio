@@ -37,6 +37,7 @@ import {
   buildLibraryArchiveSnapshot,
   filterArchiveItems
 } from './translation-reliability.js';
+import { adultLabel, allowedTone, changeShelf, globalScope, inShelf, privateSeries, privateSpace, separateHistory } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
@@ -148,7 +149,8 @@ const readerEditor = createReaderEditor({
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
-browserTabs = createBrowserTabs({
+function initBrowserTabs() {
+  browserTabs = createBrowserTabs({
   showToast,
   onOpenChapterImages: (data) => openChapterFromImageList(data),
   onOpenChapterUrl: (url) => {
@@ -158,11 +160,13 @@ browserTabs = createBrowserTabs({
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
+}
+
 // ─── BUILT-IN DEMO CHAPTER SEEDER ────────────────────────────────────────────
 
 async function ensureDemoChapter() {
   const existing = await getAllSeries();
-  const demo = existing.find((s) => s.isDemo);
+  const demo = existing.find((s) => s.isDemo && inShelf(s));
   if (demo) {
     const chs = await getChaptersBySeries(demo.id);
     if (chs.length) return { series: demo, chapter: chs[0] };
@@ -176,7 +180,7 @@ async function ensureDemoChapter() {
 
   const series = await saveSeries({
     title: 'ดวลเดือดบนดาดฟ้า (ตัวอย่าง)',
-    coverDataUrl,
+    coverDataUrl, privateShelf: privateSpace,
     sourceLang: 'jp',
     tone: 'shonen',
     isDemo: true
@@ -293,6 +297,7 @@ function switchTab(tabName) {
     refreshWorkerHealth();
   }
   if (tabName === 'glossary') refreshGlossary();
+  window.scrollTo(0,0);
 }
 
 function applyTheme(theme) {
@@ -304,7 +309,7 @@ function applyTheme(theme) {
 }
 
 function getSafeToneKey(tone) {
-  return TONE_PRESETS[tone] ? tone : 'natural';
+  return TONE_PRESETS[tone] && allowedTone(tone) ? tone : 'natural';
 }
 
 function renderSettingsTonePicker(activeTone = getSettings().tone) {
@@ -313,6 +318,7 @@ function renderSettingsTonePicker(activeTone = getSettings().tone) {
   const current = getSafeToneKey(activeTone);
   host.innerHTML = '';
   for (const [key, preset] of Object.entries(TONE_PRESETS)) {
+    if (!allowedTone(key)) continue;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `tone-card${key === current ? ' active' : ''}`;
@@ -417,8 +423,8 @@ function renderLibraryView(snapshot) {
     chapterListEl.style.display = 'block';
     chapterListEl.innerHTML = `
       <div class="empty-state" style="width:100%;">
-        <h3>ยังไม่มีมังงะในคลัง</h3>
-        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
+        <h3>ชั้นหนังสือยังว่างอยู่</h3>
+        <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
       </div>`;
     return;
   }
@@ -586,7 +592,7 @@ function renderLibraryView(snapshot) {
 }
 
 async function refreshHomeAndLibrary() {
-  const allSeries = await getAllSeries();
+  const allSeries = (await getAllSeries()).filter(inShelf);
   // Older versions seeded a demo with lastReadAt equal to createdAt.
   const seriesList = allSeries.filter(s => !s.isDemo || s.lastReadAt > s.createdAt);
   const rail = document.getElementById('recentCoverRail');
@@ -595,7 +601,7 @@ async function refreshHomeAndLibrary() {
   const offlineCard = document.getElementById('offlineLibraryCard');
 
   const prevGloVal = gloSelect.value;
-  gloSelect.innerHTML = '<option value="__global__">🌐 ทุกเรื่อง (Global)</option>';
+  gloSelect.replaceChildren(new Option('ทุกเรื่องในชั้นนี้',globalScope));
   for (const s of seriesList) {
     const opt = document.createElement('option');
     opt.value = s.id;
@@ -622,8 +628,8 @@ async function refreshHomeAndLibrary() {
     if (offlineCard) offlineCard.style.display = 'none';
     rail.innerHTML = `
       <div class="empty-state" style="width:100%;">
-        <h3>ยังไม่มีมังงะในคลัง</h3>
-        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
+        <h3>ชั้นหนังสือยังว่างอยู่</h3>
+        <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
       </div>`;
     renderLibraryView(snapshot);
     return;
@@ -778,8 +784,8 @@ async function openSeriesModal(series) {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 async function refreshGlossary() {
-  const entries = await getGlossary(null);
-  const seriesList = await getAllSeries();
+  const seriesList = (await getAllSeries()).filter(inShelf);
+  const entries = (await getGlossary(null)).filter(g => g.seriesId === globalScope || seriesList.some(s => s.id === g.seriesId));
   const seriesMap = Object.fromEntries(seriesList.map((s) => [s.id, s.title]));
   const listEl = document.getElementById('glossaryList');
 
@@ -794,7 +800,7 @@ async function refreshGlossary() {
 
   listEl.innerHTML = '';
   for (const item of entries) {
-    const scopeName = item.seriesId === '__global__' ? '🌐 ทุกเรื่อง' : `📖 ${seriesMap[item.seriesId] || 'เรื่องที่ถูกลบ'}`;
+    const scopeName = item.seriesId === globalScope ? '🌐 ทุกเรื่อง' : `📖 ${seriesMap[item.seriesId] || 'เรื่องที่ถูกลบ'}`;
     const row = document.createElement('div');
     row.className = 'glossary-item';
     row.innerHTML = `
@@ -821,6 +827,11 @@ async function refreshGlossary() {
 
 async function openChapterFromImageList(data, appendToSeriesId = null, readerOptions = {}) {
   const settings = getSettings();
+  if (!privateSpace && [data.seriesTitle, data.title, data.contentRating].some(adultLabel)) {
+    setGlobalProgress(false);
+    showToast('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    return;
+  }
   const total = data.images.length;
   setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
 
@@ -835,7 +846,7 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
 
   const { series, chapter, reused } = await importChapter(data, {
     title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
-    coverDataUrl,
+    coverDataUrl, privateShelf: privateSpace,
     sourceLang: document.getElementById('homeLangSelect').value,
     tone: document.getElementById('homeToneSelect').value
   }, appendToSeriesId);
@@ -859,6 +870,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
 
   try {
     const saved = await findSavedChapter(rawUrl);
+    if (saved && !inShelf(saved.series)) throw Error('ตอนนี้อยู่ในชั้นอื่น');
     if (saved) {
       setGlobalProgress(false);
       await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
@@ -1158,7 +1170,7 @@ function syncHomeAction() {
   const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
   const btn = document.getElementById('btnFetchUrl');
   btn.disabled = homeFetchPending || kind === 'empty';
-  btn.textContent = { empty: 'ค้นหา', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
+  btn.textContent = { empty: 'เปิดตอน', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
 
@@ -1336,7 +1348,38 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+async function prepareHistory() {
+  if (privateSpace) return;
+  const series = (await getAllSeries()).filter(privateSeries);
+  const chapters = (await Promise.all(series.map(s=>getChaptersBySeries(s.id)))).flat();
+  const terms = ['newxtoon', ...series.map(s=>s.title), ...chapters.flatMap(c=>[c.sourceUrl, c.coverUrl])].filter(Boolean);
+  const sensitive = separateHistory(terms);
+  const settings = getSettings();
+  const moved = settings.searchHistory.filter(sensitive);
+  if (moved.length) saveSettings({searchHistory:settings.searchHistory.filter(s=>!sensitive(s)), privateHistory:[...new Set([...(settings.privateHistory || []),...moved])]});
+}
+
+document.getElementById('enterPrivate').onclick = () => changeShelf(true);
+document.getElementById('leavePrivate').onclick = () => changeShelf(false);
+document.getElementById('moveShelf').onclick = async () => {
+  if (!activeModalSeries) return;
+  const s = activeModalSeries;
+  if (privateSpace && !confirm('ย้ายเรื่องนี้ไปแสดงในคลังทั่วไป รวมถึงปกและประวัติอ่านต่อหรือไม่?')) return;
+  await saveSeries({...s,privateShelf:!privateSpace,tone:privateSpace && s.tone==='adult_18' ? 'natural' : s.tone});
+  localStorage.setItem('hanru.shelfRevision',String(Date.now()));
+  changeShelf(false);
+};
+window.addEventListener('storage', e=>{ if(e.key==='hanru.shelfRevision') changeShelf(false); });
+document.getElementById('libraryGlossary').onclick = () => switchTab('glossary');
+document.getElementById('backFromGlossary').onclick = () => switchTab('library');
 async function boot() {
+  if (privateSpace) {
+    for (const id of ['homeToneSelect','modalToneSelect']) document.getElementById(id).add(new Option('18+ · สำหรับผู้ใหญ่','adult_18'));
+    document.getElementById('roomTitle').textContent = 'ชั้นส่วนตัว';
+    document.getElementById('moveShelf').textContent = 'ย้ายไปคลังทั่วไป';
+  }
+  await prepareHistory();
+  initBrowserTabs();
   initSettingsUI();
   navigator.storage?.persist?.().catch(() => {});
   await refreshHomeAndLibrary();
@@ -1398,7 +1441,7 @@ async function openNotificationChapter(id) {
   const chapter = id && await getChapter(id);
   if (chapter) {
     const series = await getSeries(chapter.seriesId);
-    if (series) await readerEditor.openChapter(series,chapter);
+    if (inShelf(series)) await readerEditor.openChapter(series,chapter);
   }
 }
 const pollJobs = () => collectBackground().catch(() => {});

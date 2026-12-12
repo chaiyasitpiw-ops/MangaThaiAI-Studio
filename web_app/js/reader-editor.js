@@ -49,6 +49,7 @@ import {
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
 import { applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
+import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
 function triggerDownload(blob, filename) {
@@ -471,7 +472,7 @@ export function createReaderEditor({
 
   function getActiveTone() {
     const raw = state.series?.tone || getSettings().tone || 'natural';
-    return TONE_PRESETS[raw] ? raw : 'natural';
+    return TONE_PRESETS[raw] && allowedTone(raw) ? raw : 'natural';
   }
 
   function syncReaderStyleUi(tone = getActiveTone()) {
@@ -489,6 +490,7 @@ export function createReaderEditor({
     if (modalToneChips) {
       modalToneChips.innerHTML = '';
       for (const [key, item] of Object.entries(TONE_PRESETS)) {
+        if (!allowedTone(key)) continue;
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = `modal-tone-chip${key === safe ? ' active' : ''}`;
@@ -950,6 +952,7 @@ export function createReaderEditor({
   // ─── OPEN / CLOSE READER ─────────────────────────────────────────────────
 
   async function openChapter(series, chapter, options = {}) {
+    if (!inShelf(series)) return showToast('ตอนนี้อยู่ในชั้นอื่น');
     const generation = ++state.readerGeneration;
     cancelCloudPolling();
     stopRealtimeScanWatchdog();
@@ -1978,7 +1981,7 @@ export function createReaderEditor({
       stopEtaTicker(`✅ ครบ ${state.pages.length} หน้า (${formatDurationTh(totalElapsed)})`);
       if (document.hidden && getSettings().backgroundNotify && window.Notification?.permission === 'granted') {
         navigator.serviceWorker?.ready.then(reg => reg.showNotification('Hanru แปลเสร็จแล้ว', {
-          body: state.chapter.title, tag: 'hanru-local-'+state.chapter.id, data: {chapter:state.chapter.id}
+          body: privateSpace ? 'แตะเพื่อเปิด Hanru' : state.chapter.title, tag: 'hanru-local-'+state.chapter.id, data: {chapter:state.chapter.id}
         })).catch(() => {});
       }
       showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);

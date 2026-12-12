@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="th" data-theme="dark">
+<html lang="th" data-theme="paper">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Hanru — อ่านและแปลเป็นภาษาไทย</title>
   <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทย ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
   <meta name="theme-color" content="#0a0910">
@@ -17,6 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Itim&family=Kanit:wght@600;700&family=Mali:wght@600;700&family=Prompt:wght@400;500;600;700&family=Sriracha&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/reading-room.css">
 </head>
 <body>
   <div class="app-shell">
@@ -27,11 +28,11 @@
           <img src="./assets/hanru-192.png" alt="Hanru" class="brand-icon">
         </div>
         <div>
-          <h1 class="brand-title">Hanru</h1>
-          <span class="brand-sub">Neural OCR · ไร้โฮส 24 ชม.</span>
+          <span class="brand-title">Hanru</span>
+
         </div>
       </div>
-      <div class="top-actions">
+      <div class="top-actions"><button type="button" id="leavePrivate" class="quiet-action">กลับหน้าทั่วไป</button>
         <button id="engineStatusChip" class="engine-chip" title="เปลี่ยนโหมดการแปล">
           <span id="engineStatusLabel">ตั้งค่าการแปล</span>
         </button>
@@ -59,6 +60,10 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
+      <section class="room-mast">
+        <h1 id="roomTitle">ห้องอ่านของฉัน</h1>
+        <button type="button" id="btnOpenDemo" class="mast-action">ลองอ่านตัวอย่าง <span aria-hidden="true">›</span></button>
+      </section>
       <!-- Continue-Reading Hero (MangaX Style) -->
       <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
         <div id="heroAmbientBg" class="hero-ambient"></div>
@@ -83,15 +88,16 @@
 
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <label class="home-input-label" for="homeUrlInput">วางลิงก์ตอน</label>
+        <h2 class="desk-heading">เริ่มอ่านตอนใหม่</h2>
+        <label class="home-input-label" for="homeUrlInput">ลิงก์ตอนหรือชื่อเรื่อง</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ชื่อเรื่องหรือลิงก์">
-          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">📋 วาง</button>
+          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">วาง</button>
         </div>
 
         <div class="mangax-action-bar">
-          <div class="mangax-pills-group">
+          <details class="translation-options"><summary>ภาษาและสำนวน</summary><div class="mangax-pills-group">
             <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
               <option value="auto">AUTO ⇄ TH</option>
               <option value="kr">KR ⇄ TH</option>
@@ -108,9 +114,9 @@
               <option value="comedy">😂 ตลก</option>
               <option value="seinen">🕵️ ดาร์ก</option>
               <option value="polite">✨ สุภาพ</option>
-              <option value="adult_18">🔞 18+</option>
             </select>
           </div>
+          </details>
           <div class="mangax-cta-pair">
             <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
               เปิดในเบราว์เซอร์
@@ -125,7 +131,7 @@
         <div id="homeQuickLinks"><details><summary>ตัวอย่างสำหรับทดลองอ่าน</summary>
           <span class="quick-links-label">ทดสอบด่วน:</span>
           <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
-          <button id="btnOpenDemo" class="link-pill">ลองอ่านตัวอย่าง</button></details>
+          </details>
         </div>
 
         <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
@@ -145,8 +151,8 @@
 
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
-        <h2 class="section-title">📖 ชั้นของฉัน</h2>
-        <button class="section-link" id="btnHomeSeeAll">ทั้งหมด ›</button>
+        <h2 class="section-title">บนชั้นหนังสือ</h2>
+        <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด →</button>
       </div>
       <div id="recentCoverRail" class="cover-rail"></div>
     </main>
@@ -156,10 +162,11 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewLibrary" class="tab-view">
       <div class="section-head">
-        <h2 class="section-title">คลังแปลของฉัน</h2>
+        <h1 class="screen-title">คลังหนังสือ</h1>
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
 
+      <button id="libraryGlossary" class="utility-row">คลังคำแปล <span>→</span></button>
       <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
         <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
         <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
@@ -211,7 +218,7 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <!-- TAB 3: GLOSSARY (Per-Series Character & Term Dictionary)            -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <section id="viewGlossary" class="tab-view">
+    <section id="viewGlossary" class="tab-view"><button type="button" class="quiet-action" id="backFromGlossary">← กลับคลังหนังสือ</button>
       <div class="section-head">
         <h2 class="section-title">คลังคำแปล (Glossary)</h2>
       </div>
@@ -244,6 +251,11 @@
     <!-- TAB 4: SETTINGS (Neural OCR, Engine Switcher, Worker, Bookmarklet)  -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
+      <h1 class="screen-title">ตั้งค่า</h1>
+      <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
+        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
+        <button type="button" id="enterPrivate" class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
+      </details>
       <div class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
         <div class="field-label" style="margin-bottom:8px;">เลือกแนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
@@ -424,11 +436,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>คลังของฉัน</span>
       </button>
-      <button class="nav-item" data-tab="glossary">
-        <span class="nav-dot"></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16M4 12h10M4 19h14"/><circle cx="19" cy="14" r="3"/></svg>
-        <span>คลังคำแปล</span>
-      </button>
       <button class="nav-item" data-tab="settings">
         <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -450,6 +457,7 @@
         <input id="seriesRenameInput" type="text" class="text-input" placeholder="ชื่อเรื่อง">
         <button id="btnSaveSeriesRename" class="btn btn-secondary btn-sm">เปลี่ยนชื่อ</button>
       </div>
+      <button type="button" id="moveShelf" class="quiet-action">ย้ายไปชั้นส่วนตัว</button>
       <div id="seriesModalSummary" class="series-modal-summary"></div>
       <div id="seriesChaptersList"></div>
       <div style="display:flex; justify-content:space-between; margin-top:14px; gap:8px;">
@@ -760,7 +768,6 @@
                     <option value="comedy">😂 ตลก / กวนๆ</option>
                     <option value="seinen">🕵️ จริงจัง / ดาร์ก</option>
                     <option value="polite">✨ สุภาพ / อ่านสบาย</option>
-                    <option value="adult_18">🔞 18+ / เร้าอารมณ์</option>
                   </select>
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>

@@ -1,0 +1,52 @@
+const { chromium, webkit } = require('playwright');
+const assert = require('node:assert/strict');
+
+(async () => {
+  const browser = process.env.TEST_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+  try {
+    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers:'block' });
+    const errors=[];
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
+    await p.evaluate(async () => {
+      const db = await import('./js/db.js');
+      for (const [id,title,tone] of [['ordinary','หนังสือทั่วไป','natural'],['hidden','ชื่อเรื่องส่วนตัว','adult_18']]) {
+        await db.saveSeries({id,title,tone,lastReadAt:Date.now(), lastChapterId:id+'ch'});
+        await db.saveChapter({id:id+'ch',seriesId:id,title:title+' ตอนหนึ่ง',sourceUrl:'https://example.test/'+id,pageCount:1});
+        await db.saveGlossaryEntry({seriesId:id,source:id,target:title+'คำ'});
+      }
+      // Recreate a record from before privateShelf existed.
+      const legacy=await db.getSeries('hidden');delete legacy.privateShelf;
+      const storage=await db.openDB();
+      await new Promise(resolve=>{ const tx=storage.transaction('series','readwrite');tx.objectStore('series').put(legacy);tx.oncomplete=resolve; });
+      localStorage.setItem('mangathai_x_browser_history_v1',JSON.stringify([{kind:'url',value:'https://example.test/hidden',label:'ชื่อเรื่องส่วนตัว'}]));
+      db.saveSettings({tone:'adult_18'});
+    });
+    await p.reload();
+    await p.waitForFunction(()=>document.querySelector('#heroTitle').textContent==='หนังสือทั่วไป');
+    assert.equal(await p.locator('option[value=adult_18]').count(),0);
+    assert.equal(await p.locator('[data-tone=adult_18]').count(),0);
+    assert.equal(await p.locator('body').innerText().then(s=>s.includes('ชื่อเรื่องส่วนตัว')),false);
+    await p.locator('[data-tab=library]').click();
+    assert.equal(await p.locator('#viewLibrary').innerText().then(s=>s.includes('ชื่อเรื่องส่วนตัว')),false);
+    await p.locator('#libraryGlossary').click();
+    assert.equal(await p.locator('#viewGlossary').innerText().then(s=>s.includes('ชื่อเรื่องส่วนตัว')),false);
+    const exported = await p.evaluate(async()=>{
+      const io=await import('./js/library-backup.js');
+      return (await io.readLibraryBackup(await io.exportLibrary())).series.map(s=>s.id);
+    });
+    assert.deepEqual(exported,['ordinary']);
+    assert.ok(!(await p.evaluate(()=>localStorage.getItem('mangathai_x_browser_history_v1'))).includes('/hidden'));
+    await p.locator('[data-tab=settings]').click();
+    await p.locator('#privateEntry summary').click();
+    await p.locator('#enterPrivate').click();
+    await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
+    await p.waitForFunction(()=>document.getElementById('heroTitle').textContent==='ชื่อเรื่องส่วนตัว');
+    assert.equal(await p.locator('#homeToneSelect').inputValue(),'adult_18');
+    await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
+    await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน' && document.getElementById('heroTitle').textContent==='หนังสือทั่วไป');
+    assert.equal(await p.locator('[data-tone=adult_18]').count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS public/private shelves, legacy records, reading history, glossary, backup and auto-exit');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

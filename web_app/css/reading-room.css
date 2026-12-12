@@ -1,0 +1,84 @@
+/* A book-jacket masthead and compact shelves for the reading room. */
+:root {
+  --room-ink: #eaf0e5; --room-paper: #172921; --room-card: #20352a;
+  --room-line: #405447; --room-muted: #bbcabd; --room-green: #b8d5a8;
+}
+:root[data-theme="paper"] {
+  --room-ink: #203629; --room-paper: #f6f3e9; --room-card: #fffdf5;
+  --room-line: #d4d6c8; --room-muted: #556456; --room-green: #306346;
+}
+:root[data-theme="oled"] { --room-paper: #040806; --room-card: #131e18; }
+body { background: var(--room-paper); }
+.app-shell, .bottom-nav {
+  --bg: var(--room-paper); --surface: var(--room-card); --surface-2: var(--room-paper);
+  --text: var(--room-ink); --text-muted: var(--room-muted); --accent: var(--room-green);
+  --accent-2: #36684d; --border: var(--room-line); --border-strong: var(--room-muted);
+  --accent-soft: color-mix(in srgb, var(--room-green) 13%, transparent);
+  color: var(--room-ink);
+}
+.app-shell { max-width: 900px; padding-inline: clamp(16px,4vw,32px); }
+.top-bar { padding-block: 4px 13px; border-bottom: 1px solid var(--room-line); margin-bottom: 18px; }
+.brand-title { color: var(--room-ink); font: bold 33px/1 Georgia,serif; letter-spacing: -2px; background:none; -webkit-text-fill-color: currentColor; }
+.brand-badge { display:none; }
+.engine-chip, .icon-btn, .quiet-action { color: var(--room-ink); box-shadow:none; }
+.app-shell .engine-chip { background:transparent; border:1px solid var(--room-line); }
+.room-mast {
+  min-height: clamp(166px,28vw,234px); padding: clamp(22px,4vw,36px);
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:14px;
+  background: linear-gradient(90deg,rgba(8,35,24,.81),rgba(8,35,24,.27) 55%,transparent 80%),
+    #1c3a2c url('../assets/reading-desk.webp') center 55% / cover no-repeat;
+  border-radius: 7px; margin-bottom:16px; color:#fff9e9;
+}
+.room-mast h1, .screen-title, .desk-heading, .section-title { letter-spacing:-.04em; line-height:1.25; }
+.room-mast h1 { max-width:75%; font-size:clamp(30px,6.5vw,48px); font-weight:600; }
+.mast-action { border:1px solid #feecd797; border-radius:4px; color:#fff9e9; font-size:13px; padding:8px 12px; background:#163527c9; }
+.mast-action span, .utility-row span { margin-left:8px; }
+.hero-continue { background:var(--room-card); border:1px solid var(--room-line); border-radius:7px; margin:0 0 16px; padding:12px 12px 12px 71px; min-height:84px; }
+.hero-ambient,.hero-card-back { display:none; }
+.hero-cover-stage { position:absolute; top:10px; left:12px; padding:0; }
+.hero-cover-img { width:46px; height:62px; border-radius:3px; box-shadow:none; }
+.hero-info-row { min-height:57px; }
+.hero-title { font-size:16px; }
+.hero-play-btn, .app-shell .btn-translate-cta { background:#28593b; color:white; box-shadow:none; border-radius:5px; }
+.hero-play-btn { font-size:13px; min-width:0; padding:0 10px; }
+.panel, .app-shell .translate-card { background:var(--room-card); border:1px solid var(--room-line); border-radius:7px; box-shadow:none; }
+.translate-card { padding:18px; }
+.translate-card::before, .translate-card::after { content:none; }
+.desk-heading, .section-title { font-size:22px; color:var(--room-ink); margin-bottom:3px; }
+.home-input-label { color:var(--room-muted); margin:7px 0 5px; font-size:13px; }
+.url-box-shell { background:var(--room-paper); border-color:var(--room-line); border-radius:5px; }
+.url-box-shell:focus-within { border-color:var(--room-green); box-shadow:0 0 0 2px var(--accent-soft); }
+.url-box-input { font-size:16px; color:var(--room-ink); }
+.url-box-input::placeholder,.url-link-ico { color:var(--room-muted); }
+.paste-pill-btn, .pill-select { background:var(--room-card); color:var(--room-ink); border:1px solid var(--room-line); border-radius:4px; }
+.mangax-action-bar { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.translation-options summary,.panel summary { cursor:pointer; min-height:40px; display:list-item; align-content:center; }
+.translation-options { max-width:100%; font-size:13px; color:var(--room-muted); }
+.translation-options .mangax-pills-group { margin-top:4px; flex-wrap:wrap; }
+.mangax-cta-pair { margin-left:auto; }
+.btn-translate-cta { min-height:40px; }
+.home-engine-status { display:none; }
+#homeQuickLinks { padding-top:0; font-size:12px; color:var(--room-muted); }
+#homeQuickLinks .quick-links-label { display:none; }
+.offline-shortcut-card { background:var(--room-card); color:var(--room-ink); border-color:var(--room-line); border-radius:7px; box-shadow:none; }
+.section-head { border-top:1px solid var(--room-line); padding-top:16px; }
+.cover-rail .empty-state { text-align:left; padding:16px; background:transparent; border:1px dashed var(--room-line); border-radius:6px; }
+.screen-title { font-size:30px; margin-block:8px 16px; }
+.utility-row { border-bottom:1px solid var(--room-line); width:100%; text-align:left; color:var(--room-ink); padding:12px 2px; margin-bottom:12px; }
+.utility-row span { float:right; }
+.app-shell .btn-primary { background:#28593b; color:white; box-shadow:none; }
+.bottom-nav, [data-theme="paper"] .bottom-nav { background:var(--room-card); border-top:1px solid var(--room-line); box-shadow:none; }
+.bottom-nav-inner { max-width:700px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.nav-item { flex:1; color:var(--room-muted); }
+.nav-item.active { color:var(--room-green); background:var(--accent-soft); border-radius:5px; }
+.nav-dot { display:none; }
+#leavePrivate,.private-space #privateEntry,.private-space .mast-action { display:none; }
+.private-space #leavePrivate { display:inline-flex; }
+.quiet-action { padding:8px 10px; border:1px solid var(--room-line); border-radius:5px; }
+.changing-shelf body { visibility:hidden; }
+button:focus-visible,summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+@media (max-width:380px) {
+  .hero-meta { white-space:normal; }
+  .top-actions { gap:4px; }
+  .room-mast { background-position:center,right center; }
+}

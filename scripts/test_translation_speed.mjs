@@ -832,7 +832,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.equal(indexHtml.includes(requiredId), true, `Expected ${requiredId} to exist in index.html`);
   }
   for (const toneKey of expectedTones) {
-    assert.equal(indexHtml.includes(`value="${toneKey}"`), true, `Expected tone option "${toneKey}" in index.html`);
+    assert.equal(indexHtml.includes(`value="${toneKey}"`), toneKey !== 'adult_18', `Unexpected public visibility for tone "${toneKey}"`);
   }
 }
 

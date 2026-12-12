@@ -8,6 +8,7 @@ on:
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
+      - "scripts/test_private_shelf.cjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
 
@@ -70,8 +71,9 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
           node scripts/test_mobile_upgrade.cjs
+          python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
+          node scripts/test_private_shelf.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
-            python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs
             node scripts/test_background_reader.cjs
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3

@@ -1,4 +1,5 @@
 // A binary container keeps image blobs out of base64 strings on memory-limited phones.
+import { globalScope, inShelf } from './private-space.js';
 import { chapterSourceKey, openDB } from './db.js';
 
 const stores = ['series', 'chapters', 'pages', 'glossary'];
@@ -15,6 +16,12 @@ export async function exportLibrary() {
   const tr = db.transaction(stores);
   const entries = await Promise.all(stores.map(s => readAll(tr, s)));
   const data = Object.fromEntries(stores.map((s,i) => [s, entries[i]]));
+  data.series = data.series.filter(inShelf);
+  const owners = new Set(data.series.map(s=>s.id));
+  data.chapters = data.chapters.filter(c=>owners.has(c.seriesId));
+  const chapters = new Set(data.chapters.map(c=>c.id));
+  data.pages = data.pages.filter(p=>chapters.has(p.chapterId));
+  data.glossary = data.glossary.filter(g=>g.seriesId===globalScope || owners.has(g.seriesId));
   const blobs = [];
   let offset = 0;
   for (const page of data.pages) {
@@ -94,7 +101,7 @@ export async function restoreLibrary(data, preview = false) {
       for (const row of chapters) tr.objectStore('chapters').add(row);
       for (const row of data.pages) if (ids.has(row.chapterId)) tr.objectStore('pages').add(row);
       for (const row of data.glossary) {
-        if (row.seriesId === '__global__' || seriesIds.has(row.seriesId) || request.result.some(c => c.seriesId === row.seriesId)) addMissing('glossary',row);
+        if (['__global__','__private_global__'].includes(row.seriesId) || seriesIds.has(row.seriesId) || request.result.some(c => c.seriesId === row.seriesId)) addMissing('glossary',row);
       }
     };
     tr.oncomplete = () => resolve(count);

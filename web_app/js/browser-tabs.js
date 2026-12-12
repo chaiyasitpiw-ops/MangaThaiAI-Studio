@@ -2,24 +2,25 @@
  * MangaThai X v6.0 — Interactive Multi-Tab In-App Web Browser & Google-Style Search
  */
 
+import { adultLabel, privateSpace } from './private-space.js';
 import { getSettings } from './db.js';
 
-const STORAGE_TABS_KEY = 'mangathai_x_browser_tabs_v1';
-const STORAGE_HISTORY_KEY = 'mangathai_x_browser_history_v1';
+const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
+const STORAGE_HISTORY_KEY = privateSpace ? 'hanru_private_history' : 'mangathai_x_browser_history_v1';
 const MAX_TABS = 15;
 const MAX_MOUNTED_IFRAMES = 4;
 const MAX_TAB_HISTORY = 25;
 const MAX_RECENT_HISTORY = 12;
 
 const QUICK_SITES = [
-  { name: 'Newxtoon5', desc: 'มันฮวา / เว็บตูนยอดฮิต', url: 'https://newxtoon5.com/', badge: 'NX', color: '#7c3aed' },
+  ...(privateSpace ? [{ name: 'Newxtoon5', desc: 'มันฮวา / เว็บตูนยอดฮิต', url: 'https://newxtoon5.com/', badge: 'NX', color: '#7c3aed' }] : []),
   { name: 'MangaDex', desc: 'คลังมังงะนานาชาติ', url: 'https://mangadex.org/', badge: 'MD', color: '#ea580c' },
   { name: 'Webtoons', desc: 'การ์ตูนแนวตั้งทางการ', url: 'https://www.webtoons.com/', badge: 'WT', color: '#16a34a' },
   { name: 'MangaPlus', desc: 'มังงะโชเน็นลิขสิทธิ์แท้', url: 'https://mangaplus.shueisha.co.jp/', badge: 'MP', color: '#dc2626' }
 ];
 
 const QUICK_SEARCHES = [
-  'newxtoon',
+  ...(privateSpace ? ['newxtoon'] : []),
   'Solo Leveling manga',
   'Lookism manhwa',
   'Omniscient Reader'
@@ -250,7 +251,7 @@ export function createBrowserTabs({
     if (browserTabCount) browserTabCount.textContent = countText;
     if (navBadge) {
       navBadge.textContent = countText;
-      navBadge.style.display = state.tabs.length > 0 ? 'inline-flex' : 'none';
+      navBadge.style.display = state.tabs.length > 1 ? 'inline-flex' : 'none';
     }
     if (readerTabCount) readerTabCount.textContent = countText;
   }
@@ -514,7 +515,7 @@ export function createBrowserTabs({
       if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
       const data = await res.json();
       if (seq !== searchSeq && tab.id === state.activeTabId) return;
-      tab.searchResults = Array.isArray(data?.results) ? data.results : [];
+      tab.searchResults = Array.isArray(data?.results) ? data.results.filter(r => privateSpace || ![r.title,r.url,r.snippet,r.contentRating].some(adultLabel)) : [];
       tab.updatedAt = Date.now();
       saveState();
       if (tab.id === state.activeTabId) {
