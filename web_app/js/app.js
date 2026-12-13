@@ -26,7 +26,7 @@ import {
 } from './db.js';
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
-import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
+import { parseChapterTitles, fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
 import { collectBackground } from './background-jobs.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
@@ -54,13 +54,14 @@ let latestLibrarySnapshot = null;
 let libraryRefreshTimer = null;
 let libraryDirtyWhileReading = false;
 
+let chapterLoadPending = false;
 let pendingSwReload = false;
 
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
   const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
   document.body.classList.toggle('overlay-active', readerOpen || browserOpen);
-  if (pendingSwReload && !readerOpen && !browserOpen && !privateSpace) {
+  if (pendingSwReload && !chapterLoadPending && !readerOpen && !browserOpen && !privateSpace) {
     pendingSwReload = false;
     window.location.reload();
   }
@@ -132,8 +133,7 @@ const readerEditor = createReaderEditor({
     flushLibraryRefreshNow();
   },
   onOpenNextUrl: (nextUrl, existingSeriesId) => {
-    document.getElementById('homeUrlInput').value = nextUrl;
-    handleFetchUrl(existingSeriesId);
+    return handleFetchUrl({ url: nextUrl, appendToSeriesId: existingSeriesId });
   },
   onSettingsChanged: () => {
     syncGlobalControlsFromSettings();
@@ -146,6 +146,7 @@ const readerEditor = createReaderEditor({
     switchTab('glossary');
   },
   onOpenLibrary: () => {
+    resetLibraryFilters();
     switchTab('library');
   },
   onOpenBrowserUrl: (url) => {
@@ -160,15 +161,15 @@ const readerEditor = createReaderEditor({
 
 function initBrowserTabs() {
   browserTabs = createBrowserTabs({
-  showToast,
-  onOpenChapterImages: (data) => openChapterFromImageList(data),
-  onOpenChapterUrl: (url) => {
-    document.getElementById('homeUrlInput').value = url;
-    handleFetchUrl(null);
-  },
-  onOverlayVisibilityChanged: syncOverlayBodyLock
-});
-
+    showToast,
+    onBrowserPageSaved: (newChapter) => {
+      if (newChapter) resetLibraryFilters();
+      clearTimeout(libraryRefreshTimer);
+      libraryRefreshTimer = setTimeout(refreshHomeAndLibrary, 150);
+    },
+    onOpenChapterUrl: (url, detected) => handleFetchUrl({ url, detected, autoTranslateMissing: true }),
+    onOverlayVisibilityChanged: syncOverlayBodyLock
+  });
 }
 
 // ─── BUILT-IN DEMO CHAPTER SEEDER ────────────────────────────────────────────
@@ -417,6 +418,13 @@ function getStatusBadgeInfo(st) {
   return { cls: 'is-partial', label: `⏳ เหลือ ${st.remaining} หน้า (${st.pct}%)` };
 }
 
+function resetLibraryFilters() {
+  libraryStatusFilter = 'all';
+  librarySearchQuery = '';
+  const searchEl = document.getElementById('librarySearchInput');
+  if (searchEl) searchEl.value = '';
+}
+
 function renderLibraryView(snapshot) {
   const summaryCard = document.getElementById('librarySummaryCard');
   const controls = document.getElementById('libraryControls');
@@ -493,10 +501,7 @@ function renderLibraryView(snapshot) {
         <p>ลองเปลี่ยนตัวกรองสถานะ หรือล้างคำค้นหาดูครับ</p>
         <button type="button" class="btn btn-secondary btn-sm">ดูทั้งหมด</button>`;
       empty.querySelector('button')?.addEventListener('click', () => {
-        libraryStatusFilter = 'all';
-        librarySearchQuery = '';
-        const searchEl = document.getElementById('librarySearchInput');
-        if (searchEl) searchEl.value = '';
+        resetLibraryFilters();
         renderLibraryView(latestLibrarySnapshot);
       });
       chapterListEl.appendChild(empty);
@@ -557,10 +562,7 @@ function renderLibraryView(snapshot) {
         <p>ลองเปลี่ยนตัวกรองสถานะ หรือล้างคำค้นหาดูครับ</p>
         <button type="button" class="btn btn-secondary btn-sm">ดูทั้งหมด</button>`;
       empty.querySelector('button')?.addEventListener('click', () => {
-        libraryStatusFilter = 'all';
-        librarySearchQuery = '';
-        const searchEl = document.getElementById('librarySearchInput');
-        if (searchEl) searchEl.value = '';
+        resetLibraryFilters();
         renderLibraryView(latestLibrarySnapshot);
       });
       grid.appendChild(empty);
@@ -880,16 +882,10 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
       tone: document.getElementById('homeToneSelect').value
     }, appendToSeriesId);
     setGlobalProgress(false);
+    if (!reused) resetLibraryFilters();
     await refreshHomeAndLibrary();
     showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
-    await readerEditor.openChapter(series, chapter, {
-      ...readerOptions,
-      autoTranslateMissing: data.autoTranslateMissing ?? readerOptions.autoTranslateMissing,
-      startPageIndex: data.startPageIndex,
-      sourceTabId: data.sourceTabId,
-      hasJsNextControl: data.hasJsNextControl,
-      singleImagePick: Boolean(data.startPageIndex > 0)
-    });
+    await readerEditor.openChapter(series, chapter, readerOptions);
     return true;
   } catch (err) {
     setGlobalProgress(false);
@@ -901,36 +897,50 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
   }
 }
 
-async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
+async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTranslateMissing = false } = {}) {
   const urlInput = document.getElementById('homeUrlInput');
-  const raw = urlInput.value.trim();
+  const raw = url ?? urlInput.value.trim();
+  const readerOptions = { autoTranslateMissing };
+  if (detected) {
+    const { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick } = detected;
+    Object.assign(readerOptions, { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick });
+  }
   const rawUrl = classifyOmniboxInput(raw).url || raw;
   const settings = getSettings();
-  if (homeFetchPending) return false;
+  if (chapterLoadPending) return false;
 
   showUrlNotice('');
-  homeFetchPending = true;
+  chapterLoadPending = true;
   syncHomeAction();
   setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 18);
 
   try {
+    // Check the raw title before removing site branding or reopening an existing chapter.
+    if (detected && !privateSpace && adultLabel(detected.title)) {
+      throw Error('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    }
     const saved = await findSavedChapter(rawUrl);
     if (saved && !inShelf(saved.series)) throw Error('ตอนนี้อยู่ในชั้นอื่น');
     if (saved) {
       setGlobalProgress(false);
       await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
-      urlInput.value = '';
+      if (!url) urlInput.value = '';
       showToast('เปิดตอนเดิมจากคลังแล้ว');
       return true;
     }
-    const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
-    if (rawUrl) {
-      const prevHist = Array.isArray(getSettings().searchHistory) ? getSettings().searchHistory : [];
-      const nextHist = [rawUrl, ...prevHist.filter((u) => u !== rawUrl)].slice(0, 30);
-      saveSettings({ searchHistory: nextHist });
-    }
+    const data = detected
+      ? { ...detected, ...parseChapterTitles(detected.title, rawUrl) }
+      : await fetchMangaFromUrl(rawUrl, settings.workerUrl);
     const opened = await openChapterFromImageList(data, appendToSeriesId, readerOptions);
-    if (opened) urlInput.value = '';
+    if (opened && rawUrl) {
+      // A full history store must not reopen the browser over an imported chapter.
+      try {
+        const { searchHistory } = getSettings();
+        const prevHist = Array.isArray(searchHistory) ? searchHistory : [];
+        saveSettings({ searchHistory: [rawUrl, ...prevHist.filter(u => u !== rawUrl)].slice(0, 30) });
+      } catch { showToast('บันทึกตอนแล้ว แต่บันทึกประวัติลิงก์ไม่สำเร็จ'); }
+    }
+    if (opened && !url) urlInput.value = '';
     return opened;
   } catch (err) {
     setGlobalProgress(false);
@@ -941,8 +951,9 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
     }
     return false;
   } finally {
-    homeFetchPending = false;
+    chapterLoadPending = false;
     syncHomeAction();
+    if (pendingSwReload) syncOverlayBodyLock();
   }
 }
 
@@ -1292,12 +1303,10 @@ document.getElementById('btnToggleTheme').addEventListener('click', () => {
   readerEditor.syncFromSettings?.();
 });
 
-let homeFetchPending = false;
-
 function syncHomeAction() {
   const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
   const btn = document.getElementById('btnFetchUrl');
-  btn.disabled = homeFetchPending || kind === 'empty';
+  btn.disabled = chapterLoadPending || kind === 'empty';
   btn.textContent = { empty: 'เปิดตอน', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
@@ -1308,7 +1317,7 @@ function handleHomeOmniboxSubmit() {
   const input = document.getElementById('homeUrlInput');
   const raw = input?.value || '';
   const cls = classifyOmniboxInput(raw);
-  if (homeFetchPending || cls.kind === 'empty') return;
+  if (chapterLoadPending || cls.kind === 'empty') return;
   if (cls.kind === 'search') {
     browserTabs?.openSearch(cls.query);
     return;
@@ -1317,7 +1326,7 @@ function handleHomeOmniboxSubmit() {
     browserTabs?.openUrl(cls.url);
     return;
   }
-  handleFetchUrl(null, { autoTranslateMissing: true });
+  handleFetchUrl({ autoTranslateMissing: true });
 }
 
 document.getElementById('btnFetchUrl').addEventListener('click', handleHomeOmniboxSubmit);
@@ -1349,7 +1358,7 @@ document.getElementById('btnTryMangaDex').addEventListener('click', () => {
   document.getElementById('homeUrlInput').value = SAMPLE_MANGADEX_URL;
   document.getElementById('homeLangSelect').value = 'en';
   saveSettings({ sourceLang: 'en' });
-  handleFetchUrl(null);
+  handleFetchUrl();
 });
 
 document.getElementById('btnLibNewLink').addEventListener('click', () => {
@@ -1471,7 +1480,7 @@ if ('serviceWorker' in navigator) {
         if (swReloading) return;
         const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
         const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
-        if (readerOpen || browserOpen || privateSpace) {
+        if (chapterLoadPending || readerOpen || browserOpen || privateSpace) {
           pendingSwReload = true;
           return;
         }
@@ -1488,10 +1497,7 @@ if ('serviceWorker' in navigator) {
 const showProfile=installLibraryTools({
   reader: readerEditor, notify: showToast, progress: setGlobalProgress,
   refresh: () => Promise.all([refreshHomeAndLibrary(),refreshGlossary(),refreshStorageInfo()]),
-  openNext: (url,id) => {
-    document.getElementById('homeUrlInput').value=url;
-    handleFetchUrl(id);
-  }
+  openNext: (url, id) => handleFetchUrl({ url, appendToSeriesId: id })
 });
 
 async function prepareHistory() {

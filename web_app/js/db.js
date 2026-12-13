@@ -5,6 +5,7 @@
  */
 
 import { allowedTone, globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
+import { CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
 import { applySavedName, meaningChecks } from './scene-language.js';
 
 const DB_NAME = 'MangaThaiX_DB';
@@ -325,6 +326,40 @@ function pageRecord(page) {
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()
   };
+}
+
+// Commit the in-place result and both archive counters together. Re-read under
+// the write lock so a reader edit, shelf move or deletion wins over slow OCR.
+export async function saveBrowserPage(pageId, imageUrl, result, engineUsed) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction(['pages', 'chapters', 'series'], 'readwrite');
+    const pages = tr.objectStore('pages');
+    const chapters = tr.objectStore('chapters');
+    const series = tr.objectStore('series');
+    tr.oncomplete = () => resolve();
+    tr.onabort = () => reject(tr.error || Error('บันทึกคำแปลไม่สำเร็จ'));
+    pages.get(pageId).onsuccess = event => {
+      const page = event.target.result;
+      if (!page || page.imageUrl !== imageUrl) return tr.abort();
+      chapters.get(page.chapterId).onsuccess = event => {
+        const chapter = event.target.result;
+        if (!chapter) return tr.abort();
+        series.get(chapter.seriesId).onsuccess = event => {
+          const owner = event.target.result;
+          if (!inShelf(owner)) return tr.abort();
+          if (page.translated || page.bubbles?.length) return;
+          const { bubbles, watermarks, width, height, draft } = result;
+          const translated = Array.isArray(bubbles) && bubbles.every(isValidTranslatedBubble) && !draft?.missing?.length;
+          pages.put(pageRecord({ ...page, bubbles, watermarks, width, height, engineUsed,
+            translated, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
+          if (translated) chapter.translatedCount = (chapter.translatedCount || 0) + 1;
+          chapters.put(chapterRecord(chapter));
+          series.put(seriesRecord({ ...owner, lastChapterId: chapter.id, lastReadAt: Date.now() }));
+        };
+      };
+    };
+  });
 }
 
 export async function savePage(page) {

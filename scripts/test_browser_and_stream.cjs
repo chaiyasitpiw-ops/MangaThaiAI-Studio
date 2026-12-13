@@ -198,6 +198,14 @@ function createMockFetch() {
         headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
       });
     }
+    const chapter = s.match(/^https:\/\/multi\.example\/chapter\/([123])$/);
+    if (chapter) {
+      return new Response(
+        `<html><head><title>Moonrise - Chapter ${chapter[1]} | Reader</title></head><body>` +
+        '<div class="reading-content"><img src="/img/m1.png"><img src="/img/m2.png"></div></body></html>',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
     if (s === 'https://multi.example/gallery') {
       return new Response(
         `<!doctype html><html><head><title>Multi Gallery</title></head><body><article>` +
@@ -368,6 +376,11 @@ async function run() {
 
     await context.route(`${WORKER_ORIGIN}/**`, async (route) => {
       const req = route.request();
+      // The browser has no detected images yet, but URL extraction still works.
+      const proxy = new URL(req.url());
+      if (proxy.pathname === '/browse' && proxy.searchParams.get('url') === 'https://multi.example/chapter/3') {
+        return route.fulfill({ contentType: 'text/html', body: '<html><body>Waiting for images</body></html>' });
+      }
       const bodyBuf = req.postDataBuffer();
       const workerReq = new Request(req.url(), {
         method: req.method(),
@@ -766,6 +779,82 @@ async function run() {
     assert.equal(overlayState2.readerOpen, false);
 
     console.log('TEST D PASSED: Full-page in-place DOM text & image translation + Original <-> Thai toggle verified.');
+    await page.click('#btnBrowserClose');
+    await page.locator('#heroMeta', { hasText: 'Capítulo 49' }).waitFor({ timeout: 5000 });
+    const archived = await page.evaluate(async () => {
+      const db = await import('/js/db.js');
+      const { chapter } = await db.findSavedChapter('https://submanhwa-mock.example/serie/demo/49');
+      const pages = await db.getPagesByChapter(chapter.id);
+      return [chapter.translatedCount, ...pages.map(p => p.bubbles[0].thai)];
+    });
+    assert.deepEqual(archived, [2, 'ทดสอบแปลต่อเนื่อง', 'ทดสอบแปลต่อเนื่อง']);
+
+    // E: Home, browser image detection and URL fallback must share the archive.
+    const root = 'https://multi.example/chapter/';
+    const waitTranslated = async () => {
+      await page.waitForSelector('#readerOverlay.open');
+      await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('2/2 หน้า (100%)'), null, { timeout: 8000 });
+    };
+    await page.fill('#homeUrlInput', root + '1');
+    await page.click('#btnFetchUrl');
+    await waitTranslated();
+    await page.click('#btnReaderClose');
+    await page.click('[data-tab="library"]');
+    await page.fill('#librarySearchInput', 'Gallery Image');
+    await page.click('[data-lib-filter="untranslated"]');
+    await page.click('[data-tab="home"]');
+    for (const n of [2, 3]) {
+      await page.click('[data-tab="browser"]');
+      if (n === 3) await page.evaluate(() => {
+        window.previousChapterFrame = document.querySelector('#browserWebView iframe[data-target-url$="chapter/2"]').contentWindow;
+      });
+      await page.fill('#browserAddressInput', root + n);
+      await page.press('#browserAddressInput', 'Enter');
+      if (n === 2) await page.waitForSelector('#browserChapterBanner');
+      else {
+        await page.frameLocator('#browserWebView iframe:visible').getByText('Waiting for images').waitFor({ timeout: 5000 });
+        // Simulate late chapter 2 metadata arriving after navigation to chapter 3.
+        await page.evaluate(({ origin, url }) => {
+          window.dispatchEvent(new MessageEvent('message', {
+            origin, source: window.previousChapterFrame,
+            data: { type: 'mangax:pageinfo', url, images: ['https://multi.example/img/m1.png'] }
+          }));
+          delete window.previousChapterFrame;
+        }, { origin: WORKER_ORIGIN, url: root + '2' });
+        assert.equal(await page.inputValue('#browserAddressInput'), root + '3');
+        assert.equal(await page.isVisible('#browserChapterBanner'), false);
+      }
+      await page.click('#btnBrowserTranslatePage');
+      if (n === 2) {
+        await page.waitForSelector('#btnBrowserTranslatePage.is-translated');
+        await page.click('#btnBrowserClose');
+      } else {
+        await waitTranslated();
+        assert.equal(await page.innerText('#readerTitle'), 'Moonrise');
+        await page.click('#btnReaderClose');
+      }
+      await page.locator('#heroMeta').filter({ hasText: 'Chapter ' + n }).waitFor({ timeout: 5000 });
+      assert.equal(await page.locator('#recentCoverRail .cover-title', { hasText: 'Moonrise' }).count(), 1);
+      await page.click('[data-tab="library"]');
+      await page.locator('.archive-chapter-card', { hasText: 'Moonrise - Chapter ' + n }).waitFor({ timeout: 5000 });
+      await page.click('[data-tab="home"]');
+    }
+    await page.fill('#homeUrlInput', root + '2');
+    await page.click('#btnFetchUrl');
+    await waitTranslated();
+    await page.click('#readerProgressStrip');
+    await page.click('#btnStatusOpenLibrary');
+    const cards = page.locator('.archive-chapter-card', { hasText: 'Moonrise' });
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 3);
+    await page.reload();
+    await page.waitForSelector('#heroContinueSection');
+    await page.click('#offlineLibraryCard');
+    await cards.first().waitFor();
+    assert.deepEqual((await cards.locator('.archive-title').allTextContents()).sort(),
+      [1, 2, 3].map(n => 'Moonrise - Chapter ' + n));
+    assert.equal(await cards.locator('.archive-meta', { hasText: 'แปลแล้ว 2/2' }).count(), 3);
+    console.log('TEST E PASSED: Browser and home translations share one series and persist in the library.');
 
     assert.equal(errors.length, 0, `Unexpected runtime console/page errors:\n${errors.join('\n')}`);
     console.log('ALL E2E BROWSER & STREAM TESTS PASSED WITH ZERO ERRORS!');

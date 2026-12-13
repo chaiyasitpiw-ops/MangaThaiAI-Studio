@@ -2,7 +2,7 @@
  * Hanru — Interactive Multi-Tab All-Web Browser & Search
  */
 
-import { adultLabel, privateSpace } from './private-space.js';
+import { adultLabel, globalScope, privateSpace } from './private-space.js';
 import { getSettings } from './db.js';
 
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
@@ -178,8 +178,8 @@ function createFreshTab(overrides = {}) {
 
 export function createBrowserTabs({
   showToast,
-  onOpenChapterImages,
   onOpenChapterUrl,
+  onBrowserPageSaved,
   onOverlayVisibilityChanged
 }) {
   const overlay = document.getElementById('browserOverlay');
@@ -900,7 +900,11 @@ export function createBrowserTabs({
   function ensureTabIframe(tab, forceReload = false) {
     if (!webView || !tab?.url) return null;
     let frame = webView.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tab.id)}"]`);
-    const targetSrc = getBrowseProxyUrl(tab.url);
+    // A reused WindowProxy can still deliver the previous chapter's queued messages.
+    if (frame && frame.dataset.targetUrl !== tab.url) {
+      frame.remove();
+      frame = null;
+    }
     if (!frame) {
       frame = document.createElement('iframe');
       frame.className = 'browser-frame';
@@ -908,7 +912,7 @@ export function createBrowserTabs({
       frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.addEventListener('load', () => {
-        delete frame.dataset.prevTargetUrl;
+        if (!frame.isConnected) return;
         if (tab.id === state.activeTabId) setLoadingProgress(false);
         try {
           frame.contentWindow?.postMessage({ type: 'mangax:extract' }, '*');
@@ -919,10 +923,9 @@ export function createBrowserTabs({
       pruneStaleIframes();
     }
     if (forceReload || frame.dataset.targetUrl !== tab.url) {
-      frame.dataset.prevTargetUrl = (frame.dataset.targetUrl && frame.dataset.targetUrl !== tab.url) ? frame.dataset.targetUrl : '';
       frame.dataset.targetUrl = tab.url;
       setLoadingProgress(true, 62);
-      frame.src = targetSrc;
+      frame.src = getBrowseProxyUrl(tab.url);
     }
     return frame;
   }
@@ -1140,10 +1143,11 @@ export function createBrowserTabs({
       tab.pageLang = '';
     }
     const host = getHostname(cleanUrl) || cleanUrl;
+    const sameUrl = tab.url === cleanUrl;
     tab.mode = 'web';
     tab.url = cleanUrl;
     tab.query = '';
-    tab.title = tab.url === cleanUrl && tab.title && tab.title !== 'Google' && tab.title !== 'แท็บใหม่' ? tab.title : host;
+    tab.title = sameUrl && tab.title && tab.title !== 'Google' && tab.title !== 'แท็บใหม่' ? tab.title : host;
     tab.detectedImages = [];
     tab.isChapterPage = false;
     tab.isSingleImagePage = false;
@@ -1379,28 +1383,27 @@ export function createBrowserTabs({
       opts.streamMode ?? (imgs.length === 1 || tab.isSingleImagePage || hasJsNext || Boolean(nextUrl && !tab.isChapterPage))
     );
     const keepTabId = (streamMode && hasJsNext) ? tab.id : null;
-    closeBrowser();
-    suspendIframesForReader(keepTabId);
     try {
-      const ok = imgs.length >= 1 && typeof onOpenChapterImages === 'function'
-        ? await onOpenChapterImages({
-          seriesTitle: tab.title || getHostname(tab.url) || 'จากเบราว์เซอร์',
-          title: tab.title || 'จากเบราว์เซอร์',
-          coverUrl: imgs[0],
-          nextChapterUrl: nextUrl,
-          prevChapterUrl: prevUrl,
-          nextPageUrl: nextUrl,
-          prevPageUrl: prevUrl,
-          sourceUrl: tab.url,
-          images: imgs,
-          referer: tab.url,
-          streamMode,
-          startPageIndex: Number.isInteger(opts.startPageIndex) ? opts.startPageIndex : 0,
-          sourceTabId: tab.id,
-          hasJsNextControl: hasJsNext,
-          autoTranslateMissing: true
-        })
-        : await onOpenChapterUrl?.(tab.url);
+      const detected = imgs.length ? {
+        title: tab.title || getHostname(tab.url),
+        coverUrl: imgs[0],
+        nextChapterUrl: nextUrl,
+        prevChapterUrl: prevUrl,
+        nextPageUrl: nextUrl,
+        prevPageUrl: prevUrl,
+        sourceUrl: tab.url,
+        images: imgs,
+        referer: tab.url,
+        streamMode,
+        startPageIndex: Number.isInteger(opts.startPageIndex) ? opts.startPageIndex : 0,
+        singleImagePick: Number.isInteger(opts.startPageIndex),
+        sourceTabId: tab.id,
+        hasJsNextControl: hasJsNext
+      } : null;
+      const opening = onOpenChapterUrl(tab.url, detected);
+      closeBrowser();
+      suspendIframesForReader(keepTabId);
+      const ok = await opening;
       if (ok === false) openOverlayOnly();
     } catch (err) {
       showToast(err?.message || 'เปิดหน้าแปลไม่สำเร็จ', 3500);
@@ -1573,6 +1576,11 @@ export function createBrowserTabs({
     const payload = await requestFrameTranslatePayload(tab, frame);
     if (isStale()) return;
 
+    if ((!payload || (!payload.images?.length && !payload.texts?.length)) &&
+        !tab.detectedImages?.length && classifyOmniboxInput(tab.url).kind === 'chapter' && tab === getActiveTab()) {
+      cancelInPageTranslation(tab, { reset: true });
+      return translateCurrentTab();
+    }
     if (!payload) {
       cancelInPageTranslation(tab, { reset: true });
       if (tab.id === state.activeTabId) {
@@ -1622,7 +1630,7 @@ export function createBrowserTabs({
       ]);
       if (isStale()) return;
 
-      const glossary = await dbMod.getGlossary('__global__').catch(() => []);
+      const glossary = await dbMod.getGlossary(globalScope).catch(() => []);
       if (isStale()) return;
 
       const userLang = settings.sourceLang || 'auto';
@@ -1665,6 +1673,37 @@ export function createBrowserTabs({
             tab.inPageTranslatedTexts += applyItems.length;
             if (tab.id === state.activeTabId) syncChapterBanner(tab);
           }
+        }
+      };
+
+      // Persist each successful image immediately, even if the user leaves halfway.
+      const sourceUrl = tab.url;
+      const rawTitle = tab.title;
+      let archive, pageIds, archiveError;
+      const saveResult = async (imgUrl, blob, result) => {
+        if (archiveError) return;
+        try {
+          if (!archive) {
+            if (!privateSpace && adultLabel(rawTitle)) throw Error('เปิดจากชั้นส่วนตัวเพื่อบันทึก');
+            const titles = fetcherMod.parseChapterTitles(rawTitle, sourceUrl);
+            const coverDataUrl = await canvasMod.createThumbnailDataUrl(blob, 380).catch(() => '');
+            if (isStale()) return;
+            archive = await dbMod.importChapter({
+              ...titles, sourceUrl, referer: sourceUrl, images, coverUrl: images[0],
+              nextChapterUrl: tab.detectedNextUrl, prevChapterUrl: tab.detectedPrevUrl,
+              streamMode: images.length === 1, nextPageUrl: images.length === 1 ? tab.detectedNextUrl : ''
+            }, { title: titles.seriesTitle, coverDataUrl, privateShelf: privateSpace,
+              sourceLang: imgSourceLang, tone: settings.tone, speakerGender: settings.speakerGender });
+            const pages = await dbMod.getPagesByChapter(archive.chapter.id);
+            pageIds = new Map(pages.map(p => [p.imageUrl, p.id]));
+            onBrowserPageSaved(!archive.reused);
+          }
+          if (!pageIds.has(imgUrl)) throw Error('รูปไม่ตรงกับตอนที่บันทึกไว้');
+          await dbMod.saveBrowserPage(pageIds.get(imgUrl), imgUrl, result,
+            useGemini && !result.usedFallback ? 'gemini' : 'smart_auto');
+          onBrowserPageSaved(false);
+        } catch (err) {
+          archiveError = err.message || 'บันทึกลงคลังไม่สำเร็จ';
         }
       };
 
@@ -1727,6 +1766,8 @@ export function createBrowserTabs({
 
             const bubbles = Array.isArray(res?.bubbles) ? res.bubbles : [];
             const watermarks = Array.isArray(res?.watermarks) ? res.watermarks : [];
+            await saveResult(imgUrl, blob, res);
+            if (isStale()) return;
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
             if (needsRender) {
               const outBlob = await canvasMod.renderPageToBlob(blob, bubbles, {
@@ -1777,6 +1818,8 @@ export function createBrowserTabs({
         const parts = [];
         if (tab.inPageDoneImages > 0) parts.push(`${tab.inPageDoneImages} รูป`);
         if (tab.inPageTranslatedTexts > 0) parts.push(`${tab.inPageTranslatedTexts} ข้อความ`);
+        if (archiveError) parts.push('บันทึกไม่ครบ • ' + archiveError);
+        else if (archive) parts.push('บันทึกเข้าคลังแล้ว');
         showToast(`แปลทั้งหน้าเรียบร้อย (${parts.join(' • ')})`);
       } else {
         cancelInPageTranslation(tab, { reset: true });
@@ -1983,19 +2026,11 @@ export function createBrowserTabs({
     } catch {}
     if (event.origin !== workerOrigin && event.origin !== window.location.origin) return;
 
-    let senderTab = null;
-    let senderFrame = null;
-    if (webView) {
-      for (const frame of webView.querySelectorAll('iframe.browser-frame')) {
-        if (frame.contentWindow === event.source) {
-          senderFrame = frame;
-          senderTab = state.tabs.find((t) => t.id === frame.dataset.tabId) || null;
-          break;
-        }
-      }
-    }
-    const targetTab = senderTab || getActiveTab();
-    if (!targetTab) return;
+    const senderFrame = [...webView.querySelectorAll('iframe.browser-frame')]
+      .find(frame => frame.contentWindow === event.source);
+    if (!senderFrame) return;
+    const targetTab = state.tabs.find(t => t.id === senderFrame.dataset.tabId);
+    if (!targetTab || targetTab.mode !== 'web') return;
 
     if (data.type === 'mangax:navigate' && data.url) {
       if (isBlockedAdNavUrl(data.url)) return;
@@ -2005,8 +2040,6 @@ export function createBrowserTabs({
         loadUrlOnTab(targetTab, data.url, { pushHist: true });
       }
     } else if (data.type === 'mangax:pageinfo') {
-      if (targetTab.mode !== 'web') return;
-      if (senderFrame?.dataset.prevTargetUrl && data.url === senderFrame.dataset.prevTargetUrl && data.url !== targetTab.url) return;
       if (targetTab.inPageUrl && data.url && targetTab.inPageUrl !== data.url) {
         cancelInPageTranslation(targetTab, { reset: true });
       }

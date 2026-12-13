@@ -87,7 +87,7 @@ function filterDominantHost(images) {
   return images;
 }
 
-function parseChapterTitles(rawTitle, pageUrl) {
+export function parseChapterTitles(rawTitle, pageUrl) {
   let clean = String(rawTitle || '')
     .replace(/&amp;/gi, '&')
     .replace(/&#39;|&apos;/gi, "'")
