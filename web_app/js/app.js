@@ -52,10 +52,16 @@ let latestLibrarySnapshot = null;
 let libraryRefreshTimer = null;
 let libraryDirtyWhileReading = false;
 
+let pendingSwReload = false;
+
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
   const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
   document.body.classList.toggle('overlay-active', readerOpen || browserOpen);
+  if (pendingSwReload && !readerOpen && !browserOpen && !privateSpace) {
+    pendingSwReload = false;
+    window.location.reload();
+  }
 }
 
 // ─── TOAST & PROGRESS ────────────────────────────────────────────────────────
@@ -831,7 +837,7 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
   if (!privateSpace && [data.seriesTitle, data.title, data.contentRating].some(adultLabel)) {
     setGlobalProgress(false);
     showToast('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
-    return;
+    return false;
   }
   const total = data.images.length;
   setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
@@ -856,23 +862,33 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
     prevPageUrl: data.prevPageUrl || data.prevChapterUrl || ''
   };
 
-  const { series, chapter, reused } = await importChapter(chapterPayload, {
-    title: data.seriesTitle || data.title || 'จากลิงก์',
-    coverDataUrl, privateShelf: privateSpace,
-    sourceLang: document.getElementById('homeLangSelect').value,
-    tone: document.getElementById('homeToneSelect').value
-  }, appendToSeriesId);
-  setGlobalProgress(false);
-  await refreshHomeAndLibrary();
-  showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
-  await readerEditor.openChapter(series, chapter, {
-    ...readerOptions,
-    autoTranslateMissing: data.autoTranslateMissing ?? readerOptions.autoTranslateMissing,
-    startPageIndex: data.startPageIndex,
-    sourceTabId: data.sourceTabId,
-    hasJsNextControl: data.hasJsNextControl,
-    singleImagePick: Boolean(data.startPageIndex > 0)
-  });
+  try {
+    const { series, chapter, reused } = await importChapter(chapterPayload, {
+      title: data.seriesTitle || data.title || 'จากลิงก์',
+      coverDataUrl, privateShelf: privateSpace,
+      sourceLang: document.getElementById('homeLangSelect').value,
+      tone: document.getElementById('homeToneSelect').value
+    }, appendToSeriesId);
+    setGlobalProgress(false);
+    await refreshHomeAndLibrary();
+    showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
+    await readerEditor.openChapter(series, chapter, {
+      ...readerOptions,
+      autoTranslateMissing: data.autoTranslateMissing ?? readerOptions.autoTranslateMissing,
+      startPageIndex: data.startPageIndex,
+      sourceTabId: data.sourceTabId,
+      hasJsNextControl: data.hasJsNextControl,
+      singleImagePick: Boolean(data.startPageIndex > 0)
+    });
+    return true;
+  } catch (err) {
+    setGlobalProgress(false);
+    const msg = err?.message === 'บันทึกตอนไม่สำเร็จ'
+      ? 'ตอนนี้อยู่ในอีกชั้นหนึ่ง (สลับชั้นทั่วไป/ชั้นส่วนตัวในตั้งค่า)'
+      : (err?.message || 'เปิดตอนไม่สำเร็จ');
+    showToast(msg, 4000);
+    return false;
+  }
 }
 
 async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
@@ -880,7 +896,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
   const raw = urlInput.value.trim();
   const rawUrl = classifyOmniboxInput(raw).url || raw;
   const settings = getSettings();
-  if (homeFetchPending) return;
+  if (homeFetchPending) return false;
 
   showUrlNotice('');
   homeFetchPending = true;
@@ -895,7 +911,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
       await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
       urlInput.value = '';
       showToast('เปิดตอนเดิมจากคลังแล้ว');
-      return;
+      return true;
     }
     const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
     if (rawUrl) {
@@ -903,8 +919,9 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
       const nextHist = [rawUrl, ...prevHist.filter((u) => u !== rawUrl)].slice(0, 30);
       saveSettings({ searchHistory: nextHist });
     }
-    await openChapterFromImageList(data, appendToSeriesId, readerOptions);
-    urlInput.value = '';
+    const opened = await openChapterFromImageList(data, appendToSeriesId, readerOptions);
+    if (opened) urlInput.value = '';
+    return opened;
   } catch (err) {
     setGlobalProgress(false);
     if (err?.isCorsOrCloudflare) {
@@ -912,6 +929,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
     } else {
       showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4200);
     }
+    return false;
   } finally {
     homeFetchPending = false;
     syncHomeAction();
@@ -1437,6 +1455,12 @@ if ('serviceWorker' in navigator) {
     if (hadController) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (swReloading) return;
+        const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
+        const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
+        if (readerOpen || browserOpen || privateSpace) {
+          pendingSwReload = true;
+          return;
+        }
         swReloading = true;
         window.location.reload();
       });

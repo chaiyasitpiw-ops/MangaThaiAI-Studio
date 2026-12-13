@@ -96,6 +96,11 @@ export function createReaderEditor({
   onStepBrowserNextImage,
   onOverlayVisibilityChanged
 }) {
+  const IS_MOBILE_READER = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const MAX_IMAGE_CACHE = IS_MOBILE_READER ? 3 : 5;
+  const MAX_PAINTED_CANVASES = IS_MOBILE_READER ? 3 : 5;
+  const MAX_CANVAS_PIXELS = IS_MOBILE_READER ? 2400000 : 3500000;
+  const MAX_CANVAS_DIM = IS_MOBILE_READER ? 4096 : 8192;
   let queueTicket = null;
   let queueStartRequested = false;
   let lockRequestGeneration = null;
@@ -1153,6 +1158,18 @@ export function createReaderEditor({
     overlay.classList.remove('open');
     document.body.classList.remove('overlay-active');
     onOverlayVisibilityChanged?.();
+    if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
+    pagesEl?.querySelectorAll('canvas').forEach((c) => {
+      c._paintToken = (c._paintToken || 0) + 1;
+      c.width = 0;
+      c.height = 0;
+      c.dataset.painted = '0';
+      c.dataset.bubblesSig = '';
+    });
+    state.imgCache.clear();
+    for (const p of state.pages) {
+      if (p) delete p._runtimeBlob;
+    }
     saveReadingProgress().catch(() => {});
     onLibraryChanged?.();
   }
@@ -1557,7 +1574,7 @@ export function createReaderEditor({
       const img = await loadImageElement(blob || page.imageUrl);
       if (generation !== state.readerGeneration) return img;
       cache.set(page.id, img);
-      while (cache.size > 5) {
+      while (cache.size > MAX_IMAGE_CACHE) {
         let evictKey = null;
         for (const key of cache.keys()) {
           const kIdx = state.pages.findIndex((p) => p.id === key);
@@ -1663,16 +1680,18 @@ export function createReaderEditor({
         page.width = img.naturalWidth;
         page.height = img.naturalHeight;
       }
-      // iOS-safe: cap width 900px and total pixels ~3.5M per canvas
+      // iOS-safe: cap width 900px, single dimension <= MAX_CANVAS_DIM (4096 on mobile), and pixels <= MAX_CANVAS_PIXELS
       const maxRenderW = Math.min(img.naturalWidth, 900);
       let scale = maxRenderW / img.naturalWidth;
+      const longest = Math.max(img.naturalWidth, img.naturalHeight);
+      if (longest * scale > MAX_CANVAS_DIM) scale = MAX_CANVAS_DIM / longest;
       const px = img.naturalWidth * scale * img.naturalHeight * scale;
-      if (px > 3500000) scale *= Math.sqrt(3500000 / px);
+      if (px > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / px);
       canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
       canvas.style.aspectRatio = canvas.dataset.ratio;
       canvas.style.minHeight = '';
 
-      pruneOffscreenCanvases(card, 5);
+      pruneOffscreenCanvases(card, MAX_PAINTED_CANVASES);
       if (canvas._paintToken !== paintToken) return;
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
@@ -1775,7 +1794,7 @@ export function createReaderEditor({
             if (c.dataset.painted !== '1' && c._page) paintPageCanvas(c, c._page);
           }
         }
-        pruneOffscreenCanvases(null, 5);
+        pruneOffscreenCanvases(null, MAX_PAINTED_CANVASES);
       }, { root: stageEl || null, rootMargin: '850px 0px' });
     }
     lazyIO.observe(canvas);

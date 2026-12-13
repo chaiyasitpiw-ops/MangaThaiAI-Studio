@@ -388,18 +388,47 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.deepEqual(parseSearchEngineNavUrl('https://www.google.com/'), { kind: 'home' });
     assert.deepEqual(parseSearchEngineNavUrl('https://www.google.co.th/search?q=pantip'), { kind: 'search', query: 'pantip' });
     assert.equal(parseSearchEngineNavUrl('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49'), null);
+
+    // Popunder/ad script + meta-refresh stripping (while keeping reader data scripts intact)
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://adtrap.example/ch/1')) {
+        return new Response(
+          '<!doctype html><html><head><title>AdTrap Ch 1</title>' +
+            '<meta http-equiv="refresh" content="0;url=https://evil.example">' +
+            '</head><body>' +
+            '<div class="reading-content"><img src="https://adtrap.example/01.jpg"></div>' +
+            '<script>var pages = [{"page_image":"https://adtrap.example/01.jpg"}];</script>' +
+            '<script src="https://js.juicyads.com/jp.php?c=1"></script>' +
+            '<script src="https://poweredby.jads.co/js/jads.js"></script>' +
+            '<script>var POPUNDER_KEY="k";function launchPopUnder(){window.open("https://massive-hall.com/ad","_blank");}</script>' +
+            '</body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const adTrapRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://adtrap.example/ch/1')), {});
+    assert.equal(adTrapRes.status, 200);
+    const adTrapHtml = await adTrapRes.text();
+    assert.equal(/http-equiv\s*=\s*["']?refresh/i.test(adTrapHtml), false, 'meta refresh should be stripped');
+    assert.equal(adTrapHtml.includes('js.juicyads.com'), false, 'juicyads external script should be stripped');
+    assert.equal(adTrapHtml.includes('poweredby.jads.co'), false, 'jads.co external script should be stripped');
+    assert.equal(adTrapHtml.includes('POPUNDER_KEY'), false, 'inline popunder script should be stripped');
+    assert.equal(adTrapHtml.includes('massive-hall.com'), false, 'popunder payload should be stripped');
+    assert.ok(adTrapHtml.includes('var pages = ['), 'reader pages script must remain intact');
+    assert.ok(adTrapHtml.includes('sameSiteHost') && adTrapHtml.includes('AD_HOST_RE'), 'bridge script should include popunder guards');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.3.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.4.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.3.0');
+  assert.equal(health.version, '8.4.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [

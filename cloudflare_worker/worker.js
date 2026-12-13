@@ -69,6 +69,7 @@ function resolveUrl(raw, baseUrl) {
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
 const DESKTOP_CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const APP_UA = 'HanruBrowser/1.0 (+https://github.com/chaiyasitpiw-ops/MangaThaiAI-Studio)';
+const AD_POPUNDER_HOST_RE = /(?:^|\.)(?:juicyads\.com|jads\.co|massive-hall\.com|popads\.net|popcash\.net|exoclick\.com|exosrv\.com|magsrv\.com|realsrv\.com|hilltopads\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegate\w*\.com|clickadu\.com|adcash\.com|trafficjunky\.net|onclkds\.com|pushame\.com|cougr\.com|doubleclick\.net|googlesyndication\.com|chaturbate\.com|stripchat\.com|jerkmate\.com|bongacams\.com|livejasmin\.com)$/i;
 
 function isSafePublicHttpUrl(rawUrl) {
   try {
@@ -1049,6 +1050,16 @@ function stripCdata(str) {
   return String(str || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
 }
 
+async function fetchWithTimeout(url, init = {}, timeoutMs = 4500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searchDdgLitePost(q, cursorParams = null) {
   try {
     const form = new URLSearchParams();
@@ -1065,7 +1076,7 @@ async function searchDdgLitePost(q, cursorParams = null) {
       form.set('kl', 'th-th');
     }
 
-    const res = await fetch('https://lite.duckduckgo.com/lite/', {
+    const res = await fetchWithTimeout('https://lite.duckduckgo.com/lite/', {
       method: 'POST',
       headers: {
         'User-Agent': DESKTOP_CHROME_UA,
@@ -1077,7 +1088,7 @@ async function searchDdgLitePost(q, cursorParams = null) {
       },
       body: form.toString(),
       redirect: 'follow'
-    });
+    }, 3500);
     if (res.status !== 200) return { hits: [], nextCursor: '' };
 
     const html = await res.text();
@@ -1148,7 +1159,7 @@ async function searchDdgLitePost(q, cursorParams = null) {
 async function searchDdgHtmlPost(q) {
   try {
     const form = new URLSearchParams({ q, kl: 'th-th' });
-    const res = await fetch('https://html.duckduckgo.com/html/', {
+    const res = await fetchWithTimeout('https://html.duckduckgo.com/html/', {
       method: 'POST',
       headers: {
         'User-Agent': DESKTOP_CHROME_UA,
@@ -1160,7 +1171,7 @@ async function searchDdgHtmlPost(q) {
       },
       body: form.toString(),
       redirect: 'follow'
-    });
+    }, 3500);
     if (res.status !== 200) return [];
     const html = await res.text();
     const hits = [];
@@ -1203,9 +1214,9 @@ async function searchDdgHtmlPost(q) {
 async function searchBingRssFallback(q) {
   const webRssTask = (async () => {
     try {
-      const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=15`, {
+      const res = await fetchWithTimeout(`https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=15`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
-      });
+      }, 4500);
       if (!res.ok) return [];
       const xml = await res.text();
       const hits = [];
@@ -1234,9 +1245,9 @@ async function searchBingRssFallback(q) {
 
   const newsRssTask = (async () => {
     try {
-      const res = await fetch(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`, {
+      const res = await fetchWithTimeout(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
-      });
+      }, 4500);
       if (!res.ok) return [];
       const xml = await res.text();
       const hits = [];
@@ -1268,9 +1279,9 @@ async function searchBingRssFallback(q) {
     const langs = /[\u0E00-\u0E7F]/.test(q) ? ['th', 'en'] : ['en', 'th'];
     const results = await Promise.all(langs.map(async (lang) => {
       try {
-        const res = await fetch(`https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=4`, {
+        const res = await fetchWithTimeout(`https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=4`, {
           headers: { 'User-Agent': APP_UA }
-        });
+        }, 4500);
         if (!res.ok) return [];
         const data = await res.json();
         return (data?.query?.search || []).map((item) => ({
@@ -1350,9 +1361,9 @@ async function handleSuggest(reqUrl) {
 
   let suggestions = [];
   try {
-    const res = await fetch(`https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`, {
+    const res = await fetchWithTimeout(`https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`, {
       headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
-    });
+    }, 3000);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.[1])) {
@@ -1363,9 +1374,9 @@ async function handleSuggest(reqUrl) {
 
   if (!suggestions.length) {
     try {
-      const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&hl=th&q=${encodeURIComponent(q)}`, {
+      const res = await fetchWithTimeout(`https://suggestqueries.google.com/complete/search?client=firefox&hl=th&q=${encodeURIComponent(q)}`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
-      });
+      }, 3000);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.[1])) {
@@ -1412,6 +1423,10 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
   return `<script data-mangax-bridge="1">(function(){` +
     `if(window.__MANGAX_BRIDGE__)return;window.__MANGAX_BRIDGE__=true;` +
     `var PAGE_URL=${pJson},WORKER_ORIGIN=${wJson},BLOCK=${blockJson};` +
+    `var AD_HOST_RE=/(?:^|\\.)(?:juicyads\\.com|jads\\.co|massive-hall\\.com|popads\\.net|popcash\\.net|exoclick\\.com|exosrv\\.com|magsrv\\.com|realsrv\\.com|hilltopads\\.net|propellerads\\.com|monetag\\.com|adsterra\\.com|highperformanceformat\\.com|profitablegate\\w*\\.com|clickadu\\.com|adcash\\.com|trafficjunky\\.net|onclkds\\.com|pushame\\.com|cougr\\.com|doubleclick\\.net|googlesyndication\\.com|chaturbate\\.com|stripchat\\.com|jerkmate\\.com|bongacams\\.com|livejasmin\\.com)$/i;` +
+    `function hostBase(raw){try{return new URL(raw,PAGE_URL).hostname.replace(/^www\\./,'').toLowerCase();}catch(_e){return '';}}` +
+    `function sameSiteHost(a,b){var ha=hostBase(a),hb=hostBase(b);if(!ha||!hb)return false;return ha===hb||ha.endsWith('.'+hb)||hb.endsWith('.'+ha);}` +
+    `function isAdUrl(u){try{var pu=new URL(String(u||''),PAGE_URL);var h=pu.hostname.toLowerCase();if(AD_HOST_RE.test(h))return true;if(/\\/(?:popunder|adshow\\.php|jp\\.php)\\b/i.test(pu.pathname))return true;}catch(_e){}return false;}` +
     `var pickMode=false;` +
     `var st=document.createElement('style');` +
     `st.textContent='html.__mangax_pick_mode__ img{cursor:crosshair!important;outline:2px dashed rgba(255,79,216,.85)!important;outline-offset:2px!important;}html.__mangax_pick_mode__ img:hover{outline:3px solid #2ef2ff!important;}';` +
@@ -1497,6 +1512,7 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
     `var raw=(a.getAttribute('href')||'').trim();` +
     `if(!raw||raw.charAt(0)==='#'||/^(?:javascript|mailto|tel):/i.test(raw))return;` +
     `var abs='';try{abs=new URL(raw,PAGE_URL).href;}catch(_e){return;}` +
+    `if(isAdUrl(abs)||(!e.isTrusted&&!sameSiteHost(abs,PAGE_URL))){e.preventDefault();e.stopPropagation();return;}` +
     `e.preventDefault();e.stopPropagation();` +
     `var nt=a.target==='_blank'||e.metaKey||e.ctrlKey||e.shiftKey;` +
     `window.parent.postMessage({type:'mangax:navigate',url:abs,newTab:Boolean(nt)},'*');` +
@@ -1509,7 +1525,7 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
     `fd.forEach(function(v,k){if(typeof v==='string')u.searchParams.set(k,v);});` +
     `window.parent.postMessage({type:'mangax:navigate',url:u.href,newTab:false},'*');}catch(_e){}` +
     `},true);` +
-    `window.open=function(url){if(url){try{window.parent.postMessage({type:'mangax:navigate',url:new URL(String(url),PAGE_URL).href,newTab:true},'*');}catch(_e){}}return null;};` +
+    `window.open=function(url){if(url){try{var abs=new URL(String(url),PAGE_URL).href;if(/^https?:\\/\\//i.test(abs)&&!isAdUrl(abs)&&sameSiteHost(abs,PAGE_URL)){window.parent.postMessage({type:'mangax:navigate',url:abs,newTab:true},'*');}}catch(_e){}}return null;};` +
     `var deb=null;function sched(){clearTimeout(deb);deb=setTimeout(collect,400);}` +
     `function startObs(){try{var obs=new MutationObserver(function(){sched();});obs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src','data-src','data-url']});}catch(_e){}}` +
     `window.addEventListener('hashchange',sched);window.addEventListener('popstate',sched);` +
@@ -1537,8 +1553,18 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
 
 function rewriteHtmlForBrowse(html, finalUrl, workerOrigin) {
   let out = String(html || '')
-    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options)\b[^>]*>/gi, '')
-    .replace(/<base\b[^>]*>/gi, '');
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options|refresh)\b[^>]*>/gi, '')
+    .replace(/<base\b[^>]*>/gi, '')
+    .replace(/<script\b[^>]*\bsrc\s*=\s*["'][^"']*(?:juicyads\.com|jads\.co|popads\.net|popcash\.net|exoclick\.com|exosrv\.com|magsrv\.com|realsrv\.com|hilltopads|propellerads|monetag|adsterra|highperformanceformat|profitablegate|clickadu|adcash|trafficjunky|massive-hall\.com|onclkds|pushame)[^"']*["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi, (full, body) => {
+      if (
+        /\b(?:POPUNDER_KEY|launchPopUnder|canShowPopUnder|popunder)\b/i.test(body) &&
+        !/\b(?:page_image|pages\s*=\s*\[|reader|chapter)\b/i.test(body)
+      ) {
+        return '';
+      }
+      return full;
+    });
 
   const makeProxy = (rawVal) => {
     const clean = decodeHtmlEntities(String(rawVal || '').replace(/\\\//g, '/'));
@@ -1795,7 +1821,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '8.3.0',
+        version: '8.4.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

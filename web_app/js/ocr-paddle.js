@@ -155,14 +155,14 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
 
   for (const url of urls) {
     try {
-      if (memoryModelCache.has(url)) {
+      if (kind === 'text' && memoryModelCache.has(url)) {
         return memoryModelCache.get(url);
       }
       if (cache) {
         const hit = await cache.match(url);
         if (hit && hit.ok) {
           const val = kind === 'text' ? await hit.text() : await hit.arrayBuffer();
-          memoryModelCache.set(url, val);
+          if (kind === 'text') memoryModelCache.set(url, val);
           return val;
         }
       }
@@ -191,13 +191,20 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
       if (cache) {
         try { await cache.put(cacheKey, clone); } catch {}
       }
-      memoryModelCache.set(cacheKey, val);
+      if (kind === 'text') memoryModelCache.set(cacheKey, val);
       return val;
     } catch (err) {
       lastErr = err;
     }
   }
   throw lastErr || new Error('ดาวน์โหลดโมเดล OCR ไม่สำเร็จ');
+}
+
+function disposeTensorMap(map) {
+  if (!map || typeof map !== 'object') return;
+  for (const t of Object.values(map)) {
+    try { t?.dispose?.(); } catch {}
+  }
 }
 
 async function getDetSession(onProgress, workerUrl = '') {
@@ -243,15 +250,24 @@ async function getRecSession(langKey, onProgress, workerUrl = '') {
     // Probe input height (48 vs 32) and output vocab dimension
     let recH = 48;
     let recClasses = 0;
+    let probe = null;
+    let out = null;
     try {
-      const probe = new ort.Tensor('float32', new Float32Array(3 * 48 * 64), [1, 3, 48, 64]);
-      const out = await sess.run({ [sess.inputNames[0]]: probe });
+      probe = new ort.Tensor('float32', new Float32Array(3 * 48 * 64), [1, 3, 48, 64]);
+      out = await sess.run({ [sess.inputNames[0]]: probe });
       recClasses = out[sess.outputNames[0]].dims[2];
     } catch {
+      probe?.dispose?.();
+      disposeTensorMap(out);
+      probe = null;
+      out = null;
       recH = 32;
-      const probe = new ort.Tensor('float32', new Float32Array(3 * 32 * 64), [1, 3, 32, 64]);
-      const out = await sess.run({ [sess.inputNames[0]]: probe });
+      probe = new ort.Tensor('float32', new Float32Array(3 * 32 * 64), [1, 3, 32, 64]);
+      out = await sess.run({ [sess.inputNames[0]]: probe });
       recClasses = out[sess.outputNames[0]].dims[2];
+    } finally {
+      try { probe?.dispose?.(); } catch {}
+      disposeTensorMap(out);
     }
 
     const chars = [''].concat(dictLines);
@@ -1589,7 +1605,8 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const ort = window.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
-  const maxSide = Math.max(srcW, srcH) > 1050 ? 1280 : 960;
+  const isIos = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const maxSide = isIos ? 960 : (Math.max(srcW, srcH) > 1050 ? 1280 : 960);
   const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
@@ -1630,129 +1647,136 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
     input[2 * plane + i] = (r - DET_MEAN[2]) / DET_STD[2];
   }
 
-  const outMap = await detSession.run({
-    [detSession.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, nh, nw])
-  });
-  const prob = outMap[detSession.outputNames[0]].data;
-
-  const visited = new Uint8Array(plane);
-  const queue = new Int32Array(plane);
+  const inputTensor = new ort.Tensor('float32', input, [1, 3, nh, nw]);
+  let outMap = null;
   const boxes = [];
+  try {
+    outMap = await detSession.run({
+      [detSession.inputNames[0]]: inputTensor
+    });
+    const prob = outMap[detSession.outputNames[0]].data;
 
-  for (let start = 0; start < plane; start++) {
-    if (prob[start] < 0.28 || visited[start]) continue;
-    let qh = 0, qt = 0;
-    visited[start] = 1;
-    queue[qt++] = start;
-    let minX = nw, maxX = 0, minY = nh, maxY = 0, cnt = 0, scoreSum = 0;
-    let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
-    while (qh < qt) {
-      const cur = queue[qh++];
-      const x = cur % nw;
-      const y = (cur - x) / nw;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      cnt++;
-      scoreSum += prob[cur];
-      sumX += x;
-      sumY += y;
-      sumXX += x * x;
-      sumYY += y * y;
-      sumXY += x * y;
-      if (x > 0 && prob[cur - 1] >= 0.28 && !visited[cur - 1]) { visited[cur - 1] = 1; queue[qt++] = cur - 1; }
-      if (x < nw - 1 && prob[cur + 1] >= 0.28 && !visited[cur + 1]) { visited[cur + 1] = 1; queue[qt++] = cur + 1; }
-      if (y > 0 && prob[cur - nw] >= 0.28 && !visited[cur - nw]) { visited[cur - nw] = 1; queue[qt++] = cur - nw; }
-      if (y < nh - 1 && prob[cur + nw] >= 0.28 && !visited[cur + nw]) { visited[cur + nw] = 1; queue[qt++] = cur + nw; }
-    }
-    const bw = maxX - minX + 1;
-    const bh = maxY - minY + 1;
-    if (bw < 3 || bh < 3 || cnt < 6) continue;
-    const meanScore = scoreSum / cnt;
-    if (meanScore < 0.48) continue;
+    const visited = new Uint8Array(plane);
+    const queue = new Int32Array(plane);
 
-    // DBNet unclip expansion (capped on large square blobs so logo graphics do not bloat)
-    const area = bw * bh;
-    const perim = 2 * (bw + bh);
-    const dist = (area * 1.65) / Math.max(1, perim);
-    const cappedDist = Math.min(dist, Math.max(18, Math.min(bw, bh) * 0.35), 26);
-    const ux0 = Math.max(0, minX - cappedDist * 0.95);
-    const uy0 = Math.max(0, minY - cappedDist * 0.90);
-    const ux1 = Math.min(nw, maxX + 1 + cappedDist * 0.95);
-    const uy1 = Math.min(nh, maxY + 1 + cappedDist * 0.90);
+    for (let start = 0; start < plane; start++) {
+      if (prob[start] < 0.28 || visited[start]) continue;
+      let qh = 0, qt = 0;
+      visited[start] = 1;
+      queue[qt++] = start;
+      let minX = nw, maxX = 0, minY = nh, maxY = 0, cnt = 0, scoreSum = 0;
+      let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const x = cur % nw;
+        const y = (cur - x) / nw;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        cnt++;
+        scoreSum += prob[cur];
+        sumX += x;
+        sumY += y;
+        sumXX += x * x;
+        sumYY += y * y;
+        sumXY += x * y;
+        if (x > 0 && prob[cur - 1] >= 0.28 && !visited[cur - 1]) { visited[cur - 1] = 1; queue[qt++] = cur - 1; }
+        if (x < nw - 1 && prob[cur + 1] >= 0.28 && !visited[cur + 1]) { visited[cur + 1] = 1; queue[qt++] = cur + 1; }
+        if (y > 0 && prob[cur - nw] >= 0.28 && !visited[cur - nw]) { visited[cur - nw] = 1; queue[qt++] = cur - nw; }
+        if (y < nh - 1 && prob[cur + nw] >= 0.28 && !visited[cur + nw]) { visited[cur + nw] = 1; queue[qt++] = cur + nw; }
+      }
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw < 3 || bh < 3 || cnt < 6) continue;
+      const meanScore = scoreSum / cnt;
+      if (meanScore < 0.48) continue;
 
-    let boxX0 = Math.round((ux0 * srcW) / nw);
-    let boxY0 = Math.round((uy0 * srcH) / nh);
-    let boxX1 = Math.round((ux1 * srcW) / nw);
-    let boxY1 = Math.round((uy1 * srcH) / nh);
-    let obbMeta = null;
+      // DBNet unclip expansion (capped on large square blobs so logo graphics do not bloat)
+      const area = bw * bh;
+      const perim = 2 * (bw + bh);
+      const dist = (area * 1.65) / Math.max(1, perim);
+      const cappedDist = Math.min(dist, Math.max(18, Math.min(bw, bh) * 0.35), 26);
+      const ux0 = Math.max(0, minX - cappedDist * 0.95);
+      const uy0 = Math.max(0, minY - cappedDist * 0.90);
+      const ux1 = Math.min(nw, maxX + 1 + cappedDist * 0.95);
+      const uy1 = Math.min(nh, maxY + 1 + cappedDist * 0.90);
 
-    if (qt >= 10) {
-      const sx = srcW / nw;
-      const sy = srcH / nh;
-      const meanX = (sumX / cnt) * sx;
-      const meanY = (sumY / cnt) * sy;
-      const varX = Math.max(0, (sumXX / cnt) * sx * sx - meanX * meanX);
-      const varY = Math.max(0, (sumYY / cnt) * sy * sy - meanY * meanY);
-      const covXY = (sumXY / cnt) * sx * sy - meanX * meanY;
-      const trace = varX + varY;
-      const diff = varX - varY;
-      const disc = Math.sqrt(diff * diff + 4 * covXY * covXY);
-      const l1 = (trace + disc) * 0.5;
-      const l2 = Math.max(0, (trace - disc) * 0.5);
-      const angle = 0.5 * Math.atan2(2 * covXY, diff);
+      let boxX0 = Math.round((ux0 * srcW) / nw);
+      let boxY0 = Math.round((uy0 * srcH) / nh);
+      let boxX1 = Math.round((ux1 * srcW) / nw);
+      let boxY1 = Math.round((uy1 * srcH) / nh);
+      let obbMeta = null;
 
-      if (l1 / Math.max(1e-3, l2) >= 3.0 && Math.abs(angle) >= 0.075 && Math.abs(angle) <= 0.72) {
-        const ca = Math.cos(angle);
-        const sa = Math.sin(angle);
-        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-        for (let k = 0; k < qt; k++) {
-          const idx = queue[k];
-          const px = (idx % nw) * sx;
-          const py = ((idx - (idx % nw)) / nw) * sy;
-          const u = px * ca + py * sa;
-          const v = -px * sa + py * ca;
-          if (u < minU) minU = u;
-          if (u > maxU) maxU = u;
-          if (v < minV) minV = v;
-          if (v > maxV) maxV = v;
-        }
-        const uSpan = Math.max(4, maxU - minU);
-        const vSpan = Math.max(3, maxV - minV);
-        const obbDist = (uSpan * vSpan * 1.65) / Math.max(1, 2 * (uSpan + vSpan));
-        const uMin = minU - obbDist * 0.95;
-        const uMax = maxU + obbDist * 0.95 + sx;
-        const vMin = minV - obbDist * 0.72;
-        const vMax = maxV + obbDist * 0.72 + sy;
-        const obbW = Math.max(8, uMax - uMin);
-        const obbH = Math.max(6, vMax - vMin);
-        if (obbW >= obbH * 1.15) {
-          const cu = (uMin + uMax) * 0.5;
-          const cv = (vMin + vMax) * 0.5;
-          const cx = cu * ca - cv * sa;
-          const cy = cu * sa + cv * ca;
-          const ax = obbW * 0.5 * Math.abs(ca) + obbH * 0.5 * Math.abs(sa);
-          const ay = obbW * 0.5 * Math.abs(sa) + obbH * 0.5 * Math.abs(ca);
-          boxX0 = Math.max(0, Math.min(srcW - 1, Math.round(cx - ax)));
-          boxY0 = Math.max(0, Math.min(srcH - 1, Math.round(cy - ay)));
-          boxX1 = Math.max(boxX0 + 1, Math.min(srcW, Math.round(cx + ax)));
-          boxY1 = Math.max(boxY0 + 1, Math.min(srcH, Math.round(cy + ay)));
-          obbMeta = { angle, cx, cy, obbW, obbH };
+      if (qt >= 10) {
+        const sx = srcW / nw;
+        const sy = srcH / nh;
+        const meanX = (sumX / cnt) * sx;
+        const meanY = (sumY / cnt) * sy;
+        const varX = Math.max(0, (sumXX / cnt) * sx * sx - meanX * meanX);
+        const varY = Math.max(0, (sumYY / cnt) * sy * sy - meanY * meanY);
+        const covXY = (sumXY / cnt) * sx * sy - meanX * meanY;
+        const trace = varX + varY;
+        const diff = varX - varY;
+        const disc = Math.sqrt(diff * diff + 4 * covXY * covXY);
+        const l1 = (trace + disc) * 0.5;
+        const l2 = Math.max(0, (trace - disc) * 0.5);
+        const angle = 0.5 * Math.atan2(2 * covXY, diff);
+
+        if (l1 / Math.max(1e-3, l2) >= 3.0 && Math.abs(angle) >= 0.075 && Math.abs(angle) <= 0.72) {
+          const ca = Math.cos(angle);
+          const sa = Math.sin(angle);
+          let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+          for (let k = 0; k < qt; k++) {
+            const idx = queue[k];
+            const px = (idx % nw) * sx;
+            const py = ((idx - (idx % nw)) / nw) * sy;
+            const u = px * ca + py * sa;
+            const v = -px * sa + py * ca;
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+          const uSpan = Math.max(4, maxU - minU);
+          const vSpan = Math.max(3, maxV - minV);
+          const obbDist = (uSpan * vSpan * 1.65) / Math.max(1, 2 * (uSpan + vSpan));
+          const uMin = minU - obbDist * 0.95;
+          const uMax = maxU + obbDist * 0.95 + sx;
+          const vMin = minV - obbDist * 0.72;
+          const vMax = maxV + obbDist * 0.72 + sy;
+          const obbW = Math.max(8, uMax - uMin);
+          const obbH = Math.max(6, vMax - vMin);
+          if (obbW >= obbH * 1.15) {
+            const cu = (uMin + uMax) * 0.5;
+            const cv = (vMin + vMax) * 0.5;
+            const cx = cu * ca - cv * sa;
+            const cy = cu * sa + cv * ca;
+            const ax = obbW * 0.5 * Math.abs(ca) + obbH * 0.5 * Math.abs(sa);
+            const ay = obbW * 0.5 * Math.abs(sa) + obbH * 0.5 * Math.abs(ca);
+            boxX0 = Math.max(0, Math.min(srcW - 1, Math.round(cx - ax)));
+            boxY0 = Math.max(0, Math.min(srcH - 1, Math.round(cy - ay)));
+            boxX1 = Math.max(boxX0 + 1, Math.min(srcW, Math.round(cx + ax)));
+            boxY1 = Math.max(boxY0 + 1, Math.min(srcH, Math.round(cy + ay)));
+            obbMeta = { angle, cx, cy, obbW, obbH };
+          }
         }
       }
-    }
 
-    boxes.push({
-      x0: boxX0,
-      y0: boxY0,
-      x1: boxX1,
-      y1: boxY1,
-      score: meanScore,
-      ...(obbMeta || {})
-    });
+      boxes.push({
+        x0: boxX0,
+        y0: boxY0,
+        x1: boxX1,
+        y1: boxY1,
+        score: meanScore,
+        ...(obbMeta || {})
+      });
+    }
+    return boxes;
+  } finally {
+    try { inputTensor?.dispose?.(); } catch {}
+    disposeTensorMap(outMap);
   }
-  return boxes;
 }
 
 async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
@@ -1823,49 +1847,56 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
     input[2 * plane + i] = (r - 0.5) / 0.5;
   }
 
-  const outMap = await session.run({
-    [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, targetH, targetW])
-  });
-  const logits = outMap[session.outputNames[0]];
-  const [, seqLen, numCls] = logits.dims;
-  const data = logits.data;
+  const inputTensor = new ort.Tensor('float32', input, [1, 3, targetH, targetW]);
+  let outMap = null;
+  try {
+    outMap = await session.run({
+      [session.inputNames[0]]: inputTensor
+    });
+    const logits = outMap[session.outputNames[0]];
+    const [, seqLen, numCls] = logits.dims;
+    const data = logits.data;
 
-  let text = '';
-  let prevIdx = -1;
-  let confSum = 0;
-  let confCnt = 0;
+    let text = '';
+    let prevIdx = -1;
+    let confSum = 0;
+    let confCnt = 0;
 
-  for (let t = 0; t < seqLen; t++) {
-    const off = t * numCls;
-    let bestIdx = 0;
-    let bestVal = data[off];
-    for (let k = 1; k < numCls; k++) {
-      if (data[off + k] > bestVal) {
-        bestVal = data[off + k];
-        bestIdx = k;
-      }
-    }
-    if (bestIdx !== 0 && bestIdx !== prevIdx) {
-      text += meta.chars[bestIdx] || '';
-      let prob = bestVal;
-      if (prob > 1.001 || prob < 0) {
-        // Logits not yet softmax-normalized: compute softmax probability for bestIdx
-        let expSum = 0;
-        for (let k = 0; k < numCls; k++) {
-          expSum += Math.exp(data[off + k] - bestVal);
+    for (let t = 0; t < seqLen; t++) {
+      const off = t * numCls;
+      let bestIdx = 0;
+      let bestVal = data[off];
+      for (let k = 1; k < numCls; k++) {
+        if (data[off + k] > bestVal) {
+          bestVal = data[off + k];
+          bestIdx = k;
         }
-        prob = 1 / Math.max(1, expSum);
       }
-      confSum += prob;
-      confCnt++;
+      if (bestIdx !== 0 && bestIdx !== prevIdx) {
+        text += meta.chars[bestIdx] || '';
+        let prob = bestVal;
+        if (prob > 1.001 || prob < 0) {
+          // Logits not yet softmax-normalized: compute softmax probability for bestIdx
+          let expSum = 0;
+          for (let k = 0; k < numCls; k++) {
+            expSum += Math.exp(data[off + k] - bestVal);
+          }
+          prob = 1 / Math.max(1, expSum);
+        }
+        confSum += prob;
+        confCnt++;
+      }
+      prevIdx = bestIdx;
     }
-    prevIdx = bestIdx;
-  }
 
-  return {
-    text: text.normalize('NFC').trim(),
-    conf: confCnt ? confSum / confCnt : 0
-  };
+    return {
+      text: text.normalize('NFC').trim(),
+      conf: confCnt ? confSum / confCnt : 0
+    };
+  } finally {
+    try { inputTensor?.dispose?.(); } catch {}
+    disposeTensorMap(outMap);
+  }
 }
 
 function buildSmartSlices(img) {

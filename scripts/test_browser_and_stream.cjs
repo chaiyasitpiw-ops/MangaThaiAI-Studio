@@ -226,6 +226,24 @@ function createMockFetch() {
       );
     }
 
+    if (s === 'https://popunder.example/img/p1.png') {
+      return new Response(pngs.m1, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+    if (s === 'https://popunder.example/ch/1') {
+      return new Response(
+        `<!doctype html><html><head><title>Popunder Site Ch 1</title></head><body>` +
+          `<div class="reading-content"><img src="/img/p1.png" width="220" height="260"></div>` +
+          `<a id="adLink" href="https://juicyads.com/click" target="_blank">Ad Banner</a>` +
+          `<script src="https://js.juicyads.com/jp.php?c=1"></script>` +
+          `<script>document.body.addEventListener('click',function(){window.open('https://massive-hall.com/ad','_blank');});</script>` +
+        `</body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
     if (s.includes('th.wikipedia.org') || s.includes('pantip.com')) {
       return new Response('<html><head><title>General Page</title></head><body><h1>General Content</h1></body></html>', {
         status: 200,
@@ -333,7 +351,7 @@ async function run() {
       });
     });
 
-    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**']) {
+    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**']) {
       await context.route(prefix, async (route) => {
         const res = await mockFetch(route.request().url());
         const buf = Buffer.from(await res.arrayBuffer());
@@ -398,7 +416,23 @@ async function run() {
       const res = document.getElementById('browserSearchResults');
       return sv && !sv.hidden && res && res.innerText.includes('วิกิพีเดีย');
     }, { timeout: 10000 });
-    console.log('TEST A PASSED: All-web start page, /suggest, search, pagination & Google URL interception verified.');
+
+    // TEST A2: Popunder/ad-hijack protection on proxied websites
+    await page.fill('#browserAddressInput', 'https://popunder.example/ch/1');
+    await page.press('#browserAddressInput', 'Enter');
+    const popFrame = page.frameLocator('#browserWebView iframe');
+    await popFrame.locator('img[src*="p1.png"]').waitFor({ state: 'visible', timeout: 15000 });
+    const sandboxAttr = await page.locator('#browserWebView iframe.browser-frame').first().getAttribute('sandbox');
+    assert.equal(String(sandboxAttr || '').includes('allow-popups'), false, 'iframe sandbox must not include allow-popups');
+    const tabsBeforePop = Number(await page.locator('#browserTabCount').innerText());
+    await popFrame.locator('body').click();
+    await popFrame.locator('#adLink').click();
+    await page.waitForTimeout(350);
+    assert.equal(context.pages().length, 1, 'No popup windows may open from proxied iframe');
+    assert.equal(Number(await page.locator('#browserTabCount').innerText()), tabsBeforePop, 'Ad popunder must not open extra browser tab');
+    assert.equal(await page.locator('#browserAddressInput').inputValue(), 'https://popunder.example/ch/1', 'Address bar must stay on target chapter');
+
+    console.log('TEST A PASSED: All-web start page, /suggest, search, pagination, Google interception & popunder block verified.');
 
     // =========================================================================
     // TEST B: 6-page single-image website -> continuous unlimited reader + loop guard + auto-stream + DB single chapter

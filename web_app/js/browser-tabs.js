@@ -8,9 +8,20 @@ import { getSettings } from './db.js';
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
 const STORAGE_HISTORY_KEY = privateSpace ? 'hanru_private_history' : 'mangathai_x_browser_history_v1';
 const MAX_TABS = 15;
-const MAX_MOUNTED_IFRAMES = 4;
+const IS_MOBILE = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+const MAX_MOUNTED_IFRAMES = IS_MOBILE ? 2 : 4;
 const MAX_TAB_HISTORY = 25;
 const MAX_RECENT_HISTORY = 12;
+const BLOCKED_AD_NAV_HOST_RE = /(?:^|\.)(?:juicyads\.com|jads\.co|massive-hall\.com|popads\.net|popcash\.net|exoclick\.com|exosrv\.com|magsrv\.com|realsrv\.com|hilltopads\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegate\w*\.com|clickadu\.com|adcash\.com|trafficjunky\.net|onclkds\.com|pushame\.com|cougr\.com)$/i;
+
+function isBlockedAdNavUrl(rawUrl) {
+  try {
+    const h = new URL(String(rawUrl || '').trim()).hostname.toLowerCase();
+    return BLOCKED_AD_NAV_HOST_RE.test(h);
+  } catch {
+    return false;
+  }
+}
 
 const QUICK_SITES = [
   ...(privateSpace ? [{ name: 'Newxtoon5', desc: 'มันฮวา / เว็บตูนยอดฮิต', url: 'https://newxtoon5.com/', badge: 'NX', color: '#7c3aed' }] : []),
@@ -632,6 +643,33 @@ export function createBrowserTabs({
     }
   }
 
+  function syncBlockedOverlay(tab) {
+    if (!webView) return;
+    let bar = webView.querySelector('.browser-blocked-bar');
+    const shouldShow = Boolean(tab && tab.mode === 'web' && tab.blocked && tab.url);
+    if (!shouldShow) {
+      if (bar) bar.style.display = 'none';
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'browser-blocked-bar';
+      bar.style.cssText = 'position:absolute;left:16px;right:16px;bottom:18px;z-index:4;display:flex;justify-content:center;pointer-events:auto;';
+      webView.appendChild(bar);
+    }
+    bar.innerHTML = `<a class="btn btn-primary btn-sm" href="${escapeHtml(tab.url)}" target="_blank" rel="noopener">เปิดเว็บนี้ใน Safari โดยตรง ↗</a>`;
+    bar.style.display = 'flex';
+  }
+
+  function suspendIframesForReader(keepTabId = null) {
+    if (!webView) return;
+    for (const f of webView.querySelectorAll('iframe.browser-frame')) {
+      if (keepTabId && f.dataset.tabId === keepTabId) continue;
+      try { f.src = 'about:blank'; } catch {}
+      f.remove();
+    }
+  }
+
   function ensureTabIframe(tab, forceReload = false) {
     if (!webView || !tab?.url) return null;
     let frame = webView.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tab.id)}"]`);
@@ -640,9 +678,10 @@ export function createBrowserTabs({
       frame = document.createElement('iframe');
       frame.className = 'browser-frame';
       frame.dataset.tabId = tab.id;
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin allow-popups');
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.addEventListener('load', () => {
+        delete frame.dataset.prevTargetUrl;
         if (tab.id === state.activeTabId) setLoadingProgress(false);
         try {
           frame.contentWindow?.postMessage({ type: 'mangax:extract' }, '*');
@@ -653,6 +692,7 @@ export function createBrowserTabs({
       pruneStaleIframes();
     }
     if (forceReload || frame.dataset.targetUrl !== tab.url) {
+      frame.dataset.prevTargetUrl = (frame.dataset.targetUrl && frame.dataset.targetUrl !== tab.url) ? frame.dataset.targetUrl : '';
       frame.dataset.targetUrl = tab.url;
       setLoadingProgress(true, 62);
       frame.src = targetSrc;
@@ -688,6 +728,7 @@ export function createBrowserTabs({
         f.style.display = f === frame ? 'block' : 'none';
       });
     }
+    syncBlockedOverlay(tab);
     renderTabsModal();
   }
 
@@ -1008,7 +1049,7 @@ export function createBrowserTabs({
     }
   }
 
-  function translateCurrentTab(opts = {}) {
+  async function translateCurrentTab(opts = {}) {
     const tab = getActiveTab();
     if (!tab || tab.mode !== 'web' || !tab.url) {
       showToast('กรุณาเปิดหน้าเว็บหรือรูปที่ต้องการแปลก่อน');
@@ -1023,27 +1064,33 @@ export function createBrowserTabs({
     const streamMode = Boolean(
       opts.streamMode ?? (imgs.length === 1 || tab.isSingleImagePage || hasJsNext || Boolean(nextUrl && !tab.isChapterPage))
     );
+    const keepTabId = (streamMode && hasJsNext) ? tab.id : null;
     closeBrowser();
-    if (imgs.length >= 1 && typeof onOpenChapterImages === 'function') {
-      onOpenChapterImages({
-        seriesTitle: tab.title || getHostname(tab.url) || 'จากเบราว์เซอร์',
-        title: tab.title || 'จากเบราว์เซอร์',
-        coverUrl: imgs[0],
-        nextChapterUrl: nextUrl,
-        prevChapterUrl: prevUrl,
-        nextPageUrl: nextUrl,
-        prevPageUrl: prevUrl,
-        sourceUrl: tab.url,
-        images: imgs,
-        referer: tab.url,
-        streamMode,
-        startPageIndex: Number.isInteger(opts.startPageIndex) ? opts.startPageIndex : 0,
-        sourceTabId: tab.id,
-        hasJsNextControl: hasJsNext,
-        autoTranslateMissing: true
-      });
-    } else {
-      onOpenChapterUrl?.(tab.url);
+    suspendIframesForReader(keepTabId);
+    try {
+      const ok = imgs.length >= 1 && typeof onOpenChapterImages === 'function'
+        ? await onOpenChapterImages({
+          seriesTitle: tab.title || getHostname(tab.url) || 'จากเบราว์เซอร์',
+          title: tab.title || 'จากเบราว์เซอร์',
+          coverUrl: imgs[0],
+          nextChapterUrl: nextUrl,
+          prevChapterUrl: prevUrl,
+          nextPageUrl: nextUrl,
+          prevPageUrl: prevUrl,
+          sourceUrl: tab.url,
+          images: imgs,
+          referer: tab.url,
+          streamMode,
+          startPageIndex: Number.isInteger(opts.startPageIndex) ? opts.startPageIndex : 0,
+          sourceTabId: tab.id,
+          hasJsNextControl: hasJsNext,
+          autoTranslateMissing: true
+        })
+        : await onOpenChapterUrl?.(tab.url);
+      if (ok === false) openOverlayOnly();
+    } catch (err) {
+      showToast(err?.message || 'เปิดหน้าแปลไม่สำเร็จ', 3500);
+      openOverlayOnly();
     }
   }
 
@@ -1232,9 +1279,11 @@ export function createBrowserTabs({
     if (event.origin !== workerOrigin && event.origin !== window.location.origin) return;
 
     let senderTab = null;
+    let senderFrame = null;
     if (webView) {
       for (const frame of webView.querySelectorAll('iframe.browser-frame')) {
         if (frame.contentWindow === event.source) {
+          senderFrame = frame;
           senderTab = state.tabs.find((t) => t.id === frame.dataset.tabId) || null;
           break;
         }
@@ -1244,12 +1293,15 @@ export function createBrowserTabs({
     if (!targetTab) return;
 
     if (data.type === 'mangax:navigate' && data.url) {
+      if (isBlockedAdNavUrl(data.url)) return;
       if (data.newTab) {
         openUrl(data.url, { newTab: true });
       } else {
         loadUrlOnTab(targetTab, data.url, { pushHist: true });
       }
     } else if (data.type === 'mangax:pageinfo') {
+      if (targetTab.mode !== 'web') return;
+      if (senderFrame?.dataset.prevTargetUrl && data.url === senderFrame.dataset.prevTargetUrl && data.url !== targetTab.url) return;
       if (data.url && targetTab.url !== data.url) {
         targetTab.url = data.url;
         pushTabHistoryEntry(targetTab, { mode: 'web', url: data.url });
@@ -1267,7 +1319,9 @@ export function createBrowserTabs({
       targetTab.blocked = false;
       saveState();
       if (targetTab.id === state.activeTabId) {
-        if (addressInput && targetTab.url) addressInput.value = targetTab.url;
+        if (addressInput && targetTab.url && document.activeElement !== addressInput) {
+          addressInput.value = targetTab.url;
+        }
         syncChapterBanner(targetTab);
         syncNavButtons(targetTab);
       }
@@ -1311,7 +1365,7 @@ export function createBrowserTabs({
         nextPageUrl: targetTab.detectedNextUrl,
         prevPageUrl: targetTab.detectedPrevUrl,
         hasJsNextControl: targetTab.hasJsNextControl
-      });
+      }).catch(() => {});
     } else if (data.type === 'mangax:stepResult') {
       if (data.url) targetTab.url = data.url;
       if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);
