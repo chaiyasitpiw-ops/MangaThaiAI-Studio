@@ -2995,6 +2995,28 @@ body.overlay-active .bottom-nav {
   margin-bottom: 10px;
 }
 
+.browser-search-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.browser-search-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin-right: auto;
+  font-size: 14px;
+  color: var(--g-text);
+  cursor: pointer;
+}
+.browser-search-options input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--g-link);
+}
+
 .browser-search-results {
   display: flex;
   flex-direction: column;

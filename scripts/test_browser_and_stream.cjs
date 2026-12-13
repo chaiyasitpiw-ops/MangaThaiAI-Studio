@@ -126,7 +126,16 @@ function createMockFetch() {
 
   return async function mockFetch(input, init) {
     const s = String(typeof input === 'string' ? input : input?.url || '');
+    if (s.startsWith('https://www.bing.com/search?') && new URL(s).searchParams.get('q')?.startsWith('code geass')) {
+      return new Response('<rss><channel><item><title>Microsoft Home</title><link>https://www.microsoft.com/</link></item></channel></rss>');
+    }
     if (s.includes('lite.duckduckgo.com/lite/')) {
+      const form = new URLSearchParams(init.body);
+      if (form.get('q')?.startsWith('code geass')) {
+        if (form.get('q').includes('โดจิน')) return new Response('');
+        const label = form.get('kp') === '-2' ? 'extended' : 'standard';
+        return new Response('<table><tr><td><a href="https://catalog.example/entry" class="result-link">Code Geass 18+ ' + label + '</a></td></tr></table>');
+      }
       const bodyText = String(init?.body || '');
       if (bodyText.includes('s=10')) {
         return new Response(
@@ -471,6 +480,26 @@ async function run() {
       const res = document.getElementById('browserSearchResults');
       return sv && !sv.hidden && res && res.innerText.includes('วิกิพีเดีย');
     }, { timeout: 10000 });
+
+    // Fallback results should not bury the query under unrelated homepages.
+    await page.fill('#browserAddressInput', 'code geass โดจิน');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForSelector('#browserSearchResults .empty-hint', { timeout: 8000 });
+    assert.equal(await page.isChecked('#browserIncludeAdult'), false);
+    assert.doesNotMatch(await page.innerText('#browserSearchResults'), /Microsoft|18\+/);
+    await page.click('#browserIncludeAdult');
+    await page.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({ timeout: 8000 });
+    assert.equal(await page.inputValue('#browserResultsSearchInput'), 'code geass โดจิน');
+    const direct = await page.locator('#browserSearchMeta a').evaluateAll(links => links.map(a => a.href));
+    assert.equal(new URL(direct[0]).searchParams.get('safe'), 'off');
+    assert.equal(new URL(direct[1]).searchParams.get('kp'), '-2');
+    assert.equal(new URL(direct[1]).searchParams.get('q'), 'code geass โดจิน');
+    await page.click('#browserIncludeAdult');
+    await page.waitForSelector('#browserSearchResults .empty-hint', { timeout: 8000 });
+    await page.fill('#browserAddressInput', 'code geass 18+');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({ timeout: 8000 });
+    assert.equal(await page.isChecked('#browserIncludeAdult'), true);
 
     // TEST A2: Popunder/ad-hijack protection on proxied websites
     await page.fill('#browserAddressInput', 'https://popunder.example/ch/1');

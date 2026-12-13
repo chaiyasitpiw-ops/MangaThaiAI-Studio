@@ -1102,10 +1102,11 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 4500) {
   }
 }
 
-async function searchDdgLitePost(q, cursorParams = null) {
+async function searchDdgLitePost(q, cursorParams = null, includeAdult = false) {
   try {
     const form = new URLSearchParams();
     form.set('q', q);
+    if (includeAdult) form.set('kp', '-2');
     if (cursorParams && typeof cursorParams === 'object') {
       const allowedKeys = ['s', 'dc', 'vqd', 'kl', 'nextParams', 'v', 'o', 'api'];
       for (const k of allowedKeys) {
@@ -1198,9 +1199,10 @@ async function searchDdgLitePost(q, cursorParams = null) {
   }
 }
 
-async function searchDdgHtmlPost(q) {
+async function searchDdgHtmlPost(q, includeAdult = false) {
   try {
     const form = new URLSearchParams({ q, kl: 'th-th' });
+    if (includeAdult) form.set('kp', '-2');
     const res = await fetchWithTimeout('https://html.duckduckgo.com/html/', {
       method: 'POST',
       headers: {
@@ -1253,10 +1255,11 @@ async function searchDdgHtmlPost(q) {
   }
 }
 
-async function searchBingRssFallback(q) {
+async function searchBingRssFallback(q, includeAdult = false) {
+  const safeParam = includeAdult ? '&adlt=off' : '';
   const webRssTask = (async () => {
     try {
-      const res = await fetchWithTimeout(`https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=15`, {
+      const res = await fetchWithTimeout(`https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=15${safeParam}`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
       }, 4500);
       if (!res.ok) return [];
@@ -1287,7 +1290,7 @@ async function searchBingRssFallback(q) {
 
   const newsRssTask = (async () => {
     try {
-      const res = await fetchWithTimeout(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`, {
+      const res = await fetchWithTimeout(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss${safeParam}`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
       }, 4500);
       if (!res.ok) return [];
@@ -1344,7 +1347,7 @@ async function searchBingRssFallback(q) {
   return [...webHits, ...wikiHits, ...newsHits];
 }
 
-async function executeWebSearch(q, rawCursor = '') {
+async function executeWebSearch(q, rawCursor = '', includeAdult = false) {
   const decodedCursor = rawCursor ? decodeSearchCursor(rawCursor) : null;
 
   let hits = [];
@@ -1352,16 +1355,16 @@ async function executeWebSearch(q, rawCursor = '') {
   let engine = 'ddg-lite';
 
   if (decodedCursor?.engine === 'ddg-lite' && decodedCursor?.fields) {
-    const paged = await searchDdgLitePost(q, decodedCursor.fields);
+    const paged = await searchDdgLitePost(q, decodedCursor.fields, includeAdult);
     hits = paged.hits;
     nextCursor = paged.nextCursor;
   } else {
-    const ddgLite = await searchDdgLitePost(q, null);
+    const ddgLite = await searchDdgLitePost(q, null, includeAdult);
     hits = ddgLite.hits;
     nextCursor = ddgLite.nextCursor;
 
     if (!hits.length) {
-      const ddgHtml = await searchDdgHtmlPost(q);
+      const ddgHtml = await searchDdgHtmlPost(q, includeAdult);
       if (ddgHtml.length) {
         hits = ddgHtml;
         engine = 'ddg-html';
@@ -1369,7 +1372,7 @@ async function executeWebSearch(q, rawCursor = '') {
     }
 
     if (!hits.length) {
-      const fallbackHits = await searchBingRssFallback(q);
+      const fallbackHits = await searchBingRssFallback(q, includeAdult);
       if (fallbackHits.length) {
         hits = fallbackHits;
         engine = 'multi-web';
@@ -1393,7 +1396,7 @@ async function handleSearch(reqUrl) {
   const q = (reqUrl.searchParams.get('q') || '').trim();
   if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
   const rawCursor = (reqUrl.searchParams.get('cursor') || '').trim();
-  const data = await executeWebSearch(q, rawCursor);
+  const data = await executeWebSearch(q, rawCursor, reqUrl.searchParams.get('safe') === 'off');
   return jsonResponse({ status: 'ok', ...data });
 }
 

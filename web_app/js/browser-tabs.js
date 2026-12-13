@@ -117,6 +117,32 @@ export function parseSearchEngineNavUrl(rawUrl) {
   return null;
 }
 
+function includeAdultResults(tab, query) {
+  return tab?.includeAdult ?? (privateSpace || adultLabel(query));
+}
+
+// The RSS fallback sometimes returns a generic provider homepage for every hit.
+// Keep regular search rankings intact and only check the fallback feed.
+function relevantResults(data, query) {
+  const hits = Array.isArray(data?.results) ? data.results : [];
+  if (data?.engine !== 'multi-web') return hits;
+  const terms = query.toLowerCase().replace(/18\s*\+/g, '').match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  if (!terms.length) return hits;
+  return hits.filter(hit => {
+    const text = [hit.title, hit.domain, hit.url, hit.snippet].join(' ').toLowerCase();
+    return terms.some(term => text.includes(term));
+  });
+}
+
+function directSearchLinks(query, includeAdult) {
+  const q = encodeURIComponent(query);
+  return `
+    <a class="browser-google-link" target="_blank" rel="noopener noreferrer"
+       href="https://www.google.com/search?q=${q}${includeAdult ? '&amp;safe=off' : ''}">Google ↗</a>
+    <a class="browser-google-link" target="_blank" rel="noopener noreferrer"
+       href="https://duckduckgo.com/?q=${q}${includeAdult ? '&amp;kp=-2' : ''}">DuckDuckGo ↗</a>`;
+}
+
 function normalizeBrowserOmnibox(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return { kind: 'empty' };
@@ -227,7 +253,6 @@ export function createBrowserTabs({
 
   let state = loadPersistedState();
   let recentHistory = loadRecentHistory();
-  let searchSeq = 0;
   let suggestSeq = 0;
   let suggestTimer = null;
   const pendingSteps = new Map();
@@ -313,6 +338,8 @@ export function createBrowserTabs({
         historyIndex: Number.isFinite(t.historyIndex) ? t.historyIndex : -1,
         searchResults: Array.isArray(t.searchResults) ? t.searchResults.slice(0, 20) : [],
         searchNextCursor: t.searchNextCursor || '',
+        searchTerm: t.searchTerm || '',
+        includeAdult: t.includeAdult,
         searchEngine: t.searchEngine || '',
         updatedAt: t.updatedAt || Date.now()
       }));
@@ -513,7 +540,7 @@ export function createBrowserTabs({
       const data = await res.json();
       if (seq !== suggestSeq || document.activeElement !== addressInput) return;
       const list = (Array.isArray(data?.suggestions) ? data.suggestions : [])
-        .filter((s) => privateSpace || !adultLabel(s))
+        .filter((s) => includeAdultResults(getActiveTab(), q) || !adultLabel(s))
         .slice(0, 7);
       if (!list.length) {
         hideSuggestions();
@@ -578,7 +605,7 @@ export function createBrowserTabs({
         const data = await res.json();
         if (mySeq !== seq || document.activeElement !== inputEl) return;
         const list = (Array.isArray(data?.suggestions) ? data.suggestions : [])
-          .filter((s) => privateSpace || !adultLabel(s))
+          .filter((s) => includeAdultResults(getActiveTab(), q) || !adultLabel(s))
           .slice(0, 6);
         if (!list.length) {
           hide();
@@ -781,25 +808,22 @@ export function createBrowserTabs({
       `;
       return;
     }
-    if (errorMsg) {
-      searchMeta.textContent = `ค้นหา "${tab.query}"`;
-      searchResultsEl.innerHTML = `
-        <div class="notice-box" style="display:block;">${escapeHtml(errorMsg)}</div>
-        <div class="browser-search-footer">
-          <a class="btn btn-secondary btn-sm" href="https://www.google.com/search?q=${encodeURIComponent(tab.query)}" target="_blank" rel="noopener">เปิดค้นหา "${escapeHtml(tab.query)}" บน Google โดยตรง ↗</a>
-        </div>
-      `;
-      return;
-    }
-    const items = Array.isArray(tab.searchResults) ? tab.searchResults : [];
-    searchMeta.textContent = `ผลการค้นหาประมาณ ${items.length} รายการสำหรับ "${tab.query}"`;
-    if (!items.length) {
-      searchResultsEl.innerHTML = `
-        <div class="empty-hint" style="padding:24px 0;">ไม่พบผลลัพธ์ ลองค้นคำอื่นหรือวาง URL เว็บโดยตรง</div>
-        <div class="browser-search-footer">
-          <a class="btn btn-secondary btn-sm" href="https://www.google.com/search?q=${encodeURIComponent(tab.query)}" target="_blank" rel="noopener">เปิดค้นหา "${escapeHtml(tab.query)}" บน Google โดยตรง ↗</a>
-        </div>
-      `;
+    const includeAdult = includeAdultResults(tab, tab.query);
+    const items = relevantResults({ results: tab.searchResults, engine: tab.searchEngine }, tab.searchTerm || tab.query);
+    searchMeta.innerHTML = `
+      <div class="browser-search-options">
+        <label><input type="checkbox" id="browserIncludeAdult" ${includeAdult ? 'checked' : ''}> รวมผล 18+</label>
+        ${directSearchLinks(tab.query, includeAdult)}
+      </div>
+      <span>${items.length} ผลลัพธ์สำหรับ “${escapeHtml(tab.query)}”</span>`;
+    searchMeta.querySelector('#browserIncludeAdult').addEventListener('change', e => {
+      tab.includeAdult = e.target.checked;
+      runSearchOnTab(tab, tab.query, false);
+    });
+    if (errorMsg || !items.length) {
+      searchResultsEl.innerHTML = errorMsg
+        ? `<div class="notice-box" style="display:block;">${escapeHtml(errorMsg)}</div>`
+        : '<div class="empty-hint" style="padding:24px 0;">ไม่พบผลที่ตรงกัน ลองค้นโดยตรงด้วย Google หรือ DuckDuckGo ด้านบน</div>';
       return;
     }
 
@@ -829,13 +853,7 @@ export function createBrowserTabs({
       ? `<button type="button" id="btnBrowserSearchMore" class="btn btn-secondary btn-block browser-load-more-btn">ดูผลลัพธ์เพิ่มเติม ↓</button>`
       : '';
 
-    const googleHtml = `
-      <div class="browser-search-footer">
-        <a class="browser-google-link" href="https://www.google.com/search?q=${encodeURIComponent(tab.query)}" target="_blank" rel="noopener">เปิดค้นหา "${escapeHtml(tab.query)}" บน Google โดยตรง ↗</a>
-      </div>
-    `;
-
-    searchResultsEl.innerHTML = cardsHtml + moreHtml + googleHtml;
+    searchResultsEl.innerHTML = cardsHtml + moreHtml;
 
     searchResultsEl.querySelectorAll('[data-open-url]').forEach((btn) => {
       btn.addEventListener('click', () => navigateActiveToUrl(btn.dataset.openUrl));
@@ -1032,15 +1050,19 @@ export function createBrowserTabs({
     tab.blocked = false;
     tab.updatedAt = Date.now();
     if (!isAppend) {
+      if (adultLabel(q) && pushHist) tab.includeAdult = true;
       tab.searchResults = [];
       tab.searchNextCursor = '';
+      tab.searchTerm = q;
       tab.searchEngine = '';
       if (pushHist) pushTabHistoryEntry(tab, { mode: 'search', query: q });
-      pushRecentHistory({ kind: 'search', value: q, label: q, sub: 'ค้นหาเว็บ' });
+      if (pushHist) pushRecentHistory({ kind: 'search', value: q, label: q, sub: 'ค้นหาเว็บ' });
     }
     saveState();
 
-    const seq = ++searchSeq;
+    const request = Symbol();
+    tab.searchRequest = request;
+    const isCurrent = () => tab.searchRequest === request && tab.mode === 'search' && tab.query === q;
     if (tab.id === state.activeTabId) {
       if (!isAppend) {
         syncActiveView();
@@ -1059,13 +1081,29 @@ export function createBrowserTabs({
     }
 
     try {
-      const url = `${workerBase}/search?q=${encodeURIComponent(q)}${appendCursor ? `&cursor=${encodeURIComponent(appendCursor)}` : ''}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
-      const data = await res.json();
-      if (seq !== searchSeq && tab.id === state.activeTabId) return;
-      const incoming = (Array.isArray(data?.results) ? data.results : [])
-        .filter((r) => privateSpace || ![r.title, r.url, r.snippet, r.contentRating].some(adultLabel));
+      const includeAdult = includeAdultResults(tab, q);
+      const search = async (term) => {
+        const url = new URL(workerBase + '/search');
+        url.searchParams.set('q', term);
+        if (appendCursor) url.searchParams.set('cursor', appendCursor);
+        if (includeAdult) url.searchParams.set('safe', 'off');
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
+        const data = await res.json();
+        const results = relevantResults(data, term).filter(r =>
+          includeAdult || ![r.title, r.url, r.snippet, r.contentRating].some(adultLabel));
+        return { ...data, results };
+      };
+      let data = await search(tab.searchTerm || q);
+      if (!isCurrent()) return;
+      // Retry mixed Thai / Latin queries using the alternate spelling, including on pagination.
+      const alternate = q.replace(/โดจิน(?:ชิ)?/g, 'doujinshi');
+      if (!isAppend && !data.results.length && !data.nextCursor && alternate !== q) {
+        data = await search(alternate);
+        if (!isCurrent()) return;
+        tab.searchTerm = alternate;
+      }
+      const incoming = data.results;
       if (isAppend) {
         const seen = new Set(tab.searchResults.map((r) => r.url));
         for (const item of incoming) {
@@ -1086,7 +1124,7 @@ export function createBrowserTabs({
         renderSearchView(tab, false);
       }
     } catch (err) {
-      if (tab.id === state.activeTabId) {
+      if (isCurrent() && tab.id === state.activeTabId) {
         setLoadingProgress(false);
         if (isAppend) {
           showToast(`โหลดผลลัพธ์เพิ่มไม่สำเร็จ: ${err?.message || err}`);
