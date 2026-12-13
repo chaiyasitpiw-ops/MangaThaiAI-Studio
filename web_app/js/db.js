@@ -93,6 +93,10 @@ export async function saveSeries(series) {
     updatedAt: now,
     lastReadAt: series.lastReadAt || 0,
     lastChapterId: series.lastChapterId || null,
+    category: series.category || '',
+    favorite: Boolean(series.favorite),
+    memory: series.memory || '',
+    corrections: series.corrections || [],
     isDemo: Boolean(series.isDemo)
   };
   await tx('series', 'readwrite', (s) => s.put(record));
@@ -100,15 +104,32 @@ export async function saveSeries(series) {
 }
 
 export async function deleteSeries(seriesId) {
-  const chapters = await getChaptersBySeries(seriesId);
-  for (const ch of chapters) {
-    await deleteChapter(ch.id);
-  }
-  const glossaryEntries = await getGlossary(seriesId);
-  for (const g of glossaryEntries) {
-    await deleteGlossaryEntry(g.id);
-  }
-  await tx('series', 'readwrite', (s) => s.delete(seriesId));
+  if (!seriesId || seriesId === '__global__') throw Error('รหัสเรื่องไม่ถูกต้อง');
+  const db = await openDB();
+  const removed = [];
+  await new Promise((resolve,reject) => {
+    const tr = db.transaction(['series','chapters','pages','glossary'], 'readwrite');
+    tr.oncomplete = resolve;
+    tr.onabort = () => reject(tr.error || Error('ลบเรื่องไม่ได้'));
+    // Scope deletion by index. Reading the combined glossary would include shared terms.
+    function deleteByIndex(table, field, value, onKey) {
+      const store = tr.objectStore(table);
+      const keys = store.index(field).getAllKeys(value);
+      keys.onsuccess = () => {
+        for (const id of keys.result) {
+          onKey?.(id);
+          store.delete(id);
+        }
+      };
+    }
+    deleteByIndex('chapters','seriesId',seriesId, id => {
+      removed.push(id);
+      deleteByIndex('pages','chapterId',id);
+    });
+    deleteByIndex('glossary','seriesId',seriesId);
+    tr.objectStore('series').delete(seriesId);
+  });
+  for (const id of removed) setChapterQueue(id, null);
 }
 
 // ─── CHAPTERS ────────────────────────────────────────────────────────────────
@@ -144,6 +165,7 @@ export async function saveChapter(chapter) {
     prevChapterUrl: chapter.prevChapterUrl || '',
     pageCount: chapter.pageCount || 0,
     translatedCount: chapter.translatedCount || 0,
+    readAt: chapter.readAt || 0,
     lastPageIndex: chapter.lastPageIndex || 0,
     createdAt: chapter.createdAt || now,
     updatedAt: now
@@ -213,6 +235,7 @@ export async function savePage(page) {
     referer: page.referer || '',
     bubbles: page.bubbles || [],           // Array of editable bubble objects
     watermarks: Array.isArray(page.watermarks) ? page.watermarks : [],
+    reviewEmpty: Boolean(page.reviewEmpty),
     translated: Boolean(page.translated),
     ocrVersion: Number(page.ocrVersion || 0),
     engineUsed: page.engineUsed || '',
@@ -375,6 +398,7 @@ export async function clearTranslationCaches() {
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => resolve();
     });
+    globalThis.dispatchEvent?.(new Event('hanru-clear-cache'));
     return before;
   } catch {
     return 0;
@@ -429,6 +453,9 @@ export const DEFAULT_SETTINGS = {
   theme: 'dark',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
   brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
+  economy: false,
+  learnEdits: false,
+  watchFavorites: false,
   autoTranslateAhead: false,
   hidePageBars: true,           // Seamless MangaX webtoon mode
   autoScrollMode: 'step',       // 'step' (page-by-page) | 'smooth' (continuous)
@@ -481,6 +508,7 @@ export async function clearAllData() {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+  globalThis.dispatchEvent?.(new Event('hanru-clear-cache'));
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(QUEUE_PREFIX)) localStorage.removeItem(key);
   }

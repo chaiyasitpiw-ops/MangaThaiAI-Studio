@@ -1,3 +1,4 @@
+import { installLibraryTools } from './library-tools.js';
 /**
  * Hanru — Link-Only Serverless PWA Controller (Unlimited Pages & Chapters)
  * Designed for iPhone Add-to-Home-Screen, Android, and Desktop (Zero Backend Host)
@@ -25,6 +26,7 @@ import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetc
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { loadedTesseractLanguage } from './translator-offline.js';
+import { releaseOcrWorker, workerLanguage } from './ocr-dispatch.js';
 import { loadedPaddleLanguage, getCachedModelInfo, clearOcrModelCache } from './ocr-paddle.js';
 import {
   getChapterTranslationStatus,
@@ -368,7 +370,7 @@ function syncHeaderEngineStatus() {
   const s = getSettings();
   const gemini = s.engine === 'gemini';
   const classic = s.ocrEngine === 'tesseract';
-  const loaded = classic ? loadedTesseractLanguage() : loadedPaddleLanguage();
+  const loaded = classic ? loadedTesseractLanguage() : (workerLanguage() || loadedPaddleLanguage());
   const ocrName = classic ? 'Tesseract' : 'PaddleOCR';
   const ocr = document.getElementById('homeOcrStatus');
   const translation = document.getElementById('homeTranslationStatus');
@@ -462,7 +464,8 @@ function renderLibraryView(snapshot) {
     chapterListEl.style.display = 'flex';
     chapterListEl.innerHTML = '';
 
-    const filtered = filterArchiveItems(chapterItems, libraryStatusFilter, librarySearchQuery);
+    const filtered = filterArchiveItems(chapterItems, libraryStatusFilter, librarySearchQuery)
+      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -491,10 +494,10 @@ function renderLibraryView(snapshot) {
       const card = document.createElement('div');
       card.className = 'archive-chapter-card';
       card.innerHTML = `
-        <img class="archive-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+        <img class="archive-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(series.title)}">
         <div class="archive-body">
           <div class="archive-top-row">
-            <span class="archive-series">${escapeHtml(series.title)}</span>
+            <span class="archive-series">${series.favorite?'★ ':''}${escapeHtml(series.title)}</span>
             <span class="status-badge ${badge.cls}">${badge.label}</span>
           </div>
           <div class="archive-title">${escapeHtml(chapter.title)}</div>
@@ -525,7 +528,8 @@ function renderLibraryView(snapshot) {
     grid.style.display = 'grid';
     grid.innerHTML = '';
 
-    const filtered = filterArchiveItems(seriesItems, libraryStatusFilter, librarySearchQuery);
+    const filtered = filterArchiveItems(seriesItems, libraryStatusFilter, librarySearchQuery)
+      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -557,12 +561,12 @@ function renderLibraryView(snapshot) {
       libCard.className = 'bookshelf-card';
       libCard.innerHTML = `
         <div class="cover-thumb-wrap" style="cursor:pointer;">
-          <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(series.title)}">
+          <img class="cover-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(series.title)}">
           <span class="cover-badge status-${summary.status}">${badgeLabel}</span>
           <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
           <div class="cover-progress-strip"><div class="cover-progress-fill is-${summary.status}" style="width:${summary.pct}%;"></div></div>
         </div>
-        <div class="cover-title" style="cursor:pointer;">${escapeHtml(series.title)}</div>
+        <div class="cover-title" style="cursor:pointer;">${series.favorite?'★ ':''}${escapeHtml(series.title)}</div>
         <div class="cover-meta">แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน • ${summary.translatedPages}/${summary.totalPages} หน้า</div>`;
 
       libCard.querySelector('.cover-thumb-wrap').addEventListener('click', (e) => {
@@ -677,7 +681,7 @@ async function refreshHomeAndLibrary() {
     card.className = 'cover-card';
     card.innerHTML = `
       <div class="cover-thumb-wrap">
-        <img class="cover-thumb" src="${coverSrc}" alt="${escapeHtml(ser.title)}">
+        <img class="cover-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(ser.title)}">
         <span class="cover-badge status-${badgeStatus}">${badgeText}</span>
         <div class="cover-progress-strip"><div class="cover-progress-fill is-${badgeStatus}" style="width:${chStatus ? chStatus.pct : summary.pct}%;"></div></div>
       </div>
@@ -700,6 +704,7 @@ async function openSeriesModal(series) {
   document.getElementById('seriesRenameInput').value = series.title;
 
   const chapters = await getChaptersBySeries(series.id);
+  showProfile(series, chapters);
   const summaryEl = document.getElementById('seriesModalSummary');
   const listEl = document.getElementById('seriesChaptersList');
   listEl.innerHTML = '';
@@ -748,6 +753,11 @@ async function openSeriesModal(series) {
           <button type="button" class="btn btn-ghost btn-sm" data-ch-act="delete" title="ลบตอนนี้">🗑️</button>
         </div>
       `;
+      const pick = document.createElement('input');
+      pick.type = 'checkbox';
+      pick.value = ch.id;
+      pick.setAttribute('aria-label', 'เลือก ' + ch.title);
+      row.prepend(pick);
       row.querySelector('[data-ch-act="read"]')?.addEventListener('click', () => {
         document.getElementById('seriesModal').classList.remove('open');
         readerEditor.openChapter(series, ch);
@@ -974,6 +984,7 @@ function initSettingsUI() {
   });
 
   document.getElementById('btnClearOcrCache')?.addEventListener('click', async () => {
+    releaseOcrWorker();
     await clearOcrModelCache();
     syncHeaderEngineStatus();
     await refreshOcrCacheInfo();
@@ -1297,7 +1308,7 @@ document.getElementById('btnSaveSeriesRename').addEventListener('click', async (
   if (!activeModalSeries) return;
   const newTitle = document.getElementById('seriesRenameInput').value.trim();
   if (!newTitle) return;
-  activeModalSeries = await saveSeries({ ...activeModalSeries, title: newTitle });
+  Object.assign(activeModalSeries, await saveSeries({ ...activeModalSeries, title: newTitle }));
   document.getElementById('seriesModalTitle').textContent = newTitle;
   refreshHomeAndLibrary();
   showToast('เปลี่ยนชื่อเรื่องเรียบร้อย');
@@ -1315,6 +1326,9 @@ document.getElementById('btnDeleteSeries').addEventListener('click', async () =>
 document.getElementById('btnClearStorage').addEventListener('click', async () => {
   if (!confirm('ล้างมังงะและคลังคำแปลทั้งหมดในเครื่องนี้ใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
   await clearAllData();
+  document.getElementById('dialogResults').replaceChildren();
+  document.getElementById('updateResults').replaceChildren();
+  document.getElementById('dialogQuery').value = '';
   await clearImageCache().catch(() => {});
   await refreshHomeAndLibrary();
   await refreshGlossary();
@@ -1352,6 +1366,15 @@ if ('serviceWorker' in navigator) {
     }).catch(() => {});
   });
 }
+
+const showProfile=installLibraryTools({
+  reader: readerEditor, notify: showToast, progress: setGlobalProgress,
+  refresh: () => Promise.all([refreshHomeAndLibrary(),refreshGlossary(),refreshStorageInfo()]),
+  openNext: (url,id) => {
+    document.getElementById('homeUrlInput').value=url;
+    handleFetchUrl(id);
+  }
+});
 
 async function boot() {
   initSettingsUI();

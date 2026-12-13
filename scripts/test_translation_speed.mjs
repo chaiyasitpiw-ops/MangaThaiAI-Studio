@@ -119,6 +119,19 @@ try {
   });
   assert.deepEqual(modelsCalled, ['@cf/google/gemma-4-26b-a4b-it']);
 
+
+  for (const [sl,source] of Object.entries({ja:'ただいま',ko:'다녀왔어',en:'I am back',ru:'Я вернулся', 'zh-CN':'我回来了'})) {
+    let prompt;
+    const response=await worker.fetch(new Request('https://example.org/translate',{
+      method:'POST',body:JSON.stringify({sl,tl:'th',items:[source],memory:'จินอูเรียกแม่ว่าแม่',prevContext:['กลับมานะ']})
+    }),{AI:{run:async(_,input)=>{
+      prompt=JSON.stringify(input);
+      return {choices:[{message:{content:'["ผมกลับมาแล้ว"]'}}]};
+    }}});
+    assert.match(prompt,/จินอูเรียกแม่ว่าแม่/);
+    assert.match(prompt,/กลับมานะ/);
+    assert.deepEqual((await response.json()).translations,['ผมกลับมาแล้ว']);
+  }
   const fallbackModels = [];
   const glmRes = await worker.fetch(new Request('https://example.org/translate', {
     method: 'POST',

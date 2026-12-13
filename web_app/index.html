@@ -159,6 +159,35 @@
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
 
+      <details class="studio-tools">
+        <summary>นำเข้าหนังสือ · สำรองและซิงก์</summary>
+        <div class="studio-row">
+          <label class="btn btn-primary btn-sm">เพิ่มหนังสือ<input id="bookFile" type="file" hidden multiple accept=".zip,.cbz,.pdf,.jpg,.jpeg,.png,.avif,.webp"></label>
+          <button id="saveBackup" class="btn btn-secondary btn-sm">สำรองคลัง</button>
+          <label class="btn btn-secondary btn-sm">กู้คืน<input hidden id="loadBackup" type="file" accept=".hanru"></label>
+        </div>
+        <p>เลือกรูปหลายภาพ หรือ CBZ, ZIP, PDF ครั้งละเล่ม สูงสุด 192 MB และ 500 หน้า</p>
+        <p>ไฟล์สำรองเก็บคำแปล คลังคำ และภาพที่บันทึกลงเครื่องแล้ว ไม่รวมคีย์และแคช เก็บไฟล์นี้เป็นส่วนตัว</p>
+        <label>ซิงก์ตำแหน่งอ่านผ่านไฟล์ HTTPS ส่วนตัว
+          <input class="text-input" type="url" id="syncUrl" placeholder="https://…/progress.json" autocomplete="off">
+        </label>
+        <p>ใช้กับคลังที่กู้จากไฟล์เดียวกัน เซิร์ฟเวอร์ต้องรองรับ CORS และ GET / PUT ส่งเฉพาะรหัสตอน เลขหน้า และเวลาอ่าน</p>
+        <button class="btn btn-secondary btn-sm" id="syncProgress">ซิงก์ตอนนี้</button>
+      </details>
+      <div class="studio-row">
+        <label><input type="checkbox" id="favoritesOnly"> ★ เรื่องโปรด</label>
+        <button class="btn btn-ghost btn-sm" id="checkUpdates">ตรวจตอนใหม่</button>
+        <label><input type="checkbox" id="watchFavorites"> แจ้งในแอปเมื่อเปิด</label>
+      </div>
+      <div id="updateResults" class="studio-results" aria-live="polite"></div>
+      <details class="studio-tools">
+        <summary>ค้นหาบทพูดทุกตอน</summary>
+        <form id="searchDialog" class="studio-row">
+          <input id="dialogQuery" type="search" class="text-input" placeholder="คำแปลหรือต้นฉบับ" required>
+          <button class="btn btn-secondary btn-sm">ค้นหา</button>
+        </form>
+        <div id="dialogResults" class="studio-results" aria-live="polite"></div>
+      </details>
       <!-- Translation Archive Summary Dashboard -->
       <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
         <div class="lib-stat-grid">
@@ -188,7 +217,7 @@
             <button type="button" data-lib-view="series">📚 ตามเรื่อง</button>
           </div>
         </div>
-        <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง หรือชื่อตอนในคลัง...">
+        <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง ชื่อตอน หรือหมวดหมู่...">
         <div id="libraryFilterPills" class="library-filter-pills">
           <button type="button" class="lib-filter-pill active" data-lib-filter="all">ทั้งหมด <span class="pill-cnt" data-cnt="all">0</span></button>
           <button type="button" class="lib-filter-pill" data-lib-filter="done">✅ แปลครบ <span class="pill-cnt" data-cnt="done">0</span></button>
@@ -301,7 +330,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>แปลต่อเนื่องอัตโนมัติเมื่อเปิดอ่าน</strong>
-            <span>เริ่มอ่านหน้าแรกได้ทันทีขณะแอพแปลหน้าถัดไปไม่จำกัดหน้า</span>
+            <span>แปลล่วงหน้า 3–5 หน้าตามอุปกรณ์ หรือ 1 หน้าในโหมดประหยัด</span>
           </div>
           <input id="setAutoAhead" type="checkbox" style="width:20px; height:20px; accent-color:var(--accent);">
         </div>
@@ -331,10 +360,15 @@
       <details class="panel advanced-settings">
         <summary class="advanced-settings-summary">⚙️ ตั้งค่าขั้นสูง (Gemini AI / OCR / คลาวด์ / Worker / บุ๊กมาร์ก Safari)</summary>
         <div class="advanced-settings-body">
+          <div class="studio-tools">
+            <label><input type="checkbox" id="economy"> ประหยัดแบตเตอรี่และอินเทอร์เน็ต</label>
+            <p>จำกัดการโหลดและแปลล่วงหน้า เหลือครั้งละหน้าเดียว</p>
+            <label><input type="checkbox" id="learnEdits"> จำบทพูดที่แก้ไขแยกตามเรื่องเพื่อใช้แปลครั้งต่อไป</label>
+          </div>
           <div class="setting-row">
             <div class="setting-info">
               <strong>โหมดแปลภาษา</strong>
-              <span>Neural OCR + แปลทั้งหน้า หรือ Gemini AI เสริม</span>
+              <span>อ่านภาพที่เก็บไว้ออฟไลน์ได้ การแปลใหม่ต้องใช้อินเทอร์เน็ต Hanru Auto ส่งข้อความไปแปล ส่วน Gemini ส่งภาพ</span>
             </div>
             <div class="segmented" id="engineSegmented">
               <button data-engine="offline" class="active">⚡ Hanru Auto</button>
@@ -345,7 +379,7 @@
           <div class="setting-row">
             <div class="setting-info">
               <strong>ตัวอ่านข้อความบนเครื่อง (OCR)</strong>
-              <span>Neural ONNX แม่นทุกกล่องข้อความ (เกาหลี/ญี่ปุ่น/อังกฤษ)</span>
+              <span>Neural ONNX หรือ Classic อาจต้องโหลดโมเดลในการใช้งานครั้งแรก</span>
             </div>
             <div class="segmented" id="ocrEngineSegmented">
               <button data-ocr="paddle" class="active">🧠 Neural ONNX</button>
@@ -442,6 +476,23 @@
         <button id="btnSaveSeriesRename" class="btn btn-secondary btn-sm">เปลี่ยนชื่อ</button>
       </div>
       <div id="seriesModalSummary" class="series-modal-summary"></div>
+      <details class="studio-tools">
+        <summary>ตั้งค่าเรื่องและความจำตัวละคร</summary>
+        <label><input type="checkbox" id="favorite"> ★ เพิ่มในเรื่องโปรด</label>
+        <input class="text-input" placeholder="หมวดหมู่ เช่น แฟนตาซี" id="category" maxlength="50">
+        <label>ตัวละครและเนื้อเรื่องที่ส่งให้ AI ทุกตอน
+          <textarea id="memory" class="text-input" rows="4" maxlength="1600" placeholder="เช่น จินอู ชาย 21 ปี พูดสั้น แทนตัวว่าผมกับแม่ เรียกจินอาว่าน้อง"></textarea>
+        </label>
+        <div class="studio-row">
+          <button class="btn btn-primary btn-sm" id="saveProfile">บันทึกข้อมูล</button>
+          <button class="btn btn-ghost btn-sm" id="forgetEdits">ล้างคำแก้ไขที่จำไว้</button>
+        </div>
+      </details>
+      <div class="studio-row">
+        <button id="translateSelected" class="btn btn-secondary btn-sm">แปลตอนที่เลือกตามลำดับที่เพิ่ม</button>
+        <label class="btn btn-ghost btn-sm">+ เพิ่มไฟล์ตอน<input id="chapterFile" type="file" multiple hidden accept=".zip,.cbz,.pdf,.jpeg,.jpg,.png,.webp,.avif"></label>
+      </div>
+      <div id="seriesSpace" class="studio-note"></div>
       <div id="seriesChaptersList"></div>
       <div style="display:flex; justify-content:space-between; margin-top:14px; gap:8px;">
         <button id="btnDeleteSeries" class="btn btn-ghost btn-sm" style="color:var(--accent);">ลบเรื่องนี้</button>
@@ -453,6 +504,7 @@
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <!-- FULLSCREEN MANGAX READER v5.0 (Seamless + FAB + Effects + Modal)    -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <dialog id="comparison"><button class="mini-btn" id="closeCompare">ปิด</button><div><img alt="ต้นฉบับ"><img alt="ฉบับแปล"></div></dialog>
   <div id="readerOverlay" class="reader-overlay">
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
 
@@ -668,6 +720,12 @@
           </div>
           <button id="btnCloseReaderStatusSheet" class="icon-btn" type="button" aria-label="ปิด">✕</button>
         </div>
+        <div class="studio-row">
+          <button class="btn btn-secondary btn-sm" id="comparePage">เทียบภาพ</button>
+          <button class="btn btn-secondary btn-sm" id="speakPage">อ่านออกเสียง</button>
+          <select class="mini-btn" id="bookFormat" aria-label="รูปแบบส่งออก"><option>CBZ</option><option>ZIP</option><option>PDF</option></select>
+          <button class="btn btn-secondary btn-sm" id="exportBook">ส่งออกตอน</button>
+        </div>
         <div id="readerStatusBanner" class="status-verdict-banner">
           <div id="readerStatusVerdictText" class="status-verdict-text">⏳ กำลังตรวจสอบ...</div>
           <div id="readerStatusVerdictSub" class="status-verdict-sub"></div>
@@ -842,7 +900,7 @@
               <button id="btnModalClearTxCache" class="mx-group-row mx-btn-row" type="button">
                 <div class="mx-row-ico mx-ico-pink">文A</div>
                 <div class="mx-group-text">
-                  <strong>ล้างคำแปลที่เก็บไว้</strong>
+                  <strong>ล้างแคช OCR และคำแปลชั่วคราว</strong>
                   <span id="modalTxCacheCount">0 คำแปลที่เก็บไว้ — อ่านซ้ำแล้วไม่ต้องส่งแปลใหม่</span>
                 </div>
                 <span class="mx-chev">›</span>
@@ -924,6 +982,9 @@
     </div>
 
     <div class="editor-toolbar">
+      <button id="undoEdit" class="mini-btn">↶ ย้อนกลับ</button>
+      <button id="redoEdit" class="mini-btn">↷ ทำซ้ำ</button>
+      <button id="reviewAI" class="mini-btn">ตรวจคำแปลด้วย Gemini</button>
       <button id="btnEdAddBubble" class="mini-btn">+ เพิ่มบับเบิล</button>
       <button id="btnEdRegionScan" class="mini-btn">🎯 ลากกรอบแปลเฉพาะจุด</button>
       <button id="btnEdRetranslatePage" class="mini-btn">⚡ แปลหน้านี้ใหม่</button>

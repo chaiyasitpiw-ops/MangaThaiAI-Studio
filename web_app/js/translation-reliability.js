@@ -252,7 +252,7 @@ export function filterArchiveItems(items, filter = 'all', query = '') {
     if (!q) return true;
     const seriesTitle = String(item?.series?.title || '').toLowerCase();
     const chapterTitle = String(item?.chapter?.title || '').toLowerCase();
-    if (seriesTitle.includes(q) || chapterTitle.includes(q)) return true;
+    if (String(item?.series?.category || '').toLowerCase().includes(q) || seriesTitle.includes(q) || chapterTitle.includes(q)) return true;
     if (Array.isArray(item?.chapters)) {
       return item.chapters.some((c) => String(c?.title || '').toLowerCase().includes(q));
     }

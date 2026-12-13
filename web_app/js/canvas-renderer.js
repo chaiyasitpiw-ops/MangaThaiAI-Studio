@@ -497,7 +497,9 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
         if (isBusyArt) {
           const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
           const dist = Math.hypot(data[idx] - ir, data[idx + 1] - ig, data[idx + 2] - ib);
-          if (dist > 40) inkMask[k] = 1;
+          // Keep saturated artwork when removing neutral black/white lettering.
+          const chroma = Math.max(data[idx],data[idx+1],data[idx+2])-Math.min(data[idx],data[idx+1],data[idx+2]);
+          if (dist > 40 && chroma < 68) inkMask[k] = 1;
         }
       }
     }
@@ -526,7 +528,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
         const smoothAlpha = t * t * (3 - 2 * t);
         const k = iy * bw + ix;
         const blend = isBusyArt
-          ? smoothAlpha * (dilatedMask[k] ? 0.96 : 0.04)
+          ? smoothAlpha * (dilatedMask[k] ? 0.96 : 0)
           : smoothAlpha;
         const idx = ((by0 + iy) * pw + (bx0 + ix)) * 4;
         data[idx] = Math.round(data[idx] * (1 - blend) + interpR[k] * blend);
@@ -788,7 +790,10 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       rotLH = rotFontSize * ROT_LH_RATIO;
       const widest = Math.max(...rotLines.map((l) => ctx.measureText(l).width), 1);
       const fits = rotLines.length * rotLH <= fitH && widest <= fitW && (!rotInfo.hadForcedSplit || rotFontSize <= rotMinNoSplit);
-      if (bubble.fontSize || fits || rotFontSize <= 6) break;
+      if (bubble.fontSize || fits || rotFontSize <= 6) {
+        Object.defineProperty(bubble,'_overflow',{value:!fits,configurable:true});
+        break;
+      }
       rotFontSize = Math.max(6, rotFontSize - Math.max(0.5, rotFontSize * 0.06));
     }
 
@@ -899,7 +904,10 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     lineHeight = fontSize * LINE_HEIGHT_RATIO;
     const widest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
     const fits = lines.length * lineHeight <= fitH && widest <= fitW && (!wrapInfo.hadForcedSplit || fontSize <= minNoSplitFont);
-    if (bubble.fontSize || fits || fontSize <= 1) break;
+    if (bubble.fontSize || fits || fontSize <= 1) {
+      Object.defineProperty(bubble,'_overflow',{value:!fits || fontSize < imgW * 0.009,configurable:true});
+      break;
+    }
     fontSize = Math.max(1, fontSize - Math.max(0.5, fontSize * 0.05));
   }
   if (!bubble.fontSize && lines.length >= 2) {

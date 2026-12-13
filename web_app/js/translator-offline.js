@@ -17,7 +17,8 @@ import {
   normalizeKoreanOcrText
 } from './slang.js';
 import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
-import { recognizePageWithPaddle, recognizeRegionWithPaddle } from './ocr-paddle.js';
+import { scanPage } from './ocr-dispatch.js';
+import { recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
 import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
@@ -749,6 +750,7 @@ function isQuotaError(err) {
 }
 
 const translationCache = new Map();
+globalThis.addEventListener?.('hanru-clear-cache', () => translationCache.clear());
 const MAX_TRANSLATION_CACHE = 800;
 
 function normalizeSourceForLang(text, sourceLang) {
@@ -816,7 +818,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    return `ocr_v5_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    return `ocr_v6_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
   } finally {
@@ -837,7 +839,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender) + JSON.stringify([meta.seriesTitle, meta.memory, prevContext.slice(-8)]);
   if (translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
     if (cached && !hasSourceScriptLeak(cached, sourceLang)) return cached;
@@ -865,6 +867,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
+          memory: meta.memory,
           prevContext: Array.isArray(prevContext) ? prevContext.slice(-8) : []
         })
       }, 35000);
@@ -920,7 +923,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender);
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender) + JSON.stringify([meta.seriesTitle, meta.memory, prevContext.slice(-8)]);
     if (translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       if (cached && !hasSourceScriptLeak(cached, sourceLang)) {
@@ -976,6 +979,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
+            memory: meta.memory,
             prevContext: Array.isArray(prevContext) ? prevContext.slice(-8) : []
           })
         }, 35000);
@@ -1051,7 +1055,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     });
   });
 
-  await mapLimited(fallback, 2, async ({ index, text }) => {
+  await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
     results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta);
   });
 
@@ -1088,6 +1092,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   } = options;
 
   const meta = {
+    memory: options.memory || '',
+    economy: options.economy,
     seriesTitle: (seriesTitle || titleHint || '').trim(),
     chapterTitle: (chapterTitle || '').trim(),
     speakerGender: speakerGender || 'auto'
@@ -1099,7 +1105,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  const version = JSON.stringify([langKey, tone, meta.speakerGender, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, meta.memory, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if (resume?.version === version && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
@@ -1137,7 +1143,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   let paddleFailed = false;
   if (ocrEngine !== 'tesseract') {
     try {
-      const paddleRes = await recognizePageWithPaddle(img, { langKey, workerUrl: cloudBase, onProgress });
+      const paddleRes = await scanPage(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
       const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
       if (imageHashKey && (regions.length || watermarks.length)) {
@@ -1310,7 +1316,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       }
       if ((data?.confidence ?? 0) < 42) continue;
       const cleaned = cleanAndValidateOcrText(data?.text || '');
-      if (cleaned) hits[i] = { reg, text: cleaned, thai: '' };
+      if (cleaned) hits[i] = { reg, confidence: data.confidence / 100, text: cleaned, thai: '' };
     }
   } finally {
     freeSlices();
@@ -1324,7 +1330,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return { bubbles: [], watermarks: [], width: imgW, height: imgH };
   }
 
-  const localized = ocrHits.map(({ reg, text, thai }, i) => ({
+  const localized = ocrHits.map(({ reg, text, thai, confidence }, i) => ({
+    confidence,
     id: `sb_${i}`,
     xmin: Math.round(reg.x0 / imgW * 1000),
     ymin: Math.round(reg.fullY0 / imgH * 1000),
@@ -1498,7 +1505,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
 
   if (!cleaned) return [];
 
-  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, [], { speakerGender });
+  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, [], { speakerGender, memory:options.memory });
   if (!thai || !hasThai(thai)) return [];
 
   return [

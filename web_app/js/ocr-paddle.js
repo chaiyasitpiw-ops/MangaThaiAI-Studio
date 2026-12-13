@@ -102,7 +102,15 @@ let currentRecMeta = null;
 let recLoadPromise = null;
 const memoryModelCache = new Map();
 
+const makeCanvas = () => typeof document === 'undefined' ? new OffscreenCanvas(1,1) : document.createElement('canvas');
+
 function loadOrtRuntime() {
+  if (typeof importScripts === 'function') {
+    if (!globalThis.ort) importScripts(ORT_CDN);
+    globalThis.ort.env.wasm.wasmPaths = ORT_WASM_BASE;
+    globalThis.ort.env.wasm.numThreads = 1;
+    return Promise.resolve(globalThis.ort);
+  }
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.reject(new Error('ONNX Runtime requires a browser environment'));
   }
@@ -640,7 +648,7 @@ function findEnclosedBubbleContours(sliceCanvas) {
   const gw = Math.max(40, Math.round(srcW * scale));
   const gh = Math.max(40, Math.round(srcH * scale));
 
-  const work = document.createElement('canvas');
+  const work = makeCanvas();
   work.width = gw;
   work.height = gh;
   let data;
@@ -1570,7 +1578,7 @@ const DET_MEAN = [0.485, 0.456, 0.406];
 const DET_STD = [0.229, 0.224, 0.225];
 
 async function detectTextLinesOnSlice(sliceCanvas, detSession) {
-  const ort = window.ort;
+  const ort = globalThis.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
   const maxSide = Math.max(srcW, srcH) > 1050 ? 1280 : 960;
@@ -1578,7 +1586,7 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
 
-  const c = document.createElement('canvas');
+  const c = makeCanvas();
   c.width = nw;
   c.height = nh;
   let d;
@@ -1739,8 +1747,8 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   return boxes;
 }
 
-async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
-  const ort = window.ort;
+async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straight = false) {
+  const ort = globalThis.ort;
   const { session, meta } = recBundle;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
@@ -1752,14 +1760,14 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey) {
   const cw = Math.max(4, sx1 - sx0);
   const ch = Math.max(4, sy1 - sy0);
 
-  const rotateVertical = langKey === 'jp' && ch > cw * 1.45 && ch > 50;
-  const isTilted = Boolean(!rotateVertical && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
+  const rotateVertical = !straight && langKey === 'jp' && ch > cw * 1.45 && ch > 50;
+  const isTilted = Boolean(!straight && !rotateVertical && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
   const effW = rotateVertical ? ch : isTilted ? Math.max(8, box.obbW + 4) : cw;
   const effH = rotateVertical ? cw : isTilted ? Math.max(6, box.obbH + 4) : ch;
   const targetH = meta.recH;
   const targetW = Math.max(16, Math.min(1024, Math.ceil(effW * (targetH / effH))));
 
-  const c = document.createElement('canvas');
+  const c = makeCanvas();
   c.width = targetW;
   c.height = targetH;
   let d;
@@ -1860,7 +1868,7 @@ function buildSmartSlices(img) {
   // Probe low-res vertical profile to cut cleanly along blank gutters whenever possible
   const probeW = 160;
   const probeH = Math.max(1, Math.min(4000, Math.round(imgH * (probeW / imgW))));
-  const probeCanvas = document.createElement('canvas');
+  const probeCanvas = makeCanvas();
   probeCanvas.width = probeW;
   probeCanvas.height = probeH;
   const pctx = probeCanvas.getContext('2d', { willReadFrequently: true });
@@ -1942,7 +1950,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
       ? `อ่านข้อความ Neural OCR ช่วงที่ ${sIdx + 1}/${slices.length}...`
       : 'อ่านข้อความ Neural OCR...');
 
-    const sc = document.createElement('canvas');
+    const sc = makeCanvas();
     sc.width = imgW;
     sc.height = h;
     let sliceImgData, contours, rawLines;
@@ -1971,7 +1979,12 @@ export async function recognizePageWithPaddle(img, options = {}) {
       for (let boxIdx = 0; boxIdx < detBoxes.length; boxIdx++) {
         if (boxIdx > 0 && boxIdx % 2 === 0) await yieldToMain();
         const box = detBoxes[boxIdx];
-        const rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
+        let rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
+        if (rec.conf < 0.72 && (Math.abs(box.angle || 0) >= 0.075 ||
+            (langKey === 'jp' && box.y1 - box.y0 > (box.x1 - box.x0) * 1.45))) {
+          const alternative = await recognizeBoxOnSlice(sc, box, recBundle, langKey, true);
+          if (alternative.text && alternative.conf > rec.conf) rec = alternative;
+        }
         if (!rec.text) continue;
         const cx = (box.x0 + box.x1) / 2;
         const cy = (box.y0 + box.y1) / 2;
@@ -2039,8 +2052,11 @@ export async function recognizePageWithPaddle(img, options = {}) {
       const shiftedEraseLines = Array.isArray(g.eraseLines)
         ? g.eraseLines.map((el) => ({ x0: el.x0, y0: y + el.y0, x1: el.x1, y1: y + el.y1 }))
         : undefined;
+      const contained = filteredLines.filter(l => (l.x0+l.x1)/2 >= g.x0 && (l.x0+l.x1)/2 <= g.x1
+        && (l.y0+l.y1)/2 >= g.y0 && (l.y0+l.y1)/2 <= g.y1);
       const cand = {
         ...g,
+        confidence: contained.length ? Math.min(...contained.map(l=>l.conf)) : undefined,
         sliceIdx: sIdx,
         y0: fy0,
         y1: fy1,
@@ -2098,6 +2114,8 @@ export async function recognizePageWithPaddle(img, options = {}) {
       xmax: Math.max(5, Math.min(1000, Math.round((g.x1 / imgW) * 1000))),
       ymax: Math.max(5, Math.min(1000, Math.round((g.y1 / imgH) * 1000))),
       original: g.text,
+      confidence: g.confidence,
+      kind: g.shape === 'rounded' ? 'narration' : g.shape === 'transparent' && g.text.length <= 8 ? 'sfx' : 'dialogue',
       shape: g.shape,
       bgColor: g.bgColor,
       textColor: g.textColor,

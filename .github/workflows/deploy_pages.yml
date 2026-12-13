@@ -5,6 +5,9 @@ on:
     branches: ["main"]
     paths:
       - "web_app/**"
+      - "scripts/test_studio.cjs"
+      - "scripts/test_translation_speed.mjs"
+      - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - ".github/workflows/deploy_pages.yml"
@@ -32,6 +35,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check OCR, typesetting and translation
+        if: matrix.browser == 'chromium'
+        env:
+          MANGATHAI_WORKER_URL: ${{ vars.MANGATHAI_WORKER_URL }}
+        run: |
+          node scripts/test_translation_speed.mjs
+          if [ -n "$MANGATHAI_WORKER_URL" ]; then
+            node scripts/eval_5lang_localization.mjs --split=val
+          fi
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7
@@ -48,11 +60,11 @@ jobs:
                 if (data.some(s => s.state === 'success')) return deployment.sha;
               }
             }
-            throw Error('No successful Pages deployment found');
+            return '';
           result-encoding: string
       - uses: actions/checkout@v4
         with:
-          ref: ${{ steps.previous.outputs.result }}
+          ref: ${{ steps.previous.outputs.result || github.sha }}
           path: previous
       - name: Install test browser
         run: |
@@ -68,6 +80,7 @@ jobs:
           if [ "$TEST_BROWSER" = chromium ]; then
             python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
             node scripts/test_reader_reliability.cjs
+            node scripts/test_studio.cjs
           fi
   deploy:
     needs: verify

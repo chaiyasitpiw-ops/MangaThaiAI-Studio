@@ -209,7 +209,7 @@ const rows = DATASET.filter((item) => wantedSplits.includes(item.split));
 // Group into batches of (split + lang + tone + gender) so related items run reliably with low overhead
 const groups = new Map();
 for (const item of rows) {
-  const key = `${item.split}:${item.lang}:${item.gender}`;
+  const key = `${item.split}:${item.lang}:${item.tone}:${item.gender}`;
   if (!groups.has(key)) groups.set(key, []);
   groups.get(key).push(item);
 }
