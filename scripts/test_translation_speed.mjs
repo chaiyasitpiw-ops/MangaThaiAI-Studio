@@ -385,6 +385,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
     assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
     assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('mangax:pickMode'), 'Expected v8.1 bridge script');
+    assert.ok(
+      browseHtml.includes('mangax:collectForTranslate') &&
+      browseHtml.includes('mangax:applyImage') &&
+      browseHtml.includes('mangax:applyTexts') &&
+      browseHtml.includes('mangax:setTranslateView'),
+      'Expected v8.6 in-page translate bridge'
+    );
 
     const googleHomeRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/')), {});
     assert.equal(googleHomeRes.status, 200);
@@ -430,18 +437,52 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.equal(adTrapHtml.includes('massive-hall.com'), false, 'popunder payload should be stripped');
     assert.ok(adTrapHtml.includes('var pages = ['), 'reader pages script must remain intact');
     assert.ok(adTrapHtml.includes('sameSiteHost') && adTrapHtml.includes('AD_HOST_RE'), 'bridge script should include popunder guards');
+
+    // Web page text fast GTX batch path (webPageText: true, zero AI quota consumption)
+    let gtxCalled = 0;
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('translate.googleapis.com/translate_a/single')) {
+        gtxCalled += 1;
+        const decoded = decodeURIComponent(s);
+        let th = 'ตอนที่ 49\n[[[B]]]\nถัดไป';
+        if (!decoded.includes('[[[B]]]')) {
+          if (decoded.includes('Siguiente')) th = 'ถัดไป';
+          else if (decoded.includes('Capítulo')) th = 'ตอนที่ 49';
+        }
+        return new Response(
+          JSON.stringify([[[th, decoded, null, null, 1]]]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const webTxRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['Capítulo 49', 'Siguiente'], sl: 'es', tl: 'th', webPageText: true })
+    }), {
+      AI: {
+        run: async () => { throw new Error('AI must not be called when webPageText is true'); }
+      }
+    });
+    assert.equal(webTxRes.status, 200);
+    const webTxData = await webTxRes.json();
+    assert.equal(webTxData.model, 'gtx-web');
+    assert.deepEqual(webTxData.translations, ['ตอนที่ 49', 'ถัดไป']);
+    assert.ok(gtxCalled >= 1, 'Expected GTX endpoint to be called for webPageText batch');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.5.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.6.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.5.0');
+  assert.equal(health.version, '8.6.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [

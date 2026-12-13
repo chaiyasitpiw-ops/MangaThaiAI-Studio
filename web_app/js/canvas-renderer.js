@@ -1110,14 +1110,19 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     mimeType = 'image/jpeg',
     quality = 0.92,
     watermarks = [],
-    eraseWatermarks = true
+    eraseWatermarks = true,
+    maxPixels = (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ? 12_000_000 : 24_000_000
   } = options;
   const img = await loadImageElement(srcOrBlob);
+  const srcW = Math.max(1, img.naturalWidth);
+  const srcH = Math.max(1, img.naturalHeight);
+  const totalPx = srcW * srcH;
+  const scale = (maxPixels > 0 && totalPx > maxPixels) ? Math.sqrt(maxPixels / totalPx) : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
+  canvas.width = Math.max(1, Math.round(srcW * scale));
+  canvas.height = Math.max(1, Math.round(srcH * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   if (eraseWatermarks) {
     eraseWatermarksOnCanvas(ctx, watermarks, canvas.width, canvas.height);
@@ -1130,7 +1135,11 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
   }
 
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+    canvas.toBlob((blob) => {
+      canvas.width = 0;
+      canvas.height = 0;
+      resolve(blob);
+    }, mimeType, quality);
   });
 }
 

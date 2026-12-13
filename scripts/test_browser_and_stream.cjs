@@ -244,6 +244,40 @@ function createMockFetch() {
       );
     }
 
+    if (s.includes('translate.googleapis.com/translate_a/single')) {
+      const u = new URL(s);
+      const q = u.searchParams.get('q') || '';
+      const mapText = (txt) => String(txt || '')
+        .replace(/Capítulo 49/g, 'ตอนที่ 49')
+        .replace(/Siguiente ›/g, 'ถัดไป ›')
+        .replace(/Siguiente/g, 'ถัดไป');
+      return new Response(
+        JSON.stringify([[[mapText(q), q, null, null, 1]]]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const subMediaMatch = s.match(/^https:\/\/media-mock\.submanhwa\.example\/p([12])\.png$/);
+    if (subMediaMatch) {
+      const k = 'm' + subMediaMatch[1];
+      return new Response(pngs[k] || pngs.m1, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+    if (s === 'https://submanhwa-mock.example/serie/demo/49') {
+      return new Response(
+        `<!doctype html><html lang="es"><head><title>Uso mi Cuerpo Capítulo 49</title></head><body>` +
+          `<header><h1 id="chapTitle">Capítulo 49</h1><a id="nextChapLink" href="/serie/demo/50">Siguiente ›</a></header>` +
+          `<div class="reading-content">` +
+            `<img id="smImg1" class="img-responsive lazy-smart" src="https://media-mock.submanhwa.example/p1.png" data-src="https://media-mock.submanhwa.example/p1.png" width="220" height="260">` +
+            `<img id="smImg2" class="img-responsive lazy-smart" src="https://media-mock.submanhwa.example/p2.png" data-src="https://media-mock.submanhwa.example/p2.png" width="220" height="260">` +
+          `</div>` +
+        `</body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
     if (s.includes('th.wikipedia.org') || s.includes('pantip.com')) {
       return new Response('<html><head><title>General Page</title></head><body><h1>General Content</h1></body></html>', {
         status: 200,
@@ -351,7 +385,7 @@ async function run() {
       });
     });
 
-    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**']) {
+    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**', 'https://submanhwa-mock.example/**', 'https://media-mock.submanhwa.example/**']) {
       await context.route(prefix, async (route) => {
         const res = await mockFetch(route.request().url());
         const buf = Buffer.from(await res.arrayBuffer());
@@ -627,6 +661,111 @@ async function run() {
     }, { timeout: 15000 });
 
     console.log('TEST C2 PASSED: JS-only Next button stepped through js1 -> js2 -> js3 in reader.');
+
+    // =========================================================================
+    // TEST D: Full-page in-place translation (DOM text + images, Original <-> Thai)
+    // =========================================================================
+    await page.click('#btnReaderClose');
+    await page.waitForFunction(() => !document.getElementById('readerOverlay')?.classList.contains('open'), { timeout: 10000 });
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+
+    await page.fill('#browserAddressInput', 'https://submanhwa-mock.example/serie/demo/49');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnBrowserTranslatePage');
+      const b = document.getElementById('browserChapterBanner');
+      return btn && !btn.disabled && btn.textContent.includes('2 รูป') && b && getComputedStyle(b).display !== 'none';
+    }, { timeout: 15000 });
+
+    await page.click('#btnBrowserTranslatePage');
+
+    // Must stay inside #browserOverlay and never open #readerOverlay
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnBrowserTranslatePage');
+      return btn && btn.classList.contains('is-translated');
+    }, { timeout: 25000 });
+
+    const subFrame = page.frames().find((f) => f.url().includes('submanhwa-mock.example'));
+    assert.ok(subFrame, 'Expected submanhwa-mock iframe');
+
+    const overlayState1 = await page.evaluate(() => ({
+      browserOpen: Boolean(document.getElementById('browserOverlay')?.classList.contains('open')),
+      readerOpen: Boolean(document.getElementById('readerOverlay')?.classList.contains('open'))
+    }));
+    const inPlaceState = await subFrame.evaluate(() => {
+      const im1 = document.getElementById('smImg1');
+      const im2 = document.getElementById('smImg2');
+      return {
+        chapText: document.getElementById('chapTitle')?.textContent || '',
+        nextText: document.getElementById('nextChapLink')?.textContent || '',
+        im1Src: im1?.getAttribute('src') || '',
+        im2Src: im2?.getAttribute('src') || '',
+        im1Tx: im1?.dataset?.mxTranslated || '',
+        im2Tx: im2?.dataset?.mxTranslated || '',
+        im1Lazy: Boolean(im1?.classList?.contains('lazy-smart'))
+      };
+    });
+    assert.equal(overlayState1.browserOpen, true, 'Browser overlay must stay open');
+    assert.equal(overlayState1.readerOpen, false, 'Reader overlay must NOT open during in-place translation');
+    assert.ok(inPlaceState.chapText.includes('ตอนที่ 49'), `Expected translated heading, got: ${inPlaceState.chapText}`);
+    assert.ok(inPlaceState.nextText.includes('ถัดไป'), `Expected translated next link, got: ${inPlaceState.nextText}`);
+    assert.ok(inPlaceState.im1Src.startsWith('blob:') && inPlaceState.im2Src.startsWith('blob:'), 'Images must be replaced inline with translated blob URLs');
+    assert.equal(inPlaceState.im1Tx, '1');
+    assert.equal(inPlaceState.im2Tx, '1');
+    assert.equal(inPlaceState.im1Lazy, false, 'lazy-smart class must be removed while translated');
+
+    // Toggle to Original view
+    await page.click('#btnBrowserTranslatePage');
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnBrowserTranslatePage');
+      return btn && btn.classList.contains('is-original');
+    }, { timeout: 5000 });
+    await subFrame.waitForFunction(() => {
+      const im1 = document.getElementById('smImg1');
+      return im1?.dataset?.mxTranslated === '0';
+    }, { timeout: 5000 });
+    const origViewState = await subFrame.evaluate(() => {
+      const im1 = document.getElementById('smImg1');
+      return {
+        chapText: document.getElementById('chapTitle')?.textContent?.trim() || '',
+        im1Src: im1?.getAttribute('src') || '',
+        im1Tx: im1?.dataset?.mxTranslated || ''
+      };
+    });
+    assert.equal(origViewState.chapText, 'Capítulo 49');
+    assert.equal(origViewState.im1Tx, '0');
+    assert.equal(origViewState.im1Src.startsWith('blob:'), false);
+
+    // Toggle back to Thai view
+    await page.click('#btnBrowserTranslatePage');
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnBrowserTranslatePage');
+      return btn && btn.classList.contains('is-translated');
+    }, { timeout: 5000 });
+    await subFrame.waitForFunction(() => {
+      const im1 = document.getElementById('smImg1');
+      return im1?.dataset?.mxTranslated === '1';
+    }, { timeout: 5000 });
+    const overlayState2 = await page.evaluate(() => ({
+      browserOpen: Boolean(document.getElementById('browserOverlay')?.classList.contains('open')),
+      readerOpen: Boolean(document.getElementById('readerOverlay')?.classList.contains('open'))
+    }));
+    const backToThaiState = await subFrame.evaluate(() => {
+      const im1 = document.getElementById('smImg1');
+      return {
+        chapText: document.getElementById('chapTitle')?.textContent || '',
+        im1Src: im1?.getAttribute('src') || '',
+        im1Tx: im1?.dataset?.mxTranslated || ''
+      };
+    });
+    assert.ok(backToThaiState.chapText.includes('ตอนที่ 49'));
+    assert.equal(backToThaiState.im1Tx, '1');
+    assert.equal(backToThaiState.im1Src.startsWith('blob:'), true);
+    assert.equal(overlayState2.browserOpen, true);
+    assert.equal(overlayState2.readerOpen, false);
+
+    console.log('TEST D PASSED: Full-page in-place DOM text & image translation + Original <-> Thai toggle verified.');
 
     assert.equal(errors.length, 0, `Unexpected runtime console/page errors:\n${errors.join('\n')}`);
     console.log('ALL E2E BROWSER & STREAM TESTS PASSED WITH ZERO ERRORS!');
