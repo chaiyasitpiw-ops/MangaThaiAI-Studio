@@ -323,9 +323,18 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
           { status: 200, headers: { 'Content-Type': 'text/html' } }
         );
       }
+      if (s.includes('suggestqueries.google.com/complete/search')) {
+        if (s.includes('q=fallback')) {
+          return new Response('err', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify(['solo', ['solo leveling', 'solo travel']]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       if (s.includes('duckduckgo.com/ac/')) {
         return new Response(
-          JSON.stringify(['solo', ['solo travel', 'solo wikipedia']]),
+          JSON.stringify(['fallback', ['fallback ddg suggestion']]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
@@ -357,7 +366,11 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
     const suggestData = await (await worker.fetch(new Request('https://example.org/suggest?q=solo'), {})).json();
     assert.equal(suggestData.query, 'solo');
-    assert.ok(Array.isArray(suggestData.suggestions) && suggestData.suggestions.includes('solo travel'));
+    assert.ok(Array.isArray(suggestData.suggestions) && suggestData.suggestions[0] === 'solo leveling' && suggestData.suggestions.includes('solo travel'));
+
+    const suggestFallbackData = await (await worker.fetch(new Request('https://example.org/suggest?q=fallback'), {})).json();
+    assert.equal(suggestFallbackData.query, 'fallback');
+    assert.ok(Array.isArray(suggestFallbackData.suggestions) && suggestFallbackData.suggestions.includes('fallback ddg suggestion'));
 
     const extractSingle = await (await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('https://comic.example/single/1')), {})).json();
     assert.equal(extractSingle.images[0], 'https://comic.example/img/001.jpg');
@@ -377,7 +390,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.equal(googleHomeRes.status, 200);
     const googleHomeHtml = await googleHomeRes.text();
     assert.equal(googleHomeHtml.includes('เว็บนี้ติดระบบป้องกัน'), false);
-    assert.ok(googleHomeHtml.includes('id="hxSearchForm"') && googleHomeHtml.includes('data-mangax-bridge="1"'));
+    assert.ok(googleHomeHtml.includes('<title>Google</title>') && googleHomeHtml.includes('id="hxSearchForm"') && googleHomeHtml.includes('data-mangax-bridge="1"'));
 
     const googleSearchRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/search?q=solo')), {});
     assert.equal(googleSearchRes.status, 200);
@@ -422,13 +435,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.4.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.5.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.4.0');
+  assert.equal(health.version, '8.5.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [

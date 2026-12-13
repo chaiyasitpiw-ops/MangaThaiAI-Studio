@@ -155,7 +155,7 @@ function createMockFetch() {
       );
     }
 
-    if (s.includes('duckduckgo.com/ac/')) {
+    if (s.includes('suggestqueries.google.com/complete/search') || s.includes('duckduckgo.com/ac/')) {
       return new Response(
         JSON.stringify(['ข่าว', ['ข่าววันนี้', 'ข่าวเทคโนโลยี']]),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -379,6 +379,7 @@ async function run() {
     await page.waitForSelector('#browserStartSearchForm', { timeout: 10000 });
 
     const startText = await page.locator('#browserStartView').innerText();
+    assert.ok(startText.includes('Google'), 'Start page should show Google branding');
     assert.ok(startText.includes('Wikipedia ไทย') && startText.includes('Pantip'), 'Start page should show general quick sites');
     assert.equal(startText.includes('Newxtoon5'), false, 'Start page must not show Newxtoon5 when private shelf is locked');
 
@@ -388,13 +389,20 @@ async function run() {
     assert.ok(suggestText.includes('ข่าววันนี้') && suggestText.includes('ข่าวเทคโนโลยี'), 'Autocomplete suggestions should appear');
     await page.press('#browserAddressInput', 'Escape');
 
+    await page.click('#browserStartSearchInput');
     await page.fill('#browserStartSearchInput', 'ข่าว');
+    await page.waitForSelector('#browserStartSuggestList .browser-google-suggest-item', { timeout: 10000 });
+    const inlineSuggestText = await page.locator('#browserStartSuggestList').innerText();
+    assert.ok(inlineSuggestText.includes('ข่าววันนี้'), 'Inline Google autocomplete suggestions should appear below start search box');
+    await page.press('#browserStartSearchInput', 'Escape');
+
     await page.click('#browserStartSearchForm button[type="submit"]');
     await page.waitForFunction(() => {
       const sv = document.getElementById('browserSearchView');
       const res = document.getElementById('browserSearchResults');
       return sv && !sv.hidden && res && res.innerText.includes('วิกิพีเดีย');
     }, { timeout: 10000 });
+    assert.equal(await page.locator('#browserResultsSearchInput').inputValue(), 'ข่าว', 'Results header search input should show current query');
     const page1Text = await page.locator('#browserSearchResults').innerText();
     assert.ok(page1Text.includes('วิกิพีเดีย') && page1Text.includes('Pantip Silicon Valley'), 'Search page 1 should display general websites');
 
@@ -431,6 +439,14 @@ async function run() {
     assert.equal(context.pages().length, 1, 'No popup windows may open from proxied iframe');
     assert.equal(Number(await page.locator('#browserTabCount').innerText()), tabsBeforePop, 'Ad popunder must not open extra browser tab');
     assert.equal(await page.locator('#browserAddressInput').inputValue(), 'https://popunder.example/ch/1', 'Address bar must stay on target chapter');
+
+    // Reopening browser after visiting a webpage must open directly onto Google while preserving the previous tab
+    await page.click('#btnBrowserClose');
+    await page.waitForFunction(() => !document.getElementById('browserOverlay')?.classList.contains('open'), { timeout: 10000 });
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+    await page.waitForSelector('#browserStartView:not([hidden]) #browserStartSearchForm', { timeout: 10000 });
+    assert.equal(await page.locator('#browserTabCount').innerText(), '2', 'Reopening browser onto Google should preserve prior webpage tab');
 
     console.log('TEST A PASSED: All-web start page, /suggest, search, pagination, Google interception & popunder block verified.');
 

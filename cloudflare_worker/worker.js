@@ -1361,9 +1361,9 @@ async function handleSuggest(reqUrl) {
 
   let suggestions = [];
   try {
-    const res = await fetchWithTimeout(`https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`, {
+    const res = await fetchWithTimeout(`https://suggestqueries.google.com/complete/search?client=firefox&hl=th&q=${encodeURIComponent(q)}`, {
       headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
-    }, 3000);
+    }, 2500);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.[1])) {
@@ -1374,9 +1374,9 @@ async function handleSuggest(reqUrl) {
 
   if (!suggestions.length) {
     try {
-      const res = await fetchWithTimeout(`https://suggestqueries.google.com/complete/search?client=firefox&hl=th&q=${encodeURIComponent(q)}`, {
+      const res = await fetchWithTimeout(`https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`, {
         headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
-      }, 3000);
+      }, 2500);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.[1])) {
@@ -1669,25 +1669,30 @@ function parseSearchEngineUrl(rawUrl) {
 
 function renderSearchPortalHtml(reqUrl, targetUrl, query = '', searchData = null) {
   const qClean = String(query || '').trim();
-  const titleText = qClean ? `ค้นหา: ${qClean}` : 'ค้นหาเว็บทั่วไป';
+  const titleText = qClean ? `${qClean} - ค้นหาด้วย Google` : 'Google';
   const results = Array.isArray(searchData?.results) ? searchData.results : [];
   const nextCursor = searchData?.nextCursor || '';
 
   const quickLinks = [
-    { name: '📚 Wikipedia ไทย', url: 'https://th.wikipedia.org/wiki/หน้าหลัก' },
-    { name: '💬 Pantip', url: 'https://pantip.com/' },
-    { name: '👽 Reddit', url: 'https://www.reddit.com/' },
-    { name: '🐙 GitHub', url: 'https://github.com/' },
-    { name: '🎬 YouTube', url: 'https://www.youtube.com/' }
+    { name: 'Wikipedia ไทย', url: 'https://th.wikipedia.org/wiki/หน้าหลัก', badge: 'W', color: '#2563eb' },
+    { name: 'Pantip', url: 'https://pantip.com/', badge: 'P', color: '#6d28d9' },
+    { name: 'Reddit', url: 'https://www.reddit.com/', badge: 'R', color: '#ea580c' },
+    { name: 'GitHub', url: 'https://github.com/', badge: 'G', color: '#334155' },
+    { name: 'YouTube', url: 'https://www.youtube.com/', badge: 'Y', color: '#dc2626' }
   ];
+
+  const googleLogo = `<div class="g-logo${qClean ? ' is-compact' : ''}" aria-label="Google">` +
+    `<span class="gb">G</span><span class="gr">o</span><span class="gy">o</span>` +
+    `<span class="gb">g</span><span class="gg">l</span><span class="gr">e</span>` +
+    `</div>`;
 
   const bodySection = qClean
     ? (results.length
-        ? `<div class="meta">พบ ${results.length} ผลลัพธ์สำหรับ "${escapeHtmlText(qClean)}"</div>` +
+        ? `<div class="meta">ผลการค้นหาประมาณ ${results.length} รายการสำหรับ "${escapeHtmlText(qClean)}"</div>` +
           results.map((item) =>
             `<a class="res" href="${escapeHtmlAttr(item.url)}">` +
+              `<div class="rd">${escapeHtmlText(item.domain || '')}${item.url ? ` · ${escapeHtmlText(item.url)}` : ''}</div>` +
               `<div class="rt">${escapeHtmlText(item.title || item.url)}</div>` +
-              `<div class="rd">${escapeHtmlText(item.domain || '')}</div>` +
               (item.snippet ? `<div class="rs">${escapeHtmlText(item.snippet)}</div>` : '') +
             `</a>`
           ).join('') +
@@ -1695,25 +1700,35 @@ function renderSearchPortalHtml(reqUrl, targetUrl, query = '', searchData = null
             ? `<a class="more" href="https://www.google.com/search?q=${encodeURIComponent(qClean)}&cursor=${encodeURIComponent(nextCursor)}">ดูผลลัพธ์เพิ่มเติม ↻</a>`
             : '')
         : `<div class="empty">ไม่พบผลลัพธ์สำหรับ "${escapeHtmlText(qClean)}" ลองเปลี่ยนคำค้นหาดูครับ</div>`)
-    : `<div class="hint">พิมพ์คำค้นหาหรือวางลิงก์เว็บที่ต้องการได้เลย ค้นหาได้ทุกเว็บไม่ติดบล็อก</div>` +
-      `<div class="chips">${quickLinks.map((l) => `<a class="chip" href="${escapeHtmlAttr(l.url)}">${escapeHtmlText(l.name)}</a>`).join('')}</div>`;
+    : `<div class="chips">${quickLinks.map((l) => `<a class="chip" href="${escapeHtmlAttr(l.url)}"><span class="chip-dot" style="background:${l.color}">${escapeHtmlText(l.badge)}</span><span>${escapeHtmlText(l.name)}</span></a>`).join('')}</div>`;
 
   const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>${escapeHtmlText(titleText)}</title>` +
     `<style>` +
-    `*{box-sizing:border-box}body{margin:0;background:#0a0910;color:#f1f5f9;font-family:-apple-system,Prompt,sans-serif;padding:20px 14px 48px}` +
-    `.wrap{max-width:680px;margin:0 auto}.brand{font-size:22px;font-weight:800;margin:8px 0 14px;background:linear-gradient(135deg,#2ef2ff,#b86eff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-align:center}` +
-    `form{display:flex;gap:8px;margin-bottom:14px}input[type=search]{flex:1;min-width:0;padding:12px 14px;border-radius:14px;border:1px solid rgba(168,85,247,.35);background:#15141f;color:#f8fafc;font-size:15px;outline:none}` +
-    `button{padding:12px 18px;border:0;border-radius:14px;background:linear-gradient(135deg,#b86eff,#7c3aed);color:#fff;font-weight:700;font-size:14px;cursor:pointer}` +
-    `.hint,.meta,.empty{font-size:13px;color:#94a3b8;margin-bottom:14px;text-align:center}.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}` +
-    `.chip{display:inline-block;padding:8px 13px;border-radius:999px;background:#171624;border:1px solid rgba(255,255,255,.09);color:#e2e8f0;text-decoration:none;font-size:13px}` +
-    `.res{display:block;padding:12px 14px;margin-bottom:10px;border-radius:14px;background:#14131e;border:1px solid rgba(255,255,255,.07);text-decoration:none;color:inherit}` +
-    `.rt{color:#c4b5fd;font-weight:700;font-size:15px;margin-bottom:3px}.rd{color:#38bdf8;font-size:12px;margin-bottom:4px;word-break:break-all}.rs{color:#cbd5e1;font-size:13px;line-height:1.45}` +
-    `.more{display:block;text-align:center;padding:12px;border-radius:12px;background:#1e1b2e;color:#e2e8f0;text-decoration:none;font-weight:700;margin-top:12px}` +
+    `*{box-sizing:border-box}` +
+    `:root{--bg:#ffffff;--surface:#ffffff;--surface-2:#f8f9fa;--text:#202124;--muted:#5f6368;--link:#1a0dab;--url:#202124;--border:#dfe1e5;--shadow:0 1px 6px rgba(32,33,36,.18)}` +
+    `@media(prefers-color-scheme:dark){:root{--bg:#202124;--surface:#303134;--surface-2:#303134;--text:#e8eaed;--muted:#bdc1c6;--link:#8ab4f8;--url:#bdc1c6;--border:#5f6368;--shadow:0 1px 6px rgba(0,0,0,.4)}}` +
+    `body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Prompt,sans-serif;padding:${qClean ? '16px 14px 48px' : '56px 16px 48px'}}` +
+    `.wrap{max-width:652px;margin:0 auto}` +
+    `.g-logo{font-size:clamp(44px,14vw,64px);font-weight:700;letter-spacing:-1.5px;text-align:center;margin:0 0 22px;line-height:1;user-select:none}` +
+    `.g-logo.is-compact{font-size:28px;margin:0 0 12px;text-align:left}` +
+    `.gb{color:#4285F4}.gr{color:#EA4335}.gy{color:#FBBC05}.gg{color:#34A853}` +
+    `form{display:flex;align-items:center;gap:8px;margin-bottom:18px;padding:4px 6px 4px 16px;border-radius:999px;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow)}` +
+    `input[type=search]{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:16px;padding:9px 0;outline:none}` +
+    `button{padding:9px 16px;border:0;border-radius:999px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);font-weight:600;font-size:13px;cursor:pointer;white-space:nowrap}` +
+    `.meta,.empty{font-size:12.5px;color:var(--muted);margin-bottom:14px}` +
+    `.chips{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:24px}` +
+    `.chip{display:flex;flex-direction:column;align-items:center;gap:6px;width:72px;padding:6px 4px;border-radius:12px;color:var(--text);text-decoration:none;font-size:12px;text-align:center}` +
+    `.chip-dot{width:40px;height:40px;border-radius:50%;color:#fff;font-weight:700;font-size:16px;display:inline-flex;align-items:center;justify-content:center}` +
+    `.res{display:block;padding:12px 2px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit}` +
+    `.rt{color:var(--link);font-weight:500;font-size:18px;line-height:1.3;margin:2px 0 4px}` +
+    `.rd{color:var(--url);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+    `.rs{color:var(--muted);font-size:13.5px;line-height:1.45}` +
+    `.more{display:block;text-align:center;padding:11px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);text-decoration:none;font-weight:600;font-size:13px;margin-top:16px}` +
     `</style>${buildBrowseBridgeScript(targetUrl, reqUrl.origin)}</head><body>` +
-    `<div class="wrap"><div class="brand">Hanru Search</div>` +
+    `<div class="wrap">${googleLogo}` +
     `<form id="hxSearchForm" action="https://www.google.com/search" method="GET">` +
-    `<input type="search" name="q" value="${escapeHtmlAttr(qClean)}" placeholder="ค้นหาได้ทุกเว็บ หรือวางลิงก์..." enterkeyhint="search">` +
+    `<input type="search" name="q" value="${escapeHtmlAttr(qClean)}" placeholder="ค้นหาใน Google หรือพิมพ์ URL" enterkeyhint="search">` +
     `<button type="submit">ค้นหา</button></form>` +
     `${bodySection}</div>` +
     `<script>(function(){var f=document.getElementById('hxSearchForm');if(!f)return;f.addEventListener('submit',function(e){var inp=f.querySelector('input[name="q"]');var val=inp?String(inp.value||'').trim():'';if(!val){e.preventDefault();return;}try{if(window.parent&&window.parent!==window){e.preventDefault();window.parent.postMessage({type:'mangax:search',query:val},'*');}}catch(_e){}});})();<\/script>` +
@@ -1821,7 +1836,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '8.4.0',
+        version: '8.5.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

@@ -85,14 +85,3 @@ button, .nav-item { -webkit-tap-highlight-color: transparent; }
 .gz-tiles { margin:10px 0 20px; }
 .gz-tile { background:none !important; box-shadow:none !important; color:var(--text-muted); }
 .gz-tile b { display:grid; place-items:center; width:52px; height:52px; border-radius:50%; font-size:22px; background:var(--surface); box-shadow:0 1px 4px rgba(0,0,0,.2); }
-/* results like Google */
-.browser-result-card { background:none !important; border:0 !important; border-bottom:1px solid var(--border) !important; border-radius:0 !important; box-shadow:none !important; padding:14px 4px !important; }
-.browser-result-badge { background:none !important; color:#188038 !important; padding:0 !important; font-size:13px; }
-.browser-result-title { color:#1a0dab !important; font-size:19px !important; font-weight:400 !important; text-align:left; background:none !important; border:0 !important; padding:0 !important; }
-[data-theme]:not([data-theme="paper"]) .browser-result-title, :root:not([data-theme="paper"]) .browser-result-title { color:#8ab4f8 !important; }
-.browser-result-url { color:#188038; font-size:12px; }
-.browser-result-snippet { color:var(--text-muted); font-size:14px; }
-.browser-result-actions .mini-btn, .browser-result-actions button { border-radius:999px; }
-.browser-start-logo.gz-logo { font-size: 46px; }
-.browser-start-search-form:focus-within { border-color: #4285f4; box-shadow: 0 4px 20px rgba(66,133,244,.3); }
-

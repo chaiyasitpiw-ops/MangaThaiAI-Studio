@@ -892,11 +892,11 @@
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <!-- MULTI-TAB IN-APP WEB BROWSER & GOOGLE-STYLE SEARCH OVERLAY         -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหาและอ่านเว็บ">
+  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหา Google และอ่านเว็บ">
     <div class="browser-topbar">
       <form id="browserAddressForm" class="browser-address-form">
         <span class="browser-lock">🔎</span>
-        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาทุกอย่าง หรือพิมพ์ URL เว็บ...">
+        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาใน Google หรือพิมพ์ URL...">
       </form>
       <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
       <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
@@ -907,6 +907,7 @@
     <div class="browser-body">
       <div id="browserStartView" class="browser-start-view"></div>
       <div id="browserSearchView" class="browser-search-view" style="display:none;">
+        <div id="browserSearchHeader" class="browser-search-header"></div>
         <div id="browserSearchMeta" class="browser-search-meta"></div>
         <div id="browserSearchResults" class="browser-search-results"></div>
       </div>
@@ -925,7 +926,7 @@
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ">◀</button>
         <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า">▶</button>
-        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าเริ่ม Browser">🏠</button>
+        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรก Google">🏠</button>
       </div>
       <div class="browser-translate-group">
         <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled>🎯</button>
