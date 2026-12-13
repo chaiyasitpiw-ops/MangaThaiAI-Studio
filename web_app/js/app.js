@@ -6,6 +6,10 @@ import { installLibraryTools } from './library-tools.js';
 
 import {
   getAllSeries,
+  getChapter,
+  getSeries,
+  findSavedChapter,
+  importChapter,
   getChaptersBySeries,
   saveSeries,
   deleteSeries,
@@ -23,6 +27,7 @@ import {
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { testGeminiApiKey } from './translator-gemini.js';
 import { fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
+import { collectBackground } from './background-jobs.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { loadedTesseractLanguage } from './translator-offline.js';
@@ -34,6 +39,7 @@ import {
   buildLibraryArchiveSnapshot,
   filterArchiveItems
 } from './translation-reliability.js';
+import { adultLabel, allowedTone, changeShelf, globalScope, inShelf, privateSeries, privateSpace, separateHistory } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
@@ -48,10 +54,16 @@ let latestLibrarySnapshot = null;
 let libraryRefreshTimer = null;
 let libraryDirtyWhileReading = false;
 
+let pendingSwReload = false;
+
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
   const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
   document.body.classList.toggle('overlay-active', readerOpen || browserOpen);
+  if (pendingSwReload && !readerOpen && !browserOpen && !privateSpace) {
+    pendingSwReload = false;
+    window.location.reload();
+  }
 }
 
 // ─── TOAST & PROGRESS ────────────────────────────────────────────────────────
@@ -142,10 +154,12 @@ const readerEditor = createReaderEditor({
   onOpenTabsSwitcher: () => {
     browserTabs?.openTabsSwitcher();
   },
+  onStepBrowserNextImage: (tabId, dir) => browserTabs?.stepTabNextImage(tabId, dir),
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
-browserTabs = createBrowserTabs({
+function initBrowserTabs() {
+  browserTabs = createBrowserTabs({
   showToast,
   onOpenChapterImages: (data) => openChapterFromImageList(data),
   onOpenChapterUrl: (url) => {
@@ -155,11 +169,13 @@ browserTabs = createBrowserTabs({
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
+}
+
 // ─── BUILT-IN DEMO CHAPTER SEEDER ────────────────────────────────────────────
 
 async function ensureDemoChapter() {
   const existing = await getAllSeries();
-  const demo = existing.find((s) => s.isDemo);
+  const demo = existing.find((s) => s.isDemo && inShelf(s));
   if (demo) {
     const chs = await getChaptersBySeries(demo.id);
     if (chs.length) return { series: demo, chapter: chs[0] };
@@ -173,7 +189,7 @@ async function ensureDemoChapter() {
 
   const series = await saveSeries({
     title: 'ดวลเดือดบนดาดฟ้า (ตัวอย่าง)',
-    coverDataUrl,
+    coverDataUrl, privateShelf: privateSpace,
     sourceLang: 'jp',
     tone: 'shonen',
     isDemo: true
@@ -290,6 +306,7 @@ function switchTab(tabName) {
     refreshWorkerHealth();
   }
   if (tabName === 'glossary') refreshGlossary();
+  window.scrollTo(0,0);
 }
 
 function applyTheme(theme) {
@@ -301,7 +318,7 @@ function applyTheme(theme) {
 }
 
 function getSafeToneKey(tone) {
-  return TONE_PRESETS[tone] ? tone : 'natural';
+  return TONE_PRESETS[tone] && allowedTone(tone) ? tone : 'natural';
 }
 
 function renderSettingsTonePicker(activeTone = getSettings().tone) {
@@ -310,6 +327,7 @@ function renderSettingsTonePicker(activeTone = getSettings().tone) {
   const current = getSafeToneKey(activeTone);
   host.innerHTML = '';
   for (const [key, preset] of Object.entries(TONE_PRESETS)) {
+    if (!allowedTone(key)) continue;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `tone-card${key === current ? ' active' : ''}`;
@@ -414,8 +432,8 @@ function renderLibraryView(snapshot) {
     chapterListEl.style.display = 'block';
     chapterListEl.innerHTML = `
       <div class="empty-state" style="width:100%;">
-        <h3>ยังไม่มีมังงะในคลัง</h3>
-        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
+        <h3>ชั้นหนังสือยังว่างอยู่</h3>
+        <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
       </div>`;
     return;
   }
@@ -585,7 +603,7 @@ function renderLibraryView(snapshot) {
 }
 
 async function refreshHomeAndLibrary() {
-  const allSeries = await getAllSeries();
+  const allSeries = (await getAllSeries()).filter(inShelf);
   // Older versions seeded a demo with lastReadAt equal to createdAt.
   const seriesList = allSeries.filter(s => !s.isDemo || s.lastReadAt > s.createdAt);
   const rail = document.getElementById('recentCoverRail');
@@ -594,7 +612,7 @@ async function refreshHomeAndLibrary() {
   const offlineCard = document.getElementById('offlineLibraryCard');
 
   const prevGloVal = gloSelect.value;
-  gloSelect.innerHTML = '<option value="__global__">🌐 ทุกเรื่อง (Global)</option>';
+  gloSelect.replaceChildren(new Option('ทุกเรื่องในชั้นนี้',globalScope));
   for (const s of seriesList) {
     const opt = document.createElement('option');
     opt.value = s.id;
@@ -621,8 +639,8 @@ async function refreshHomeAndLibrary() {
     if (offlineCard) offlineCard.style.display = 'none';
     rail.innerHTML = `
       <div class="empty-state" style="width:100%;">
-        <h3>ยังไม่มีมังงะในคลัง</h3>
-        <p>วางลิงก์ตอนมังงะด้านบนเพื่อเริ่มอ่านและแปลได้ไม่จำกัดหน้า</p>
+        <h3>ชั้นหนังสือยังว่างอยู่</h3>
+        <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
       </div>`;
     renderLibraryView(snapshot);
     return;
@@ -783,8 +801,8 @@ async function openSeriesModal(series) {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 async function refreshGlossary() {
-  const entries = await getGlossary(null);
-  const seriesList = await getAllSeries();
+  const seriesList = (await getAllSeries()).filter(inShelf);
+  const entries = (await getGlossary(null)).filter(g => g.seriesId === globalScope || seriesList.some(s => s.id === g.seriesId));
   const seriesMap = Object.fromEntries(seriesList.map((s) => [s.id, s.title]));
   const listEl = document.getElementById('glossaryList');
 
@@ -799,7 +817,7 @@ async function refreshGlossary() {
 
   listEl.innerHTML = '';
   for (const item of entries) {
-    const scopeName = item.seriesId === '__global__' ? '🌐 ทุกเรื่อง' : `📖 ${seriesMap[item.seriesId] || 'เรื่องที่ถูกลบ'}`;
+    const scopeName = item.seriesId === globalScope ? '🌐 ทุกเรื่อง' : `📖 ${seriesMap[item.seriesId] || 'เรื่องที่ถูกลบ'}`;
     const row = document.createElement('div');
     row.className = 'glossary-item';
     row.innerHTML = `
@@ -826,6 +844,11 @@ async function refreshGlossary() {
 
 async function openChapterFromImageList(data, appendToSeriesId = null, readerOptions = {}) {
   const settings = getSettings();
+  if (!privateSpace && [data.seriesTitle, data.title, data.contentRating].some(adultLabel)) {
+    setGlobalProgress(false);
+    showToast('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    return false;
+  }
   const total = data.images.length;
   setGlobalProgress(true, `พบทั้งหมด ${total} หน้า • กำลังเตรียมปก...`, 40);
 
@@ -838,56 +861,44 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
     } catch {}
   }
 
-  let series = null;
-  if (appendToSeriesId) {
-    const all = await getAllSeries();
-    series = all.find((s) => s.id === appendToSeriesId) || null;
-  }
+  const streamMode = Boolean(
+    data.streamMode ||
+    (total === 1 && (data.nextPageUrl || data.nextChapterUrl || data.hasJsNextControl))
+  );
+  const chapterPayload = {
+    ...data,
+    streamMode,
+    nextPageUrl: streamMode ? (data.nextPageUrl || data.nextChapterUrl || '') : (data.nextPageUrl || ''),
+    prevPageUrl: data.prevPageUrl || data.prevChapterUrl || ''
+  };
 
-  if (!series) {
-    const all = await getAllSeries();
-    series = all.find((s) => !s.isDemo && s.title === (data.seriesTitle || data.title)) || null;
-  }
-
-  if (!series) {
-    series = await saveSeries({
-      title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
-      coverDataUrl,
+  try {
+    const { series, chapter, reused } = await importChapter(chapterPayload, {
+      title: data.seriesTitle || data.title || 'จากลิงก์',
+      coverDataUrl, privateShelf: privateSpace,
       sourceLang: document.getElementById('homeLangSelect').value,
       tone: document.getElementById('homeToneSelect').value
+    }, appendToSeriesId);
+    setGlobalProgress(false);
+    await refreshHomeAndLibrary();
+    showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
+    await readerEditor.openChapter(series, chapter, {
+      ...readerOptions,
+      autoTranslateMissing: data.autoTranslateMissing ?? readerOptions.autoTranslateMissing,
+      startPageIndex: data.startPageIndex,
+      sourceTabId: data.sourceTabId,
+      hasJsNextControl: data.hasJsNextControl,
+      singleImagePick: Boolean(data.startPageIndex > 0)
     });
-  } else if (coverDataUrl && !series.coverDataUrl) {
-    series = await saveSeries({ ...series, coverDataUrl });
+    return true;
+  } catch (err) {
+    setGlobalProgress(false);
+    const msg = err?.message === 'บันทึกตอนไม่สำเร็จ'
+      ? 'ตอนนี้อยู่ในอีกชั้นหนึ่ง (สลับชั้นทั่วไป/ชั้นส่วนตัวในตั้งค่า)'
+      : (err?.message || 'เปิดตอนไม่สำเร็จ');
+    showToast(msg, 4000);
+    return false;
   }
-
-  const chapter = await saveChapter({
-    seriesId: series.id,
-    title: data.title || `ตอนใหม่ (${total} หน้า)`,
-    sourceUrl: data.sourceUrl || '',
-    coverUrl: data.coverUrl || '',
-    nextChapterUrl: data.nextChapterUrl || '',
-    prevChapterUrl: data.prevChapterUrl || '',
-    pageCount: total,
-    translatedCount: 0
-  });
-
-  setGlobalProgress(true, `กำลังบันทึก ${total} หน้าลงคิวอ่าน...`, 75);
-  for (let i = 0; i < total; i++) {
-    await savePage({
-      chapterId: chapter.id,
-      index: i,
-      imageBlob: null,
-      imageUrl: data.images[i],
-      referer: data.referer || '',
-      bubbles: [],
-      translated: false
-    });
-  }
-
-  setGlobalProgress(false);
-  await refreshHomeAndLibrary();
-  showToast(`โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
-  await readerEditor.openChapter(series, chapter, readerOptions);
 }
 
 async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
@@ -895,7 +906,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
   const raw = urlInput.value.trim();
   const rawUrl = classifyOmniboxInput(raw).url || raw;
   const settings = getSettings();
-  if (homeFetchPending) return;
+  if (homeFetchPending) return false;
 
   showUrlNotice('');
   homeFetchPending = true;
@@ -903,14 +914,24 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
   setGlobalProgress(true, 'กำลังดึงรายการหน้ามังงะจากลิงก์...', 18);
 
   try {
+    const saved = await findSavedChapter(rawUrl);
+    if (saved && !inShelf(saved.series)) throw Error('ตอนนี้อยู่ในชั้นอื่น');
+    if (saved) {
+      setGlobalProgress(false);
+      await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
+      urlInput.value = '';
+      showToast('เปิดตอนเดิมจากคลังแล้ว');
+      return true;
+    }
     const data = await fetchMangaFromUrl(rawUrl, settings.workerUrl);
     if (rawUrl) {
       const prevHist = Array.isArray(getSettings().searchHistory) ? getSettings().searchHistory : [];
       const nextHist = [rawUrl, ...prevHist.filter((u) => u !== rawUrl)].slice(0, 30);
       saveSettings({ searchHistory: nextHist });
     }
-    await openChapterFromImageList(data, appendToSeriesId, readerOptions);
-    urlInput.value = '';
+    const opened = await openChapterFromImageList(data, appendToSeriesId, readerOptions);
+    if (opened) urlInput.value = '';
+    return opened;
   } catch (err) {
     setGlobalProgress(false);
     if (err?.isCorsOrCloudflare) {
@@ -918,6 +939,7 @@ async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
     } else {
       showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4200);
     }
+    return false;
   } finally {
     homeFetchPending = false;
     syncHomeAction();
@@ -1019,6 +1041,24 @@ function initSettingsUI() {
     }
   });
 
+  const autoBackground = document.getElementById('autoBackground');
+  const modeKey = privateSpace ? 'privateAutoBackground' : 'autoBackground';
+  autoBackground.checked = Boolean(s[modeKey]);
+  autoBackground.onchange = () => saveSettings({[modeKey]:autoBackground.checked});
+  const notify = document.getElementById('backgroundNotify');
+  notify.checked = Boolean(s.backgroundNotify);
+  notify.onchange = async () => {
+    saveSettings({backgroundNotify:false});
+    if (!notify.checked) return;
+    notify.checked = false;
+    if (!('Notification' in window)) return showToast('อุปกรณ์นี้ยังรับการแจ้งเตือนไม่ได้ บน iPhone ให้เพิ่มแอปไปที่หน้าจอโฮม');
+    try {
+      if (await Notification.requestPermission() === 'granted') {
+        notify.checked = true;
+        saveSettings({backgroundNotify:true});
+      } else showToast('เปิดสิทธิ์แจ้งเตือนในตั้งค่าของอุปกรณ์เพื่อรับผลเมื่อปิดแอป');
+    } catch { showToast('เปิดสิทธิ์แจ้งเตือนไม่สำเร็จ'); }
+  };
   document.getElementById('setGhToken').value = s.ghToken || '';
   document.getElementById('setGhToken').addEventListener('change', (e) => {
     saveSettings({ ghToken: e.target.value.trim() });
@@ -1102,6 +1142,61 @@ async function refreshStorageInfo() {
   el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
+let lastQuota = null;
+async function fetchQuota(base) {
+  try {
+    const r = await fetch(`${base}/quota`);
+    if (!r.ok) return null;
+    lastQuota = await r.json();
+    return lastQuota;
+  } catch { return null; }
+}
+
+function quotaDetailText(q) {
+  const mins = Math.max(1, Math.round((new Date(q.resetAt) - Date.now()) / 60000));
+  const models = (q.byModel || []).map((m) => `• ${String(m.model).split('/').pop()}: ${m.neurons.toLocaleString()}`).join('\n');
+  return `ใช้ไป ${q.used.toLocaleString()} / ${q.limit.toLocaleString()} neurons (${q.percentUsed}%)\nเหลือ ${q.remaining.toLocaleString()} (${(100 - q.percentUsed).toFixed(1)}%)\n\n${models}\n\nรีเซ็ตอีก ${Math.floor(mins / 60)} ชม. ${mins % 60} นาที (07:00 น.)`;
+}
+
+function showQuotaDialog(q) {
+  document.getElementById('quotaDialog')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'quotaDialog';
+  wrap.className = 'modal-backdrop open';
+  const body = q?.available ? quotaDetailText(q) : 'ยังอ่านโควตาไม่ได้ (ตรวจ Worker URL ในตั้งค่า)';
+  wrap.innerHTML = `<div class="effects-sheet" role="dialog" aria-label="โควตา AI" style="padding:18px;max-width:420px;margin:auto;"><h3 style="margin:0 0 10px;">โควตา Cloudflare AI วันนี้</h3><pre style="white-space:pre-wrap;font:inherit;margin:0 0 14px;"></pre><button type="button" class="btn btn-primary" data-close>ปิด</button></div>`;
+  wrap.querySelector('pre').textContent = body;
+  wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.dataset.close !== undefined) wrap.remove(); });
+  document.body.appendChild(wrap);
+}
+
+async function refreshQuotaChip() {
+  const chip = document.getElementById('quotaChip');
+  if (!chip) return;
+  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+  if (!base) { chip.textContent = 'AI ?'; return; }
+  const q = await fetchQuota(base);
+  if (q?.available) {
+    chip.textContent = q.exhaustedByWorker || q.percentUsed >= 100 ? 'AI หมด' : `AI เหลือ ${(100 - q.percentUsed).toFixed(0)}%`;
+    const day = new Date().toISOString().slice(0, 10);
+    const warnKey = `hanru_quota_warn_${day}`;
+    if (q.percentUsed >= 80 && !localStorage.getItem(warnKey)) {
+      localStorage.setItem(warnKey, '1');
+      showToast(`⚠️ โควตา AI ใช้ไป ${q.percentUsed}% แล้ว เหลือ ${q.remaining.toLocaleString()} neurons — หมดแล้วจะใช้ Google Translate แทน (คุณภาพต่ำกว่า)`, 6000);
+    }
+  } else {
+    chip.textContent = q?.exhaustedByWorker ? 'AI หมด' : 'AI ?';
+  }
+}
+document.getElementById('quotaChip')?.addEventListener('click', async () => {
+  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
+  const q = base ? await fetchQuota(base) : null;
+  await refreshQuotaChip();
+  showQuotaDialog(q);
+});
+setTimeout(refreshQuotaChip, 1500);
+setInterval(refreshQuotaChip, 5 * 60 * 1000);
+
 async function refreshWorkerHealth() {
   const el = document.getElementById('workerHealthStatus');
   if (!el) return;
@@ -1122,9 +1217,26 @@ async function refreshWorkerHealth() {
     const ver = data?.version ? `v${data.version}` : 'Online';
     const quotaOk = data?.aiQuotaAvailable !== false;
     el.className = quotaOk ? 'health-status-pill ok' : 'health-status-pill warn';
-    el.textContent = quotaOk
-      ? `🟢 Edge Worker ${ver} พร้อมใช้งาน 24/7 • AI Quota ปกติ (${(data?.models || []).length || 4} โมเดล)`
-      : `🟡 Edge Worker ${ver} ออนไลน์ (AI Quota กำลังรีเซ็ต — ใช้ GTX สำรองอัตโนมัติ)`;
+    const now = new Date();
+    const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
+    const mins = Math.max(1, Math.round((reset - now) / 60000));
+    const left = `${Math.floor(mins / 60)} ชม. ${mins % 60} นาที`;
+    const resetTxt = `รีเซ็ต 00:00 UTC (07:00 น. เวลาไทย) อีก ${left}`;
+    const est = await getStorageEstimate().catch(() => null);
+    const q = await fetchQuota(workerBase);
+    const pctLine = q?.available
+      ? `  ใช้ไป ${q.used.toLocaleString('th-TH')} / ${q.limit.toLocaleString('th-TH')} neurons (${q.percentUsed}%) • เหลือ ${q.remaining.toLocaleString('th-TH')} (${(100 - q.percentUsed).toFixed(1)}%)\n  ${'█'.repeat(Math.round(q.percentUsed / 10))}${'░'.repeat(10 - Math.round(q.percentUsed / 10))}`
+      : '  (ยังไม่เชื่อมสถิติ Cloudflare จึงไม่ทราบเปอร์เซ็นต์ — ต้องตั้ง CF_API_TOKEN ใน Worker)';
+    el.style.whiteSpace = 'pre-line';
+    el.textContent = [
+      `${quotaOk ? '🟢' : '🟡'} Edge Worker ${ver} ออนไลน์`,
+      `• Cloudflare AI (${(data?.models || []).length || 4} โมเดล): โควตาฟรี 10,000 neurons/วัน — ${quotaOk ? 'ยังใช้ได้ (Cloudflare ไม่เปิดเผยจำนวนที่เหลือ)' : 'หมดแล้ววันนี้ ❌'}`,
+      pctLine,
+      `  ${resetTxt}`,
+      `• Google Translate สำรอง: ไม่มีโควตากำหนด (ไม่ควบคุมเพศ/น้ำเสียง)${quotaOk ? '' : ' ← กำลังใช้อยู่'}`,
+      '• OCR ในเครื่อง (PaddleOCR): ไม่จำกัด',
+      est ? `• พื้นที่เก็บในเบราว์เซอร์: ใช้ ${est.usageMB} / ~${est.quotaMB} MB` : null
+    ].filter(Boolean).join('\n');
   } catch (err) {
     el.className = 'health-status-pill err';
     el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
@@ -1186,7 +1298,7 @@ function syncHomeAction() {
   const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
   const btn = document.getElementById('btnFetchUrl');
   btn.disabled = homeFetchPending || kind === 'empty';
-  btn.textContent = { empty: 'ค้นหา', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
+  btn.textContent = { empty: 'เปิดตอน', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
 
@@ -1357,6 +1469,12 @@ if ('serviceWorker' in navigator) {
     if (hadController) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (swReloading) return;
+        const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
+        const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
+        if (readerOpen || browserOpen || privateSpace) {
+          pendingSwReload = true;
+          return;
+        }
         swReloading = true;
         window.location.reload();
       });
@@ -1376,7 +1494,38 @@ const showProfile=installLibraryTools({
   }
 });
 
+async function prepareHistory() {
+  if (privateSpace) return;
+  const series = (await getAllSeries()).filter(privateSeries);
+  const chapters = (await Promise.all(series.map(s=>getChaptersBySeries(s.id)))).flat();
+  const terms = ['newxtoon', ...series.map(s=>s.title), ...chapters.flatMap(c=>[c.sourceUrl, c.coverUrl])].filter(Boolean);
+  const sensitive = separateHistory(terms);
+  const settings = getSettings();
+  const moved = settings.searchHistory.filter(sensitive);
+  if (moved.length) saveSettings({searchHistory:settings.searchHistory.filter(s=>!sensitive(s)), privateHistory:[...new Set([...(settings.privateHistory || []),...moved])]});
+}
+
+document.getElementById('enterPrivate').onclick = () => changeShelf(true);
+document.getElementById('leavePrivate').onclick = () => changeShelf(false);
+document.getElementById('moveShelf').onclick = async () => {
+  if (!activeModalSeries) return;
+  const s = activeModalSeries;
+  if (privateSpace && !confirm('ย้ายเรื่องนี้ไปแสดงในคลังทั่วไป รวมถึงปกและประวัติอ่านต่อหรือไม่?')) return;
+  await saveSeries({...s,privateShelf:!privateSpace,tone:privateSpace && s.tone==='adult_18' ? 'natural' : s.tone});
+  localStorage.setItem('hanru.shelfRevision',String(Date.now()));
+  changeShelf(false);
+};
+window.addEventListener('storage', e=>{ if(e.key==='hanru.shelfRevision') changeShelf(false); });
+document.getElementById('libraryGlossary').onclick = () => switchTab('glossary');
+document.getElementById('backFromGlossary').onclick = () => switchTab('library');
 async function boot() {
+  if (privateSpace) {
+    for (const id of ['homeToneSelect','modalToneSelect']) document.getElementById(id).add(new Option('18+ · สำหรับผู้ใหญ่','adult_18'));
+    document.getElementById('roomTitle').textContent = 'ชั้นส่วนตัว';
+    document.getElementById('moveShelf').textContent = 'ย้ายไปคลังทั่วไป';
+  }
+  await prepareHistory();
+  initBrowserTabs();
   initSettingsUI();
   navigator.storage?.persist?.().catch(() => {});
   await refreshHomeAndLibrary();
@@ -1392,3 +1541,71 @@ boot();
 // Global safety net: never let a stray error freeze the UI
 window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); e.preventDefault(); });
 window.addEventListener('error', (e) => console.warn('error', e.message));
+
+let pendingBackup = null;
+const backupFile = document.getElementById('backupFile');
+const backupStatus = document.getElementById('restorePreview');
+const confirmRestore = document.getElementById('restoreConfirm');
+document.getElementById('exportLibrary').onclick = async () => {
+  try {
+    const { exportLibrary } = await import('./library-backup.js');
+    const url = URL.createObjectURL(await exportLibrary());
+    const a = document.createElement('a');
+    a.href = url; a.download = 'Hanru-' + new Date().toISOString().slice(0,10) + '.hanru';
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) { backupStatus.textContent = err.message; }
+};
+document.getElementById('importLibrary').onclick = () => backupFile.click();
+backupFile.onchange = async () => {
+  const file = backupFile.files[0];
+  if (!file) return;
+  pendingBackup = null; confirmRestore.hidden = true;
+  try {
+    const { readLibraryBackup, restoreLibrary } = await import('./library-backup.js');
+    const data = await readLibraryBackup(file);
+    const count = await restoreLibrary(data, true);
+    pendingBackup = data;
+    backupStatus.textContent = `เพิ่ม ${count} ตอน · ซ้ำ ${data.chapters.length - count} ตอน · เก็บตอนเดิมไว้`;
+    confirmRestore.hidden = false;
+  } catch (err) { backupStatus.textContent = err.message; }
+  backupFile.value = '';
+};
+confirmRestore.onclick = async () => {
+  if (!pendingBackup || confirmRestore.disabled) return;
+  confirmRestore.disabled = true;
+  try {
+    const { restoreLibrary } = await import('./library-backup.js');
+    const count = await restoreLibrary(pendingBackup);
+    pendingBackup = null; confirmRestore.hidden = true;
+    backupStatus.textContent = `กู้คืนแล้ว ${count} ตอน`;
+    await refreshHomeAndLibrary();
+  } catch (err) { backupStatus.textContent = err.message; }
+  finally { confirmRestore.disabled = false; }
+};
+
+async function openNotificationChapter(id) {
+  const chapter = id && await getChapter(id);
+  if (chapter) {
+    const series = await getSeries(chapter.seriesId);
+    if (inShelf(series)) await readerEditor.openChapter(series,chapter);
+  }
+}
+const pollJobs = () => collectBackground().catch(() => {});
+pollJobs();
+setInterval(pollJobs,20000);
+window.addEventListener('online',pollJobs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollJobs(); });
+window.addEventListener('hanru-job-ended', async e => {
+  const notice = document.getElementById('backgroundNotice');
+  notice.hidden = false;
+  notice.textContent = e.detail.expired ? 'ยังไม่ได้ผลแปลจากคลาวด์ เปิดตอนเพื่อลองใหม่' : e.detail.remaining ? `รับผลแล้ว เหลือ ${e.detail.remaining} หน้า เปิดตอนเพื่อแปลต่อ` : 'แปลเบื้องหลังครบแล้ว';
+  await refreshHomeAndLibrary();
+});
+navigator.serviceWorker?.addEventListener('message', async e => {
+  if (e.data?.type === 'hanru-open') {
+    await pollJobs();
+    await openNotificationChapter(e.data.chapter);
+  }
+});
+const fromNotification = new URL(location.href).searchParams.get('hanruChapter');
+if (fromNotification) pollJobs().then(() => openNotificationChapter(fromNotification));

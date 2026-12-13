@@ -9,7 +9,8 @@ import {
   saveSeries,
   saveChapter
 } from './db.js';
-import { backup, restore, download, importBook } from './books.js';
+import { inShelf, privateSpace } from './private-space.js';
+import { importBook } from './books.js';
 import { fetchMangaFromUrl } from './url-fetcher.js';
 
 const el = (id) => document.getElementById(id);
@@ -35,7 +36,7 @@ async function syncReading(url) {
   )
     throw Error('รูปแบบไฟล์ซิงก์ไม่ถูกต้อง');
   const updates = [];
-  for (const series of await getAllSeries()) {
+  for (const series of (await getAllSeries()).filter(inShelf)) {
     if (series.isDemo) continue;
     for (const ch of await getChaptersBySeries(series.id)) {
       const remote = data.positions[ch.id];
@@ -92,20 +93,6 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     el(id).onchange = () => saveSettings({ [id]: el(id).checked });
   }
   el('favoritesOnly').onchange = refresh;
-  run('saveBackup', async () =>
-    download(await backup(), 'Hanru-' + new Date().toISOString().slice(0, 10) + '.hanru')
-  );
-  run(
-    'loadBackup',
-    async ([file]) => {
-      if (!file || !confirm('เพิ่มคลังจากไฟล์สำรองที่คุณสร้างเอง หากมีรหัสซ้ำจะยกเลิกทั้งหมด ยืนยันหรือไม่?'))
-        return;
-      await restore(file);
-      await refresh();
-      notify('กู้คืนคลังเรียบร้อย');
-    },
-    'change'
-  );
   for (const id of ['bookFile', 'chapterFile'])
     run(
       id,
@@ -173,7 +160,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
       const output = el('dialogResults');
       output.replaceChildren();
       if (!query) return;
-      for (const series of await getAllSeries()) {
+      for (const series of (await getAllSeries()).filter(inShelf)) {
         for (const chapter of await getChaptersBySeries(series.id)) {
           for (const page of await getPagesByChapter(chapter.id)) {
             const hit = page.bubbles.find((b) =>
@@ -192,7 +179,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
               async () => {
                 const savedSeries = await getSeries(series.id);
                 const savedChapter = await getChapter(chapter.id);
-                if (!savedChapter || !savedSeries) {
+                if (!savedChapter || !inShelf(savedSeries)) {
                   output.replaceChildren();
                   return notify('ตอนนี้ถูกลบออกจากคลังแล้ว');
                 }
@@ -215,7 +202,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     output.replaceChildren();
     let errors = 0,
       checked = 0;
-    for (const series of (await getAllSeries()).filter((s) => s.favorite)) {
+    for (const series of (await getAllSeries()).filter((s) => inShelf(s) && s.favorite)) {
       const list = await getChaptersBySeries(series.id);
       const latest = list.find((ch) => ch.sourceUrl);
       if (!latest) continue;
@@ -235,7 +222,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     if (errors) output.append(' · ตรวจไม่ได้ ' + errors + ' เรื่อง');
   }
   run('checkUpdates', checkNew);
-  if (settings.watchFavorites && navigator.onLine && !settings.economy)
+  if (!privateSpace && settings.watchFavorites && navigator.onLine && !settings.economy)
     checkNew().catch(() => notify('ตรวจตอนใหม่ไม่สำเร็จ'));
   return async (series, list) => {
     active = series;

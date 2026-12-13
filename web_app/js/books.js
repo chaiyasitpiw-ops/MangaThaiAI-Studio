@@ -1,3 +1,4 @@
+import { privateSpace } from './private-space.js';
 import { openDB, getPagesByChapter, getSettings } from './db.js';
 import { renderPageToBlob, createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
@@ -36,93 +37,6 @@ async function insert(data) {
       reject(e);
     }
   });
-}
-
-// Length-prefixed metadata followed by raw image blobs, no base64 expansion.
-export async function backup() {
-  const db = await openDB();
-  const tx = db.transaction(tables);
-  const data = { format: 'hanru-1' };
-  await Promise.all(
-    tables.map(
-      (name) =>
-        new Promise((resolve, reject) => {
-          const req = tx.objectStore(name).getAll();
-          req.onsuccess = () => {
-            data[name] = req.result;
-            resolve();
-          };
-          req.onerror = () => reject(req.error);
-        })
-    )
-  );
-  data.series = data.series.filter((s) => !s.isDemo);
-  const seriesIds = new Set(data.series.map((s) => s.id));
-  data.chapters = data.chapters.filter((c) => seriesIds.has(c.seriesId));
-  const ids = new Set(data.chapters.map((c) => c.id));
-  data.pages = data.pages.filter((p) => ids.has(p.chapterId));
-  data.glossary = data.glossary.filter((g) => g.seriesId === '__global__' || seriesIds.has(g.seriesId));
-  const images = [];
-  for (const p of data.pages) {
-    if (p.imageBlob) {
-      images.push(p.imageBlob);
-      p.imageBlob = { size: p.imageBlob.size, type: p.imageBlob.type };
-    }
-  }
-  const meta = new Blob([JSON.stringify(data)]);
-  check(meta.size <= limit, 'ข้อมูลคำแปลและปกหนังสือรวมเกินขนาดไฟล์สำรองที่รองรับ');
-  const header = new DataView(new ArrayBuffer(4));
-  header.setUint32(0, meta.size);
-  return new Blob([header, meta, ...images], { type: 'application/octet-stream' });
-}
-
-export async function restore(file) {
-  const len = new DataView(await file.slice(0, 4).arrayBuffer()).getUint32(0);
-  check(len > 0 && len <= file.size - 4 && len <= limit);
-  let pos = len + 4;
-  const data = JSON.parse(await file.slice(4, pos).text());
-  check(data.format === 'hanru-1');
-  for (const name of tables) {
-    check(Array.isArray(data[name]));
-    for (const row of data[name]) check(typeof row.id === 'string' && /^[\w.-]+$/.test(row.id));
-  }
-  const ids = new Set(data.series.map((s) => s.id));
-  const chapters = new Set(data.chapters.map((c) => c.id));
-  for (const s of data.series)
-    check(
-      typeof s.title === 'string' &&
-        s.id !== '__global__' &&
-        (!s.coverDataUrl || /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(s.coverDataUrl)) &&
-        (!s.corrections ||
-          (Array.isArray(s.corrections) &&
-            s.corrections.every((c) => typeof c.source === 'string' && typeof c.target === 'string')))
-    );
-  for (const g of data.glossary)
-    check(
-      (g.seriesId === '__global__' || ids.has(g.seriesId)) &&
-        typeof g.source === 'string' &&
-        typeof g.target === 'string'
-    );
-  for (const c of data.chapters) {
-    check(ids.has(c.seriesId) && typeof c.title === 'string');
-    for (const link of [c.sourceUrl, c.coverUrl, c.nextChapterUrl, c.prevChapterUrl])
-      check(!link || /^https?:\/\//i.test(link));
-  }
-  for (const p of data.pages) {
-    check(
-      chapters.has(p.chapterId) && Array.isArray(p.bubbles) && (!p.imageUrl || /^https?:\/\//i.test(p.imageUrl))
-    );
-    for (const b of p.bubbles)
-      check(typeof b?.thai === 'string' && (!b.original || typeof b.original === 'string'));
-    if (p.imageBlob) {
-      const { size, type } = p.imageBlob;
-      check(Number.isSafeInteger(size) && size > 0 && pos + size <= file.size);
-      p.imageBlob = file.slice(pos, pos + size, type);
-      pos += size;
-    }
-  }
-  check(pos === file.size);
-  await insert(data);
 }
 
 async function pdfImages(file, progress) {
@@ -204,6 +118,7 @@ export async function importBook(files, title, progress, existing = null) {
     settings = getSettings();
   const series = existing || {
     id: crypto.randomUUID(),
+    privateShelf: privateSpace,
     title,
     coverDataUrl: await createThumbnailDataUrl(images[0]),
     createdAt: now,

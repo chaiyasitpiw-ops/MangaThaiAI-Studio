@@ -17,7 +17,7 @@ import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../we
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
-import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
+import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
 import {
   getImageFetchCandidates,
   markImageHostRouteFailed,
@@ -315,18 +315,46 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
   const prevFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const s = String(url);
-      if (s.includes('duckduckgo.com')) {
+      if (s.includes('lite.duckduckgo.com/lite/')) {
+        const bodyText = String(init?.body || '');
+        if (bodyText.includes('s=10')) {
+          return new Response(
+            '<html><body><table><tr><td><a rel="nofollow" href="https://en.wikipedia.org/wiki/Solo_Page_2" class="result-link">Solo Page 2</a></td></tr><tr><td class="result-snippet">Second page general result</td></tr></table></body></html>',
+            { status: 200, headers: { 'Content-Type': 'text/html' } }
+          );
+        }
         return new Response(
-          '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fcomic.example%2Fmanga%2Fsolo">Solo Web</a><a class="result__snippet">Read Solo Leveling online</a></div>',
+          '<html><body><table>' +
+            '<tr><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad_domain=spam.test" class="result-link">Sponsored Ad</a></td></tr>' +
+            '<tr><td><a rel="nofollow" href="https://comic.example/manga/solo" class="result-link">Solo Web</a></td></tr><tr><td class="result-snippet">General web result for solo</td></tr>' +
+            '<tr><td><a rel="nofollow" href="https://th.wikipedia.org/wiki/Solo" class="result-link">Wikipedia Solo</a></td></tr><tr><td class="result-snippet">Encyclopedia entry</td></tr>' +
+          '</table>' +
+          '<form class="next_form" action="/lite/" method="post"><input type="hidden" name="q" value="solo"><input type="hidden" name="s" value="10"><input type="hidden" name="dc" value="11"><input type="hidden" name="vqd" value="v123"></form>' +
+          '</body></html>',
           { status: 200, headers: { 'Content-Type': 'text/html' } }
         );
       }
-      if (s.includes('api.mangadex.org/manga')) {
+      if (s.includes('suggestqueries.google.com/complete/search')) {
+        if (s.includes('q=fallback')) {
+          return new Response('err', { status: 503 });
+        }
         return new Response(
-          JSON.stringify({ data: [{ id: '11111111-1111-1111-1111-111111111111', attributes: { title: { en: 'Solo Leveling' }, description: { en: 'Dungeon hunter story' } } }] }),
+          JSON.stringify(['solo', ['solo leveling', 'solo travel']]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (s.includes('duckduckgo.com/ac/')) {
+        return new Response(
+          JSON.stringify(['fallback', ['fallback ddg suggestion']]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (s === 'https://comic.example/single/1') {
+        return new Response(
+          '<!doctype html><html><head><title>Photo 1</title><link rel="next" href="/single/2"></head><body><main><a href="/single/2"><img src="/img/001.jpg" width="900" height="1200"></a></main></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
         );
       }
       if (s === 'https://comic.example/') {
@@ -341,7 +369,26 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     const searchData = await (await worker.fetch(new Request('https://example.org/search?q=solo'), {})).json();
     assert.equal(searchData.status, 'ok');
     assert.equal(searchData.results[0].url, 'https://comic.example/manga/solo');
-    assert.ok(searchData.results.some((r) => r.source === 'mangadex' && r.url.includes('11111111')));
+    assert.equal(searchData.results.some((r) => r.url.includes('y.js')), false);
+    assert.equal(searchData.results.some((r) => r.source === 'mangadex'), false);
+    assert.ok(searchData.nextCursor, 'Expected nextCursor for pagination');
+
+    const searchPage2 = await (await worker.fetch(new Request('https://example.org/search?q=solo&cursor=' + encodeURIComponent(searchData.nextCursor)), {})).json();
+    assert.equal(searchPage2.status, 'ok');
+    assert.equal(searchPage2.results[0].url, 'https://en.wikipedia.org/wiki/Solo_Page_2');
+
+    const suggestData = await (await worker.fetch(new Request('https://example.org/suggest?q=solo'), {})).json();
+    assert.equal(suggestData.query, 'solo');
+    assert.ok(Array.isArray(suggestData.suggestions) && suggestData.suggestions[0] === 'solo leveling' && suggestData.suggestions.includes('solo travel'));
+
+    const suggestFallbackData = await (await worker.fetch(new Request('https://example.org/suggest?q=fallback'), {})).json();
+    assert.equal(suggestFallbackData.query, 'fallback');
+    assert.ok(Array.isArray(suggestFallbackData.suggestions) && suggestFallbackData.suggestions.includes('fallback ddg suggestion'));
+
+    const extractSingle = await (await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('https://comic.example/single/1')), {})).json();
+    assert.equal(extractSingle.images[0], 'https://comic.example/img/001.jpg');
+    assert.equal(extractSingle.nextPageUrl, 'https://comic.example/single/2');
+    assert.equal(extractSingle.isSingleImagePage, true);
 
     const browseRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://comic.example/')), {});
     assert.equal(browseRes.status, 200);
@@ -350,19 +397,105 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.ok(browseHtml.includes('data-mangax-bridge="1"'));
     assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
     assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
-    assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('hasReaderScopes'), 'Expected v7.0 strict isChapterPage bridge');
+    assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('mangax:pickMode'), 'Expected v8.1 bridge script');
+    assert.ok(
+      browseHtml.includes('mangax:collectForTranslate') &&
+      browseHtml.includes('mangax:applyImage') &&
+      browseHtml.includes('mangax:applyTexts') &&
+      browseHtml.includes('mangax:setTranslateView'),
+      'Expected v8.6 in-page translate bridge'
+    );
+
+    const googleHomeRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/')), {});
+    assert.equal(googleHomeRes.status, 200);
+    const googleHomeHtml = await googleHomeRes.text();
+    assert.equal(googleHomeHtml.includes('เว็บนี้ติดระบบป้องกัน'), false);
+    assert.ok(googleHomeHtml.includes('<title>Google</title>') && googleHomeHtml.includes('id="hxSearchForm"') && googleHomeHtml.includes('data-mangax-bridge="1"'));
+
+    const googleSearchRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/search?q=solo')), {});
+    assert.equal(googleSearchRes.status, 200);
+    const googleSearchHtml = await googleSearchRes.text();
+    assert.equal(googleSearchHtml.includes('เว็บนี้ติดระบบป้องกัน'), false);
+    assert.ok(googleSearchHtml.includes('https://comic.example/manga/solo'));
+
+    assert.deepEqual(parseSearchEngineNavUrl('https://www.google.com/'), { kind: 'home' });
+    assert.deepEqual(parseSearchEngineNavUrl('https://www.google.co.th/search?q=pantip'), { kind: 'search', query: 'pantip' });
+    assert.equal(parseSearchEngineNavUrl('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49'), null);
+
+    // Popunder/ad script + meta-refresh stripping (while keeping reader data scripts intact)
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://adtrap.example/ch/1')) {
+        return new Response(
+          '<!doctype html><html><head><title>AdTrap Ch 1</title>' +
+            '<meta http-equiv="refresh" content="0;url=https://evil.example">' +
+            '</head><body>' +
+            '<div class="reading-content"><img src="https://adtrap.example/01.jpg"></div>' +
+            '<script>var pages = [{"page_image":"https://adtrap.example/01.jpg"}];</script>' +
+            '<script src="https://js.juicyads.com/jp.php?c=1"></script>' +
+            '<script src="https://poweredby.jads.co/js/jads.js"></script>' +
+            '<script>var POPUNDER_KEY="k";function launchPopUnder(){window.open("https://massive-hall.com/ad","_blank");}</script>' +
+            '</body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const adTrapRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://adtrap.example/ch/1')), {});
+    assert.equal(adTrapRes.status, 200);
+    const adTrapHtml = await adTrapRes.text();
+    assert.equal(/http-equiv\s*=\s*["']?refresh/i.test(adTrapHtml), false, 'meta refresh should be stripped');
+    assert.equal(adTrapHtml.includes('js.juicyads.com'), false, 'juicyads external script should be stripped');
+    assert.equal(adTrapHtml.includes('poweredby.jads.co'), false, 'jads.co external script should be stripped');
+    assert.equal(adTrapHtml.includes('POPUNDER_KEY'), false, 'inline popunder script should be stripped');
+    assert.equal(adTrapHtml.includes('massive-hall.com'), false, 'popunder payload should be stripped');
+    assert.ok(adTrapHtml.includes('var pages = ['), 'reader pages script must remain intact');
+    assert.ok(adTrapHtml.includes('sameSiteHost') && adTrapHtml.includes('AD_HOST_RE'), 'bridge script should include popunder guards');
+
+    // Web page text fast GTX batch path (webPageText: true, zero AI quota consumption)
+    let gtxCalled = 0;
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('translate.googleapis.com/translate_a/single')) {
+        gtxCalled += 1;
+        const decoded = decodeURIComponent(s);
+        let th = 'ตอนที่ 49\n[[[B]]]\nถัดไป';
+        if (!decoded.includes('[[[B]]]')) {
+          if (decoded.includes('Siguiente')) th = 'ถัดไป';
+          else if (decoded.includes('Capítulo')) th = 'ตอนที่ 49';
+        }
+        return new Response(
+          JSON.stringify([[[th, decoded, null, null, 1]]]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const webTxRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['Capítulo 49', 'Siguiente'], sl: 'es', tl: 'th', webPageText: true })
+    }), {
+      AI: {
+        run: async () => { throw new Error('AI must not be called when webPageText is true'); }
+      }
+    });
+    assert.equal(webTxRes.status, 200);
+    const webTxData = await webTxRes.json();
+    assert.equal(webTxData.model, 'gtx-web');
+    assert.deepEqual(webTxData.translations, ['ตอนที่ 49', 'ถัดไป']);
+    assert.ok(gtxCalled >= 1, 'Expected GTX endpoint to be called for webPageText batch');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v7.0.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.6.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '7.5.0');
+  assert.equal(health.version, '8.6.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -520,6 +653,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(isValidTranslatedBubble({ original: '안녕', thai: 'สวัสดี 안녕' }), false);
   assert.equal(isValidTranslatedBubble({ original: 'What are you doing?', thai: 'What are you doing?' }), false);
   assert.equal(isValidTranslatedBubble({ original: 'Hi', thai: '' }), false);
+  assert.equal(isValidTranslatedBubble({ original: 'RUN', thai: 'RUN' }), false);
 
   // 11e. Worker /extract title grouping (Asura vs Fixture) + /translate English scanlation suppression
   const prevFetch = globalThis.fetch;
@@ -557,7 +691,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.deepEqual((await enWmSuppressed.json()).translations, ['- บทที่ 343 -', '']);
 }
 
-// 11b. v7.5.0 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
+// 11b. v7.5.1 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
 {
   const promptsByTone = {};
   for (const tone of ['fantasy', 'polite', 'comedy', undefined]) {
@@ -807,7 +941,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.deepEqual(tiltedOut.map((l) => l.text), ['LEVEL UP']);
 }
 
-// 15. v7.5.0 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
+// 15. v7.5.1 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
 {
   const expectedTones = ['natural', 'shonen', 'fantasy', 'shojo', 'comedy', 'seinen', 'polite', 'adult_18'];
   assert.deepEqual(Object.keys(TONE_PRESETS), expectedTones);
@@ -844,10 +978,74 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.equal(indexHtml.includes(requiredId), true, `Expected ${requiredId} to exist in index.html`);
   }
   for (const toneKey of expectedTones) {
-    assert.equal(indexHtml.includes(`value="${toneKey}"`), true, `Expected tone option "${toneKey}" in index.html`);
+    assert.equal(indexHtml.includes(`value="${toneKey}"`), toneKey !== 'adult_18', `Unexpected public visibility for tone "${toneKey}"`);
   }
 }
 
-console.log('PASS: all v7.5.0 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 16. v8.2.0 SubManhwa MMR extraction, Spanish (es) OCR/validation, and /serie/<slug>/<num> classification
+{
+  assert.equal(
+    inferLangFromUrl('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49', 'auto', 'Uso mi Cuerpo para Trabajar Capítulo 49 en Español'),
+    'es'
+  );
+  assert.equal(cleanAndValidateOcrText('¡Sí!'), '¡Sí!');
+  assert.equal(cleanAndValidateOcrText('¡¿Qué estás haciendo?!'), '¡¿Qué estás haciendo?!');
+  assert.equal(
+    classifyOmniboxInput('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49').kind,
+    'chapter'
+  );
+  assert.equal(
+    classifyOmniboxInput('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar').kind,
+    'browse'
+  );
+
+  const esOcrLines = filterOcrLines([
+    { x0: 120, y0: 200, x1: 300, y1: 245, text: '¿Qué pasa?', conf: 0.92, inBubble: true },
+    { x0: 120, y0: 270, x1: 200, y1: 310, text: '¡Sí!', conf: 0.88, inBubble: true },
+    { x0: 120, y0: 400, x1: 360, y1: 430, text: 'SubManhwa.com', conf: 0.95, inBubble: false }
+  ], 720, 1200, 'es');
+  assert.deepEqual(esOcrLines.map((l) => l.text), ['¿Qué pasa?', '¡Sí!']);
+
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s === 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/48') {
+        return new Response(
+          '<!doctype html><html><head><title>Uso mi Cuerpo para Trabajar Capítulo 48 en Español | SubManhwa</title></head><body>' +
+            '<a class="rd-scan" href="/scan/20"><img src="https://media3.submanhwa.net/avatar.webp"></a>' +
+            '<div class="rd-viewer viewer-cnt"><div class="rd-main"><div id="all">' +
+              '<img class="img-responsive" src="https://media3.submanhwa.net/p1.jpg">' +
+              '<img class="img-responsive" src="https://media3.submanhwa.net/p2.jpg">' +
+              '<div class="rd-sb"><a class="rd-sb-head" href="/scan/20"><span class="rd-sb-av"><img src="https://media3.submanhwa.net/avatar2.webp"></span></a></div>' +
+            '</div></div></div>' +
+            '<a class="rd-end-btn" href="/serie/uso-mi-cuerpo-para-trabajar/47"><small>← Anterior</small><b>Capítulo 47</b></a>' +
+            '<a class="rd-end-btn next" href="/serie/uso-mi-cuerpo-para-trabajar/49"><small>Siguiente →</small><b>Capítulo 49</b></a>' +
+          '</body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      throw new Error('Unexpected fetch: ' + s);
+    };
+
+    const subRes = await (await worker.fetch(
+      new Request('https://example.org/extract?url=' + encodeURIComponent('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/48')),
+      {}
+    )).json();
+    assert.equal(subRes.seriesTitle, 'Uso mi Cuerpo para Trabajar');
+    assert.equal(subRes.title, 'Uso mi Cuerpo para Trabajar Capítulo 48');
+    assert.deepEqual(subRes.images, [
+      'https://media3.submanhwa.net/p1.jpg',
+      'https://media3.submanhwa.net/p2.jpg'
+    ]);
+    assert.equal(subRes.nextChapterUrl, 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49');
+    assert.equal(subRes.prevChapterUrl, 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/47');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
+
 
 

@@ -1,0 +1,209 @@
+import { GH_REPO } from './cloud-actions.js';
+import { openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
+import { createCloudPagePlan, CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
+
+const prefix = 'hanru.background.';
+const base = 'https://api.github.com/repos/' + GH_REPO;
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+const decodeUrl = s => bytes(s.replace(/-/g, '+').replace(/_/g, '/'));
+const headers = token => ({ Authorization: 'Bearer '+token, Accept:'application/vnd.github+json' });
+export function pendingJob(chapterId) {
+  try { return JSON.parse(localStorage.getItem(prefix + chapterId)); } catch { return null; }
+}
+async function dispatch(name, inputs, token) {
+  const r = await fetch(base+'/actions/workflows/'+name+'/dispatches', {
+    method:'POST', signal:AbortSignal.timeout(30000), headers:headers(token), body:JSON.stringify({ref:'main',inputs})
+  });
+  if (!r.ok) throw Object.assign(Error('ส่งงานไม่สำเร็จ ('+r.status+') ตรวจสิทธิ์ Actions ของ GitHub Token'), {status:r.status});
+}
+async function readResult(path, token) {
+  const r = await fetch(base+'/contents/'+path+'?ref=results', {cache:'no-store',signal:AbortSignal.timeout(30000),headers:{...headers(token),Accept:'application/vnd.github.raw+json'}});
+  if (r.status === 404) return null;
+  if (!r.ok) throw Error('รับผลไม่สำเร็จ ('+r.status+')');
+  return r.json();
+}
+async function devicePush(prompt = false) {
+  if (!('PushManager' in window) || !('Notification' in window) || !('serviceWorker' in navigator)) throw Error('อุปกรณ์นี้ยังรับ Push ไม่ได้ บน iPhone ให้เพิ่ม Hanru ไปที่หน้าจอโฮมก่อน');
+  if (Notification.permission !== 'granted' && (!prompt || await Notification.requestPermission() !== 'granted')) throw Error('ยังไม่ได้อนุญาตการแจ้งเตือน');
+  let timer;
+  const reg = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_,reject)=>{ timer=setTimeout(()=>reject(Error('ยังลงทะเบียนการแจ้งเตือนไม่สำเร็จ')),15000); })
+  ]).finally(()=>clearTimeout(timer));
+  let key = JSON.parse(localStorage.getItem('hanru.devicePushKey') || 'null');
+  if (!key) {
+    const pair = await crypto.subtle.generateKey({name:'ECDSA', namedCurve:'P-256'},true,['sign','verify']);
+    key = await crypto.subtle.exportKey('jwk',pair.privateKey);
+    localStorage.setItem('hanru.devicePushKey',JSON.stringify(key));
+  }
+  const appKey = Uint8Array.of(4,...decodeUrl(key.x),...decodeUrl(key.y));
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:appKey});
+  return {subscription:sub.toJSON(),d:key.d};
+}
+async function sealNotification(channel, device) {
+  const pub = await crypto.subtle.importKey('spki',bytes(channel.key),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+  const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(device)));
+  const wrapped = await crypto.subtle.encrypt({name:'RSA-OAEP'},pub,await crypto.subtle.exportKey('raw',key));
+  return JSON.stringify({key:b64(wrapped),iv:b64(iv),data:b64(encrypted)});
+}
+function saveTicket(ticket) {
+  localStorage.setItem(prefix + ticket.chapterId, JSON.stringify(ticket));
+}
+function chapterLock(id, fn) {
+  return navigator.locks ? navigator.locks.request('hanru-background-'+id, fn) : fn();
+}
+export function backgroundStatus(ticket) {
+  if (!ticket) return 'แปลเบื้องหลัง';
+  if (ticket.phase === 'channel' || ticket.phase === 'new') return 'กำลังเตรียมส่งงาน';
+  if (ticket.phase === 'sending') return 'กำลังยืนยันการส่งงาน';
+  return 'กำลังแปลเบื้องหลัง';
+}
+
+// Persist each transition before a network request. A new client resumes the same job ID.
+async function advance(ticket, token, devicePromise, status) {
+  let device;
+  if (ticket.notify && ['new', 'channel'].includes(ticket.phase)) {
+    try { device = await (devicePromise || devicePush()); }
+    catch (err) {
+      ticket.notify = false;
+      ticket.notice = 'งานนี้จะไม่มีแจ้งเตือน · ' + err.message;
+      saveTicket(ticket);
+      status(ticket.notice);
+    }
+  }
+  if (ticket.phase === 'new' && device) {
+    ticket.phase = 'channel';
+    ticket.channelAt = Date.now();
+    saveTicket(ticket);
+    await dispatch('hanru_notify.yml',{job_id:ticket.id},token);
+  }
+  if (ticket.phase === 'channel' && device) {
+    const channel = await readResult('channels/'+ticket.id+'.json',token);
+    if (!channel && Date.now()-ticket.channelAt < 300000) {
+      status('กำลังเตรียมการแจ้งเตือน · เปิด Hanru ไว้จนขึ้นว่าส่งงานแล้ว');
+      return;
+    }
+    if (channel) ticket.box = await sealNotification(channel, {...device,chapterId:ticket.chapterId});
+    else ticket.notice = 'ช่องแจ้งเตือนยังไม่พร้อม งานนี้จะแสดงผลในแอป';
+  }
+  // An interrupted POST may already have succeeded. Give its receipt time to arrive.
+  if (ticket.phase === 'sending' && Date.now()-ticket.sentAt < 180000) return;
+  ticket.phase = 'sending';
+  ticket.sentAt = Date.now();
+  saveTicket(ticket);
+  await dispatch('translate_chapter.yml', {
+    job_id:ticket.id, images:JSON.stringify(ticket.images),lang:ticket.lang,
+    referer:ticket.referer,push_box:ticket.box || ''
+  },token);
+  ticket.phase = 'submitted';
+  delete ticket.box;
+  delete ticket.images;
+  delete ticket.referer;
+  saveTicket(ticket);
+  status('ส่งงานแล้ว · ปิดแอปได้' + (ticket.notice ? ' · '+ticket.notice : ''));
+}
+
+async function submitBackground(chapter, lang, notify, devicePromise, status) {
+  const token = getSettings().ghToken;
+  if (!token) throw Error('เพิ่ม GitHub Token ที่ตั้งค่าเพื่อใช้การแปลเบื้องหลัง');
+  if (pendingJob(chapter.id)) throw Error('ตอนนี้มีงานเบื้องหลังอยู่แล้ว');
+  const todo = (await getPagesByChapter(chapter.id)).filter(p=>!p.translated);
+  if (!todo.length) throw Error('ตอนนี้แปลครบแล้ว');
+  if (todo.some(p=>!p.imageUrl)) throw Error('แปลเบื้องหลังได้เฉพาะตอนที่มีลิงก์ภาพ');
+  const ticket = {id:'j'+crypto.randomUUID(),chapterId:chapter.id,created:Date.now(),
+    phase:'new',notify,lang,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
+    pages:todo.map(p=>({id:p.id,index:p.index,updatedAt:p.updatedAt}))};
+  saveTicket(ticket);
+  try { await advance(ticket,token,devicePromise,status); }
+  catch (err) {
+    if ([400,401,403,404,422].includes(err.status)) localStorage.removeItem(prefix+chapter.id);
+    throw err;
+  }
+}
+async function mergeResult(ticket,result) {
+  if (result.job !== ticket.id) throw Error('เลขงานไม่ตรงกัน');
+  const db = await openDB();
+  const plan = createCloudPagePlan(ticket.pages,result);
+  return new Promise((resolve,reject)=>{
+    const tx = db.transaction(['pages','chapters'],'readwrite');
+    const pages = tx.objectStore('pages');
+    const chs = tx.objectStore('chapters');
+    const all = pages.index('chapterId').getAll(ticket.chapterId);
+    all.onsuccess = () => {
+      const byId = new Map(all.result.map(p=>[p.id,p]));
+      for (const entry of plan) {
+        const p = byId.get(entry.page.id);
+        if (!p || p.translated || p.updatedAt !== entry.page.updatedAt) continue;
+        const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
+        const partial = raw.length === 1 && raw[0].ok === false && Array.isArray(raw[0].missing) && raw[0].missing.length && Array.isArray(raw[0].bubbles) ? raw[0] : null;
+        if (!entry.bubbles && !partial) continue;
+        const bubbles = [...(entry.bubbles || partial.bubbles)];
+        const missing = [...(partial?.missing || [])];
+        const overlaps = (a,b) => a.xmin < b.xmax && a.xmax > b.xmin && a.ymin < b.ymax && a.ymax > b.ymin;
+        for (const prior of p.translationDraft?.missing || []) {
+          if (![...bubbles,...missing].some(b => overlaps(b,prior) && b.original === prior.original)) missing.push(prior);
+        }
+        for (const saved of (p.translationDraft?.ready || []).filter(isValidTranslatedBubble)) {
+          const i = bubbles.findIndex(b=>b.original && b.original === saved.original && b.ymin < saved.ymax && b.ymax > saved.ymin);
+          if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
+        }
+        const draft = missing.length ? {version:'github_cloud',ready:bubbles,missing,watermarks:partial?.watermarks || entry.watermarks || []} : null;
+        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',updatedAt:Date.now()});
+        pages.put(p);
+      }
+      const ch = chs.get(ticket.chapterId);
+      ch.onsuccess = () => { if(ch.result) chs.put({...ch.result,translatedCount:all.result.filter(p=>p.translated).length,updatedAt:Date.now()}); };
+    };
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+let polling = false;
+export async function collectBackground() {
+  if (polling || !navigator.onLine) return;
+  polling=true;
+  try {
+    const token=getSettings().ghToken;
+    if (!token) return;
+    for (const key of Object.keys(localStorage).filter(k=>k.startsWith(prefix))) {
+      const chapterId = key.slice(prefix.length);
+      try {
+        await chapterLock(chapterId, async () => {
+          const t = pendingJob(chapterId);
+          if (!t) return;
+          const expired = Date.now()-t.created > 2*3600000;
+          let result = null;
+          if (!['new','channel'].includes(t.phase)) result = await readResult('results/'+t.id+'.json',token);
+          if (!result && !expired) {
+            if (['new','channel','sending'].includes(t.phase)) {
+              await advance(t,token,null,() => {});
+              window.dispatchEvent(new CustomEvent('hanru-job-status',{detail:{chapterId}}));
+            }
+            return;
+          }
+          if (result) await mergeResult(t,result);
+          const remaining = (await getPagesByChapter(chapterId)).filter(p=>!p.translated).length;
+          setChapterQueue(chapterId, remaining ? {reason:'retry',until:Date.now()+30000} : null);
+          localStorage.removeItem(key);
+          window.dispatchEvent(new CustomEvent('hanru-job-ended',{detail:{chapterId,remaining,expired:!result}}));
+        });
+      } catch (err) {
+        if ([400,401,403,404,422].includes(err.status)) {
+          localStorage.removeItem(key);
+          window.dispatchEvent(new CustomEvent('hanru-job-ended',{detail:{chapterId,expired:true}}));
+        }
+      }
+    }
+  } finally { polling=false; }
+}
+
+export function startBackground(chapter, pages, lang, notify, status) {
+  // Request OS permission during the tap, before the cross-tab lock callback.
+  const device = notify ? devicePush(true) : Promise.resolve(null);
+  device.catch(() => {});
+  const submit = () => submitBackground(chapter, lang, notify, device, status);
+  return chapterLock(chapter.id, submit);
+}

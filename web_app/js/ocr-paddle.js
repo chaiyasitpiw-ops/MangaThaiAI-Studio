@@ -39,6 +39,17 @@ export const OCR_MODEL_REGISTRY = {
       'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/en_PP-OCRv4_rec/dict.txt'
     ]
   },
+  es: {
+    label: 'Spanish / Latin (PP-OCRv5)',
+    recUrls: [
+      'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/rec.onnx',
+      'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/latin_PP-OCRv3_rec/model.onnx'
+    ],
+    dictUrls: [
+      'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/dict.txt',
+      'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/latin_PP-OCRv3_rec/dict.txt'
+    ]
+  },
   jp: {
     label: 'Japanese (PP-OCRv3)',
     recUrls: [
@@ -69,15 +80,15 @@ export const OCR_MODEL_REGISTRY = {
 };
 
 const WATERMARK_RE =
-  /^(?:(?:ca|a|e|[a-z]{1,2})?toon\d*|tr[o0]n\d*|(?:뉴|노|유)?[에엑]스?[툰트분문토톤]|(?:newxtoon|newtoki|manatoki|blacktoon|toonkor|booktoki|marumaru|asura|reaper|flame|luminous|mangadex).*|(?:뉴|마나|북)토끼.*)$/i;
+  /^(?:(?:ca|a|e|[a-z]{1,2})?toon\d*|tr[o0]n\d*|(?:뉴|노|유)?[에엑]스?[툰트분문토톤]|(?:newxtoon|newtoki|manatoki|blacktoon|toonkor|booktoki|marumaru|asura|reaper|flame|luminous|mangadex|submanhwa).*|(?:뉴|마나|북)토끼.*)$/i;
 const WATERMARK_ANYWHERE_RES = [
   /(?:[가기]장\s*[빠받][른를]|[가기]장[빠받][른를]).{0,14}(?:웹툰|미리보기|의문|일론|만화|[토로도][끼기])/i,
   /(?:웹툰\s*미리보기|미리보기\s*(?:뉴|마나|북|구|누|노)?\s*[토로도][끼기])/i,
   /(?:구?글|구을|글)\s*(?:검색|겸색|겸)\s*(?:뉴|마나|북)?[토로도]?[끼기]?/i,
   /(?:검색\s*뉴|뉴\s*토끼|마나\s*토끼|북\s*토끼|밤\s*토끼|[뉴노누마북밤구][토로도][끼기])/i,
-  /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan)\d*/i,
+  /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan|submanhwa)\d*/i,
   /(?:호두코믹스|펀비|아지툰|늑대닷컴|툰코|블랙툰|조아툰|오케이툰|카피툰|마루마루|와우코믹스|뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰)/i,
-  /(?:asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|luminous\s*scans?|void\s*scans?|hive\s*toons?|rizz\s*fables?|manhuaplus|discord\.gg\/\S+|read\s+(?:only\s+)?(?:at|on)\s+[a-z0-9.-]+)/i
+  /(?:asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|luminous\s*scans?|void\s*scans?|hive\s*toons?|rizz\s*fables?|manhuaplus|submanhwa(?:\.(?:com|net))?|discord\.gg\/\S+|(?:read|leer)\s+(?:only\s+|solo\s+)?(?:at|on|en)\s+[a-z0-9.-]+)/i
 ];
 const WATERMARK_CORNER_FRAGMENT_RE =
   /^(?:가장빠른|기장빠른|기장받를|미리보기|일론|웹툰|구?글검색|구을검색|글검색|구글겸|겸색|검색뉴|검색|로끼|구로끼|토끼|뉴토|뉴토끼|마나토끼|북토끼)$/i;
@@ -89,7 +100,10 @@ const SHORT_VALID_WORDS_EN = new Set([
   'hey', 'run', 'die', 'now', 'you', 'wow', 'ugh', 'huh', 'hmm', 'oof', 'yay',
   'to', 'of', 'in', 'on', 'is', 'it', 'at', 'by', 'we', 'he', 'me', 'my',
   'us', 'up', 'so', 'do', 'be', 'as', 'or', 'if', 'an', 'am', 'eh', 'ow',
-  'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr'
+  'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'se',
+  'lo', 'la', 'un', 'en', 'de', 'es', 'ni', 'su', 'al', 've', 'va', 'ir',
+  'di', 'vi'
 ]);
 
 // ─── RUNTIME SINGLETONS (lazy-initialized inside browser only) ───────────────
@@ -149,14 +163,14 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
 
   for (const url of urls) {
     try {
-      if (memoryModelCache.has(url)) {
+      if (kind === 'text' && memoryModelCache.has(url)) {
         return memoryModelCache.get(url);
       }
       if (cache) {
         const hit = await cache.match(url);
         if (hit && hit.ok) {
           const val = kind === 'text' ? await hit.text() : await hit.arrayBuffer();
-          memoryModelCache.set(url, val);
+          if (kind === 'text') memoryModelCache.set(url, val);
           return val;
         }
       }
@@ -185,13 +199,20 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
       if (cache) {
         try { await cache.put(cacheKey, clone); } catch {}
       }
-      memoryModelCache.set(cacheKey, val);
+      if (kind === 'text') memoryModelCache.set(cacheKey, val);
       return val;
     } catch (err) {
       lastErr = err;
     }
   }
   throw lastErr || new Error('ดาวน์โหลดโมเดล OCR ไม่สำเร็จ');
+}
+
+function disposeTensorMap(map) {
+  if (!map || typeof map !== 'object') return;
+  for (const t of Object.values(map)) {
+    try { t?.dispose?.(); } catch {}
+  }
 }
 
 async function getDetSession(onProgress, workerUrl = '') {
@@ -237,15 +258,24 @@ async function getRecSession(langKey, onProgress, workerUrl = '') {
     // Probe input height (48 vs 32) and output vocab dimension
     let recH = 48;
     let recClasses = 0;
+    let probe = null;
+    let out = null;
     try {
-      const probe = new ort.Tensor('float32', new Float32Array(3 * 48 * 64), [1, 3, 48, 64]);
-      const out = await sess.run({ [sess.inputNames[0]]: probe });
+      probe = new ort.Tensor('float32', new Float32Array(3 * 48 * 64), [1, 3, 48, 64]);
+      out = await sess.run({ [sess.inputNames[0]]: probe });
       recClasses = out[sess.outputNames[0]].dims[2];
     } catch {
+      probe?.dispose?.();
+      disposeTensorMap(out);
+      probe = null;
+      out = null;
       recH = 32;
-      const probe = new ort.Tensor('float32', new Float32Array(3 * 32 * 64), [1, 3, 32, 64]);
-      const out = await sess.run({ [sess.inputNames[0]]: probe });
+      probe = new ort.Tensor('float32', new Float32Array(3 * 32 * 64), [1, 3, 32, 64]);
+      out = await sess.run({ [sess.inputNames[0]]: probe });
       recClasses = out[sess.outputNames[0]].dims[2];
+    } finally {
+      try { probe?.dispose?.(); } catch {}
+      disposeTensorMap(out);
     }
 
     const chars = [''].concat(dictLines);
@@ -305,7 +335,7 @@ export async function clearOcrModelCache() {
 
 // ─── TEXT NORMALIZATION, WATERMARK & NOISE FILTERING (PURE) ──────────────────
 
-function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
+export function isWatermarkText(text, pos = null, imgW = 720, imgH = 2500) {
   const clean = String(text || '').trim();
   const compact = clean.replace(/\s+/g, '');
   if (!compact) return false;
@@ -540,7 +570,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     // Must contain at least one letter, CJK/Hangul/Kana character, or multi-digit stat
     const cjkChars = text.match(/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/g) || [];
     const cyrillicChars = text.match(/[\u0400-\u04FF]/g) || [];
-    const latinChars = text.match(/[a-zA-Z]/g) || [];
+    const latinChars = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
     const digits = text.match(/\d/g) || [];
     const alnumCount = cjkChars.length + cyrillicChars.length + latinChars.length + digits.length;
 
@@ -559,7 +589,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     if (inBubble && conf < 0.55) continue;
 
     // Reject noisy symbol strings (e.g. "×…", "dedd" at low conf handled above, or pure junk symbols)
-    const nonSpaceLen = text.replace(/\s/g, '').length;
+    const nonSpaceLen = text.replace(/[\s¡¿]/g, '').length;
     if (nonSpaceLen > 0 && alnumCount / nonSpaceLen < 0.35 && cjkChars.length === 0) continue;
 
     const orientedH = Number(line.obbH || lineH);
@@ -567,7 +597,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     const isBracketedTag = /^<[^<>]{2,18}>$|^\[[^\[\]]{2,24}\]$/.test(text) && conf >= 0.85;
     const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
     const words = text.split(/\s+/).filter(Boolean);
-    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()]/g, '').length;
+    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '').length;
 
     // Oversized non-bubble graphic/logo guards (giant stylized letters / title splash art)
     if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
@@ -580,7 +610,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
       if (latinChars.length === 1) continue;
       if (isCjkLang && !inBubble && !isOrientedUiTag && !isBracketedTag && latinChars.length <= 6 && !/\s/.test(text)) continue;
 
-      const cleanAlpha = text.replace(/[^a-zA-Z]/g, '');
+      const cleanAlpha = text.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
       const cleanAlphaLower = cleanAlpha.toLowerCase();
       if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(cleanAlphaLower)) {
         continue;
@@ -602,12 +632,12 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
           }
           if (
             latinChars.length >= 3 &&
-            !/[aeiouy]/i.test(text) &&
+            !/[aeiouyáéíóúü]/i.test(text) &&
             !/^(?:sh+h*|h+m+|z+z+|tsk|tch|gr+r*|br+r*|ps+h*|pff+t*|mm+m*|ngh+|ffs|wtf|omg|lv|hp|mp|sp|exp|npc|pvp|rpg|sfx|mr|ms|mrs|dr|vs|tv|pc|vr|id|pm|am)$/i.test(cleanAlphaLower)
           ) {
             continue;
           }
-          if (/[a-z][A-Z]/.test(cleanAlpha)) continue;
+          if (/[a-z\u00DF-\u00F6\u00F8-\u00FF][A-Z\u00C0-\u00D6\u00D8-\u00DE]/.test(cleanAlpha)) continue;
           if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(cleanAlpha) && !/([a-z])\1\1/i.test(cleanAlpha)) {
             continue;
           }
@@ -1385,6 +1415,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const hB = line.y1 - line.y0;
       const vertOverlap = Math.min(g.y1, line.y1) - Math.max(g.y0, line.y0);
       const horizGap = line.x0 - g.x1;
+      if (g.lines.some(l => l.isSmallSfx) || line.isSmallSfx) continue;
       const midLum = (g.bgLum + line.bgLum) / 2;
       if (
         vertOverlap >= 0.50 * Math.min(hA, hB) &&
@@ -1424,6 +1455,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
     let bestGap = Infinity;
     for (let i = vGroups.length - 1; i >= 0; i--) {
       const g = vGroups[i];
+      if (g.lines.some(l => l.isSmallSfx) || item.lines.some(l => l.isSmallSfx)) continue;
       const gapY = item.y0 - g.y1;
       if (gapY > Math.max(g.lineH, item.lineH) * 1.45) {
         continue;
@@ -1438,7 +1470,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const horizOverlap = Math.max(0, Math.min(g.x1, item.x1) - Math.max(g.x0, item.x0));
       const cxA = (g.x0 + g.x1) / 2;
       const cxB = (item.x0 + item.x1) / 2;
-      const xAligned = horizOverlap >= 0.18 * Math.min(wA, wB) || Math.abs(cxA - cxB) <= Math.max(wA, wB) * 0.58;
+      const xAligned = horizOverlap >= 0.4 * Math.min(wA, wB) || Math.abs(cxA - cxB) <= refH * 0.75;
       if (!xAligned) continue;
       if (Math.abs(g.bgLum - item.bgLum) >= 55) continue;
       if (hasHorizontalDivider(imgData, imgW, imgH, Math.min(g.x0, item.x0), g.y1, item.y0, Math.max(g.x1, item.x1), g.bgLum)) {
@@ -1581,7 +1613,8 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   const ort = globalThis.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
-  const maxSide = Math.max(srcW, srcH) > 1050 ? 1280 : 960;
+  const isIos = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const maxSide = isIos ? 960 : (Math.max(srcW, srcH) > 1050 ? 1280 : 960);
   const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
@@ -1622,129 +1655,136 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
     input[2 * plane + i] = (r - DET_MEAN[2]) / DET_STD[2];
   }
 
-  const outMap = await detSession.run({
-    [detSession.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, nh, nw])
-  });
-  const prob = outMap[detSession.outputNames[0]].data;
-
-  const visited = new Uint8Array(plane);
-  const queue = new Int32Array(plane);
+  const inputTensor = new ort.Tensor('float32', input, [1, 3, nh, nw]);
+  let outMap = null;
   const boxes = [];
+  try {
+    outMap = await detSession.run({
+      [detSession.inputNames[0]]: inputTensor
+    });
+    const prob = outMap[detSession.outputNames[0]].data;
 
-  for (let start = 0; start < plane; start++) {
-    if (prob[start] < 0.28 || visited[start]) continue;
-    let qh = 0, qt = 0;
-    visited[start] = 1;
-    queue[qt++] = start;
-    let minX = nw, maxX = 0, minY = nh, maxY = 0, cnt = 0, scoreSum = 0;
-    let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
-    while (qh < qt) {
-      const cur = queue[qh++];
-      const x = cur % nw;
-      const y = (cur - x) / nw;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      cnt++;
-      scoreSum += prob[cur];
-      sumX += x;
-      sumY += y;
-      sumXX += x * x;
-      sumYY += y * y;
-      sumXY += x * y;
-      if (x > 0 && prob[cur - 1] >= 0.28 && !visited[cur - 1]) { visited[cur - 1] = 1; queue[qt++] = cur - 1; }
-      if (x < nw - 1 && prob[cur + 1] >= 0.28 && !visited[cur + 1]) { visited[cur + 1] = 1; queue[qt++] = cur + 1; }
-      if (y > 0 && prob[cur - nw] >= 0.28 && !visited[cur - nw]) { visited[cur - nw] = 1; queue[qt++] = cur - nw; }
-      if (y < nh - 1 && prob[cur + nw] >= 0.28 && !visited[cur + nw]) { visited[cur + nw] = 1; queue[qt++] = cur + nw; }
-    }
-    const bw = maxX - minX + 1;
-    const bh = maxY - minY + 1;
-    if (bw < 3 || bh < 3 || cnt < 6) continue;
-    const meanScore = scoreSum / cnt;
-    if (meanScore < 0.48) continue;
+    const visited = new Uint8Array(plane);
+    const queue = new Int32Array(plane);
 
-    // DBNet unclip expansion (capped on large square blobs so logo graphics do not bloat)
-    const area = bw * bh;
-    const perim = 2 * (bw + bh);
-    const dist = (area * 1.65) / Math.max(1, perim);
-    const cappedDist = Math.min(dist, Math.max(18, Math.min(bw, bh) * 0.35), 26);
-    const ux0 = Math.max(0, minX - cappedDist * 0.95);
-    const uy0 = Math.max(0, minY - cappedDist * 0.90);
-    const ux1 = Math.min(nw, maxX + 1 + cappedDist * 0.95);
-    const uy1 = Math.min(nh, maxY + 1 + cappedDist * 0.90);
+    for (let start = 0; start < plane; start++) {
+      if (prob[start] < 0.28 || visited[start]) continue;
+      let qh = 0, qt = 0;
+      visited[start] = 1;
+      queue[qt++] = start;
+      let minX = nw, maxX = 0, minY = nh, maxY = 0, cnt = 0, scoreSum = 0;
+      let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const x = cur % nw;
+        const y = (cur - x) / nw;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        cnt++;
+        scoreSum += prob[cur];
+        sumX += x;
+        sumY += y;
+        sumXX += x * x;
+        sumYY += y * y;
+        sumXY += x * y;
+        if (x > 0 && prob[cur - 1] >= 0.28 && !visited[cur - 1]) { visited[cur - 1] = 1; queue[qt++] = cur - 1; }
+        if (x < nw - 1 && prob[cur + 1] >= 0.28 && !visited[cur + 1]) { visited[cur + 1] = 1; queue[qt++] = cur + 1; }
+        if (y > 0 && prob[cur - nw] >= 0.28 && !visited[cur - nw]) { visited[cur - nw] = 1; queue[qt++] = cur - nw; }
+        if (y < nh - 1 && prob[cur + nw] >= 0.28 && !visited[cur + nw]) { visited[cur + nw] = 1; queue[qt++] = cur + nw; }
+      }
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw < 3 || bh < 3 || cnt < 6) continue;
+      const meanScore = scoreSum / cnt;
+      if (meanScore < 0.48) continue;
 
-    let boxX0 = Math.round((ux0 * srcW) / nw);
-    let boxY0 = Math.round((uy0 * srcH) / nh);
-    let boxX1 = Math.round((ux1 * srcW) / nw);
-    let boxY1 = Math.round((uy1 * srcH) / nh);
-    let obbMeta = null;
+      // DBNet unclip expansion (capped on large square blobs so logo graphics do not bloat)
+      const area = bw * bh;
+      const perim = 2 * (bw + bh);
+      const dist = (area * 1.65) / Math.max(1, perim);
+      const cappedDist = Math.min(dist, Math.max(18, Math.min(bw, bh) * 0.35), 26);
+      const ux0 = Math.max(0, minX - cappedDist * 0.95);
+      const uy0 = Math.max(0, minY - cappedDist * 0.90);
+      const ux1 = Math.min(nw, maxX + 1 + cappedDist * 0.95);
+      const uy1 = Math.min(nh, maxY + 1 + cappedDist * 0.90);
 
-    if (qt >= 10) {
-      const sx = srcW / nw;
-      const sy = srcH / nh;
-      const meanX = (sumX / cnt) * sx;
-      const meanY = (sumY / cnt) * sy;
-      const varX = Math.max(0, (sumXX / cnt) * sx * sx - meanX * meanX);
-      const varY = Math.max(0, (sumYY / cnt) * sy * sy - meanY * meanY);
-      const covXY = (sumXY / cnt) * sx * sy - meanX * meanY;
-      const trace = varX + varY;
-      const diff = varX - varY;
-      const disc = Math.sqrt(diff * diff + 4 * covXY * covXY);
-      const l1 = (trace + disc) * 0.5;
-      const l2 = Math.max(0, (trace - disc) * 0.5);
-      const angle = 0.5 * Math.atan2(2 * covXY, diff);
+      let boxX0 = Math.round((ux0 * srcW) / nw);
+      let boxY0 = Math.round((uy0 * srcH) / nh);
+      let boxX1 = Math.round((ux1 * srcW) / nw);
+      let boxY1 = Math.round((uy1 * srcH) / nh);
+      let obbMeta = null;
 
-      if (l1 / Math.max(1e-3, l2) >= 3.0 && Math.abs(angle) >= 0.075 && Math.abs(angle) <= 0.72) {
-        const ca = Math.cos(angle);
-        const sa = Math.sin(angle);
-        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-        for (let k = 0; k < qt; k++) {
-          const idx = queue[k];
-          const px = (idx % nw) * sx;
-          const py = ((idx - (idx % nw)) / nw) * sy;
-          const u = px * ca + py * sa;
-          const v = -px * sa + py * ca;
-          if (u < minU) minU = u;
-          if (u > maxU) maxU = u;
-          if (v < minV) minV = v;
-          if (v > maxV) maxV = v;
-        }
-        const uSpan = Math.max(4, maxU - minU);
-        const vSpan = Math.max(3, maxV - minV);
-        const obbDist = (uSpan * vSpan * 1.65) / Math.max(1, 2 * (uSpan + vSpan));
-        const uMin = minU - obbDist * 0.95;
-        const uMax = maxU + obbDist * 0.95 + sx;
-        const vMin = minV - obbDist * 0.72;
-        const vMax = maxV + obbDist * 0.72 + sy;
-        const obbW = Math.max(8, uMax - uMin);
-        const obbH = Math.max(6, vMax - vMin);
-        if (obbW >= obbH * 1.15) {
-          const cu = (uMin + uMax) * 0.5;
-          const cv = (vMin + vMax) * 0.5;
-          const cx = cu * ca - cv * sa;
-          const cy = cu * sa + cv * ca;
-          const ax = obbW * 0.5 * Math.abs(ca) + obbH * 0.5 * Math.abs(sa);
-          const ay = obbW * 0.5 * Math.abs(sa) + obbH * 0.5 * Math.abs(ca);
-          boxX0 = Math.max(0, Math.min(srcW - 1, Math.round(cx - ax)));
-          boxY0 = Math.max(0, Math.min(srcH - 1, Math.round(cy - ay)));
-          boxX1 = Math.max(boxX0 + 1, Math.min(srcW, Math.round(cx + ax)));
-          boxY1 = Math.max(boxY0 + 1, Math.min(srcH, Math.round(cy + ay)));
-          obbMeta = { angle, cx, cy, obbW, obbH };
+      if (qt >= 10) {
+        const sx = srcW / nw;
+        const sy = srcH / nh;
+        const meanX = (sumX / cnt) * sx;
+        const meanY = (sumY / cnt) * sy;
+        const varX = Math.max(0, (sumXX / cnt) * sx * sx - meanX * meanX);
+        const varY = Math.max(0, (sumYY / cnt) * sy * sy - meanY * meanY);
+        const covXY = (sumXY / cnt) * sx * sy - meanX * meanY;
+        const trace = varX + varY;
+        const diff = varX - varY;
+        const disc = Math.sqrt(diff * diff + 4 * covXY * covXY);
+        const l1 = (trace + disc) * 0.5;
+        const l2 = Math.max(0, (trace - disc) * 0.5);
+        const angle = 0.5 * Math.atan2(2 * covXY, diff);
+
+        if (l1 / Math.max(1e-3, l2) >= 3.0 && Math.abs(angle) >= 0.075 && Math.abs(angle) <= 0.72) {
+          const ca = Math.cos(angle);
+          const sa = Math.sin(angle);
+          let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+          for (let k = 0; k < qt; k++) {
+            const idx = queue[k];
+            const px = (idx % nw) * sx;
+            const py = ((idx - (idx % nw)) / nw) * sy;
+            const u = px * ca + py * sa;
+            const v = -px * sa + py * ca;
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+          const uSpan = Math.max(4, maxU - minU);
+          const vSpan = Math.max(3, maxV - minV);
+          const obbDist = (uSpan * vSpan * 1.65) / Math.max(1, 2 * (uSpan + vSpan));
+          const uMin = minU - obbDist * 0.95;
+          const uMax = maxU + obbDist * 0.95 + sx;
+          const vMin = minV - obbDist * 0.72;
+          const vMax = maxV + obbDist * 0.72 + sy;
+          const obbW = Math.max(8, uMax - uMin);
+          const obbH = Math.max(6, vMax - vMin);
+          if (obbW >= obbH * 1.15) {
+            const cu = (uMin + uMax) * 0.5;
+            const cv = (vMin + vMax) * 0.5;
+            const cx = cu * ca - cv * sa;
+            const cy = cu * sa + cv * ca;
+            const ax = obbW * 0.5 * Math.abs(ca) + obbH * 0.5 * Math.abs(sa);
+            const ay = obbW * 0.5 * Math.abs(sa) + obbH * 0.5 * Math.abs(ca);
+            boxX0 = Math.max(0, Math.min(srcW - 1, Math.round(cx - ax)));
+            boxY0 = Math.max(0, Math.min(srcH - 1, Math.round(cy - ay)));
+            boxX1 = Math.max(boxX0 + 1, Math.min(srcW, Math.round(cx + ax)));
+            boxY1 = Math.max(boxY0 + 1, Math.min(srcH, Math.round(cy + ay)));
+            obbMeta = { angle, cx, cy, obbW, obbH };
+          }
         }
       }
-    }
 
-    boxes.push({
-      x0: boxX0,
-      y0: boxY0,
-      x1: boxX1,
-      y1: boxY1,
-      score: meanScore,
-      ...(obbMeta || {})
-    });
+      boxes.push({
+        x0: boxX0,
+        y0: boxY0,
+        x1: boxX1,
+        y1: boxY1,
+        score: meanScore,
+        ...(obbMeta || {})
+      });
+    }
+    return boxes;
+  } finally {
+    try { inputTensor?.dispose?.(); } catch {}
+    disposeTensorMap(outMap);
   }
-  return boxes;
 }
 
 async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straight = false) {
@@ -1815,49 +1855,56 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
     input[2 * plane + i] = (r - 0.5) / 0.5;
   }
 
-  const outMap = await session.run({
-    [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, targetH, targetW])
-  });
-  const logits = outMap[session.outputNames[0]];
-  const [, seqLen, numCls] = logits.dims;
-  const data = logits.data;
+  const inputTensor = new ort.Tensor('float32', input, [1, 3, targetH, targetW]);
+  let outMap = null;
+  try {
+    outMap = await session.run({
+      [session.inputNames[0]]: inputTensor
+    });
+    const logits = outMap[session.outputNames[0]];
+    const [, seqLen, numCls] = logits.dims;
+    const data = logits.data;
 
-  let text = '';
-  let prevIdx = -1;
-  let confSum = 0;
-  let confCnt = 0;
+    let text = '';
+    let prevIdx = -1;
+    let confSum = 0;
+    let confCnt = 0;
 
-  for (let t = 0; t < seqLen; t++) {
-    const off = t * numCls;
-    let bestIdx = 0;
-    let bestVal = data[off];
-    for (let k = 1; k < numCls; k++) {
-      if (data[off + k] > bestVal) {
-        bestVal = data[off + k];
-        bestIdx = k;
-      }
-    }
-    if (bestIdx !== 0 && bestIdx !== prevIdx) {
-      text += meta.chars[bestIdx] || '';
-      let prob = bestVal;
-      if (prob > 1.001 || prob < 0) {
-        // Logits not yet softmax-normalized: compute softmax probability for bestIdx
-        let expSum = 0;
-        for (let k = 0; k < numCls; k++) {
-          expSum += Math.exp(data[off + k] - bestVal);
+    for (let t = 0; t < seqLen; t++) {
+      const off = t * numCls;
+      let bestIdx = 0;
+      let bestVal = data[off];
+      for (let k = 1; k < numCls; k++) {
+        if (data[off + k] > bestVal) {
+          bestVal = data[off + k];
+          bestIdx = k;
         }
-        prob = 1 / Math.max(1, expSum);
       }
-      confSum += prob;
-      confCnt++;
+      if (bestIdx !== 0 && bestIdx !== prevIdx) {
+        text += meta.chars[bestIdx] || '';
+        let prob = bestVal;
+        if (prob > 1.001 || prob < 0) {
+          // Logits not yet softmax-normalized: compute softmax probability for bestIdx
+          let expSum = 0;
+          for (let k = 0; k < numCls; k++) {
+            expSum += Math.exp(data[off + k] - bestVal);
+          }
+          prob = 1 / Math.max(1, expSum);
+        }
+        confSum += prob;
+        confCnt++;
+      }
+      prevIdx = bestIdx;
     }
-    prevIdx = bestIdx;
-  }
 
-  return {
-    text: text.normalize('NFC').trim(),
-    conf: confCnt ? confSum / confCnt : 0
-  };
+    return {
+      text: text.normalize('NFC').trim(),
+      conf: confCnt ? confSum / confCnt : 0
+    };
+  } finally {
+    try { inputTensor?.dispose?.(); } catch {}
+    disposeTensorMap(outMap);
+  }
 }
 
 function buildSmartSlices(img) {
@@ -1942,6 +1989,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
   const slices = buildSmartSlices(img);
   const pageGroups = [];
   const pageWatermarks = [];
+  let detectedText = false;
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
     if (sIdx > 0) await yieldToMain();
@@ -1963,6 +2011,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
 
       const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession);
       if (!rawDetBoxes.length) continue;
+      detectedText = true;
       await yieldToMain();
 
       sliceImgData = sctx.getImageData(0, 0, imgW, h);
@@ -2148,6 +2197,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
     .filter((w) => w.xmax > w.xmin + 2 && w.ymax > w.ymin + 2);
 
   const regions = resolveBubbleCollisions(normalized);
+  if (detectedText && !regions.length && !watermarks.length) {
+    throw Object.assign(new Error('พบข้อความแต่ยังอ่านไม่ออก'), { code: 'OCR_RETRYABLE' });
+  }
   return { regions, watermarks, width: imgW, height: imgH };
 }
 

@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="th" data-theme="dark">
+<html lang="th" data-theme="paper">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Hanru — อ่านและแปลเป็นภาษาไทย</title>
   <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทย ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
   <meta name="theme-color" content="#0a0910">
@@ -17,6 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Itim&family=Kanit:wght@600;700&family=Mali:wght@600;700&family=Prompt:wght@400;500;600;700&family=Sriracha&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/reading-room.css">
+  <link rel="stylesheet" href="./css/genz.css">
 </head>
 <body>
   <div class="app-shell">
@@ -27,11 +29,12 @@
           <img src="./assets/hanru-192.png" alt="Hanru" class="brand-icon">
         </div>
         <div>
-          <h1 class="brand-title">Hanru</h1>
-          <span class="brand-sub">Neural OCR · ไร้โฮส 24 ชม.</span>
+          <span class="brand-title">Hanru</span>
+
         </div>
       </div>
-      <div class="top-actions">
+      <div class="top-actions"><button type="button" id="leavePrivate" class="quiet-action">กลับหน้าทั่วไป</button>
+        <button id="quotaChip" class="engine-chip" title="โควตา AI วันนี้ (แตะเพื่อดูรายละเอียด)">AI --%</button>
         <button id="engineStatusChip" class="engine-chip" title="เปลี่ยนโหมดการแปล">
           <span id="engineStatusLabel">ตั้งค่าการแปล</span>
         </button>
@@ -59,13 +62,20 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
+      <section class="room-mast gz-mast gz-google">
+        <h1 id="roomTitle" hidden>ห้องอ่านของฉัน</h1>
+        <div class="gz-logo" aria-label="Hanru"><i>H</i><i>a</i><i>n</i><i>r</i><i>u</i></div>
+        <p class="gz-tag">ค้นหาได้ทุกเว็บ แล้วอ่านหรือแปลเป็นไทยได้ทันที</p>
+        <button type="button" id="btnMastPaste" hidden></button>
+        <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
+      </section>
       <!-- Continue-Reading Hero (MangaX Style) -->
       <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
         <div id="heroAmbientBg" class="hero-ambient"></div>
         <div class="hero-cover-stage">
           <div class="hero-card-back" aria-hidden="true">
             <span class="hero-back-letter">H</span>
-            <small>Hanru<br>AI Reader</small>
+            <small>Hanru</small>
           </div>
           <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
         </div>
@@ -75,7 +85,7 @@
             <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
             <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
           </div>
-          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ">
+          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ"><span>อ่านต่อ</span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
           </button>
         </div>
@@ -83,20 +93,22 @@
 
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <label class="home-input-label" for="homeUrlInput">ค้นหาชื่อเรื่องหรือวางลิงก์ตอน</label>
+        <h2 class="desk-heading" hidden>ค้นหา</h2>
+        <label class="home-input-label" for="homeUrlInput" hidden>ค้นหา</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ชื่อเรื่องหรือลิงก์">
-          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">📋 วาง</button>
+          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
+          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">วาง</button>
         </div>
 
         <div class="mangax-action-bar">
-          <div class="mangax-pills-group">
+          <details class="translation-options"><summary>ภาษาและสำนวน</summary><div class="mangax-pills-group">
             <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
               <option value="auto">AUTO ⇄ TH</option>
               <option value="kr">KR ⇄ TH</option>
               <option value="jp">JP ⇄ TH</option>
               <option value="en">EN ⇄ TH</option>
+              <option value="es">ES ⇄ TH</option>
               <option value="cn">CN ⇄ TH</option>
               <option value="ru">RU ⇄ TH</option>
             </select>
@@ -108,9 +120,9 @@
               <option value="comedy">😂 ตลก</option>
               <option value="seinen">🕵️ ดาร์ก</option>
               <option value="polite">✨ สุภาพ</option>
-              <option value="adult_18">🔞 18+</option>
             </select>
           </div>
+          </details>
           <div class="mangax-cta-pair">
             <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
               เปิดในเบราว์เซอร์
@@ -122,15 +134,16 @@
         </div>
 
         <div class="home-engine-status" role="status"><span id="homeOcrStatus"></span><span id="homeTranslationStatus"></span></div>
-        <div id="homeQuickLinks" class="quick-links">
+        <div id="homeQuickLinks"><details><summary>ตัวอย่างสำหรับทดลองอ่าน</summary>
           <span class="quick-links-label">ทดสอบด่วน:</span>
           <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
-          <button id="btnOpenDemo" class="link-pill">ลองอ่านตัวอย่าง</button>
+          </details>
         </div>
 
         <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
       </section>
 
+      <p id="backgroundNotice" role="status" hidden></p>
       <!-- Offline Library Shortcut Card -->
       <button id="offlineLibraryCard" class="offline-shortcut-card" style="display:none" type="button">
         <img id="offlineCardThumb" class="offline-shortcut-thumb" src="./assets/demo_page_1.jpg" alt="">
@@ -144,8 +157,8 @@
 
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
-        <h2 class="section-title">📖 ชั้นของฉัน</h2>
-        <button class="section-link" id="btnHomeSeeAll">ทั้งหมด ›</button>
+        <h2 class="section-title">บนชั้นหนังสือ</h2>
+        <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด →</button>
       </div>
       <div id="recentCoverRail" class="cover-rail"></div>
     </main>
@@ -155,16 +168,14 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewLibrary" class="tab-view">
       <div class="section-head">
-        <h2 class="section-title">คลังแปลของฉัน</h2>
+        <h1 class="screen-title">คลังหนังสือ</h1>
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
 
       <details class="studio-tools">
-        <summary>นำเข้าหนังสือ · สำรองและซิงก์</summary>
+        <summary>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</summary>
         <div class="studio-row">
           <label class="btn btn-primary btn-sm">เพิ่มหนังสือ<input id="bookFile" type="file" hidden multiple accept=".zip,.cbz,.pdf,.jpg,.jpeg,.png,.avif,.webp"></label>
-          <button id="saveBackup" class="btn btn-secondary btn-sm">สำรองคลัง</button>
-          <label class="btn btn-secondary btn-sm">กู้คืน<input hidden id="loadBackup" type="file" accept=".hanru"></label>
         </div>
         <p>เลือกรูปหลายภาพ หรือ CBZ, ZIP, PDF ครั้งละเล่ม สูงสุด 192 MB และ 500 หน้า</p>
         <p>ไฟล์สำรองเก็บคำแปล คลังคำ และภาพที่บันทึกลงเครื่องแล้ว ไม่รวมคีย์และแคช เก็บไฟล์นี้เป็นส่วนตัว</p>
@@ -187,6 +198,13 @@
           <button class="btn btn-secondary btn-sm">ค้นหา</button>
         </form>
         <div id="dialogResults" class="studio-results" aria-live="polite"></div>
+      </details>
+      <button id="libraryGlossary" class="utility-row">คลังคำแปล <span>→</span></button>
+      <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
+        <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
+        <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
+        <input type="file" id="backupFile" accept=".hanru" hidden>
+        <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">กู้คืนตอนใหม่</button>
       </details>
       <!-- Translation Archive Summary Dashboard -->
       <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
@@ -233,7 +251,7 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <!-- TAB 3: GLOSSARY (Per-Series Character & Term Dictionary)            -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
-    <section id="viewGlossary" class="tab-view">
+    <section id="viewGlossary" class="tab-view"><button type="button" class="quiet-action" id="backFromGlossary">← กลับคลังหนังสือ</button>
       <div class="section-head">
         <h2 class="section-title">คลังคำแปล (Glossary)</h2>
       </div>
@@ -266,6 +284,11 @@
     <!-- TAB 4: SETTINGS (Neural OCR, Engine Switcher, Worker, Bookmarklet)  -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
+      <h1 class="screen-title">ตั้งค่า</h1>
+      <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
+        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
+        <button type="button" id="enterPrivate" class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
+      </details>
       <div class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
         <div class="field-label" style="margin-bottom:8px;">เลือกแนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
@@ -281,6 +304,7 @@
             <option value="kr">🇰🇷 เกาหลี</option>
             <option value="jp">🇯🇵 ญี่ปุ่น</option>
             <option value="en">🇺🇸 อังกฤษ</option>
+            <option value="es">🇪🇸 สเปน</option>
             <option value="cn">🇨🇳 จีน</option>
             <option value="ru">🇷🇺 รัสเซีย</option>
           </select>
@@ -408,14 +432,17 @@
           </div>
 
           <div style="margin-top:14px;">
-            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลบนคลาวด์ฟรี (Actions)</label>
+            <label><input type="checkbox" id="autoBackground"> ใช้การแปลเบื้องหลังเมื่อกดแปลทั้งตอนในชั้นนี้</label><br>
+            <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
+            <p>งานเบื้องหลังส่งลิงก์ภาพไปยัง GitHub Actions และบันทึกผลแปลในสาขา results ของโปรเจกต์สาธารณะ บน iPhone ให้เปิด Hanru จากหน้าจอโฮมเพื่อรับการแจ้งเตือน</p>
+            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลเบื้องหลัง (สิทธิ์ Actions write และ Contents read)</label>
             <input id="setGhToken" type="password" class="text-input" placeholder="github_pat_...">
           </div>
 
           <div style="margin-top:14px;">
             <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน)</label>
             <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
-            <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v7.5.0...</div>
+            <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v8.0.0...</div>
           </div>
 
           <div style="margin-top:14px;">
@@ -449,11 +476,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>คลังของฉัน</span>
       </button>
-      <button class="nav-item" data-tab="glossary">
-        <span class="nav-dot"></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16M4 12h10M4 19h14"/><circle cx="19" cy="14" r="3"/></svg>
-        <span>คลังคำแปล</span>
-      </button>
       <button class="nav-item" data-tab="settings">
         <span class="nav-dot"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -475,6 +497,7 @@
         <input id="seriesRenameInput" type="text" class="text-input" placeholder="ชื่อเรื่อง">
         <button id="btnSaveSeriesRename" class="btn btn-secondary btn-sm">เปลี่ยนชื่อ</button>
       </div>
+      <button type="button" id="moveShelf" class="quiet-action">ย้ายไปชั้นส่วนตัว</button>
       <div id="seriesModalSummary" class="series-modal-summary"></div>
       <details class="studio-tools">
         <summary>ตั้งค่าเรื่องและความจำตัวละคร</summary>
@@ -518,6 +541,7 @@
           <div id="readerSubtitle" class="reader-subtitle">แปลแล้ว 0/1 หน้า (0%) • หน้า 1/1</div>
         </div>
         <div class="reader-top-actions">
+          <button id="btnBackgroundJob" class="mini-btn">แปลเบื้องหลัง</button>
           <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
         </div>
       </div>
@@ -573,6 +597,14 @@
           </select>
         </div>
         <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
+      </div>
+
+      <div id="readerStreamBar" class="reader-stream-bar" style="display:none;">
+        <button id="btnStreamPrev" class="mini-btn" type="button" title="รูปก่อนหน้า">◀ รูปก่อน</button>
+        <span id="streamCounterText" class="stream-counter-pill">รูปที่ 1</span>
+        <button id="btnStreamAutoNext" class="mini-btn" type="button" title="โหลดและแปลรูปถัดไปอัตโนมัติไม่จำกัด">♾️ อัตโนมัติ</button>
+        <button id="btnStreamBackWeb" class="mini-btn" type="button" title="กลับหน้าเว็บเพื่อเลือกรูปอื่น">🌐 เว็บ</button>
+        <button id="btnStreamNext" class="mini-btn accent" type="button" title="โหลดและแปลรูปถัดไปไม่จำกัด">ดูรูปต่อไป ▶</button>
       </div>
 
       <div id="readerPagedNav" class="reader-paged-nav" style="display:none;">
@@ -737,6 +769,7 @@
         <div class="status-sheet-actions">
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
+          <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง/0 บับเบิล</button>
           <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>
         </div>
@@ -770,6 +803,7 @@
                     <option value="kr">KR Korean</option>
                     <option value="jp">JP Japanese</option>
                     <option value="en">EN English</option>
+                    <option value="es">ES Spanish</option>
                     <option value="cn">CN Chinese</option>
                     <option value="ru">RU Russian</option>
                   </select>
@@ -808,7 +842,6 @@
                     <option value="comedy">😂 ตลก / กวนๆ</option>
                     <option value="seinen">🕵️ จริงจัง / ดาร์ก</option>
                     <option value="polite">✨ สุภาพ / อ่านสบาย</option>
-                    <option value="adult_18">🔞 18+ / เร้าอารมณ์</option>
                   </select>
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
@@ -915,20 +948,22 @@
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <!-- MULTI-TAB IN-APP WEB BROWSER & GOOGLE-STYLE SEARCH OVERLAY         -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหาและอ่านเว็บ">
+  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหา Google และอ่านเว็บ">
     <div class="browser-topbar">
       <form id="browserAddressForm" class="browser-address-form">
         <span class="browser-lock">🔎</span>
-        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาหรือพิมพ์ URL เว็บมังงะ...">
+        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาใน Google หรือพิมพ์ URL...">
       </form>
       <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
       <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
     </div>
+    <div id="browserSuggestList" class="browser-suggest-list" style="display:none;" role="listbox"></div>
     <div id="browserProgressBar" class="browser-progress"><div id="browserProgressFill" class="browser-progress-fill"></div></div>
 
     <div class="browser-body">
       <div id="browserStartView" class="browser-start-view"></div>
       <div id="browserSearchView" class="browser-search-view" style="display:none;">
+        <div id="browserSearchHeader" class="browser-search-header"></div>
         <div id="browserSearchMeta" class="browser-search-meta"></div>
         <div id="browserSearchResults" class="browser-search-results"></div>
       </div>
@@ -936,17 +971,24 @@
     </div>
 
     <div id="browserChapterBanner" class="browser-chapter-banner" style="display:none;">
-      <span id="browserChapterBannerText">พบตอนมังงะ • กดเพื่อแปลเป็นไทยทั้งตอน</span>
-      <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งตอน</button>
+      <span id="browserChapterBannerText">พบภาพในหน้านี้ • กดเพื่อแปลเป็นไทย</span>
+      <div class="browser-banner-actions">
+        <button id="btnBrowserOpenReaderBanner" type="button" class="btn btn-secondary btn-sm" style="display:none;" title="เปิดในโหมดอ่านออฟไลน์">📖 โหมดอ่าน</button>
+        <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งหน้า</button>
+        <button id="btnBrowserBannerDismiss" type="button" class="browser-banner-close" aria-label="ซ่อนแถบนี้">✕</button>
+      </div>
     </div>
 
     <div class="browser-bottom-bar">
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ">◀</button>
         <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า">▶</button>
-        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าเริ่ม Browser">🏠</button>
+        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรก Google">🏠</button>
       </div>
-      <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลหน้านี้</button>
+      <div class="browser-translate-group">
+        <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled>🎯</button>
+        <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลทั้งหน้า</button>
+      </div>
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด">🗂️ <span id="browserTabCount">1</span></button>
         <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่">+</button>
@@ -1004,12 +1046,28 @@
         แตะที่บับเบิลบนภาพเพื่อแก้ไขข้อความ ลากย้าย ย่อขยาย หรือกด "🎯 ลากกรอบแปลเฉพาะจุด"
       </div>
       <div id="editorInspectorForm" class="inspector-grid" style="display:none;">
-        <div id="edOriginalText" class="ed-original-preview" style="display:none;"></div>
+        <div>
+          <label for="edOriginalText" class="field-label">ต้นฉบับที่อ่านได้</label>
+          <textarea id="edOriginalText" class="textarea-input" rows="2"></textarea>
+          <button id="edTranslateSource" class="mini-btn" type="button">แปลจากต้นฉบับที่แก้</button>
+          <span id="edMeaning" aria-live="polite"></span>
+          <button id="edCompare" class="mini-btn" hidden>เทียบคำแปล A/B</button>
+          <div id="edReviewHistory"></div>
+          <div id="edReview" hidden></div>
+        </div>
+        <details>
+          <summary>ประเภทข้อความและน้ำเสียงตัวละคร</summary>
+          <label>ประเภทข้อความ <select id="edRole"></select></label>
+          <label>ผู้พูด <input id="edSpeaker" class="text-input" maxlength="60"></label>
+          <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
+          <label>น้ำเสียงที่ใช้กับคนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น เรียกครูว่าอาจารย์ แทนตัวว่าผม"></label>
+          <button id="edRememberVoice" class="mini-btn" type="button">จำวิธีพูดของคู่นี้ในเรื่อง</button>
+        </details>
         <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <label for="edBubbleText" class="field-label" style="margin:0;">ข้อความแปลภาษาไทย</label>
             <div style="display:flex; gap:6px;">
-              <button id="btnEdAddGlossary" class="mini-btn">+ เพิ่มคลังคำแปล</button>
+              <button id="btnEdAddGlossary" class="mini-btn">ใช้ชื่อนี้ทั้งเรื่อง</button>
               <button id="btnEdDeleteBubble" class="mini-btn" style="color:#f87171;">ลบ</button>
             </div>
           </div>
@@ -1053,6 +1111,13 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast"></div>
 
+  <script>
+  document.getElementById('btnMastPaste').addEventListener('click',function(){document.getElementById('btnPasteUrl').click();var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});});
+  document.querySelectorAll('.gz-tile').forEach(function(t){t.addEventListener('click',function(){
+    var g=t.dataset.go;
+    if(g==='paste'){var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(function(){i.focus()},350);return;}
+    var n=document.querySelector('.nav-item[data-tab="'+g+'"]');if(n)n.click();});});
+  </script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

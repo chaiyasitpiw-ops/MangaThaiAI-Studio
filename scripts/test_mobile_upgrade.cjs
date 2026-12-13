@@ -10,14 +10,59 @@ async function main() {
   assert.ok(previous, 'PREVIOUS_WEB_APP must point to the previously deployed web_app');
   let root = previous;
   const mime = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
-    '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css' };
+    '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.css': 'text/css' };
+  let successes = 0;
+  let issue = 'quota';
+  let retryAt = 0;
+  let disconnected = false;
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
+    // Refuse every request during the outage, including navigation and static assets.
+    // WebKit's protocol-level offline mode can fail navigation before the worker runs.
+    if (disconnected) return res.destroy();
+    if (pathname === '/api/worker-test-error') {
+      console.error('Service worker:', new URL(req.url, 'http://localhost').searchParams.get('message'));
+      return res.writeHead(204).end();
+    }
+    if (pathname.startsWith('/api/test-gemini/')) {
+      if (issue === 'quota') {
+        retryAt = Date.now() + 2000;
+        issue = 'key';
+        return res.writeHead(429, {'Retry-After': '2'}).end(JSON.stringify({error:{message:'Quota'}}));
+      }
+      if (issue === 'key') {
+        assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
+        issue = '';
+        return res.writeHead(400).end(JSON.stringify({error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}));
+      }
+      if (successes === 8 && issue !== 'restored') {
+        disconnected = true;
+        if (!isWebKit) await ctx.setOffline(true);
+        return res.destroy();
+      }
+      successes++;
+      const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
+      const translated = {candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]};
+      return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(translated));
+    }
+    if (pathname === '/upgrade-check.html') return res.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html><title>Upgrade</title>');
     let file = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
-      const body = await readFile(path.join(root, file));
-      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'no-store' });
+      let body = await readFile(path.join(root, file));
+      if (file === 'sw.js') {
+        // Worker installation errors otherwise surface only as a redundant worker.
+        const report = `const waitUntil = ExtendableEvent.prototype.waitUntil;
+          ExtendableEvent.prototype.waitUntil = function(work) {
+            return waitUntil.call(this, Promise.resolve(work).catch(async err => {
+              await fetch('/api/worker-test-error?message=' + encodeURIComponent(String(err)), {method:'POST'});
+              throw err;
+            }));
+          };
+`;
+        body = Buffer.concat([Buffer.from(report), body]);
+      }
+      res.writeHead(200, { 'Content-Type': mime[path.extname(file)], "Content-Security-Policy": "connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'", 'Cache-Control': 'public, max-age=0, must-revalidate' });
       res.end(body);
     } catch { res.writeHead(404).end(); }
   });
@@ -32,7 +77,19 @@ async function main() {
     isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }
   });
   try {
-    await ctx.route(/^https:\/\/(?!generativelanguage\.googleapis\.com)/, route => route.abort());
+    // WebKit's service worker may bypass Playwright request interception.
+    // Redirect only the provider address in the test page to our HTTP fixture.
+    await ctx.addInitScript(() => {
+      const fetchFromBrowser = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.origin === 'https://generativelanguage.googleapis.com') {
+          return fetchFromBrowser('/api/test-gemini' + url.pathname + url.search, init);
+        }
+        return fetchFromBrowser(input, init);
+      };
+    });
+    // Keep browser HTTP and service-worker caches enabled throughout the test.
     let page = await ctx.newPage();
     await page.goto(origin);
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -52,8 +109,12 @@ async function main() {
     // Close the old client so the next load also covers updates while the app is closed.
     await page.close();
     page = await ctx.newPage();
-    await page.goto(origin + '/fixture/upgrade.jpg');
-    await page.evaluate(async () => {
+    await page.goto(origin + '/index.html');
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    // Wait outside the document while its controller changes and the app reloads.
+    const upgradePage = await ctx.newPage();
+    await upgradePage.goto(origin + '/upgrade-check.html');
+    await upgradePage.evaluate(async () => {
       const reg = await navigator.serviceWorker.ready;
       await reg.update();
       const worker = reg.installing || reg.waiting;
@@ -64,6 +125,10 @@ async function main() {
         });
       });
     });
+    await upgradePage.close();
+    // The old shell can still have a controllerchange reload pending. Open a fresh client.
+    await page.close();
+    page = await ctx.newPage();
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('btnPinChapter'));
     await page.locator('#btnHeroResume').click();
@@ -88,30 +153,6 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('20/20'));
     assert.doesNotMatch(await page.locator('#offlineImageStatus').innerText(),/ฉบับแปลออฟไลน์ได้/);
     await page.locator('#btnCloseReaderStatusSheet').click();
-    let successes = 0;
-    let issue = 'quota';
-    let retryAt = 0;
-    await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
-      const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Expose-Headers':'Retry-After'};
-      if (route.request().method() === 'OPTIONS') return route.fulfill({status:204,headers});
-      if (issue === 'quota') {
-        retryAt = Date.now() + 2000;
-        issue = 'key';
-        return route.fulfill({status:429,headers:{...headers,'Retry-After':'2'},json:{error:{message:'Quota'}}});
-      }
-      if (issue === 'key') {
-        assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
-        issue = '';
-        return route.fulfill({status:400,headers,json:{error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}});
-      }
-      if (successes === 8 && issue !== 'restored') {
-        await ctx.setOffline(true);
-        return route.abort();
-      }
-      successes++;
-      const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
-      return route.fulfill({headers,json:{candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]}});
-    });
     await page.locator('#btnReaderTranslateAll').click();
     await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
     await page.locator('#btnReaderTranslateAll').click();
@@ -130,22 +171,45 @@ async function main() {
       throw err;
     }
     assert.equal(successes,8);
+    const offlineShell = await page.evaluate(async () => {
+      const res = await fetch('./index.html', {cache: 'no-store'});
+      return res.ok && (await res.text()).includes('id="btnPinChapter"');
+    });
+    assert.ok(offlineShell, 'The updated reader shell must be available during the outage');
     await page.close();
     page = await ctx.newPage();
     await page.goto(origin);
     await page.locator('#btnHeroResume').click();
     await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('12 หน้า'));
     issue = 'restored';
-    await ctx.setOffline(false);
+    disconnected = false;
+    if (!isWebKit) await ctx.setOffline(false);
     await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
     assert.equal(successes,20);
-    await ctx.setOffline(true);
+    disconnected = true;
+    if (!isWebKit) await ctx.setOffline(true);
     await page.reload();
     await page.locator('#btnHeroResume').click();
     await page.locator('#readerProgressStrip').click();
     await page.waitForFunction(() => document.querySelector('#offlineImageStatus').textContent.includes('อ่านฉบับแปลออฟไลน์ได้'));
     const saved = await page.evaluate(async () => (await (await import('./js/db.js')).getPagesByChapter('queue')).map(p=>[p.bubbles[0].thai, p.imageBlob.size>0]));
     assert.deepEqual(saved, Array.from({length:20},(_,i)=>['แปลหน้า '+(i+1),true]));
+    if (!isWebKit) {
+      await ctx.grantPermissions(['notifications'], {origin});
+      const cdp = await ctx.newCDPSession(page);
+      const registration = new Promise(resolve => cdp.on('ServiceWorker.workerRegistrationUpdated', event => {
+        const item = event.registrations.find(r=>r.scopeURL === origin+'/');
+        if (item) resolve(item.registrationId);
+      }));
+      await cdp.send('ServiceWorker.enable');
+      await cdp.send('ServiceWorker.deliverPushMessage', {origin,registrationId:await registration,
+        data:JSON.stringify({job:'fixture',chapter:'queue',done:20,total:20})});
+      await page.waitForFunction(async()=>{
+        const reg = await navigator.serviceWorker.ready;
+        const notifications = await reg.getNotifications({tag:'hanru-fixture'});
+        return notifications.some(n=>n.title==='Hanru แปลเสร็จแล้ว' && n.data.chapter==='queue');
+      });
+    }
     console.log('PASS upgrade, library, glossary, position, 429 deadline, key settings, 8+12 queue recovery, offline images and translations');
   } finally { await ctx.close(); server.close(); }
 }

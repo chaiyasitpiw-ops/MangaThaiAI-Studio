@@ -85,34 +85,38 @@ export const LANG_PRESETS = {
   kr: { label: '🇰🇷 เกาหลี', tesseract: 'kor', apiCode: 'ko' },
   jp: { label: '🇯🇵 ญี่ปุ่น', tesseract: 'jpn', apiCode: 'ja' },
   en: { label: '🇺🇸 อังกฤษ', tesseract: 'eng', apiCode: 'en' },
+  es: { label: '🇪🇸 สเปน', tesseract: 'spa', apiCode: 'es' },
   cn: { label: '🇨🇳 จีน', tesseract: 'chi_sim', apiCode: 'zh-CN' },
   ru: { label: '🇷🇺 รัสเซีย', tesseract: 'rus', apiCode: 'ru' }
 };
 
 /**
- * Fix ALL-CAPS English comic text & common OCR spacing artifacts BEFORE sending to translator.
- * Google Translate produces MUCH more natural Thai on proper sentence-case English than ALL CAPS!
+ * Fix ALL-CAPS English/Spanish comic text & common OCR spacing artifacts BEFORE sending to translator.
+ * Google Translate produces MUCH more natural Thai on proper sentence-case Latin dialogue than ALL CAPS!
  */
-export function normalizeEnglishComicText(text) {
+export function normalizeEnglishComicText(text, langKey = 'en') {
   if (!text) return '';
   let t = String(text).replace(/\s+/g, ' ').trim();
 
-  // Fix common comic OCR misreads (e.g., "| am", "don ' t", "I ' m")
+  // Fix common comic OCR misreads (e.g., "| am", "don ' t", "¡ Qué")
   t = t
-    .replace(/\b\|\s*([a-zA-Z])/g, 'I $1')
+    .replace(/\b\|\s*([a-zA-Z\u00C0-\u024F])/g, 'I $1')
+    .replace(/([¡¿])\s+/g, '$1')
     .replace(/\s+(['’])\s*(s|t|m|re|ve|ll|d)\b/gi, "'$2")
     .replace(/\s+([,?!.:;])/g, '$1')
-    .replace(/([?!.])([A-Za-z])/g, '$1 $2');
+    .replace(/([?!.])([A-Za-z\u00C0-\u024F])/g, '$1 $2');
 
-  // If text is mostly ALL CAPS Latin (>75% uppercase letters), convert to clean sentence case!
-  const letters = t.match(/[a-zA-Z]/g) || [];
-  const uppers = t.match(/[A-Z]/g) || [];
+  // If text is mostly ALL CAPS Latin (>72% uppercase letters), convert to clean sentence case!
+  const letters = t.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  const uppers = t.match(/[A-Z\u00C0-\u00D6\u00D8-\u00DE]/g) || [];
   if (letters.length >= 4 && uppers.length / letters.length > 0.72) {
     t = t.toLowerCase();
-    // Capitalize start of string and after sentence punctuation
-    t = t.replace(/(^\s*[a-z])|([.!?]\s+[a-z])/g, (m) => m.toUpperCase());
-    // Capitalize standalone "i" and contractions "i'm", "i'll", "i've", "i'd"
-    t = t.replace(/\bi(?=('m|'ll|'ve|'d|\b))/g, 'I');
+    // Capitalize start of string, after sentence punctuation, and after opening ¡ / ¿
+    t = t.replace(/(^\s*|[.!?]\s+|[¡¿]+)([a-z\u00DF-\u00F6\u00F8-\u00FF])/g, (_, p, c) => p + c.toUpperCase());
+    // Capitalize English standalone "i" and contractions "i'm", "i'll", "i've", "i'd"
+    if (langKey !== 'es') {
+      t = t.replace(/\bi(?=('m|'ll|'ve|'d|\b))/g, 'I');
+    }
   }
 
   return t.trim();
@@ -357,7 +361,9 @@ export function applyGlossary(text, glossaryList = []) {
   for (const g of glossaryList) {
     if (!g.source || !g.target) continue;
     const escaped = g.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(escaped, 'gi'), g.target);
+    const left = /^[a-z0-9]/i.test(g.source) ? '(?<![a-z0-9])' : '';
+    const right = /[a-z0-9]$/i.test(g.source) ? '(?![a-z0-9])' : '';
+    out = out.replace(new RegExp(left + escaped + right, 'gi'), () => g.target);
   }
   return out;
 }
@@ -388,11 +394,32 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
   });
 }
 
-export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false) {
+export function maleizeThai(text, speakerGender = 'auto', original = '') {
+  if (!text || speakerGender === 'female') return text || '';
+  // Auto mode: respect clear female-speaker cues in the source (오빠/언니, あたし/わよ/かしら).
+  if (speakerGender === 'auto' && /오빠|언니|あたし|わよ|かしら|だわ/.test(String(original))) return text;
+  return String(text)
+    .replace(/นะ(ค่ะ|คะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
+    .replace(/(ค่ะ|คะ|ค่า)(?![ก-ฺเ-๎])/g, 'ครับ')
+    .replace(/ดิฉัน/g, 'ผม');
+}
+
+export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto') {
+  return maleizeThai(polishThaiDialogueInner(text, tone, isLlmOutput), speakerGender);
+}
+
+function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
-  if (isLlmOutput) {
+  if (isLlmOutput || tone === 'natural') {
+    // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
+    if (tone === 'natural' && !isLlmOutput) {
+      t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')
+        .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้น')
+        .replace(/ฉันคิดว่าบางที/g, 'บางที')
+        .replace(/โปรดรอสักครู่/g, 'รอสักครู่นะ');
+    }
     for (const [pattern, replacement] of LLM_SAFE_SMOOTH_RULES) {
       t = t.replace(pattern, replacement);
     }

@@ -75,10 +75,12 @@ async function main() {
 
     await button.click();
     const partial = await waitForRequest(1);
-    await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble] }, { index: 1, ok: false }]);
+    const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
+    await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลได้ 1/3')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, false, false]);
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
+    assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);
 
     await button.click();
     const retry = await waitForRequest(2);
@@ -87,6 +89,114 @@ async function main() {
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลครบ 3 หน้า')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, true, true]);
     assert.deepEqual(errors, []);
+    await page.locator('#btnReaderEditPage').click();
+    await page.locator('#edOriginalText').fill('I almost won.');
+    let correctedRequest;
+    await page.route('**/test-worker/translate', route => {
+      correctedRequest = route.request().postDataJSON();
+      return route.fulfill({json:{model:'fixture', translations:['เกือบชนะแล้ว']}});
+    });
+    await page.evaluate(() => window.db.saveSettings({workerUrl:location.origin + '/test-worker'}));
+    await page.locator('#edTranslateSource').click();
+    await page.waitForFunction(() => document.getElementById('edBubbleText').value === 'เกือบชนะแล้ว');
+    assert.match(correctedRequest.items[0], /almost won/i);
+    await page.locator('#edBubbleText').fill('ชนะแล้ว');
+    assert.match(await page.locator('#edMeaning').innerText(), /เกือบ/);
+    await page.locator('#edCompare').click();
+    for (const sel of await page.locator('#edReview select').all()) await sel.selectOption('4');
+    await page.getByText('ดูผลเปรียบเทียบ', {exact:true}).click();
+    assert.match(await page.locator('#edReview').innerText(), /ความหมาย 4\/5/);
+    await page.getByText('กลับไปแก้ข้อความ', {exact:true}).click();
+    await page.locator('#editorInspectorForm summary').click();
+    await page.locator('#edRole').selectOption('thought');
+    await page.locator('#edSpeaker').fill('มิน');
+    await page.locator('#edListener').fill('ครู');
+    await page.locator('#edRegister').fill('แทนตัวว่าผม');
+    await page.locator('#edRememberVoice').click();
+    await page.locator('#btnEditorSave').click();
+    await page.waitForFunction(() => !document.getElementById('editorOverlay').classList.contains('open'));
+    const review = await page.evaluate(async () => {
+      const b = (await window.db.getPage('A0')).bubbles[0];
+      return [b.original, b.role, b.languageReview.currentScores, (await window.db.getVoicePairs('fixture'))[0].register,
+        (await window.db.getGlossary('fixture')).length];
+    });
+    assert.deepEqual(review, ['I almost won.', 'thought', [4,4], 'แทนตัวว่าผม', 0]);
+    await page.locator('#readerProgressStrip').click();
+    await page.getByRole('button', {name:'ตรวจความหมาย 1 จุด'}).first().click();
+    await page.waitForSelector('#editorOverlay.open');
+    await page.locator('#btnEditorCancel').click();
+
+    // Simulate an image decoder that never resolves. A new page must enter the actual OCR queue after timeout.
+    const imageRequest = page.waitForRequest('**/stalled-image.jpg');
+    let releaseImage;
+    const released = new Promise(resolve=>{ releaseImage=resolve; });
+    await page.route('**/stalled-image.jpg', async route => { await released; await route.abort(); });
+    await page.evaluate(async()=>{
+      const {translatePageOffline} = await import('./js/translator-offline.js');
+      window.stallController = new AbortController();
+      window.stallCode = translatePageOffline('stalled-image.jpg',{signal:window.stallController.signal}).catch(e=>e.code);
+    });
+    await imageRequest;
+    assert.equal(await page.evaluate(()=>{ window.stallController.abort(); return window.stallCode; }), 'TIMEOUT');
+    const cacheRetry = await page.evaluate(async()=>{
+      const {translateSingleClient,translatePageOffline} = await import('./js/translator-offline.js');
+      const realFetch=window.fetch;
+      const jpg=await (await realFetch('./assets/demo_page_1.jpg')).blob();
+      // No OCR required for a saved page whose only remaining operation is draft validation.
+      const empty=await translatePageOffline(jpg,{resume:{version:'github_cloud',missing:[],ready:[]}});
+      const replies=['Retry the translation','ลองแปลอีกครั้ง'];
+      window.fetch=async()=>Response.json([[[replies.shift()]]]);
+      try {
+        const ask=()=>translateSingleClient('Retry the translation','en','natural',[]);
+        return [empty.bubbles.length,await ask(),await ask()];
+      } finally { window.fetch=realFetch; }
+    });
+    releaseImage();
+    assert.deepEqual(cacheRetry,[0,'Retry the translation','ลองแปลอีกครั้ง']);
+    const lang = await page.evaluate(async () => {
+      const { meaningChecks, readingOrder } = await import('./js/scene-language.js');
+      const { translatePageOffline } = await import('./js/translator-offline.js');
+      const pairs = await window.db.getVoicePairs('fixture');
+      const workerUrl = location.origin;
+      const missing = ['Great.', 'My phone broke.', 'Great.'].map((original,i) => ({
+        id:'region'+i, xmin:20, xmax:200, ymin:10+120*i, ymax:100+120*i, original, shape:'transparent'
+      }));
+      const version = JSON.stringify(['en','natural','auto',pairs,workerUrl,'paddle',[]]);
+      const realFetch = window.fetch;
+      const calls = [];
+      const image = await (await realFetch('./assets/demo_page_1.jpg')).blob();
+      window.fetch = async (url, init) => {
+        if (String(url) !== workerUrl+'/translate') return realFetch(url, init);
+        calls.push(JSON.parse(init.body));
+        return Response.json({ model:'scene-fixture', translations:['ดีจัง','มือถือพัง','เจริญละ'] });
+      };
+      try {
+        const options = { sourceLang:'en', workerUrl, voices:pairs, resume:{ version, ready:[], missing } };
+        const result = await translatePageOffline(image,options);
+        await window.db.saveGlossaryEntry({seriesId:'fixture',source:'Min',target:'มีน'});
+        await window.db.saveGlossaryEntry({seriesId:'fixture',source:'Min',target:'มิน'});
+        const one = await window.db.getPage('B0');
+        await window.db.savePage({...one, bubbles:[{...missing[0], original:'Min',thai:'มีน'}]});
+        await window.db.applyNameToSeries('fixture','Min','มิน');
+        return {
+          thai: result.bubbles.map(b => b.thai), items:calls[0].items, context:calls[0].prevContext,
+          meaning: [meaningChecks('I helped you.', 'คุณช่วยผม'), meaningChecks('Not yet', 'เสร็จแล้ว'),
+            meaningChecks('15 days', '๑๕ วัน'), meaningChecks('15 days', '๕ วัน')],
+          rtl: readingOrder([{id:1,xmin:10,xmax:30,ymin:0,ymax:50},{id:2,xmin:60,xmax:90,ymin:3,ymax:50}],true).map(b=>b.id),
+          names: (await window.db.getGlossary('fixture')).map(g => g.target),
+          savedName: (await window.db.getPage('B0')).bubbles[0].thai
+        };
+      } finally { window.fetch = realFetch; }
+    });
+    assert.deepEqual(lang.thai, ['ดีจัง','มือถือพัง','เจริญละ']);
+    assert.equal(lang.items[0],lang.items[2]);
+    assert.ok(lang.context.some(line => line.includes('มิน → ครู')));
+    assert.deepEqual(lang.meaning, [['ผู้กระทำและผู้รับการกระทำ'],['ยังไม่','คำปฏิเสธ'],[],['จำนวนหรือตัวเลข']]);
+    assert.deepEqual(lang.rtl,[2,1]);
+    assert.deepEqual(lang.names,['มิน']);
+    assert.equal(lang.savedName,'มิน');
+    assert.deepEqual(errors, []);
+    console.log('PASS: contextual repeat lines, voice memory, RTL reading order, editable OCR, series names, meaning flags, and blind reader scoring');
     const importPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
     });
@@ -138,6 +248,74 @@ async function main() {
     assert.deepEqual(savedChapter.ordered, [1, 2, 3].map(i => `${imageOrigin}/page-${i}.jpg`));
     assert.equal(savedChapter.translated, true);
     assert.ok(requestedImages.some(url => url.endsWith('/page-1.jpg')));
+    await importPage.locator('#btnReaderClose').click();
+    await importPage.locator('#homeUrlInput').fill(chapterUrl + '?utm_source=share#page2');
+    await importPage.locator('#btnFetchUrl').click();
+    await importPage.waitForFunction(() => document.querySelector('#readerOverlay.open') && document.querySelector('#readerSubtitle').textContent.includes('3/3'));
+    assert.equal(await importPage.evaluate(async () => {
+      const db = await import('./js/db.js');
+      const [series] = await db.getAllSeries();
+      return (await db.getChaptersBySeries(series.id)).length;
+    }), 1);
+    await importPage.locator('#readerProgressStrip').click();
+    await importPage.locator('.status-tile-retry').first().click();
+    await importPage.waitForFunction(() => document.querySelector('.status-tile-retry')?.textContent === 'แปลหน้านี้ใหม่');
+    const vision = await importPage.evaluate(async () => {
+      const { translatePageWithGemini } = await import('./js/translator-gemini.js');
+      const { eraseWatermarksOnCanvas } = await import('./js/canvas-renderer.js');
+      const { polishThaiDialogue } = await import('./js/slang.js');
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 400;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, 320, 400);
+      ctx.fillStyle = 'black';
+      ctx.fillRect(36, 44, 48, 12);
+      ctx.fillRect(36, 85, 48, 12);
+      const image = await new Promise(resolve => canvas.toBlob(resolve));
+      const watermark = { xmin: 100, ymin: 100, xmax: 300, ymax: 150 };
+      const caption = { xmin: 100, ymin: 200, xmax: 300, ymax: 250, shape: 'transparent',
+        original: 'That night', thai: 'คืนนั้น' };
+      const complete = JSON.stringify({ bubbles: [caption], watermarks: [watermark] });
+      const replies = [
+        ['STOP', complete], ['MAX_TOKENS', complete], ['STOP', '{'],
+        ['STOP', '{"bubbles":[]}'], ['STOP', '{"bubbles":[],"noReadableText":true}'],
+        ['STOP', JSON.stringify({bubbles:[caption], unreadableText:true, unreadableRegions:[{...watermark, original:'Wai'}]})]
+      ];
+      const realFetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url, options);
+        const [finishReason, text] = replies.shift();
+        return Promise.resolve(Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] }));
+      };
+      try {
+        const translate = () => translatePageWithGemini(image, { apiKey: 'fixture' });
+        const result = await translate();
+        const erased = eraseWatermarksOnCanvas(ctx, result.watermarks, canvas.width, canvas.height);
+        const errors = [];
+        for (let i = 0; i < 3; i++) {
+          try { await translate(); } catch (error) { errors.push(error.code); }
+        }
+        const blank = (await translate()).bubbles.length;
+        const partial = (await translate()).draft;
+        return { shape: result.bubbles[0].shape, thai: result.bubbles[0].thai, erased,
+          stampPixel: ctx.getImageData(60, 50, 1, 1).data[0],
+          captionPixel: ctx.getImageData(60, 90, 1, 1).data[0], errors,
+          blank, uncertain: partial.missing[0].original, ready: partial.ready.length,
+          polite: polishThaiDialogue('ขอบคุณมากครับ', 'natural', false) };
+      } finally { window.fetch = realFetch; }
+    });
+    assert.equal(vision.shape, 'transparent');
+    assert.equal(vision.thai, 'คืนนั้น');
+    assert.equal(vision.erased, 1);
+    assert.ok(vision.stampPixel > 128);
+    assert.equal(vision.captionPixel, 0);
+    assert.deepEqual(vision.errors, Array(3).fill('OCR_RETRYABLE'));
+    assert.equal(vision.blank, 0);
+    assert.equal(vision.uncertain, 'Wai');
+    assert.equal(vision.ready, 1);
+    assert.equal(vision.polite, 'ขอบคุณมากครับ');
     const fullPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
     });
@@ -147,13 +325,18 @@ async function main() {
       export function inferLangFromUrl(){return 'en'}
       window.attempts=[]; window.resumedDraft=false;
       export async function translatePageOffline(src,opts) {
-        const n=window.attempts.length;
-        const page=n<21?n:n-21;
+        const [page]=new Uint8Array(await src.slice(-1).arrayBuffer());
+        const attempt=window.attempts.filter(i=>i===page).length+1;
         window.attempts.push(page);
+        if(window.holdNext) {
+          window.holdNext=false;
+          await new Promise(resolve=>window.releasePage=resolve);
+        }
         const bubble={id:'fixture'+page,xmin:10,ymin:10,xmax:300,ymax:300,thai:'คำแปลภาษาไทย '+page};
-        if(n===0) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
-        if(n<6) throw Object.assign(new Error('HTTP 503'),{status:503});
-        if(n===21) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
+        if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
+        if(page>0 && page<=5 && attempt===1) throw Object.assign(new Error('HTTP 503'),{status:503});
+        if(window.unreadable===page) throw Object.assign(new Error('unreadable'),{code:'OCR_RETRYABLE'});
         return {bubbles:[bubble]};
       }
     `}));
@@ -164,8 +347,10 @@ async function main() {
       db.saveSettings({readingMode:'manga_ltr',autoTranslateAhead:false});
       const series=await db.saveSeries({id:'whole',title:'Whole'});
       const chapter=await db.saveChapter({id:'whole',seriesId:series.id,pageCount:21});
-      for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageUrl:new URL('assets/demo_page_1.jpg?page='+i,location.href).href});
-      const reader=createReaderEditor({showToast:()=>{}});
+      const jpeg=await (await fetch('assets/demo_page_1.jpg')).blob();
+      for(let i=0;i<21;i++) await db.savePage({id:'p'+i,chapterId:chapter.id,index:i,imageBlob:new Blob([jpeg,Uint8Array.of(i)],{type:'image/jpeg'})});
+      window.testMessages=[];
+      const reader=createReaderEditor({showToast:m=>window.testMessages.push(m)});
       await reader.openChapter(series,chapter);
     });
     await fullPage.locator('#btnReaderTranslateAll').click();
@@ -174,10 +359,62 @@ async function main() {
       const db=await import(new URL('js/db.js',location.href));
       return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
     });
-    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5]);
+    assert.deepEqual(coverage.attempts,[0,0,0,1,1,2,2,3,3,4,4,5,5,...Array.from({length:15},(_,i)=>i+6)]);
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
-    console.log('PASS: 21-page UI queue survives six consecutive transient page failures and recovers all 21');
+    await fullPage.reload();
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const {createReaderEditor}=await import('./js/reader-editor.js');
+      const series=await db.getSeries('whole');
+      const chapter=await db.getChapter('whole');
+      const pages=await db.getPagesByChapter('whole');
+      for(const i of [6,7]) await db.savePage({...pages[i],translated:false,bubbles:[]});
+      window.unreadable=6;
+      window.testMessages=[];
+      await createReaderEditor({showToast:m=>window.testMessages.push(m)}).openChapter(series,chapter);
+    });
+    await fullPage.locator('#btnReaderTranslateAll').click();
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('ค้างที่หน้า 7')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
+    assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'retry');
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/19\/21/);
+    await fullPage.evaluate(()=>{
+      window.unreadable=null;
+      window.holdNext=true;
+    });
+    const queueButton=fullPage.locator('#btnReaderTranslateAll');
+    await fullPage.locator('#readerProgressStrip').click();
+    await fullPage.locator('#btnStatusTranslateMissing').click();
+    await fullPage.waitForFunction(()=>Boolean(window.releasePage));
+    await queueButton.click();
+    await queueButton.click();
+    await fullPage.evaluate(()=>window.releasePage());
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทั้งหมด 21 หน้า')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6,6,7]);
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/21\/21/);
+    // An already-started chapter must resume its saved retries on each new reader instance.
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const pages=await db.getPagesByChapter('whole');
+      await db.savePage({...pages[6],translated:false,bubbles:[]});
+      db.setChapterQueue('whole',{reason:'retry',until:Date.now()+30000,retryRound:1});
+    });
+    for(let n=0;n<3;n++) {
+      await fullPage.reload();
+      await fullPage.evaluate(async last=>{
+        const db=await import('./js/db.js');
+        if(last) db.setChapterQueue('whole',{...db.getChapterQueue('whole'),until:Date.now()});
+        const {createReaderEditor}=await import('./js/reader-editor.js');
+        await createReaderEditor({showToast:()=>{}}).openChapter(await db.getSeries('whole'),await db.getChapter('whole'));
+      },n===2);
+      if(n<2) assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[]);
+    }
+    await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 21/21'));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6]);
+    console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
+    console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
+    console.log('PASS: one click recovers partial drafts and five transient failures; persistent failure gates the next page until Resume succeeds');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {

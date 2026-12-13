@@ -13,14 +13,16 @@ import {
   applyGlossary,
   lookupSlang,
   polishThaiDialogue,
+  maleizeThai,
   normalizeEnglishComicText,
   normalizeKoreanOcrText
 } from './slang.js';
+import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
 import { scanPage } from './ocr-dispatch.js';
-import { recognizeRegionWithPaddle } from './ocr-paddle.js';
+import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
+import { isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -37,7 +39,11 @@ function loadTesseractScript() {
     const s = document.createElement('script');
     s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
     s.onload = () => resolve(window.Tesseract);
-    s.onerror = () => reject(new Error('ไม่สามารถโหลดตัวอ่านข้อความ OCR ได้ กรุณาตรวจสอบอินเทอร์เน็ต'));
+    s.onerror = () => {
+      tesseractScriptPromise = null;
+      s.remove();
+      reject(Object.assign(new Error('โหลดตัวอ่านข้อความไม่สำเร็จ'), {code:'OCR_RETRYABLE'}));
+    };
     document.head.appendChild(s);
   });
   return tesseractScriptPromise;
@@ -78,6 +84,10 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   if (/rawkuma|klmanga|nicovideo|pixiv|comic-walker|shonenjumpplus|\/ja\/|\/jp\//.test(u)) return 'jp';
   if (/manhuagui|ac\.qq|kuaikan|colamanga|\/zh/.test(u)) return 'cn';
   if (/mangalib|remanga|readmanga|\/ru\//.test(u)) return 'ru';
+  if (/[¡¿ñÑ]|cap[ií]tulo|en\s+espa[nñ]ol|\bespa[nñ]ol\b|\bepisodio\s*\d+/i.test(hint)) return 'es';
+  if (/submanhwa|olympus(?:v2|biblioteca|scanlation)|lectormanga|tumanga|zonatmo|tmohentai|manhwaweb|manhwaes|manhwaonline|mangatigre|inmanga|vermanhwa|leermanga|leercapitulo|lectorjpg|ikigaimangas|\/es\/|\/capitulo|\/serie\/[^/]+-(?:para|con|del|las|los|una|por|que|como|mi)-/.test(u)) {
+    return 'es';
+  }
   // Default to English for international scanlation sites (Asura, Webtoons EN, MangaDex EN, etc.)
   return 'en';
 }
@@ -95,12 +105,22 @@ export function isEmptyOcrText(value) {
 /**
  * Strictly validate OCR text to reject non-dialogue noise.
  */
-const VALID_2CHAR_PLAIN = new Set(['no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um']);
+const VALID_2CHAR_PLAIN = new Set([
+  'no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me', 'se', 'lo', 'la', 'un', 'en', 'de', 'es'
+]);
 const VALID_SHORT_EN = new Set([
   'no', 'yes', 'ok', 'oh', 'ah', 'ha', 'hm', 'hmm', 'huh', 'hey', 'hi', 'bye',
   'why', 'who', 'how', 'run', 'go', 'die', 'now', 'you', 'sir', 'god', 'wow',
   'ugh', 'tsk', 'tch', 'heh', 'hah', 'eh', 'ow', 'uh', 'um', 'nah', 'yep',
-  'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad'
+  'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me',
+  'se', 'lo', 'la', 'un', 'en', 'de', 'es', 'qué', 'que', 'por', 'con', 'más',
+  'mas', 'muy', 'ven', 'ver', 'vez', 'voy', 'vas', 'soy', 'son', 'fue', 'ser',
+  'dar', 'hay', 'hoy', 'mal', 'eso', 'ese', 'esa', 'uno', 'dos', 'mil', 'ojo',
+  'oye', 'ten', 'pon', 'sal', 'haz', 'luz', 'paz', 'pan', 'mar', 'sol', 'rey',
+  'día', 'dia', 'tío', 'tio', 'mía', 'mia', 'mío', 'mio', 'así', 'asi', 'ahí',
+  'ahi', 'ahh', 'ooh', 'mmm', 'uff', 'pff', 'bah', 'aja', 'ajá'
 ]);
 
 export function cleanAndValidateOcrText(rawText) {
@@ -110,7 +130,7 @@ export function cleanAndValidateOcrText(rawText) {
 
   const hardJunk = raw.match(/[@©®™¥€£«»`^_+<>$•◆■□▪▫★☆●○]/g) || [];
   const junkSymbols = raw.match(/[\\|[\]{}@©®™¥€£«»~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
-  const rawNonSpace = raw.replace(/\s/g, '').length;
+  const rawNonSpace = raw.replace(/[\s¡¿]/g, '').length;
   if (hardJunk.length >= 1 && rawNonSpace < 12) {
     return null;
   }
@@ -151,25 +171,25 @@ export function cleanAndValidateOcrText(rawText) {
 
   if (text.length < 2) return null;
 
-  // English / Latin (alphanumeric-aware for RPG numbers like "NOT 500, BUT 5,000 PEOPLE?!" or "LV. 550")
-  const letters = text.match(/[a-zA-Z]/g) || [];
-  const alnum = text.match(/[a-zA-Z0-9]/g) || [];
-  const nonSpaceLen = text.replace(/\s/g, '').length;
+  // English / Spanish / Latin (alphanumeric-aware for RPG numbers and Spanish accented short utterances)
+  const letters = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  const alnum = text.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || [];
+  const nonSpaceLen = text.replace(/[\s¡¿]/g, '').length;
   if (!nonSpaceLen || letters.length < 2) return null;
 
   if (alnum.length / nonSpaceLen < 0.52) return null;
 
   const words = text.split(/\s+/).filter(Boolean);
-  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z']/g, '')).filter(Boolean);
+  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z\u00C0-\u024F']/g, '')).filter(Boolean);
   if (!alphaWords.length) return null;
 
   const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
-  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUY]/.test(w));
+  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUYáéíóúüÁÉÍÓÚÜ]/.test(w));
 
   if (!isRpgStat) {
     if (words.length === 1 && alphaWords[0].length <= 2) {
       const lw = alphaWords[0].toLowerCase();
-      if (!VALID_2CHAR_PLAIN.has(lw) && !(/[!?]/.test(text) && VALID_SHORT_EN.has(lw))) {
+      if (!VALID_2CHAR_PLAIN.has(lw) && !(/[!?¡¿]/.test(text) && VALID_SHORT_EN.has(lw))) {
         return null;
       }
     } else if (words.length === 1 && alphaWords[0].length === 3) {
@@ -181,7 +201,7 @@ export function cleanAndValidateOcrText(rawText) {
     const maxAlphaLen = Math.max(...alphaWords.map((w) => w.length));
     const totalLetters = letters.length;
     const singleValid2Char = alphaWords.length === 1 && VALID_2CHAR_PLAIN.has(alphaWords[0].toLowerCase());
-    if (words.length >= 2 && maxAlphaLen <= 2 && totalLetters <= 4 && !/[!?]/.test(text) && !singleValid2Char) {
+    if (words.length >= 2 && maxAlphaLen <= 2 && totalLetters <= 4 && !/[!?¡¿]/.test(text) && !singleValid2Char) {
       return null;
     }
     if (alphaWords.length >= 2 && totalLetters <= 5 && realWords.length < alphaWords.length) {
@@ -189,14 +209,14 @@ export function cleanAndValidateOcrText(rawText) {
     }
 
     if (realWords.length === 0) return null;
-    const nonNumericWords = words.filter((w) => /[a-zA-Z]/.test(w));
+    const nonNumericWords = words.filter((w) => /[a-zA-Z\u00C0-\u024F]/.test(w));
     if (nonNumericWords.length >= 3 && realWords.length / nonNumericWords.length < 0.5) return null;
   }
 
   const avgWordLen = alphaWords.reduce((s, w) => s + w.length, 0) / alphaWords.length;
   if (alphaWords.length >= 4 && avgWordLen < 2.5) return null;
 
-  const weirdCaseCount = alphaWords.filter((w) => /[a-z][A-Z]/.test(w)).length;
+  const weirdCaseCount = alphaWords.filter((w) => /[a-z\u00DF-\u00F6\u00F8-\u00FF][A-Z\u00C0-\u00D6\u00D8-\u00DE]/.test(w)).length;
   if (weirdCaseCount >= 2 && weirdCaseCount / alphaWords.length > 0.30) return null;
   if (alphaWords.length <= 2 && weirdCaseCount >= 1 && !/[!?]/.test(text)) return null;
 
@@ -759,7 +779,7 @@ function normalizeSourceForLang(text, sourceLang) {
   if (sourceLang === 'kr' || /[\uAC00-\uD7AF]/.test(raw)) {
     return normalizeKoreanOcrText(raw);
   }
-  return normalizeEnglishComicText(raw);
+  return normalizeEnglishComicText(raw, sourceLang);
 }
 
 function getCompactGlossary(glossary) {
@@ -769,9 +789,9 @@ function getCompactGlossary(glossary) {
     .map((g) => ({ source: String(g.source).trim(), target: String(g.target).trim() }));
 }
 
-function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender = 'auto') {
+function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v8|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v10|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -784,9 +804,9 @@ function needsThaiOutput(src) {
   const s = String(src || '').trim();
   if (!s) return false;
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
-  const letters = s.match(/[a-zA-Z]/g) || [];
-  if (letters.length < 3) return false;
-  if (/^[A-Z0-9._\-\s]{2,14}$/.test(s) && !/\s/.test(s)) return false;
+  const letters = s.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  if (!letters.length) return false;
+  if (/^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(s)) return false;
   return true;
 }
 
@@ -830,22 +850,30 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
 /**
  * Translate a single text string (fallback when batch split mismatches).
  */
-async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
+// Older Worker deployments accept context lines but do not have a dedicated memory field.
+function workerContext(lines, memory) {
+  const recent = Array.isArray(lines) ? lines.slice(-8) : [];
+  if (!memory) return recent;
+  const notes = memory.slice(0, 240).match(/[\s\S]{1,120}/gu) || [];
+  return [...notes.map(note => 'Story reference: ' + note), ...recent.slice(notes.length - 8)];
+}
+
+export async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
   const normalized = normalizeSourceForLang(text, sourceLang);
   const preGlossary = applyGlossary(normalized, glossary);
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-  if (slangHit) return applyGlossary(slangHit, glossary);
+  if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) return applyGlossary(slangHit, glossary);
   if (!navigator.onLine) return preGlossary;
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender) + JSON.stringify([meta.seriesTitle, meta.memory, prevContext.slice(-8)]);
-  if (translationCache.has(cacheKey)) {
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-4)]);
+  if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
-    if (cached && !hasSourceScriptLeak(cached, sourceLang)) return cached;
+    if (isValidTranslatedBubble({original: normalized, thai: cached})) return cached;
   }
-  const persisted = await getTxCache(cacheKey);
-  if (persisted && !hasSourceScriptLeak(persisted, sourceLang)) {
+  const persisted = !meta.force && await getTxCache(cacheKey);
+  if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
     translationCache.set(cacheKey, persisted);
     return persisted;
   }
@@ -868,7 +896,7 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
           memory: meta.memory,
-          prevContext: Array.isArray(prevContext) ? prevContext.slice(-8) : []
+          prevContext: workerContext(prevContext, meta.memory)
         })
       }, 35000);
       if (json?.quotaFallback) markCloudQuotaExhausted();
@@ -890,14 +918,14 @@ async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase
     const json = await fetchJsonWithTimeout(gtxUrl);
     if (Array.isArray(json?.[0])) {
       const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
-      if (translated && !hasSourceScriptLeak(translated, sourceLang)) {
+      if (isValidTranslatedBubble({original: normalized, thai: translated})) {
         const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false);
         setTranslationCache(cacheKey, out);
         return out;
       }
     }
   } catch (err) {
-    if (err.status === 429) throw err;
+    if (err.status === 429 || err.code === 'NETWORK_UNAVAILABLE') throw err;
   }
 
   return preGlossary;
@@ -915,24 +943,37 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
 
+  const scene = meta.scene || texts.map(original => ({ original }));
+  const position = i => meta.positions?.[i] ?? i;
+  const contextFor = (first, last) => {
+    const start = position(first), end = position(last);
+    const context = nearbyContext(scene, start, end, prevContext, meta.voices || []);
+    const cues = scene.slice(start, end + 1).filter(b => b.speaker || b.role && b.role !== 'auto' || b.shape === 'transparent');
+    if (cues.length) context.push('Scene cues: ' + cues.map(sceneLine).join(' / ').slice(0, 125));
+    return context.slice(-8);
+  };
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeSourceForLang(texts[i], sourceLang);
     const preGlossary = applyGlossary(normalized, glossary);
+    if (glossary.some(g => g.source === normalized) && /[ก-๙]/.test(preGlossary)) {
+      results[i] = preGlossary;
+      continue;
+    }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-    if (slangHit) {
+    if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender) + JSON.stringify([meta.seriesTitle, meta.memory, prevContext.slice(-8)]);
-    if (translationCache.has(cacheKey)) {
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
+    if (!meta.force && translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
-      if (cached && !hasSourceScriptLeak(cached, sourceLang)) {
+      if (isValidTranslatedBubble({original: normalized, thai: cached})) {
         results[i] = cached;
         continue;
       }
     }
-    const persisted = await getTxCache(cacheKey);
-    if (persisted && !hasSourceScriptLeak(persisted, sourceLang)) {
+    const persisted = !meta.force && await getTxCache(cacheKey);
+    if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
       translationCache.set(cacheKey, persisted);
       results[i] = persisted;
       continue;
@@ -946,6 +987,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
   }
 
+  await meta.checkpoint?.(results);
   if (!pendingTexts.length) return results;
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
@@ -980,7 +1022,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
             memory: meta.memory,
-            prevContext: Array.isArray(prevContext) ? prevContext.slice(-8) : []
+            prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory)
           })
         }, 35000);
         if (result?.quotaFallback) markCloudQuotaExhausted();
@@ -1012,8 +1054,9 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           }
           const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm);
           results[pendingIndices[index]] = polished;
-          setTranslationCache(pendingCacheKeys[index], polished);
+          if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
         });
+        await meta.checkpoint?.(results);
       } else {
         remainingAfterAi.push(...group);
       }
@@ -1051,12 +1094,14 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     origItems.forEach(({ index }, i) => {
       const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false);
       results[pendingIndices[index]] = polished;
-      setTranslationCache(pendingCacheKeys[index], polished);
+      if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
     });
+    await meta.checkpoint?.(results);
   });
 
   await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
     results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta);
+    await meta.checkpoint?.(results);
   });
 
   return results;
@@ -1067,8 +1112,27 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
  */
 let ocrChain = Promise.resolve();
 export function translatePageOffline(srcOrBlob, options = {}) {
-  // Serialize ONNX/Tesseract runtime to keep mobile RAM low and prevent iOS tab crashes
-  const run = ocrChain.then(() => translatePageOfflineInner(srcOrBlob, options));
+  // Keep normal page work serialized. An expired attempt must not hold later retries in this lane.
+  const signal = options.signal;
+  const run = ocrChain.then(async () => {
+    if (!signal) return translatePageOfflineInner(srcOrBlob, options);
+    const timeout = () => Object.assign(new Error('ตัวอ่านภาพไม่ตอบสนอง'), {code:'TIMEOUT'});
+    if (signal.aborted) throw timeout();
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(timeout());
+      signal.addEventListener('abort', onAbort, {once:true});
+    });
+    const onProgress = msg => {
+      if (signal.aborted) throw timeout();
+      options.onProgress?.(msg);
+    };
+    try {
+      return await Promise.race([aborted, translatePageOfflineInner(srcOrBlob, {...options, onProgress})]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  });
   ocrChain = run.catch(() => {});
   return run;
 }
@@ -1094,6 +1158,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const meta = {
     memory: options.memory || '',
     economy: options.economy,
+    force, onCheckpoint: options.onCheckpoint, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
     seriesTitle: (seriesTitle || titleHint || '').trim(),
     chapterTitle: (chapterTitle || '').trim(),
     speakerGender: speakerGender || 'auto'
@@ -1105,8 +1170,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  const version = JSON.stringify([langKey, tone, meta.speakerGender, meta.memory, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
-  if (resume?.version === version && Array.isArray(resume.missing)) {
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
       imgH,
@@ -1123,7 +1188,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
-  if (!force && imageHashKey) {
+  if (!force && !options.allowFallbackOcr && imageHashKey) {
     const cachedOcr = await getOcrCache(imageHashKey);
     const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
     const cachedWatermarks = Array.isArray(cachedOcr?.watermarks) ? cachedOcr.watermarks : [];
@@ -1140,8 +1205,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   // Primary Engine: On-Device Neural OCR (PaddleOCR ONNX, zero Cloudflare vision quota!)
-  let paddleFailed = false;
-  if (ocrEngine !== 'tesseract') {
+  let paddleFailed = Boolean(options.allowFallbackOcr && ocrEngine !== 'tesseract');
+  if (ocrEngine !== 'tesseract' && !paddleFailed) {
     try {
       const paddleRes = await scanPage(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
@@ -1160,7 +1225,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     } catch (err) {
       paddleFailed = true;
       console.warn('PaddleOCR error:', err?.message || err);
-      if (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine)) {
+      if (!options.allowFallbackOcr && (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine))) {
         throw Object.assign(new Error(err?.message || 'ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
       }
       onProgress?.('สลับไปตัวอ่านสำรองบนเครื่อง...');
@@ -1287,18 +1352,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
-  if (!detectedRegions.length) {
-    freeSlices();
-    if (paddleFailed) {
-      throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
-    }
-    return { bubbles: [], width: imgW, height: imgH };
-  }
-
-  const worker = await getWorker(tessLang, onProgress);
+  const watermarks = [];
   const hits = new Array(detectedRegions.length);
 
   try {
+    const worker = await getWorker(tessLang, onProgress);
     for (let i = 0; i < detectedRegions.length; i++) {
       onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
       const reg = detectedRegions[i];
@@ -1309,7 +1367,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       } catch {
         try { await cachedWorker?.terminate(); } catch {}
         cachedWorker = null;
-        continue;
+        throw Object.assign(new Error('ตัวอ่านหยุดก่อนตรวจครบหน้า'), { code: 'OCR_RETRYABLE' });
       } finally {
         cropCanvas.width = 0;
         cropCanvas.height = 0;
@@ -1318,16 +1376,36 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       const cleaned = cleanAndValidateOcrText(data?.text || '');
       if (cleaned) hits[i] = { reg, confidence: data.confidence / 100, text: cleaned, thai: '' };
     }
+    // Balloon crops exclude captions printed directly on artwork and many site stamps.
+    for (let i = 0; i < slices.length; i++) {
+      const {data} = await worker.recognize(sliceCanvases[i]);
+      for (const line of data.lines || []) {
+        if (!line.bbox || line.confidence < 55) continue;
+        const {x0, x1, y0, y1} = line.bbox;
+        const fullY0 = y0 + slices[i].y;
+        const fullY1 = y1 + slices[i].y;
+        const cx = (x0 + x1) / 2, cy = (fullY0 + fullY1) / 2;
+        if (isWatermarkText(line.text)) {
+          watermarks.push({xmin: x0 * 1000 / imgW, xmax: x1 * 1000 / imgW,
+            ymin: fullY0 * 1000 / imgH, ymax: fullY1 * 1000 / imgH, text: line.text});
+          continue;
+        }
+        if (hits.some(hit => hit && cx >= hit.reg.x0 && cx <= hit.reg.x1 &&
+            cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
+        const text = cleanAndValidateOcrText(line.text);
+        if (text) hits.push({reg: {x0, x1, fullY0, fullY1, shape: 'transparent'}, text, thai: ''});
+      }
+    }
   } finally {
     freeSlices();
   }
 
   const ocrHits = hits.filter(Boolean);
   if (!ocrHits.length) {
-    if (paddleFailed) {
+    if (!watermarks.length && (paddleFailed || detectedRegions.length)) {
       throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
     }
-    return { bubbles: [], watermarks: [], width: imgW, height: imgH };
+    return { bubbles: [], watermarks, width: imgW, height: imgH };
   }
 
   const localized = ocrHits.map(({ reg, text, thai, confidence }, i) => ({
@@ -1343,45 +1421,52 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     bgColor: reg.bgColor,
     textColor: reg.textColor
   }));
-  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks: [] }).catch(() => {});
-  return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks: [], onProgress });
+  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks }).catch(() => {});
+  return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress });
 }
 
 const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, watermarks = [], onProgress }) {
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
-  const cleanForOrig = (value, orig) =>
-    typeof value === 'string' &&
-    value !== '__WM_SKIP__' &&
-    Boolean(value.trim()) &&
-    !hasSourceScriptLeak(value, langKey) &&
-    (needsThaiOutput(orig) ? hasThai(value) : true);
-  const ready = saved.filter((b) => !isEmptyOcrText(b.original));
+  const cleanForOrig = (value, orig) => value !== '__WM_SKIP__' && isValidTranslatedBubble({original:orig, thai:value});
+  const usableSaved = saved.filter(b => !isEmptyOcrText(b.original));
+  const ready = usableSaved.filter(isValidTranslatedBubble);
+  input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
   input = input.filter((b) => !isEmptyOcrText(b.original));
-  const outstanding = input.filter((b) => !cleanForOrig(b.thai, b.original));
-  // Translate repeated text just once, then fan it back out to the original region IDs.
-  const phrases = [...new Set(outstanding.map((b) => b.original))];
-  if (phrases.length) {
-    onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
-  }
-  const translated = phrases.length
-    ? await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext, meta)
-    : [];
-  const byText = new Map(phrases.map((phrase, index) => [phrase, translated[index]]));
-  for (const [phrase, val] of byText.entries()) {
-    if (val === '__WM_SKIP__') continue;
-    if (!cleanForOrig(val, phrase)) {
-      const rescued = await translateSingleClient(phrase, langKey, tone, glossary, '', prevContext, meta);
-      if (cleanForOrig(rescued, phrase)) byText.set(phrase, rescued);
-      else byText.delete(phrase);
+  const scene = readingOrder([...input, ...ready], meta.rtl);
+  const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
+  const positions = outstanding.map(b => scene.indexOf(b));
+  const phrases = outstanding.map(b => b.original);
+  if (phrases.length) onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
+  const checkpoint = meta.onCheckpoint && (async results => {
+    const done = [...ready, ...input.filter(b => cleanForOrig(b.thai, b.original))];
+    const missing = [];
+    outstanding.forEach((b,i) => {
+      if (cleanForOrig(results[i], b.original)) done.push({ ...b, thai: results[i] });
+      else missing.push(b);
+    });
+    await meta.onCheckpoint({version, ready: done, missing, watermarks});
+  });
+  const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext,
+    { ...meta, scene, positions, checkpoint });
+  const byRegion = new Map();
+  for (const [i, bubble] of outstanding.entries()) {
+    let value = translated[i];
+    if (!(value === '__WM_SKIP__' && isWatermarkText(bubble.original)) && !cleanForOrig(value, bubble.original)) {
+      value = await translateSingleClient(bubble.original, langKey, tone, glossary, '',
+        nearbyContext(scene, positions[i], positions[i], prevContext, meta.voices || []), meta);
+      if (!cleanForOrig(value, bubble.original)) continue;
     }
+    byRegion.set(bubble, value);
   }
   const missing = [];
   const skippedWatermarks = [];
   for (const bubble of input) {
-    const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byText.get(bubble.original);
+    const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byRegion.get(bubble);
     if (rawThai === '__WM_SKIP__') {
+      // Only erase when the text really looks like a watermark; otherwise keep the original art/text untouched.
+      if (!isWatermarkText(String(bubble.original || ''))) continue;
       skippedWatermarks.push({
         xmin: bubble.xmin,
         ymin: bubble.ymin,
@@ -1392,13 +1477,9 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       continue;
     }
     if (cleanForOrig(rawThai, bubble.original)) {
-      ready.push({ ...bubble, thai: cleanThai(rawThai) ? rawThai : String(rawThai).trim() });
+      ready.push({ ...bubble, thai: maleizeThai(cleanThai(rawThai) ? rawThai : String(rawThai).trim(), meta?.speakerGender || 'auto', bubble.original) });
     } else {
-      const orig = String(bubble.original || '');
-      const wordCount = orig.trim().split(/\s+/).filter(Boolean).length;
-      if (orig.length >= 12 || wordCount >= 3 || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]{2,}/.test(orig)) {
-        missing.push({ ...bubble, thai: '' });
-      }
+      missing.push({ ...bubble, thai: '' });
     }
   }
   ready.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
@@ -1505,7 +1586,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
 
   if (!cleaned) return [];
 
-  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, [], { speakerGender, memory:options.memory });
+  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, options.prevContext || [], { speakerGender, memory:options.memory });
   if (!thai || !hasThai(thai)) return [];
 
   return [

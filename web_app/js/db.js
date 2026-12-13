@@ -4,6 +4,9 @@
  * 100% locally on the user's phone / browser (zero backend server required).
  */
 
+import { allowedTone, globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
+import { applySavedName, meaningChecks } from './scene-language.js';
+
 const DB_NAME = 'MangaThaiX_DB';
 const DB_VERSION = 2;
 
@@ -80,9 +83,9 @@ export async function getSeries(id) {
   return tx('series', 'readonly', (s) => s.get(id));
 }
 
-export async function saveSeries(series) {
+function seriesRecord(series) {
   const now = Date.now();
-  const record = {
+  return {
     id: series.id || uid('ser'),
     title: series.title || 'มังงะไม่มีชื่อ',
     coverDataUrl: series.coverDataUrl || '',
@@ -97,14 +100,19 @@ export async function saveSeries(series) {
     favorite: Boolean(series.favorite),
     memory: series.memory || '',
     corrections: series.corrections || [],
+    privateShelf: privateSeries(series),
     isDemo: Boolean(series.isDemo)
   };
+}
+
+export async function saveSeries(series) {
+  const record = seriesRecord(series);
   await tx('series', 'readwrite', (s) => s.put(record));
   return record;
 }
 
 export async function deleteSeries(seriesId) {
-  if (!seriesId || seriesId === '__global__') throw Error('รหัสเรื่องไม่ถูกต้อง');
+  if (!seriesId || ['__global__', '__private_global__'].includes(seriesId)) throw Error('รหัสเรื่องไม่ถูกต้อง');
   const db = await openDB();
   const removed = [];
   await new Promise((resolve,reject) => {
@@ -153,16 +161,21 @@ export async function getChapter(id) {
   return tx('chapters', 'readonly', (s) => s.get(id));
 }
 
-export async function saveChapter(chapter) {
+function chapterRecord(chapter) {
   const now = Date.now();
-  const record = {
+  return {
     id: chapter.id || uid('ch'),
     seriesId: chapter.seriesId,
     title: chapter.title || 'ตอนที่ 1',
+    importKey: chapter.importKey || '',
     sourceUrl: chapter.sourceUrl || '',
     coverUrl: chapter.coverUrl || '',
     nextChapterUrl: chapter.nextChapterUrl || '',
     prevChapterUrl: chapter.prevChapterUrl || '',
+    nextPageUrl: chapter.nextPageUrl || '',
+    prevPageUrl: chapter.prevPageUrl || '',
+    streamMode: Boolean(chapter.streamMode),
+    visitedPageUrls: Array.isArray(chapter.visitedPageUrls) ? chapter.visitedPageUrls : [],
     pageCount: chapter.pageCount || 0,
     translatedCount: chapter.translatedCount || 0,
     readAt: chapter.readAt || 0,
@@ -170,8 +183,78 @@ export async function saveChapter(chapter) {
     createdAt: chapter.createdAt || now,
     updatedAt: now
   };
+}
+
+export async function saveChapter(chapter) {
+  const record = chapterRecord(chapter);
   await tx('chapters', 'readwrite', (s) => s.put(record));
   return record;
+}
+
+// Keep routing fragments and chapter/language query parameters. Strip only known tracking and reader position.
+export function chapterSourceKey(raw) {
+  if (!raw) return '';
+  try {
+    return raw.trim().split(/\r?\n/).map(line => {
+      const url = new URL(line.trim());
+      if (!['http:', 'https:'].includes(url.protocol)) return '';
+      for (const name of [...url.searchParams.keys()]) {
+        if (/^(?:utm_.+|fbclid|gclid)$/i.test(name)) url.searchParams.delete(name);
+      }
+      if (/^#(?:page[-=]?)?\d+$/i.test(url.hash)) url.hash = '';
+      if (url.pathname !== '/') url.pathname = url.pathname.replace(/\/$/, '');
+      return url.href;
+    }).join('\n');
+  } catch { return ''; }
+}
+
+function matchingChapter(chapters, key) {
+  if (!key) return null;
+  return chapters.filter(ch => (ch.importKey || chapterSourceKey(ch.sourceUrl)) === key)
+    .sort((a,b) => b.translatedCount - a.translatedCount || b.updatedAt - a.updatedAt)[0];
+}
+
+export async function findSavedChapter(raw) {
+  const ch = matchingChapter(await tx('chapters', 'readonly', s => s.getAll()), chapterSourceKey(raw));
+  if (!ch) return null;
+  const series = await getSeries(ch.seriesId);
+  return series && { series, chapter: ch };
+}
+
+// Search again under the write lock so simultaneous imports cannot create two copies.
+export async function importChapter(data, seriesDefaults, preferredId) {
+  const key = chapterSourceKey(data.importSource || data.sourceUrl);
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction(['chapters','series','pages'], 'readwrite');
+    const chapters = tr.objectStore('chapters');
+    const seriesStore = tr.objectStore('series');
+    const seriesRequest = seriesStore.getAll();
+    const chapterRequest = chapters.getAll();
+    let result;
+    chapterRequest.onsuccess = () => {
+      const saved = matchingChapter(chapterRequest.result, key);
+      const all = seriesRequest.result;
+      const owner = saved && all.find(s => s.id === saved.seriesId);
+      if (owner && !inShelf(owner)) { tr.abort(); return; }
+      if (owner) {
+        result = { series: owner, chapter: saved, reused: true };
+        return;
+      }
+      const series = all.find(s => s.id === preferredId && inShelf(s))
+        || all.find(s => inShelf(s) && !s.isDemo && s.title === seriesDefaults.title)
+        || seriesRecord(seriesDefaults);
+      if (!series.coverDataUrl) series.coverDataUrl = seriesDefaults.coverDataUrl;
+      seriesStore.put(series);
+      const chapter = chapterRecord({ ...data, seriesId: series.id, importKey: key, pageCount: data.images.length });
+      chapters.add(chapter);
+      const pages = tr.objectStore('pages');
+      data.images.forEach((imageUrl,index) => pages.add(pageRecord({chapterId:chapter.id, imageUrl, index, referer:data.referer})));
+      result = { series, chapter, reused: false };
+    };
+    tr.oncomplete = () => resolve(result);
+    tr.onabort = () => reject(tr.error || new Error('บันทึกตอนไม่สำเร็จ'));
+  });
 }
 
 const QUEUE_PREFIX = 'hanru.queue.';
@@ -223,8 +306,8 @@ export async function getPage(id) {
   return tx('pages', 'readonly', (s) => s.get(id));
 }
 
-export async function savePage(page) {
-  const record = {
+function pageRecord(page) {
+  return {
     id: page.id || uid('pg'),
     chapterId: page.chapterId,
     index: page.index ?? 0,
@@ -242,6 +325,10 @@ export async function savePage(page) {
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()
   };
+}
+
+export async function savePage(page) {
+  const record = pageRecord(page);
   if (page.id && !record.imageBlob) {
     await updateStoredPage(page.id, existing => ({ ...record, imageBlob: existing?.imageBlob || null }));
   } else {
@@ -408,11 +495,38 @@ export async function clearTranslationCaches() {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 export async function getGlossary(seriesId = null) {
-  const all = await tx('glossary', 'readonly', (s) => s.getAll());
+  const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(g => g.kind !== 'voice' && g.kind !== 'voiceSample');
   if (seriesId === null) return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return (all || [])
-    .filter((g) => g.seriesId === seriesId || g.seriesId === '__global__')
+    .filter((g) => g.seriesId === seriesId || (g.seriesId === globalScope && !all.some(local => local.seriesId === seriesId && local.source === g.source)))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function getVoicePairs(seriesId) {
+  const all = await tx('glossary', 'readonly', s => s.index('seriesId').getAll(seriesId));
+  const manual = all.filter(row => row.kind === 'voice');
+  return [...manual, ...all.filter(row => row.kind === 'voiceSample' &&
+    !manual.some(p => p.speaker === row.speaker && p.listener === row.listener))];
+}
+
+export async function rememberSpokenExamples(seriesId, bubbles) {
+  const known = name => typeof name === 'string' && name.trim() && !/^(unknown|null|speaker|listener|auto|ไม่ทราบ)$/i.test(name.trim());
+  const examples = bubbles.filter(b => known(b.speaker) && known(b.listener) && b.speaker !== b.listener &&
+    ['auto','speech',undefined].includes(b.role) && b.original && b.thai && !meaningChecks(b.original, b.thai).length);
+  if (!examples.length) return;
+  await tx('glossary', 'readwrite', store => {
+    for (const { speaker, listener, thai } of examples) store.put({
+      id: JSON.stringify(['voiceSample', seriesId, speaker, listener]), kind: 'voiceSample',
+      seriesId, speaker, listener, sample: thai.slice(0, 100)
+    });
+  });
+}
+
+export async function saveVoicePair(seriesId, speaker, listener, register) {
+  const id = JSON.stringify(['voice', seriesId, speaker, listener]);
+  return tx('glossary', 'readwrite', s => register
+    ? s.put({id, kind: 'voice', seriesId, speaker, listener, register})
+    : s.delete(id));
 }
 
 export async function saveGlossaryEntry(entry) {
@@ -424,8 +538,53 @@ export async function saveGlossaryEntry(entry) {
     note: (entry.note || '').trim(),
     createdAt: entry.createdAt || Date.now()
   };
-  await tx('glossary', 'readwrite', (s) => s.put(record));
-  return record;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('glossary', 'readwrite');
+    const store = transaction.objectStore('glossary');
+    const matches = store.index('seriesId').getAll(record.seriesId);
+    matches.onsuccess = () => {
+      for (const old of matches.result) {
+        if (old.kind === 'voice' || old.source !== record.source) continue;
+        if (!entry.id) record.id = old.id;
+      }
+      for (const old of matches.result) {
+        if (old.source === record.source && old.id !== record.id) store.delete(old.id);
+      }
+      store.put(record);
+    };
+    transaction.oncomplete = () => resolve(record);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+// Revisit saved name-only regions and untranslated Latin spellings under the same write lock.
+export async function applyNameToSeries(seriesId, source, target) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction(['chapters', 'pages'], 'readwrite');
+    const chapters = tr.objectStore('chapters').index('seriesId').getAllKeys(seriesId);
+    const pages = tr.objectStore('pages').index('chapterId');
+    let changed = 0;
+    chapters.onsuccess = () => {
+      for (const chapterId of chapters.result) {
+        const cursor = pages.openCursor(chapterId);
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          const page = row.value;
+          let dirty = false;
+          for (const b of [...(page.bubbles || []), ...(page.translationDraft?.ready || [])]) {
+            if (applySavedName(b, source, target)) dirty = true;
+          }
+          if (dirty) { page.updatedAt = Date.now(); row.update(page); changed++; }
+          row.continue();
+        };
+      }
+    };
+    tr.oncomplete = () => resolve(changed);
+    tr.onabort = () => reject(tr.error);
+  });
 }
 
 export async function deleteGlossaryEntry(id) {
@@ -450,7 +609,7 @@ export const DEFAULT_SETTINGS = {
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
   fontSize: 16,                 // 13 - 22
   readingMode: 'webtoon',       // 'webtoon' | 'manga_rtl' | 'manga_ltr'
-  theme: 'dark',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
+  theme: 'paper',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
   brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
   economy: false,
@@ -467,19 +626,25 @@ export const DEFAULT_SETTINGS = {
 export function getSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw || '{}') };
     if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
+    if (privateSpace) {
+      merged.tone = merged.privateTone || 'adult_18';
+      merged.searchHistory = merged.privateHistory || [];
+    } else if (!allowedTone(merged.tone)) merged.tone = 'natural';
     return merged;
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  } catch { return { ...DEFAULT_SETTINGS }; }
 }
 
 export function saveSettings(patch) {
-  const next = { ...getSettings(), ...patch };
+  const next = { ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'), ...patch };
+  if (privateSpace) {
+    const old = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if ('tone' in patch) { next.privateTone = patch.tone; next.tone = old.tone || 'natural'; }
+    if ('searchHistory' in patch) { next.privateHistory = patch.searchHistory; next.searchHistory = old.searchHistory || []; }
+  }
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-  return next;
+  return getSettings();
 }
 
 export async function getStorageEstimate() {

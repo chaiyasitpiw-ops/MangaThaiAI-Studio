@@ -1,3 +1,5 @@
+export const CURRENT_OCR_VERSION = 3;
+
 /** Keep a backend reply bound to the exact pages sent in its request. */
 export function createCloudPagePlan(requestPages, reply) {
   if (!Array.isArray(reply?.pages)) throw new Error('ผลแปลจากคลาวด์ไม่สมบูรณ์');
@@ -10,11 +12,13 @@ export function createCloudPagePlan(requestPages, reply) {
   return requestPages.map((page, index) => {
     const result = byIndex.get(index);
     const valid = result?.ok === true && Array.isArray(result.bubbles)
-      && result.bubbles.length > 0
-      && result.bubbles.every(b => typeof b?.thai === 'string' && /[\u0E00-\u0E7F]/.test(b.thai));
+      && !result.missing?.length
+      && (result.bubbles.length > 0 || result.verifiedBlank === true)
+      && result.bubbles.every(isValidTranslatedBubble);
     return {
       page,
       bubbles: valid ? result.bubbles : null,
+      watermarks: valid && Array.isArray(result.watermarks) ? result.watermarks : null,
       reason: valid ? '' : (result?.ok ? 'ไม่พบคำแปลภาษาไทย' : 'คลาวด์ไม่ส่งผลที่ใช้ได้')
     };
   });
@@ -34,10 +38,8 @@ export function isValidTranslatedBubble(bubble) {
 
   const orig = String(bubble?.original || '').trim();
   if (!orig || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(orig)) return false;
-  const origLetters = orig.match(/[a-zA-Z]/g) || [];
-  if (origLetters.length < 3) return true;
-  if (/^[A-Z0-9._\-+:%/]+$/.test(orig)) return true;
-  return false;
+  if (thai.trim() !== orig) return false;
+  return !/[a-zA-Z\u00C0-\u024F]/.test(orig) || /^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(orig);
 }
 
 export function retryAfterSeconds(value) {

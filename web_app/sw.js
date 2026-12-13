@@ -1,10 +1,14 @@
-// Hanru — Offline-First Service Worker v8.0.0
-const CACHE_NAME = 'hanru-v8.0.0';
+// Hanru — Offline-First Service Worker v8.10.0
+const CACHE_NAME = 'hanru-v8.10.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/app.css',
+  './css/reading-room.css',
+  './css/genz.css',
+  './js/private-space.js',
+  './assets/comic-cover.webp',
   './js/db.js',
   './js/books.js',
   './js/chapter-queue.js',
@@ -16,7 +20,10 @@ const CORE_ASSETS = [
   './vendor/pdf.js',
   './vendor/pdf.worker.js',
   './vendor/pdf-lib.js',
+  './js/background-jobs.js',
+  './js/library-backup.js',
   './js/slang.js',
+  './js/scene-language.js',
   './js/canvas-renderer.js',
   './js/translator-gemini.js',
   './js/cloud-actions.js',
@@ -33,24 +40,85 @@ const CORE_ASSETS = [
   './assets/demo_page_1.jpg'
 ];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
-  );
-  self.skipWaiting();
+const assetUrls = CORE_ASSETS.map(asset => new URL(asset, self.registration.scope).href);
+const shellUrl = new URL('index.html', self.registration.scope).href;
+
+// Keep the small application bundle in a single committed IndexedDB record.
+// An offline launch can then load every module from the same installed build.
+let shellDatabase;
+let installedAssets;
+function openShellDatabase() {
+  if (!shellDatabase) shellDatabase = new Promise((resolve, reject) => {
+    const request = indexedDB.open('hanru-app-shell', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('releases');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return shellDatabase;
+}
+
+async function loadInstalledAssets() {
+  if (!installedAssets) {
+    const db = await openShellDatabase();
+    installedAssets = await new Promise((resolve, reject) => {
+      const request = db.transaction('releases').objectStore('releases').get(CACHE_NAME);
+      request.onsuccess = () => resolve(request.result?.assets);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  return installedAssets;
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const assets = {};
+    await Promise.all(assetUrls.map(async url => {
+      const response = await fetch(url, { cache: 'reload' });
+      if (!response.ok) throw new Error('Missing app asset: ' + url);
+      const headers = new Headers(response.headers);
+      headers.delete('content-encoding');
+      headers.delete('content-length');
+      assets[url] = { headers: [...headers], body: await response.arrayBuffer() };
+    }));
+    const db = await openShellDatabase();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('releases', 'readwrite');
+      tx.objectStore('releases').put({ assets, installedAt: Date.now() }, CACHE_NAME);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
-          .map((k) => caches.delete(k))
-      )
-    )
-  );
-  self.clients.claim();
+async function pruneOlderShells() {
+  const db = await openShellDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('releases', 'readwrite');
+    const store = tx.objectStore('releases');
+    const current = store.get(CACHE_NAME);
+    current.onsuccess = () => {
+      if (!current.result) return;
+      const records = store.openCursor();
+      records.onsuccess = () => {
+        const cursor = records.result;
+        if (!cursor) return;
+        if (cursor.value.installedAt < current.result.installedAt) cursor.delete();
+        cursor.continue();
+      };
+    };
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k)).map(k => caches.delete(k)));
+    await pruneOlderShells();
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -58,6 +126,20 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Serve the shell and modules from the same installed release, even on cold offline launches.
+  const isShell = req.mode === 'navigate' &&
+    (url.pathname === new URL(self.registration.scope).pathname || url.pathname === new URL(shellUrl).pathname);
+  if (isShell || assetUrls.includes(url.href)) {
+    event.respondWith((async () => {
+      const key = isShell ? shellUrl : url.href;
+      const assets = await loadInstalledAssets();
+      const asset = assets?.[key];
+      if (!asset) return fetch(req);
+      return new Response(asset.body, { headers: asset.headers });
+    })());
+    return;
+  }
 
   const isApi =
     url.hostname.includes('generativelanguage.googleapis.com') ||
@@ -91,7 +173,7 @@ self.addEventListener('fetch', (event) => {
             caches.open(CACHE_NAME).then((c) => c.put(req, copy));
           }
           return res;
-        }).catch(() => cached);
+        }).catch(() => cached || Response.error());
       })
     );
     return;
@@ -107,7 +189,30 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./index.html')))
+        .catch(async () => (await caches.match(req)) || Response.error())
     );
   }
+});
+
+self.addEventListener('push', event => {
+  let d = {};
+  try { d = event.data.json(); } catch {}
+  const done = Number(d.done) || 0, total = Number(d.total) || 0;
+  const complete = total > 0 && done === total;
+  event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : 'Hanru ได้ผลแปลเบื้องหลังแล้ว', {
+    body: `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
+    tag: 'hanru-'+d.job, data: {chapter: String(d.chapter || '')}
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const chapter = event.notification.data?.chapter || '';
+  const url = new URL('./', self.registration.scope);
+  url.searchParams.set('hanruChapter',chapter);
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({type:'window'});
+    const win = wins.find(w => w.url.startsWith(self.registration.scope));
+    if (win) { await win.focus(); win.postMessage({type:'hanru-open',chapter}); }
+    else await self.clients.openWindow(url.href);
+  })());
 });
