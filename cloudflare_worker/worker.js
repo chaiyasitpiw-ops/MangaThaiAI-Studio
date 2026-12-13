@@ -1291,10 +1291,7 @@ async function searchBingRssFallback(q) {
   return [...webHits, ...wikiHits, ...newsHits];
 }
 
-async function handleSearch(reqUrl) {
-  const q = (reqUrl.searchParams.get('q') || '').trim();
-  if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
-  const rawCursor = (reqUrl.searchParams.get('cursor') || '').trim();
+async function executeWebSearch(q, rawCursor = '') {
   const decodedCursor = rawCursor ? decodeSearchCursor(rawCursor) : null;
 
   let hits = [];
@@ -1336,7 +1333,15 @@ async function handleSearch(reqUrl) {
     if (merged.length >= 20) break;
   }
 
-  return jsonResponse({ status: 'ok', query: q, results: merged, nextCursor, engine });
+  return { query: q, results: merged, nextCursor, engine };
+}
+
+async function handleSearch(reqUrl) {
+  const q = (reqUrl.searchParams.get('q') || '').trim();
+  if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
+  const rawCursor = (reqUrl.searchParams.get('cursor') || '').trim();
+  const data = await executeWebSearch(q, rawCursor);
+  return jsonResponse({ status: 'ok', ...data });
 }
 
 async function handleSuggest(reqUrl) {
@@ -1374,16 +1379,23 @@ async function handleSuggest(reqUrl) {
 }
 
 function blockedBrowseHtml(targetUrl, status = 403) {
+  const code = Number(status) || 403;
   const safeUrl = escapeHtmlAttr(targetUrl);
   const safeUrlJson = JSON.stringify(String(targetUrl || ''));
+  const titleText = code === 429
+    ? '⏳ เว็บนี้จำกัดความถี่ชั่วคราว (HTTP 429)'
+    : `🔒 เว็บนี้ติดระบบป้องกัน (HTTP ${code})`;
+  const descText = code === 429
+    ? 'เว็บต้นทางจำกัดการเรียกซ้ำจากเซิร์ฟเวอร์ชั่วคราว คุณสามารถค้นหาผ่านช่องค้นหาด้านบน หรือเปิดเว็บนี้ใน Safari โดยตรงได้ครับ'
+    : 'เว็บต้นทางมีระบบตรวจสอบ Cloudflare/กันบอท จึงไม่สามารถเปิดภายในกรอบเว็บโดยตรงได้';
   return new Response(
     `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<style>body{margin:0;background:#0a0910;color:#f1f5f9;font-family:-apple-system,Prompt,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}` +
     `.box{max-width:360px;background:#15141f;border:1px solid rgba(168,85,247,.35);border-radius:18px;padding:22px;text-align:center;box-shadow:0 14px 36px rgba(0,0,0,.5)}` +
     `h3{margin:0 0 8px;font-size:16px}p{margin:0 0 16px;font-size:13px;color:#94a3b8;line-height:1.5}` +
     `a{display:inline-block;padding:10px 16px;border-radius:12px;background:linear-gradient(135deg,#b86eff,#7c3aed);color:#fff;text-decoration:none;font-weight:700;font-size:13px}</style>` +
-    `</head><body><div class="box"><h3>🔒 เว็บนี้ติดระบบป้องกัน (HTTP ${Number(status) || 403})</h3>` +
-    `<p>เว็บต้นทางมีระบบตรวจสอบ Cloudflare/กันบอท จึงไม่สามารถเปิดภายในกรอบเว็บโดยตรงได้</p>` +
+    `</head><body><div class="box"><h3>${titleText}</h3>` +
+    `<p>${descText}</p>` +
     `<a href="${safeUrl}" target="_blank" rel="noopener">เปิดเว็บนี้ใน Safari โดยตรง ↗</a></div>` +
     `<script>try{window.parent.postMessage({type:'mangax:blocked',url:${safeUrlJson}},'*');}catch(_e){}<\/script></body></html>`,
     {
@@ -1580,20 +1592,153 @@ function rewriteHtmlForBrowse(html, finalUrl, workerOrigin) {
   return out;
 }
 
+function parseSearchEngineUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    const p = u.pathname.toLowerCase();
+    if (/^(?:www\.|m\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(h)) {
+      if (['/', '/webhp', '/ncr', '/search'].includes(p)) {
+        return {
+          engine: 'google',
+          query: (u.searchParams.get('q') || '').trim(),
+          cursor: (u.searchParams.get('cursor') || '').trim()
+        };
+      }
+      return null;
+    }
+    if (/^(?:www\.|m\.)?bing\.com$/.test(h)) {
+      if (['/', '/search'].includes(p)) {
+        return {
+          engine: 'bing',
+          query: (u.searchParams.get('q') || '').trim(),
+          cursor: (u.searchParams.get('cursor') || '').trim()
+        };
+      }
+      return null;
+    }
+    if (/^(?:www\.|html\.|lite\.)?duckduckgo\.com$/.test(h)) {
+      if (['/', '/html', '/html/', '/lite', '/lite/'].includes(p)) {
+        return {
+          engine: 'ddg',
+          query: (u.searchParams.get('q') || '').trim(),
+          cursor: (u.searchParams.get('cursor') || '').trim()
+        };
+      }
+      return null;
+    }
+    if (h === 'search.yahoo.com') {
+      if (p === '/' || p.startsWith('/search')) {
+        return {
+          engine: 'yahoo',
+          query: (u.searchParams.get('p') || u.searchParams.get('q') || '').trim(),
+          cursor: (u.searchParams.get('cursor') || '').trim()
+        };
+      }
+      return null;
+    }
+  } catch {}
+  return null;
+}
+
+function renderSearchPortalHtml(reqUrl, targetUrl, query = '', searchData = null) {
+  const qClean = String(query || '').trim();
+  const titleText = qClean ? `ค้นหา: ${qClean}` : 'ค้นหาเว็บทั่วไป';
+  const results = Array.isArray(searchData?.results) ? searchData.results : [];
+  const nextCursor = searchData?.nextCursor || '';
+
+  const quickLinks = [
+    { name: '📚 Wikipedia ไทย', url: 'https://th.wikipedia.org/wiki/หน้าหลัก' },
+    { name: '💬 Pantip', url: 'https://pantip.com/' },
+    { name: '👽 Reddit', url: 'https://www.reddit.com/' },
+    { name: '🐙 GitHub', url: 'https://github.com/' },
+    { name: '🎬 YouTube', url: 'https://www.youtube.com/' }
+  ];
+
+  const bodySection = qClean
+    ? (results.length
+        ? `<div class="meta">พบ ${results.length} ผลลัพธ์สำหรับ "${escapeHtmlText(qClean)}"</div>` +
+          results.map((item) =>
+            `<a class="res" href="${escapeHtmlAttr(item.url)}">` +
+              `<div class="rt">${escapeHtmlText(item.title || item.url)}</div>` +
+              `<div class="rd">${escapeHtmlText(item.domain || '')}</div>` +
+              (item.snippet ? `<div class="rs">${escapeHtmlText(item.snippet)}</div>` : '') +
+            `</a>`
+          ).join('') +
+          (nextCursor
+            ? `<a class="more" href="https://www.google.com/search?q=${encodeURIComponent(qClean)}&cursor=${encodeURIComponent(nextCursor)}">ดูผลลัพธ์เพิ่มเติม ↻</a>`
+            : '')
+        : `<div class="empty">ไม่พบผลลัพธ์สำหรับ "${escapeHtmlText(qClean)}" ลองเปลี่ยนคำค้นหาดูครับ</div>`)
+    : `<div class="hint">พิมพ์คำค้นหาหรือวางลิงก์เว็บที่ต้องการได้เลย ค้นหาได้ทุกเว็บไม่ติดบล็อก</div>` +
+      `<div class="chips">${quickLinks.map((l) => `<a class="chip" href="${escapeHtmlAttr(l.url)}">${escapeHtmlText(l.name)}</a>`).join('')}</div>`;
+
+  const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${escapeHtmlText(titleText)}</title>` +
+    `<style>` +
+    `*{box-sizing:border-box}body{margin:0;background:#0a0910;color:#f1f5f9;font-family:-apple-system,Prompt,sans-serif;padding:20px 14px 48px}` +
+    `.wrap{max-width:680px;margin:0 auto}.brand{font-size:22px;font-weight:800;margin:8px 0 14px;background:linear-gradient(135deg,#2ef2ff,#b86eff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-align:center}` +
+    `form{display:flex;gap:8px;margin-bottom:14px}input[type=search]{flex:1;min-width:0;padding:12px 14px;border-radius:14px;border:1px solid rgba(168,85,247,.35);background:#15141f;color:#f8fafc;font-size:15px;outline:none}` +
+    `button{padding:12px 18px;border:0;border-radius:14px;background:linear-gradient(135deg,#b86eff,#7c3aed);color:#fff;font-weight:700;font-size:14px;cursor:pointer}` +
+    `.hint,.meta,.empty{font-size:13px;color:#94a3b8;margin-bottom:14px;text-align:center}.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}` +
+    `.chip{display:inline-block;padding:8px 13px;border-radius:999px;background:#171624;border:1px solid rgba(255,255,255,.09);color:#e2e8f0;text-decoration:none;font-size:13px}` +
+    `.res{display:block;padding:12px 14px;margin-bottom:10px;border-radius:14px;background:#14131e;border:1px solid rgba(255,255,255,.07);text-decoration:none;color:inherit}` +
+    `.rt{color:#c4b5fd;font-weight:700;font-size:15px;margin-bottom:3px}.rd{color:#38bdf8;font-size:12px;margin-bottom:4px;word-break:break-all}.rs{color:#cbd5e1;font-size:13px;line-height:1.45}` +
+    `.more{display:block;text-align:center;padding:12px;border-radius:12px;background:#1e1b2e;color:#e2e8f0;text-decoration:none;font-weight:700;margin-top:12px}` +
+    `</style>${buildBrowseBridgeScript(targetUrl, reqUrl.origin)}</head><body>` +
+    `<div class="wrap"><div class="brand">Hanru Search</div>` +
+    `<form id="hxSearchForm" action="https://www.google.com/search" method="GET">` +
+    `<input type="search" name="q" value="${escapeHtmlAttr(qClean)}" placeholder="ค้นหาได้ทุกเว็บ หรือวางลิงก์..." enterkeyhint="search">` +
+    `<button type="submit">ค้นหา</button></form>` +
+    `${bodySection}</div>` +
+    `<script>(function(){var f=document.getElementById('hxSearchForm');if(!f)return;f.addEventListener('submit',function(e){var inp=f.querySelector('input[name="q"]');var val=inp?String(inp.value||'').trim():'';if(!val){e.preventDefault();return;}try{if(window.parent&&window.parent!==window){e.preventDefault();window.parent.postMessage({type:'mangax:search',query:val},'*');}}catch(_e){}});})();<\/script>` +
+    `</body></html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...CORS_HEADERS
+    }
+  });
+}
+
 async function handleBrowse(reqUrl) {
   const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
   if (!isSafePublicHttpUrl(targetUrl)) {
     return jsonResponse({ error: 'Forbidden or invalid URL' }, 403);
   }
+  const se = parseSearchEngineUrl(targetUrl);
   try {
-    const res = await fetch(targetUrl, {
+    if (se && se.engine === 'google') {
+      const data = se.query ? await executeWebSearch(se.query, se.cursor) : null;
+      return renderSearchPortalHtml(reqUrl, targetUrl, se.query, data);
+    }
+
+    let res = await fetch(targetUrl, {
       headers: {
         'User-Agent': IPHONE_UA,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
-        'Accept-Language': 'th-TH,th;q=0.9,ko-KR,ko;q=0.8,ja-JP,ja;q=0.7,en-US;q=0.6'
+        'Accept-Language': 'th-TH,th;q=0.9,ko-KR,ko;q=0.8,ja-JP,ja;q=0.7,es;q=0.7,en-US;q=0.6'
       },
       redirect: 'follow'
     });
+    if (res.status === 403 || res.status === 429) {
+      try {
+        const retryRes = await fetch(targetUrl, {
+          headers: {
+            'User-Agent': DESKTOP_CHROME_UA,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
+            'Accept-Language': 'th-TH,th;q=0.9,en-US;q=0.8,en;q=0.7'
+          },
+          redirect: 'follow'
+        });
+        if (retryRes.ok || (retryRes.status !== 403 && retryRes.status !== 429)) {
+          res = retryRes;
+        }
+      } catch {}
+    }
+
     const finalUrl = res.url || targetUrl;
     if (!isSafePublicHttpUrl(finalUrl)) {
       return jsonResponse({ error: 'Forbidden redirect target' }, 403);
@@ -1608,14 +1753,15 @@ async function handleBrowse(reqUrl) {
     }
     const html = await res.text();
     const headLower = html.slice(0, 6000).toLowerCase();
-    const isCf = res.status === 403 || res.status === 503 ||
+    const isCf = res.status === 403 || res.status === 429 || res.status === 503 ||
       headLower.includes('cf-browser-verification') ||
       headLower.includes('challenges.cloudflare.com') ||
       headLower.includes('just a moment...');
-    if (isCf) {
-      return blockedBrowseHtml(finalUrl, res.status);
-    }
-    if (!res.ok) {
+    if (isCf || !res.ok || (se && res.status === 202)) {
+      if (se) {
+        const data = se.query ? await executeWebSearch(se.query, se.cursor) : null;
+        return renderSearchPortalHtml(reqUrl, finalUrl, se.query, data);
+      }
       return blockedBrowseHtml(finalUrl, res.status);
     }
     const rewritten = rewriteHtmlForBrowse(html, finalUrl, reqUrl.origin);
@@ -1628,6 +1774,10 @@ async function handleBrowse(reqUrl) {
       }
     });
   } catch (err) {
+    if (se) {
+      const data = se.query ? await executeWebSearch(se.query, se.cursor) : null;
+      return renderSearchPortalHtml(reqUrl, targetUrl, se.query, data);
+    }
     return jsonResponse({ error: String(err && err.message || err) }, 502);
   }
 }
@@ -1645,7 +1795,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '8.2.0',
+        version: '8.3.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

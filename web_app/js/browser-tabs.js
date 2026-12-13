@@ -77,6 +77,43 @@ export function classifyOmniboxInput(raw) {
   }
 }
 
+export function parseSearchEngineNavUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const h = u.hostname.toLowerCase();
+    const p = u.pathname.toLowerCase();
+    if (/^(?:www\.|m\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(h)) {
+      if (['/', '/webhp', '/ncr', '/search'].includes(p)) {
+        const q = (u.searchParams.get('q') || '').trim();
+        return q ? { kind: 'search', query: q } : { kind: 'home' };
+      }
+      return null;
+    }
+    if (/^(?:www\.|m\.)?bing\.com$/.test(h)) {
+      if (['/', '/search'].includes(p)) {
+        const q = (u.searchParams.get('q') || '').trim();
+        return q ? { kind: 'search', query: q } : { kind: 'home' };
+      }
+      return null;
+    }
+    if (/^(?:www\.|html\.|lite\.)?duckduckgo\.com$/.test(h)) {
+      if (['/', '/html', '/html/', '/lite', '/lite/'].includes(p)) {
+        const q = (u.searchParams.get('q') || '').trim();
+        return q ? { kind: 'search', query: q } : { kind: 'home' };
+      }
+      return null;
+    }
+    if (h === 'search.yahoo.com') {
+      if (p === '/' || p.startsWith('/search')) {
+        const q = (u.searchParams.get('p') || u.searchParams.get('q') || '').trim();
+        return q ? { kind: 'search', query: q } : { kind: 'home' };
+      }
+      return null;
+    }
+  } catch {}
+  return null;
+}
+
 function normalizeBrowserOmnibox(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return { kind: 'empty' };
@@ -185,18 +222,57 @@ export function createBrowserTabs({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.tabs) && parsed.tabs.length) {
-          const tabs = parsed.tabs.slice(0, MAX_TABS).map((t) => createFreshTab({
-            ...t,
-            detectedImages: [],
-            isChapterPage: false,
-            isSingleImagePage: false,
-            detectedNextUrl: '',
-            detectedPrevUrl: '',
-            hasJsNextControl: false,
-            hasJsPrevControl: false,
-            pickMode: false,
-            blocked: false
-          }));
+          const tabs = parsed.tabs.slice(0, MAX_TABS).map((t) => {
+            const seNav = t?.mode === 'web' && t?.url ? parseSearchEngineNavUrl(t.url) : null;
+            if (seNav?.kind === 'home') {
+              return createFreshTab({
+                ...t,
+                mode: 'home',
+                url: '',
+                query: '',
+                title: 'ค้นหาเว็บ',
+                detectedImages: [],
+                isChapterPage: false,
+                isSingleImagePage: false,
+                detectedNextUrl: '',
+                detectedPrevUrl: '',
+                hasJsNextControl: false,
+                hasJsPrevControl: false,
+                pickMode: false,
+                blocked: false
+              });
+            }
+            if (seNav?.kind === 'search') {
+              return createFreshTab({
+                ...t,
+                mode: 'search',
+                url: '',
+                query: seNav.query,
+                title: `ค้นหา: ${seNav.query}`,
+                detectedImages: [],
+                isChapterPage: false,
+                isSingleImagePage: false,
+                detectedNextUrl: '',
+                detectedPrevUrl: '',
+                hasJsNextControl: false,
+                hasJsPrevControl: false,
+                pickMode: false,
+                blocked: false
+              });
+            }
+            return createFreshTab({
+              ...t,
+              detectedImages: [],
+              isChapterPage: false,
+              isSingleImagePage: false,
+              detectedNextUrl: '',
+              detectedPrevUrl: '',
+              hasJsNextControl: false,
+              hasJsPrevControl: false,
+              pickMode: false,
+              blocked: false
+            });
+          });
           const activeId = tabs.some((t) => t.id === parsed.activeTabId) ? parsed.activeTabId : tabs[0].id;
           return { tabs, activeTabId: activeId };
         }
@@ -724,6 +800,36 @@ export function createBrowserTabs({
     } catch {
       return;
     }
+    const seNav = parseSearchEngineNavUrl(cleanUrl);
+    if (seNav?.kind === 'search') {
+      runSearchOnTab(tab, seNav.query, pushHist);
+      return;
+    }
+    if (seNav?.kind === 'home') {
+      hideSuggestions();
+      tab.mode = 'home';
+      tab.url = '';
+      tab.query = '';
+      tab.title = 'ค้นหาเว็บ';
+      tab.detectedImages = [];
+      tab.isChapterPage = false;
+      tab.isSingleImagePage = false;
+      tab.detectedNextUrl = '';
+      tab.detectedPrevUrl = '';
+      tab.hasJsNextControl = false;
+      tab.hasJsPrevControl = false;
+      tab.pickMode = false;
+      tab.blocked = false;
+      tab.updatedAt = Date.now();
+      if (pushHist) pushTabHistoryEntry(tab, { mode: 'home' });
+      saveState();
+      if (tab.id === state.activeTabId) {
+        syncActiveView();
+        document.getElementById('browserStartSearchInput')?.focus();
+      }
+      showToast('พิมพ์คำค้นหาที่นี่ได้เลย ค้นหาได้ทุกเว็บไม่ติดบล็อก');
+      return;
+    }
     hideSuggestions();
     const host = getHostname(cleanUrl) || cleanUrl;
     tab.mode = 'web';
@@ -1217,6 +1323,12 @@ export function createBrowserTabs({
       saveState();
       const cb = data.reqId ? pendingSteps.get(data.reqId) : null;
       if (cb) cb(data);
+    } else if (data.type === 'mangax:search') {
+      const q = String(data.query || '').trim();
+      if (q) {
+        state.activeTabId = targetTab.id;
+        runSearchOnTab(targetTab, q, true);
+      }
     } else if (data.type === 'mangax:blocked') {
       targetTab.blocked = true;
       targetTab.isChapterPage = false;

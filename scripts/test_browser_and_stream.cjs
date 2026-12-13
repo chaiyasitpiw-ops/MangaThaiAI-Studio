@@ -386,7 +386,19 @@ async function run() {
       const el = document.getElementById('browserSearchResults');
       return el && el.innerText.includes('Python Docs Page 2');
     }, { timeout: 10000 });
-    console.log('TEST A PASSED: All-web start page, /suggest, search & pagination verified.');
+
+    await page.fill('#browserAddressInput', 'https://www.google.com/');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForSelector('#browserStartView:not([hidden]) #browserStartSearchForm', { timeout: 10000 });
+
+    await page.fill('#browserAddressInput', 'https://www.google.com/search?q=ข่าว');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForFunction(() => {
+      const sv = document.getElementById('browserSearchView');
+      const res = document.getElementById('browserSearchResults');
+      return sv && !sv.hidden && res && res.innerText.includes('วิกิพีเดีย');
+    }, { timeout: 10000 });
+    console.log('TEST A PASSED: All-web start page, /suggest, search, pagination & Google URL interception verified.');
 
     // =========================================================================
     // TEST B: 6-page single-image website -> continuous unlimited reader + loop guard + auto-stream + DB single chapter

@@ -17,7 +17,7 @@ import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../we
 import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
-import { classifyOmniboxInput } from '../web_app/js/browser-tabs.js';
+import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
 import {
   getImageFetchCandidates,
   markImageHostRouteFailed,
@@ -372,18 +372,34 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
     assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
     assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('mangax:pickMode'), 'Expected v8.1 bridge script');
+
+    const googleHomeRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/')), {});
+    assert.equal(googleHomeRes.status, 200);
+    const googleHomeHtml = await googleHomeRes.text();
+    assert.equal(googleHomeHtml.includes('เว็บนี้ติดระบบป้องกัน'), false);
+    assert.ok(googleHomeHtml.includes('id="hxSearchForm"') && googleHomeHtml.includes('data-mangax-bridge="1"'));
+
+    const googleSearchRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://www.google.com/search?q=solo')), {});
+    assert.equal(googleSearchRes.status, 200);
+    const googleSearchHtml = await googleSearchRes.text();
+    assert.equal(googleSearchHtml.includes('เว็บนี้ติดระบบป้องกัน'), false);
+    assert.ok(googleSearchHtml.includes('https://comic.example/manga/solo'));
+
+    assert.deepEqual(parseSearchEngineNavUrl('https://www.google.com/'), { kind: 'home' });
+    assert.deepEqual(parseSearchEngineNavUrl('https://www.google.co.th/search?q=pantip'), { kind: 'search', query: 'pantip' });
+    assert.equal(parseSearchEngineNavUrl('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49'), null);
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.2.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.3.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.2.0');
+  assert.equal(health.version, '8.3.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
