@@ -67,6 +67,8 @@ function resolveUrl(raw, baseUrl) {
 }
 
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+const DESKTOP_CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const APP_UA = 'HanruBrowser/1.0 (+https://github.com/chaiyasitpiw-ops/MangaThaiAI-Studio)';
 
 function isSafePublicHttpUrl(rawUrl) {
   try {
@@ -180,21 +182,236 @@ function parseChapterTitles(rawTitle, pageUrl) {
   }
   // Strip trailing site brand after " — " or " | " and trailing "- Read ... / - Asura Scans"
   clean = clean.replace(/\s+(?:—|\|)\s+[^—|]+$/, '').trim();
-  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
+  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|SubManhwa.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
+  clean = clean.replace(/\s+en\s+espa[nñ]ol\b.*$/i, '').trim();
   const koEpMatch = clean.match(/^(제\s*\d+(?:\.\d+)?\s*화)\s*[·:\-–—]\s*(.+)$/);
   if (koEpMatch) {
     const series = koEpMatch[2].trim();
     return { seriesTitle: series, title: `${koEpMatch[1].trim()} · ${series}` };
   }
-  const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
+  const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|cap[ií]tulo|cap\.?|episodio|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
   if (chMatch) {
     return { seriesTitle: chMatch[1].trim(), title: clean };
   }
-  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
+  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|Cap[ií]tulo|Cap\.|Episodio|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
   if (spaceChMatch) {
     return { seriesTitle: spaceChMatch[1].trim(), title: clean };
   }
   return { seriesTitle: clean, title: clean };
+}
+
+function parseSrcsetBestUrl(srcset) {
+  if (!srcset) return '';
+  let bestUrl = '';
+  let bestScore = -1;
+  for (const part of String(srcset).split(',')) {
+    const tokens = part.trim().split(/\s+/);
+    const u = tokens[0];
+    if (!u) continue;
+    let score = 1;
+    const desc = tokens[1] || '';
+    if (/^\d+w$/i.test(desc)) score = parseInt(desc, 10);
+    else if (/^\d+(?:\.\d+)?x$/i.test(desc)) score = parseFloat(desc) * 1000;
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = u;
+    }
+  }
+  return bestUrl;
+}
+
+function detectNextPrevUrls(html, pageUrl, primaryImageUrls = []) {
+  let nextUrl = '';
+  let prevUrl = '';
+  let pageHost = '';
+  let pageNorm = pageUrl;
+  try {
+    const u = new URL(pageUrl);
+    u.hash = '';
+    pageNorm = u.href;
+    pageHost = u.hostname.replace(/^www\./, '').toLowerCase();
+  } catch {}
+
+  const normalizeHref = (rawHref) => {
+    const raw = String(rawHref || '').trim();
+    if (!raw || raw.startsWith('#') || /^(?:javascript|mailto|tel|data):/i.test(raw)) return '';
+    const abs = resolveUrl(decodeHtmlEntities(raw), pageUrl);
+    if (!abs || !isSafePublicHttpUrl(abs)) return '';
+    try {
+      const u = new URL(abs);
+      u.hash = '';
+      if (u.href === pageNorm) return '';
+      return u.href;
+    } catch {
+      return '';
+    }
+  };
+
+  // 1. <link rel="next" / "prev">
+  const headLinkRe = /<link\b([^>]*)>/gi;
+  let hlm;
+  while ((hlm = headLinkRe.exec(html)) !== null) {
+    const attrs = hlm[1] || '';
+    const rel = ((attrs.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1] || '').toLowerCase();
+    const href = (attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const norm = normalizeHref(href);
+    if (!norm) continue;
+    if (!nextUrl && /\bnext\b/.test(rel)) nextUrl = norm;
+    else if (!prevUrl && /\bprev(?:ious)?\b/.test(rel)) prevUrl = norm;
+  }
+
+  // Collect all <a href> candidates
+  const anchors = [];
+  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let lm;
+  while ((lm = linkRe.exec(html)) !== null) {
+    const attrs = lm[1] || '';
+    const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    const absNorm = normalizeHref(hrefMatch[1]);
+    if (!absNorm) continue;
+
+    const innerHtml = lm[2] || '';
+    const innerText = decodeHtmlEntities(innerHtml.replace(/<[^>]+>/g, ' '));
+    const titleAttr = (attrs.match(/\b(?:title|aria-label)\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const classAttr = (attrs.match(/\bclass\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const idAttr = (attrs.match(/\bid\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const relAttr = ((attrs.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1] || '').toLowerCase();
+    const label = `${innerText} ${decodeHtmlEntities(titleAttr)}`.replace(/\s+/g, ' ').trim();
+    const disabled = /\b(?:disabled|inactive|is-disabled)\b/i.test(classAttr) || /\baria-disabled\s*=\s*["']true["']/i.test(attrs);
+    anchors.push({ absNorm, innerHtml, label, classAttr, idAttr, relAttr, disabled });
+  }
+
+  // 2. <a href> directly wrapping a primary <img> on single-image pages
+  if (!nextUrl && primaryImageUrls.length === 1) {
+    const primarySet = new Set(primaryImageUrls);
+    for (const a of anchors) {
+      if (a.disabled || !/<img\b/i.test(a.innerHtml)) continue;
+      let aUrl;
+      try { aUrl = new URL(a.absNorm); } catch { continue; }
+      const aHost = aUrl.hostname.replace(/^www\./, '').toLowerCase();
+      if (pageHost && aHost !== pageHost) continue;
+      if (aUrl.pathname === '/' && !aUrl.search) continue;
+      if (/\b(?:back|home|index|gallery|list|menu|return|parent)\b/i.test(`${a.label} ${aUrl.pathname}`)) continue;
+      let wrapsPrimary = true;
+      const imgMatch = a.innerHtml.match(/\b(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/i);
+      if (imgMatch && !primarySet.has(resolveUrl(decodeHtmlEntities(imgMatch[1]), pageUrl))) {
+        wrapsPrimary = true;
+      }
+      if (wrapsPrimary) {
+        nextUrl = a.absNorm;
+        break;
+      }
+    }
+  }
+
+  // 3. Multilingual Next/Prev text, rel, title, aria-label, class, id
+  const NEXT_LABEL_RE = /(?:다음\s*화|다음\s*페이지|다음|다음장|next\s*(?:chapter|ch\.?|ep\.?|episode|page|image|img|photo|pic)|siguiente(?:\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\s*siguiente|pr[oó]ximo(?:\s*cap[ií]tulo)?|^\s*(?:next|siguiente|ต่อไป|ถัดไป|หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|次へ|次のページ|次の画像|下一页|下一頁|下一张|下一張|›|»|>|→|▶)\s*$|(?:หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|ถัดไป|次へ|下一页|下一頁|下一张))/i;
+  const PREV_LABEL_RE = /(?:이전\s*화|이전\s*페이지|이전|prev(?:ious)?\s*(?:chapter|ch\.?|ep\.?|episode|page|image|img|photo|pic)|anterior(?:\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\s*anterior|^\s*(?:prev(?:ious)?|anterior|ก่อนหน้า|หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|前へ|前のページ|上一页|上一頁|上一张|上一張|‹|«|<|←|◀)\s*$|(?:หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|ก่อนหน้า|前へ|上一页|上一頁|上一张))/i;
+  const NEXT_CLASS_RE = /\b(?:next|next[-_]?page|next[-_]?img|next[-_]?btn|btn[-_]?next|page[-_]?next|img[-_]?next|nav[-_]?next|go[-_]?next|arrow[-_]?right|pagination[-_]?next)\b/i;
+  const PREV_CLASS_RE = /\b(?:prev|previous|prev[-_]?page|prev[-_]?img|prev[-_]?btn|btn[-_]?prev|page[-_]?prev|img[-_]?prev|nav[-_]?prev|go[-_]?prev|arrow[-_]?left|pagination[-_]?prev)\b/i;
+
+  for (const a of anchors) {
+    if (a.disabled) continue;
+    const isRelNext = /\bnext\b/.test(a.relAttr);
+    const isRelPrev = /\bprev(?:ious)?\b/.test(a.relAttr);
+    const classId = `${a.classAttr} ${a.idAttr}`;
+    if (!nextUrl && (isRelNext || NEXT_LABEL_RE.test(a.label) || NEXT_CLASS_RE.test(classId))) {
+      nextUrl = a.absNorm;
+    } else if (!prevUrl && (isRelPrev || PREV_LABEL_RE.test(a.label) || PREV_CLASS_RE.test(classId))) {
+      prevUrl = a.absNorm;
+    }
+    if (nextUrl && prevUrl) break;
+  }
+
+  // 4. Numeric URL pagination matched against actual same-host <a href> links
+  if (!nextUrl || !prevUrl) {
+    try {
+      const pu = new URL(pageNorm);
+      const paramNames = ['page', 'p', 'pg', 'img', 'photo', 'idx', 'num', 'pic', 'i'];
+      const candidateNexts = [];
+      const candidatePrevs = [];
+
+      const padMatch = (num, rawStr) => {
+        const nextStr = String(num);
+        return rawStr.length > nextStr.length && rawStr.startsWith('0')
+          ? nextStr.padStart(rawStr.length, '0')
+          : nextStr;
+      };
+
+      for (const key of paramNames) {
+        const val = pu.searchParams.get(key);
+        if (val && /^\d{1,5}$/.test(val)) {
+          const n = parseInt(val, 10);
+          const uNext = new URL(pu.href);
+          uNext.searchParams.set(key, padMatch(n + 1, val));
+          candidateNexts.push(uNext.href);
+          if (n > 1) {
+            const uPrev = new URL(pu.href);
+            uPrev.searchParams.set(key, padMatch(n - 1, val));
+            candidatePrevs.push(uPrev.href);
+          }
+        }
+      }
+
+      const pathMatch = pu.pathname.match(/^(.*?)(\d+)(\/?(?:\.html?)?)$/i);
+      if (pathMatch) {
+        const prefix = pathMatch[1];
+        const numStr = pathMatch[2];
+        const suffix = pathMatch[3];
+        const n = parseInt(numStr, 10);
+        if (prefix.endsWith('/') || /[-_=]$/.test(prefix) || prefix === '') {
+          const uNext = new URL(pu.href);
+          uNext.pathname = `${prefix}${padMatch(n + 1, numStr)}${suffix}`;
+          candidateNexts.push(uNext.href);
+          if (n > 1) {
+            const uPrev = new URL(pu.href);
+            uPrev.pathname = `${prefix}${padMatch(n - 1, numStr)}${suffix}`;
+            candidatePrevs.push(uPrev.href);
+          }
+        }
+      }
+
+      const anchorSet = new Set(anchors.map((a) => a.absNorm));
+      if (!nextUrl) {
+        const hit = candidateNexts.find((cand) => anchorSet.has(cand));
+        if (hit) nextUrl = hit;
+      }
+      if (!prevUrl) {
+        const hit = candidatePrevs.find((cand) => anchorSet.has(cand));
+        if (hit) prevUrl = hit;
+      }
+    } catch {}
+  }
+
+  // 5. <select> page dropdown options
+  if (!nextUrl || !prevUrl) {
+    const selectRe = /<select\b[^>]*>([\s\S]*?)<\/select>/gi;
+    let sm;
+    while ((sm = selectRe.exec(html)) !== null) {
+      const opts = [];
+      let selectedIdx = -1;
+      const optRe = /<option\b([^>]*)>/gi;
+      let om;
+      while ((om = optRe.exec(sm[1])) !== null) {
+        const oAttrs = om[1] || '';
+        const val = (oAttrs.match(/\bvalue\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+        const isSel = /\bselected\b/i.test(oAttrs);
+        const norm = /^(?:https?:\/\/|\/)/i.test(val) ? normalizeHref(val) : '';
+        if (norm) {
+          if (isSel) selectedIdx = opts.length;
+          opts.push(norm);
+        }
+      }
+      if (selectedIdx >= 0) {
+        if (!nextUrl && selectedIdx + 1 < opts.length) nextUrl = opts[selectedIdx + 1];
+        if (!prevUrl && selectedIdx - 1 >= 0) prevUrl = opts[selectedIdx - 1];
+        break;
+      }
+    }
+  }
+
+  return { nextUrl, prevUrl };
 }
 
 function extractImagesFromHtml(html, pageUrl) {
@@ -227,53 +444,34 @@ function extractImagesFromHtml(html, pageUrl) {
     }
   }
 
-  // 3. Extract nextChapterUrl & prevChapterUrl
-  let nextChapterUrl = '';
-  let prevChapterUrl = '';
-  const pageNorm = (() => {
-    try { const u = new URL(pageUrl); u.hash = ''; return u.href; } catch { return pageUrl; }
-  })();
-  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let lm;
-  while ((lm = linkRe.exec(html)) !== null) {
-    const attrs = lm[1] || '';
-    const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    if (!hrefMatch) continue;
-    const rawHref = hrefMatch[1].trim();
-    if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) continue;
-    const absHref = resolveUrl(decodeHtmlEntities(rawHref), pageUrl);
-    if (!absHref) continue;
-    let absNorm = absHref;
-    try { const u = new URL(absHref); u.hash = ''; absNorm = u.href; } catch {}
-    if (absNorm === pageNorm) continue;
-
-    const innerText = decodeHtmlEntities(lm[2].replace(/<[^>]+>/g, ' '));
-    const titleAttr = (attrs.match(/\b(?:title|aria-label)\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
-    const label = `${innerText} ${decodeHtmlEntities(titleAttr)}`.trim();
-    const isRelNext = /\brel\s*=\s*["'][^"']*\bnext\b[^"']*["']/i.test(attrs);
-    const isRelPrev = /\brel\s*=\s*["'][^"']*\bprev(?:ious)?\b[^"']*["']/i.test(attrs);
-
-    if (!nextChapterUrl && (isRelNext || /(?:다음화|다음\s*화|next\s*(?:chapter|ep|episode)|^\s*next\s*$)/i.test(label))) {
-      nextChapterUrl = absNorm;
-    } else if (!prevChapterUrl && (isRelPrev || /(?:이전화|이전\s*화|prev(?:ious)?\s*(?:chapter|ep|episode)|^\s*prev(?:ious)?\s*$)/i.test(label))) {
-      prevChapterUrl = absNorm;
-    }
-  }
-
-  // 4. Prefer dedicated manga reader containers before full-HTML fallback
+  // 3. Prefer dedicated manga reader containers, then single-image/gallery containers, before full-HTML fallback
   const scanImgTags = (scopeHtml) => {
     const imgTagRe = /<img\b[^>]*>/gi;
     let im;
     while ((im = imgTagRe.exec(scopeHtml)) !== null) {
       const tag = im[0];
+      let addedThisTag = false;
       for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
         const mAttr = tag.match(new RegExp(`\\b${attr}\\s*=\\s*["']([^"']+)["']`, 'i'));
         if (mAttr && mAttr[1]) {
           const before = found.length;
           add(mAttr[1]);
-          if (found.length > before) break;
+          if (found.length > before) {
+            addedThisTag = true;
+            break;
+          }
           const abs = resolveUrl(mAttr[1].replace(/\\\//g, '/').replace(/&amp;/gi, '&').trim(), pageUrl);
-          if (abs && seen.has(abs)) break;
+          if (abs && seen.has(abs)) {
+            addedThisTag = true;
+            break;
+          }
+        }
+      }
+      if (!addedThisTag) {
+        const srcsetMatch = tag.match(/\b(?:data-srcset|srcset)\s*=\s*["']([^"']+)["']/i);
+        if (srcsetMatch && srcsetMatch[1]) {
+          const best = parseSrcsetBestUrl(srcsetMatch[1]);
+          if (best) add(best);
         }
       }
     }
@@ -296,6 +494,52 @@ function extractImagesFromHtml(html, pageUrl) {
     for (const scope of containerScopes) scanImgTags(scope);
   }
 
+  if (!found.length && /\b(?:viewer-cnt|rd-viewer|rd-main|scan-page|page_image)\b/i.test(html)) {
+    const pagesJsonMatch = html.match(/\bvar\s+pages\s*=\s*(\[[\s\S]*?\])\s*;/i);
+    if (pagesJsonMatch) {
+      try {
+        const parsedPages = JSON.parse(pagesJsonMatch[1]);
+        if (Array.isArray(parsedPages)) {
+          const ordered = parsedPages
+            .filter((p) => p && typeof p.page_image === 'string')
+            .sort((a, b) => (Number(a.page_slug) || 0) - (Number(b.page_slug) || 0));
+          for (const p of ordered) add(p.page_image);
+        }
+      } catch {}
+    }
+    if (!found.length) {
+      const mmrAllScopes = extractBalancedTagScopes(
+        html,
+        /<div\b[^>]*\bid=["']all["'][^>]*>/gi
+      );
+      for (const scope of mmrAllScopes) {
+        let cleanedScope = scope;
+        const creditBlocks = extractBalancedTagScopes(
+          cleanedScope,
+          /<div\b[^>]*\bclass=["'][^"']*\brd-sb\b[^"']*["'][^>]*>/gi
+        );
+        for (const blk of creditBlocks) cleanedScope = cleanedScope.replace(blk, '');
+        scanImgTags(cleanedScope);
+      }
+    }
+  }
+
+  if (!found.length) {
+    const galleryScopes = extractBalancedTagScopes(
+      html,
+      /<div\b[^>]*\b(?:id=["'](?:image-container|img-wrapper|main-image|toon_content_imgs)["']|class=["'][^"']*\b(?:image-container|viewer-img|view_img|comic-page|gallery-image|board-view-img)\b[^"']*["'])[^>]*>/gi
+    );
+    for (const scope of galleryScopes) scanImgTags(scope);
+  }
+
+  if (!found.length) {
+    for (const tagName of ['main', 'article', 'figure']) {
+      const m = html.match(new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i'));
+      if (m) scanImgTags(m[1]);
+      if (found.length) break;
+    }
+  }
+
   if (!found.length) {
     scanImgTags(html);
   }
@@ -312,13 +556,19 @@ function extractImagesFromHtml(html, pageUrl) {
     }
   }
 
+  const finalImages = filterDominantHost(found);
+  const { nextUrl, prevUrl } = detectNextPrevUrls(html, pageUrl, finalImages);
+
   return {
     seriesTitle,
     title,
     coverUrl,
-    nextChapterUrl,
-    prevChapterUrl,
-    images: filterDominantHost(found)
+    nextChapterUrl: nextUrl,
+    prevChapterUrl: prevUrl,
+    nextPageUrl: nextUrl,
+    prevPageUrl: prevUrl,
+    isSingleImagePage: finalImages.length === 1,
+    images: finalImages
   };
 }
 
@@ -555,7 +805,8 @@ function needsThaiTranslation(src) {
   const s = String(src || '').trim();
   if (!s) return false;
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
-  const letters = s.match(/[a-zA-Z]/g) || [];
+  const letters = s.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  if (letters.length >= 2 && /[áéíóúüñ¡¿]/i.test(s)) return true;
   if (letters.length < 3) return false;
   if (/^[A-Z0-9._\-\s]{2,14}$/.test(s) && !/\s/.test(s)) return false;
   return true;
@@ -579,28 +830,29 @@ async function handleTranslateItems(body, env) {
   const systemPrompt =
     'You are an expert Thai manga/manhwa/manhua/comic localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
     buildStyleDirective(body.tone) + ' ' +
-    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai matching that ACTIVE TRANSLATION STYLE across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), and English (EN) comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
+    'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai matching that ACTIVE TRANSLATION STYLE across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), English (EN), and Spanish (ES) comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
     'CRITICAL RULES: ' +
-    '0) STRICT SPEAKER GENDER FIDELITY (ALL 5 LANGUAGES — TOP PRIORITY): NEVER blindly default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines! When casual, use plain/neutral Thai (นะ/สิ/ล่ะ/เหรอ/เนี่ย/เว้ย/ว่ะ) with ZERO "ค่ะ/คะ/หนู"; when formal/polite for a male or neutral speaker, use "ผม/ครับ" (NEVER "ค่ะ/คะ"). Detect speaker gender cues accurately: ' +
+    '0) STRICT SPEAKER GENDER FIDELITY (ALL 6 LANGUAGES — TOP PRIORITY): NEVER blindly default to female Thai ("ค่ะ/คะ/ขา/หนู/ดิฉัน") on male or gender-ambiguous lines! When casual, use plain/neutral Thai (นะ/สิ/ล่ะ/เหรอ/เนี่ย/เว้ย/ว่ะ) with ZERO "ค่ะ/คะ/หนู"; when formal/polite for a male or neutral speaker, use "ผม/ครับ" (NEVER "ค่ะ/คะ"). Detect speaker gender cues accurately: ' +
     '[KR] "누나/형/매형/형님" ALWAYS indicates a MALE speaker addressing an older sister/brother ("형"->"พี่", "형님"->"ลูกพี่/พี่ใหญ่", "선배"->"รุ่นพี่", NEVER "ค่ะ/คะ/หนู"); "오빠/언니" usually indicates a female speaker unless clearly specified. ' +
     '[JP] "俺/僕/お前/だぜ/だな/俺様/わし/〜ぞ" = MALE speaker ("ฉัน/ผม/ข้า/เว้ย/ว่ะ", ZERO "ค่ะ/คะ/หนู"); "あたし/わたくし/〜わよ/〜かしら" = female speaker. ' +
     '[CN] "老子/本少爷/在下/小生/哥们/兄弟/师兄/弟子" = MALE speaker ("ข้า/ฉัน/กู/คุณชาย/พี่ชาย/สหาย", ZERO "ค่ะ/คะ/หนู"); for historical/wuxia fantasy ("fantasy" tone or ข้า/เจ้า/ศิษย์พี่/ข้าน้อย), AVOID modern "ครับ/ค่ะ" and use "ขอรับ" or plain phrasing instead; punchy idioms ("找死"->"รนหาที่ตาย!", "滚!"->"ไสหัวไป!", "岂有此理"->"มันจะมากไปแล้ว!", "少废话"->"อย่าพูดมาก!", "师兄/师妹"->"ศิษย์พี่/ศิษย์น้อง"). ' +
     '[RU] Masculine past-tense verbs ending in "-л" (сказал/видел/пошёл/сделал/успел/понял/думал) and masculine adjectives (сам/готов/уверен/рад/должен) = MALE speaker (ZERO "ค่ะ/คะ/หนู"); feminine ("-ла"/сама/готова) = female/neutral. Translate Russian idioms vividly ("Чёрт возьми!"->"บ้าเอ๊ย!", "Да ладно!"->"เอาจริงดิ!", "Офигеть!"->"โคตรอึ้ง!/เหวอเลย!", "Ну и дела..."->"ให้ตายสิ..."). ' +
     '[EN] "bro/dude/man/buddy/pal/guys" or buddy banter = natural casual/male Thai ("เฮ้ยเพื่อน/ไอ้หมอนี่/เว้ย/ดิ/วะ", ZERO "ค่ะ/คะ/หนู"); idiomatic English ("No way!"->"ไม่มีทาง!/เอาจริงดิ!", "Watch out!"->"ระวัง!", "What the hell?!"->"บ้าอะไรกันวะเนี่ย?!", "Screw it!"->"ช่างแม่ง!/เอาวะ!"). ' +
+    '[ES] Respect Spanish grammatical gender ("cansado/listo/seguro" = male/neutral, NEVER "ค่ะ/คะ/หนู"; "cansada/lista/segura" = female) and casual tú/vos vs formal usted ("¡¿Qué demonios?!"->"บ้าอะไรกันเนี่ย?!", "¡No puede ser!"->"เป็นไปไม่ได้!/เอาจริงดิ!", "¡Maldición!"->"บ้าเอ๊ย!", "¡Espera!"->"เดี๋ยวก่อน!", "¡Basta!/¡Para!"->"พอได้แล้ว!/หยุดนะ!", "Por favor"->"ได้โปรด/ขอร้องล่ะ", "Jefe/Jefa"->"หัวหน้า/บอส"). ' +
     '1) Korean name & school particles: ALWAYS strip attached particles (은/는/이/가/을/를/야/아/이는/이가/한테/에게) before transliterating names (e.g. "도현이는" -> "โดฮยอน", NEVER "โดฮยอนนี่"; "지원아" -> "จีวอน"). Translate "3반" as "ห้อง 3", "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
     '2) Formality & POV consistency: casual speech (반말 without 요/습니다 among friends, siblings, or lovers) MUST use natural casual Thai ("ฉัน/นาย/เธอ/แก/พี่", "นะ/สิ/ล่ะ/เหรอ/เนี่ย") with ZERO stiff "ครับ/ค่ะ" (e.g. "누나, 일어났어?" -> "พี่ ตื่นแล้วเหรอ?") (EXCEPT when ACTIVE TRANSLATION STYLE is POLITE, where gentle polite "ครับ/นะครับ" is encouraged; and for FANTASY, use period endings like "เถิด/รึ/ขอรับ" instead of modern ครับ/ค่ะ). Use "ครับ" (male/neutral) or "ค่ะ" (ONLY unmistakably female) for formal speech (-요/-습니다). Maintain consistent speaker POV across prevContext and adjacent lines (never switch 1st-person reflection into 3rd-person). ' +
     '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
-    '4) Expressive comic SFX (ALL 5 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!". ' +
+    '4) Expressive comic SFX (ALL 6 LANGUAGES — NEVER phonetic gibberish): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!"; [ES] "¡Pum!/¡Bum!"->"ปัง!/ตูม!", "¡Zas!/¡Plaf!"->"ฟุ่บ!/ผลัวะ!", "¡Snif!"->"ฮึก...", "¡Suspiro!"->"เฮ้อ...". ' +
     '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
     '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order. ' +
-    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "Read at ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -"). ' +
+    '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "SubManhwa", "Read at ...", "Leer solo en ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -", "Capítulo 49" -> "บทที่ 49"). ' +
     '8) SMOOTH SPOKEN THAI (NO STIFF TRANSLATIONESE): Rewrite foreign grammar into natural Thai word order instead of word-for-word calques. Omit redundant subjects ("ฉัน/คุณ/เขา/มัน") when clear from context (e.g. "I can\'t believe you did that" -> "ไม่อยากเชื่อเลยว่าจะทำแบบนี้", NOT "ฉันไม่สามารถเชื่อได้ว่าคุณทำสิ่งนั้น"). Avoid wooden textbook phrases ("ไม่สามารถ...ได้" -> "...ไม่ได้/ไม่ไหว", "มันเป็น..." -> natural Thai predicate, "อย่างรวดเร็ว" -> "เร็วๆ/ทันที", "อย่างแท้จริง" -> "จริงๆ", "ในขณะนี้" -> "ตอนนี้", "ทำการ..." -> direct verb). Keep speech bubbles concise, rhythmic, and effortless to read at a glance.' +
     translationContext({ ...body, q: joinedForCtx });
 
   let quotaHit = !isAiQuotaAvailable();
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(s);
   const isWatermarkSrc = (s) =>
-    /(?:가장\s*빠른|가장빠른|웹툰\s*미리보기|구?글\s*검색|구을검색|글검색|뉴\s*토끼|마나\s*토끼|북\s*토끼|로끼|newtoki|manatoki|booktoki|newxtoon|toonkor|blacktoon|뉴엑스툰|에툰|asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|void\s*scans?|hive\s*toons?|discord\.gg\/|read\s+(?:only\s+)?(?:at|on)\s+[a-z0-9.-]+)/i.test(String(s || ''));
+    /(?:가장\s*빠른|가장빠른|웹툰\s*미리보기|구?글\s*검색|구을검색|글검색|뉴\s*토끼|마나\s*토끼|북\s*토끼|로끼|newtoki|manatoki|booktoki|newxtoon|toonkor|blacktoon|뉴엑스툰|에툰|submanhwa(?:\.(?:com|net))?|asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|void\s*scans?|hive\s*toons?|discord\.gg\/|(?:read|leer)\s+(?:only\s+|solo\s+)?(?:at|on|en)\s+[a-z0-9.-]+)/i.test(String(s || ''));
   const validResult = (arr) =>
     Array.isArray(arr) &&
     arr.length === items.length &&
@@ -761,52 +1013,218 @@ function unwrapSearchHref(rawHref) {
   return dec;
 }
 
-async function handleSearch(reqUrl) {
-  const q = (reqUrl.searchParams.get('q') || '').trim();
-  if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
+function encodeSearchCursor(obj) {
+  try {
+    const json = JSON.stringify(obj);
+    const bytes = new TextEncoder().encode(json);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  } catch {
+    return '';
+  }
+}
 
-  const ddgTask = (async () => {
+function decodeSearchCursor(raw) {
+  try {
+    const b64 = String(raw || '').replace(/-/g, '+').replace(/_/g, '/');
+    if (!b64 || b64.length > 2048) return null;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSponsoredOrInternalDdg(urlStr, domain) {
+  if (!domain || domain === 'duckduckgo.com' || domain.endsWith('.duckduckgo.com')) return true;
+  if (/duckduckgo\.com\/y\.js/i.test(urlStr) || /[?&]ad_domain=/i.test(urlStr)) return true;
+  return false;
+}
+
+function stripCdata(str) {
+  return String(str || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+}
+
+async function searchDdgLitePost(q, cursorParams = null) {
+  try {
+    const form = new URLSearchParams();
+    form.set('q', q);
+    if (cursorParams && typeof cursorParams === 'object') {
+      const allowedKeys = ['s', 'dc', 'vqd', 'kl', 'nextParams', 'v', 'o', 'api'];
+      for (const k of allowedKeys) {
+        if (typeof cursorParams[k] === 'string' && cursorParams[k].length <= 200) {
+          form.set(k, cursorParams[k]);
+        }
+      }
+      if (!form.has('kl')) form.set('kl', 'th-th');
+    } else {
+      form.set('kl', 'th-th');
+    }
+
+    const res = await fetch('https://lite.duckduckgo.com/lite/', {
+      method: 'POST',
+      headers: {
+        'User-Agent': DESKTOP_CHROME_UA,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'th-TH,th;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Origin': 'https://lite.duckduckgo.com',
+        'Referer': 'https://lite.duckduckgo.com/lite/'
+      },
+      body: form.toString(),
+      redirect: 'follow'
+    });
+    if (res.status !== 200) return { hits: [], nextCursor: '' };
+
+    const html = await res.text();
+    const hits = [];
+    const linkRe = /<a\b([^>]*class=["'][^"']*\bresult-link\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi;
+    const matches = [];
+    let m;
+    while ((m = linkRe.exec(html)) !== null) {
+      matches.push({
+        attrs: m[1],
+        title: decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')),
+        endIdx: linkRe.lastIndex
+      });
+    }
+
+    for (let i = 0; i < matches.length; i++) {
+      const cur = matches[i];
+      const hrefMatch = cur.attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+      if (!hrefMatch) continue;
+      const cleanUrl = unwrapSearchHref(hrefMatch[1]);
+      if (!isSafePublicHttpUrl(cleanUrl)) continue;
+      let domain = '';
+      try {
+        domain = new URL(cleanUrl).hostname.replace(/^www\./, '').toLowerCase();
+      } catch {
+        continue;
+      }
+      if (isSponsoredOrInternalDdg(cleanUrl, domain)) continue;
+
+      const nextStart = i + 1 < matches.length ? matches[i + 1].endIdx : html.length;
+      const slice = html.slice(cur.endIdx, Math.min(nextStart, cur.endIdx + 1600));
+      const snipMatch = slice.match(/<td\b[^>]*class=["'][^"']*\bresult-snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/td>/i);
+      const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1].replace(/<[^>]+>/g, ' ')) : '';
+      hits.push({
+        title: cur.title || domain,
+        url: cleanUrl,
+        snippet,
+        domain,
+        source: 'web'
+      });
+    }
+
+    let nextCursor = '';
+    const nextFormMatch = html.match(/<form\b[^>]*class=["'][^"']*\bnext_form\b[^"']*["'][^>]*>([\s\S]*?)<\/form>/i);
+    if (nextFormMatch && hits.length > 0) {
+      const fields = {};
+      const inpRe = /<input\b([^>]*)>/gi;
+      let im;
+      while ((im = inpRe.exec(nextFormMatch[1])) !== null) {
+        const attrs = im[1] || '';
+        const name = (attrs.match(/\bname\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+        const val = (attrs.match(/\bvalue\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
+        if (name && ['s', 'dc', 'vqd', 'kl', 'nextParams', 'v', 'o', 'api'].includes(name)) {
+          fields[name] = decodeHtmlEntities(val);
+        }
+      }
+      if (fields.s && Number(fields.s) > Number(cursorParams?.s || 0)) {
+        nextCursor = encodeSearchCursor({ engine: 'ddg-lite', fields });
+      }
+    }
+
+    return { hits, nextCursor };
+  } catch {
+    return { hits: [], nextCursor: '' };
+  }
+}
+
+async function searchDdgHtmlPost(q) {
+  try {
+    const form = new URLSearchParams({ q, kl: 'th-th' });
+    const res = await fetch('https://html.duckduckgo.com/html/', {
+      method: 'POST',
+      headers: {
+        'User-Agent': DESKTOP_CHROME_UA,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'th-TH,th;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Origin': 'https://html.duckduckgo.com',
+        'Referer': 'https://html.duckduckgo.com/html/'
+      },
+      body: form.toString(),
+      redirect: 'follow'
+    });
+    if (res.status !== 200) return [];
+    const html = await res.text();
+    const hits = [];
+    const linkRe = /<a\b([^>]*class=["'][^"']*\bresult__a\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi;
+    const matches = [];
+    let m;
+    while ((m = linkRe.exec(html)) !== null) {
+      matches.push({ attrs: m[1], title: decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')), endIdx: linkRe.lastIndex });
+    }
+    for (let i = 0; i < matches.length; i++) {
+      const cur = matches[i];
+      const hrefMatch = cur.attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+      if (!hrefMatch) continue;
+      const cleanUrl = unwrapSearchHref(hrefMatch[1]);
+      if (!isSafePublicHttpUrl(cleanUrl)) continue;
+      let domain = '';
+      try {
+        domain = new URL(cleanUrl).hostname.replace(/^www\./, '').toLowerCase();
+      } catch { continue; }
+      if (isSponsoredOrInternalDdg(cleanUrl, domain)) continue;
+
+      const nextStart = i + 1 < matches.length ? matches[i + 1].endIdx : html.length;
+      const slice = html.slice(cur.endIdx, Math.min(nextStart, cur.endIdx + 1400));
+      const snipMatch = slice.match(/<(?:a|div)\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+      const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1].replace(/<[^>]+>/g, ' ')) : '';
+      hits.push({
+        title: cur.title || domain,
+        url: cleanUrl,
+        snippet,
+        domain,
+        source: 'web'
+      });
+    }
+    return hits;
+  } catch {
+    return [];
+  }
+}
+
+async function searchBingRssFallback(q) {
+  const webRssTask = (async () => {
     try {
-      const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, {
-        headers: {
-          'User-Agent': IPHONE_UA,
-          'Accept': 'text/html,application/xhtml+xml',
-          'Accept-Language': 'th,en;q=0.9'
-        },
-        redirect: 'follow'
+      const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&count=15`, {
+        headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
       });
       if (!res.ok) return [];
-      const html = await res.text();
+      const xml = await res.text();
       const hits = [];
-      const linkRe = /<a\b([^>]*class=["'][^"']*\bresult__a\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi;
-      const matches = [];
+      const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+      const queryHas2And5 = /\b2\b.*\b5\b|\b5\b.*\b2\b/.test(q);
       let m;
-      while ((m = linkRe.exec(html)) !== null) {
-        matches.push({ attrs: m[1], title: decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')), endIdx: linkRe.lastIndex });
-      }
-      for (let i = 0; i < matches.length; i++) {
-        const cur = matches[i];
-        const hrefMatch = cur.attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-        if (!hrefMatch) continue;
-        const cleanUrl = unwrapSearchHref(hrefMatch[1]);
-        if (!isSafePublicHttpUrl(cleanUrl)) continue;
+      while ((m = itemRe.exec(xml)) !== null) {
+        const block = m[1];
+        const title = decodeHtmlEntities(stripCdata((block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || ''));
+        const rawLink = decodeHtmlEntities(stripCdata((block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || ''));
+        const desc = decodeHtmlEntities(stripCdata((block.match(/<description>([\s\S]*?)<\/description>/i) || [])[1] || '').replace(/<[^>]+>/g, ' '));
+        if (!queryHas2And5 && /what is 2 plus 5|2 plus 5|calculator\.name|coolconversion/i.test(`${title} ${rawLink}`)) {
+          continue;
+        }
+        if (!isSafePublicHttpUrl(rawLink)) continue;
         let domain = '';
-        try {
-          domain = new URL(cleanUrl).hostname.replace(/^www\./, '').toLowerCase();
-        } catch { continue; }
-        if (!domain || domain === 'duckduckgo.com') continue;
-
-        const nextStart = i + 1 < matches.length ? matches[i + 1].endIdx : html.length;
-        const slice = html.slice(cur.endIdx, Math.min(nextStart, cur.endIdx + 1400));
-        const snipMatch = slice.match(/<(?:a|div)\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i);
-        const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1].replace(/<[^>]+>/g, ' ')) : '';
-        hits.push({
-          title: cur.title || domain,
-          url: cleanUrl,
-          snippet,
-          domain,
-          source: 'web'
-        });
+        try { domain = new URL(rawLink).hostname.replace(/^www\./, '').toLowerCase(); } catch { continue; }
+        if (!domain) continue;
+        hits.push({ title: title || domain, url: rawLink, snippet: desc.slice(0, 220), domain, source: 'web' });
       }
       return hits;
     } catch {
@@ -814,42 +1232,145 @@ async function handleSearch(reqUrl) {
     }
   })();
 
-  const mdTask = (async () => {
+  const newsRssTask = (async () => {
     try {
-      const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(q)}&limit=3`, {
-        headers: { 'User-Agent': 'MangaThaiX/6.0' }
+      const res = await fetch(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss`, {
+        headers: { 'User-Agent': APP_UA, 'Accept': 'application/rss+xml,application/xml,text/xml' }
       });
       if (!res.ok) return [];
-      const data = await res.json();
-      return (Array.isArray(data?.data) ? data.data : []).map((m) => {
-        const titles = m?.attributes?.title || {};
-        const title = titles.th || titles.en || Object.values(titles)[0] || 'MangaDex';
-        const descMap = m?.attributes?.description || {};
-        const rawDesc = descMap.th || descMap.en || '';
-        return {
-          title: `${title} — MangaDex`,
-          url: `https://mangadex.org/title/${m.id}`,
-          snippet: String(rawDesc).replace(/\s+/g, ' ').trim().slice(0, 140),
-          domain: 'mangadex.org',
-          source: 'mangadex'
-        };
-      });
+      const xml = await res.text();
+      const hits = [];
+      const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+      let m;
+      while ((m = itemRe.exec(xml)) !== null) {
+        const block = m[1];
+        const title = decodeHtmlEntities(stripCdata((block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || ''));
+        let rawLink = decodeHtmlEntities(stripCdata((block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || ''));
+        if (/bing\.com\/news\/apiclick/i.test(rawLink)) {
+          try {
+            const inner = new URL(rawLink).searchParams.get('url');
+            if (inner) rawLink = inner;
+          } catch {}
+        }
+        const desc = decodeHtmlEntities(stripCdata((block.match(/<description>([\s\S]*?)<\/description>/i) || [])[1] || '').replace(/<[^>]+>/g, ' '));
+        if (!isSafePublicHttpUrl(rawLink)) continue;
+        let domain = '';
+        try { domain = new URL(rawLink).hostname.replace(/^www\./, '').toLowerCase(); } catch { continue; }
+        hits.push({ title: title || domain, url: rawLink, snippet: desc.slice(0, 220), domain, source: 'news' });
+      }
+      return hits;
     } catch {
       return [];
     }
   })();
 
-  const [ddgRes, mdRes] = await Promise.all([ddgTask, mdTask]);
+  const wikiTask = (async () => {
+    const langs = /[\u0E00-\u0E7F]/.test(q) ? ['th', 'en'] : ['en', 'th'];
+    const results = await Promise.all(langs.map(async (lang) => {
+      try {
+        const res = await fetch(`https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=4`, {
+          headers: { 'User-Agent': APP_UA }
+        });
+        if (!res.ok) return [];
+        const data = await res.json();
+        return (data?.query?.search || []).map((item) => ({
+          title: `${item.title} — Wikipedia`,
+          url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(String(item.title || '').replace(/ /g, '_'))}`,
+          snippet: decodeHtmlEntities(String(item.snippet || '').replace(/<[^>]+>/g, ' ')),
+          domain: `${lang}.wikipedia.org`,
+          source: 'wiki'
+        }));
+      } catch {
+        return [];
+      }
+    }));
+    return results.flat();
+  })();
+
+  const [webHits, newsHits, wikiHits] = await Promise.all([webRssTask, newsRssTask, wikiTask]);
+  return [...webHits, ...wikiHits, ...newsHits];
+}
+
+async function handleSearch(reqUrl) {
+  const q = (reqUrl.searchParams.get('q') || '').trim();
+  if (!q) return jsonResponse({ error: 'Missing q parameter' }, 400);
+  const rawCursor = (reqUrl.searchParams.get('cursor') || '').trim();
+  const decodedCursor = rawCursor ? decodeSearchCursor(rawCursor) : null;
+
+  let hits = [];
+  let nextCursor = '';
+  let engine = 'ddg-lite';
+
+  if (decodedCursor?.engine === 'ddg-lite' && decodedCursor?.fields) {
+    const paged = await searchDdgLitePost(q, decodedCursor.fields);
+    hits = paged.hits;
+    nextCursor = paged.nextCursor;
+  } else {
+    const ddgLite = await searchDdgLitePost(q, null);
+    hits = ddgLite.hits;
+    nextCursor = ddgLite.nextCursor;
+
+    if (!hits.length) {
+      const ddgHtml = await searchDdgHtmlPost(q);
+      if (ddgHtml.length) {
+        hits = ddgHtml;
+        engine = 'ddg-html';
+      }
+    }
+
+    if (!hits.length) {
+      const fallbackHits = await searchBingRssFallback(q);
+      if (fallbackHits.length) {
+        hits = fallbackHits;
+        engine = 'multi-web';
+      }
+    }
+  }
+
   const merged = [];
   const seen = new Set();
-  for (const item of [...ddgRes, ...mdRes]) {
+  for (const item of hits) {
     if (!item?.url || seen.has(item.url)) continue;
     seen.add(item.url);
     merged.push(item);
-    if (merged.length >= 15) break;
+    if (merged.length >= 20) break;
   }
 
-  return jsonResponse({ status: 'ok', query: q, results: merged });
+  return jsonResponse({ status: 'ok', query: q, results: merged, nextCursor, engine });
+}
+
+async function handleSuggest(reqUrl) {
+  const q = (reqUrl.searchParams.get('q') || '').trim();
+  if (!q) return jsonResponse({ query: '', suggestions: [] });
+
+  let suggestions = [];
+  try {
+    const res = await fetch(`https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`, {
+      headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.[1])) {
+        suggestions = data[1].map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8);
+      }
+    }
+  } catch {}
+
+  if (!suggestions.length) {
+    try {
+      const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&hl=th&q=${encodeURIComponent(q)}`, {
+        headers: { 'User-Agent': APP_UA, 'Accept': 'application/json' }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.[1])) {
+          suggestions = data[1].map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8);
+        }
+      }
+    } catch {}
+  }
+
+  return jsonResponse({ query: q, suggestions });
 }
 
 function blockedBrowseHtml(targetUrl, status = 403) {
@@ -879,9 +1400,87 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
   return `<script data-mangax-bridge="1">(function(){` +
     `if(window.__MANGAX_BRIDGE__)return;window.__MANGAX_BRIDGE__=true;` +
     `var PAGE_URL=${pJson},WORKER_ORIGIN=${wJson},BLOCK=${blockJson};` +
+    `var pickMode=false;` +
+    `var st=document.createElement('style');` +
+    `st.textContent='html.__mangax_pick_mode__ img{cursor:crosshair!important;outline:2px dashed rgba(255,79,216,.85)!important;outline-offset:2px!important;}html.__mangax_pick_mode__ img:hover{outline:3px solid #2ef2ff!important;}';` +
+    `(document.head||document.documentElement).appendChild(st);` +
     `function unwrap(u){try{var s=String(u||'');if(s.indexOf('/image?')>=0){var pu=new URL(s,WORKER_ORIGIN);var o=pu.searchParams.get('url');if(o)return o;}return s;}catch(_e){return String(u||'');}}` +
-    `function validImg(u){var lo=String(u||'').toLowerCase();if(!/^https?:\\/\\//.test(lo))return false;for(var i=0;i<BLOCK.length;i++){if(lo.indexOf(BLOCK[i])>=0)return false;}return /\\.(jpg|jpeg|png|webp|avif)(\\?.*)?$/i.test(lo)||/[?&](format|type)=(webp|jpg|jpeg|png)/i.test(lo);}` +
+    `function isBlockedUrl(u){var lo=String(u||'').toLowerCase();if(!/^https?:\\/\\//.test(lo))return true;for(var i=0;i<BLOCK.length;i++){if(lo.indexOf(BLOCK[i])>=0)return true;}return false;}` +
+    `function validImg(u,im){if(isBlockedUrl(u))return false;var lo=String(u||'').toLowerCase();if(/\\.(jpg|jpeg|png|webp|avif)(\\?.*)?$/i.test(lo)||/[?&](format|type)=(webp|jpg|jpeg|png)/i.test(lo))return true;if(im&&im.complete&&im.naturalWidth>=180&&im.naturalHeight>=180)return true;return false;}` +
+    `function bestSrcset(ss){if(!ss)return '';var best='',score=-1;String(ss).split(',').forEach(function(pt){var tk=pt.trim().split(/\\s+/);if(!tk[0])return;var sc=1,d=tk[1]||'';if(/^\\d+w$/i.test(d))sc=parseInt(d,10);else if(/^\\d+(?:\\.\\d+)?x$/i.test(d))sc=parseFloat(d)*1000;if(sc>score){score=sc;best=tk[0];}});return best;}` +
+    `function getImgRaw(im){if(!im)return '';var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v&&v.indexOf('data:')!==0&&!/(?:blank\\.gif|spacer|placeholder|loading)/i.test(v))return v;}var ss=im.getAttribute('data-srcset')||im.getAttribute('srcset');if(ss){var b=bestSrcset(ss);if(b)return b;}return im.currentSrc||'';}` +
+    `function getPageNorm(){try{var u=new URL(PAGE_URL);u.hash='';return u.href;}catch(_e){return PAGE_URL;}}` +
+    `function normHref(rh){var r=String(rh||'').trim();if(!r||r.charAt(0)==='#'||/^(?:javascript|mailto|tel|data):/i.test(r))return '';try{var u=new URL(r,PAGE_URL);if(u.protocol!=='http:'&&u.protocol!=='https:')return '';u.hash='';if(u.href===getPageNorm())return '';return u.href;}catch(_e){return '';}}` +
+    `var NEXT_LB=/(?:다음\\s*화|다음\\s*페이지|다음|다음장|next\\s*(?:chapter|ch\\.?|ep\\.?|episode|page|image|img|photo|pic|slide)|siguiente(?:\\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\\s*siguiente|pr[oó]ximo(?:\\s*cap[ií]tulo)?|^\\s*(?:next|siguiente|ต่อไป|ถัดไป|หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|次へ|次のページ|次の画像|下一页|下一頁|下一张|下一張|›|»|>|→|▶)\\s*$|(?:หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|ถัดไป|次へ|下一页|下一頁|下一张))/i;` +
+    `var PREV_LB=/(?:이전\\s*화|이전\\s*페이지|이전|prev(?:ious)?\\s*(?:chapter|ch\\.?|ep\\.?|episode|page|image|img|photo|pic|slide)|anterior(?:\\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\\s*anterior|^\\s*(?:prev(?:ious)?|anterior|ก่อนหน้า|หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|前へ|前のページ|上一页|上一頁|上一张|上一張|‹|«|<|←|◀)\\s*$|(?:หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|ก่อนหน้า|前へ|上一页|上一頁|上一张))/i;` +
+    `var NEXT_CLS=/(?:\\b(?:next|next[-_]?page|next[-_]?img|next[-_]?btn|btn[-_]?next|page[-_]?next|img[-_]?next|nav[-_]?next|go[-_]?next|arrow[-_]?right|pagination[-_]?next)\\b|(?:next)(?:page|img|image|photo|slide|btn|button|chapter)|btn[-_]?next)/i;` +
+    `var PREV_CLS=/(?:\\b(?:prev|previous|prev[-_]?page|prev[-_]?img|prev[-_]?btn|btn[-_]?prev|page[-_]?prev|img[-_]?prev|nav[-_]?prev|go[-_]?prev|arrow[-_]?left|pagination[-_]?prev)\\b|(?:prev|previous)(?:page|img|image|photo|slide|btn|button|chapter)|btn[-_]?prev)/i;` +
+    `function collectImages(){` +
+    `var imgs=[],seen={};` +
+    `function add(raw,im){if(!raw||String(raw).indexOf('data:')===0)return false;var u=unwrap(raw);try{u=new URL(u,PAGE_URL).href;}catch(_e){return false;}if(validImg(u,im)){if(!seen[u]){seen[u]=1;imgs.push(u);}return true;}return false;}` +
+    `var scopes=document.querySelectorAll('[data-reader-page],.reader-page-frame,#_imageList,.reading-content,#readerarea,.chapter-content,.container-chapter-reader,.viewer-cnt #all,.rd-main #all,.viewer-img,.view_img,#toon_content_imgs,.board-view-img,#image-container,.image-container,#main-image,.comic-page,.gallery-image');` +
+    `var hasReaderScopes=scopes.length>0;` +
+    `if(hasReaderScopes){scopes.forEach(function(sc){sc.querySelectorAll('img').forEach(function(im){if(im.closest&&im.closest('.rd-sb,.rd-scan,.rd-sb-av,.rd-end,.rd-side'))return;if(im.complete&&im.naturalWidth>0&&im.naturalWidth<180)return;var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v&&add(v,im))return;}var ss=im.getAttribute('data-srcset')||im.getAttribute('srcset');if(ss)add(bestSrcset(ss),im);});});}` +
+    `if(!imgs.length){document.querySelectorAll('img').forEach(function(im){if(im.closest&&im.closest('header,footer,nav,aside,.sidebar,.ad,.ads,.recommend,.related,.comment,.comments'))return;if(im.complete&&im.naturalWidth>0&&(im.naturalWidth<180||im.naturalHeight<140))return;var r=getImgRaw(im);if(r)add(r,im);});}` +
+    `return {imgs:imgs,hasReaderScopes:hasReaderScopes};}` +
+    `function findNavLinks(imgs){` +
+    `var nextU='',prevU='';` +
+    `var lnkNext=document.querySelector('link[rel~="next"][href]');if(lnkNext)nextU=normHref(lnkNext.getAttribute('href'));` +
+    `var lnkPrev=document.querySelector('link[rel~="prev"][href],link[rel~="previous"][href]');if(lnkPrev)prevU=normHref(lnkPrev.getAttribute('href'));` +
+    `var pageHost='';try{pageHost=new URL(PAGE_URL).hostname.replace(/^www\\./,'').toLowerCase();}catch(_e){}` +
+    `var anchors=[].slice.call(document.querySelectorAll('a[href]'));` +
+    `if(!nextU&&imgs.length===1){` +
+    `for(var i=0;i<anchors.length;i++){var a=anchors[i];if(!a.querySelector('img'))continue;var ah=normHref(a.getAttribute('href'));if(!ah)continue;try{var au=new URL(ah);if(pageHost&&au.hostname.replace(/^www\\./,'').toLowerCase()!==pageHost)continue;if(au.pathname==='/'&&!au.search)continue;var al=(a.textContent||'')+' '+(a.getAttribute('title')||'')+' '+au.pathname;if(/\\b(?:back|home|index|gallery|list|menu|return|parent)\\b/i.test(al))continue;nextU=ah;break;}catch(_e){}}}` +
+    `var anchorSet={};anchors.forEach(function(a){` +
+    `var ah=normHref(a.getAttribute('href'));if(!ah)return;anchorSet[ah]=1;` +
+    `var cls=(a.className||'')+' '+(a.id||'');if(/\\b(?:disabled|inactive|is-disabled)\\b/i.test(cls)||a.getAttribute('aria-disabled')==='true')return;` +
+    `var lb=((a.textContent||'')+' '+(a.getAttribute('title')||'')+' '+(a.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim();` +
+    `var rl=(a.getAttribute('rel')||'').toLowerCase();` +
+    `if(!nextU&&(/\\bnext\\b/.test(rl)||NEXT_LB.test(lb)||NEXT_CLS.test(cls)))nextU=ah;` +
+    `else if(!prevU&&(/\\bprev(?:ious)?\\b/.test(rl)||PREV_LB.test(lb)||PREV_CLS.test(cls)))prevU=ah;` +
+    `});` +
+    `if(!nextU||!prevU){try{var pu=new URL(getPageNorm());var pKeys=['page','p','pg','img','photo','idx','num','pic','i'];var cN=[],cP=[];` +
+    `function pad(n,raw){var s=String(n);while(raw.length>s.length&&raw.charAt(0)==='0')s='0'+s;return s;}` +
+    `pKeys.forEach(function(k){var v=pu.searchParams.get(k);if(v&&/^\\d{1,5}$/.test(v)){var n=parseInt(v,10);var u1=new URL(pu.href);u1.searchParams.set(k,pad(n+1,v));cN.push(u1.href);if(n>1){var u2=new URL(pu.href);u2.searchParams.set(k,pad(n-1,v));cP.push(u2.href);}}});` +
+    `var pm=pu.pathname.match(/^(.*?)(\\d+)(\\/?(?:\\.html?)?)$/i);if(pm){var pr=pm[1],ns=pm[2],sf=pm[3],n=parseInt(ns,10);if(pr.slice(-1)==='/'||/[-_=]$/.test(pr)||pr===''){var u1=new URL(pu.href);u1.pathname=pr+pad(n+1,ns)+sf;cN.push(u1.href);if(n>1){var u2=new URL(pu.href);u2.pathname=pr+pad(n-1,ns)+sf;cP.push(u2.href);}}}` +
+    `if(!nextU){for(var i=0;i<cN.length;i++){if(anchorSet[cN[i]]){nextU=cN[i];break;}}}` +
+    `if(!prevU){for(var i=0;i<cP.length;i++){if(anchorSet[cP[i]]){prevU=cP[i];break;}}}` +
+    `}catch(_e){}}` +
+    `if(!nextU||!prevU){var sels=document.querySelectorAll('select');for(var si=0;si<sels.length;si++){var opts=[],selIdx=-1;var olist=sels[si].querySelectorAll('option');for(var oi=0;oi<olist.length;oi++){var ov=olist[oi].value||'';if(/^(?:https?:\\/\\/|\\/)/i.test(ov)){var on=normHref(ov);if(on){if(olist[oi].selected)selIdx=opts.length;opts.push(on);}}}if(selIdx>=0){if(!nextU&&selIdx+1<opts.length)nextU=opts[selIdx+1];if(!prevU&&selIdx-1>=0)prevU=opts[selIdx-1];break;}}}` +
+    `return {nextU:nextU,prevU:prevU};}` +
+    `function findJsControl(dir){` +
+    `var list=document.querySelectorAll('button,[role="button"],a[href="#"],a[href^="javascript:"],a:not([href])');` +
+    `var lbRe=dir>=0?NEXT_LB:PREV_LB,clRe=dir>=0?NEXT_CLS:PREV_CLS;` +
+    `var docRendered=Boolean(document.body&&(document.body.getBoundingClientRect().width>0||document.body.getBoundingClientRect().height>0));` +
+    `for(var i=0;i<list.length;i++){var el=list[i];if(el.disabled||el.hidden||el.getAttribute('aria-disabled')==='true'||el.getAttribute('aria-hidden')==='true')continue;` +
+    `var cls=(el.className||'')+' '+(el.id||'');if(/\\b(?:disabled|inactive|is-disabled)\\b/i.test(cls))continue;` +
+    `var hid=false;try{for(var cur=el;cur&&cur.nodeType===1;cur=cur.parentElement){var cs=window.getComputedStyle(cur);if(cs&&(cs.display==='none'||cs.visibility==='hidden')){hid=true;break;}}}catch(_e){}if(hid)continue;` +
+    `if(docRendered){var r=el.getBoundingClientRect();if(r.width<=0&&r.height<=0)continue;}` +
+    `var lb=((el.textContent||'')+' '+(el.getAttribute('title')||'')+' '+(el.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim();` +
+    `if(lbRe.test(lb)||clRe.test(cls))return el;}return null;}` +
+    `function collect(){` +
+    `var col=collectImages();var imgs=col.imgs;var hasReaderScopes=col.hasReaderScopes;` +
+    `var isChapterUrl=/(?:\\/(?:chapters?|ep|episode|read|viewer|view|cap[ií]tulo)\\/|\\/(?:serie|series|manga|manhwa|manhua|comic|webtoon|obra)\\/[^/]+\\/\\d+(?:\\.\\d+)?(?:\\/\\d+)?\\/?$|(?:^|[\\/?&#_-])(?:chapter|chap|cap|cap[ií]tulo|ep|episode|ch|wr_id)[-_\\.\\/=]?\\d+|episode_no=\\d+)/i.test(PAGE_URL);` +
+    `var isChapterPage=Boolean((hasReaderScopes||isChapterUrl)&&imgs.length>=2);` +
+    `var nav=findNavLinks(imgs);` +
+    `var jsNext=Boolean(findJsControl(1)),jsPrev=Boolean(findJsControl(-1));` +
+    `window.parent.postMessage({type:'mangax:pageinfo',url:PAGE_URL,title:document.title||'',isChapterPage:isChapterPage,isSingleImagePage:imgs.length===1,images:imgs,imageCount:imgs.length,nextPageUrl:nav.nextU,prevPageUrl:nav.prevU,nextChapterUrl:nav.nextU,prevChapterUrl:nav.prevU,hasJsNextControl:jsNext,hasJsPrevControl:jsPrev},'*');` +
+    `}` +
     `document.addEventListener('click',function(e){` +
+    `if(pickMode){` +
+    `var im=e.target&&e.target.tagName==='IMG'?e.target:(e.target&&e.target.closest?e.target.closest('img'):null);` +
+    `if(!im&&document.elementsFromPoint){var els=document.elementsFromPoint(e.clientX,e.clientY);for(var k=0;k<els.length;k++){if(els[k].tagName==='IMG'){im=els[k];break;}}}` +
+    `if(im&&((im.naturalWidth||im.width||0)>=100||(im.naturalHeight||im.height||0)>=100)){` +
+    `e.preventDefault();e.stopPropagation();` +
+    `var raw=getImgRaw(im);var picked=unwrap(raw);try{picked=new URL(picked,PAGE_URL).href;}catch(_e){}` +
+    `var col=collectImages();var imgs=col.imgs.slice();` +
+    `if(picked&&!isBlockedUrl(picked)&&imgs.indexOf(picked)<0)imgs.unshift(picked);` +
+    `var idx=Math.max(0,imgs.indexOf(picked));` +
+    `var nav=findNavLinks(imgs);var wrapA=im.closest?im.closest('a[href]'):null;` +
+    `var wrapNext=wrapA?normHref(wrapA.getAttribute('href')):'';` +
+    `pickMode=false;document.documentElement.classList.remove('__mangax_pick_mode__');` +
+    `window.parent.postMessage({type:'mangax:imagePicked',imageUrl:picked||imgs[0]||'',imageIndex:idx,images:imgs,url:PAGE_URL,title:document.title||'',nextPageUrl:nav.nextU||wrapNext,prevPageUrl:nav.prevU,hasJsNextControl:Boolean(findJsControl(1)),hasJsPrevControl:Boolean(findJsControl(-1))},'*');` +
+    `return;}}` +
     `var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;` +
     `var raw=(a.getAttribute('href')||'').trim();` +
     `if(!raw||raw.charAt(0)==='#'||/^(?:javascript|mailto|tel):/i.test(raw))return;` +
@@ -899,28 +1498,28 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
     `window.parent.postMessage({type:'mangax:navigate',url:u.href,newTab:false},'*');}catch(_e){}` +
     `},true);` +
     `window.open=function(url){if(url){try{window.parent.postMessage({type:'mangax:navigate',url:new URL(String(url),PAGE_URL).href,newTab:true},'*');}catch(_e){}}return null;};` +
-    `function collect(){` +
-    `var imgs=[],seen={};` +
-    `function add(raw){if(!raw||String(raw).indexOf('data:')===0)return;var u=unwrap(raw);try{u=new URL(u,PAGE_URL).href;}catch(_e){return;}if(validImg(u)&&!seen[u]){seen[u]=1;imgs.push(u);}}` +
-    `var scopes=document.querySelectorAll('[data-reader-page],.reader-page-frame,#_imageList,.reading-content,#readerarea,.chapter-content,.container-chapter-reader,.viewer-img,.view_img,#toon_content_imgs,.board-view-img');` +
-    `var hasReaderScopes=scopes.length>0;` +
-    `var isChapterUrl=/(?:\\/(?:chapters?|ep|episode|read|viewer|view)\\/|(?:^|[\\/?&#_-])(?:chapter|chap|ep|episode|ch|wr_id)[-_\\.\\/=]?\\d+|episode_no=\\d+)/i.test(PAGE_URL);` +
-    `if(hasReaderScopes){scopes.forEach(function(sc){sc.querySelectorAll('img').forEach(function(im){if(im.complete&&im.naturalWidth>0&&im.naturalWidth<220)return;var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});});}` +
-    `else if(isChapterUrl){document.querySelectorAll('img').forEach(function(im){if(im.closest&&im.closest('header,footer,nav,.sidebar,.recommend,.related,.comment,.comments'))return;if(im.complete&&im.naturalWidth>0&&im.naturalWidth<340)return;var at=['data-url','data-src','data-lazy-src','data-original','data-cfsrc','src'];for(var i=0;i<at.length;i++){var v=im.getAttribute(at[i]);if(v){var b=imgs.length;add(v);if(imgs.length>b)break;}}});}` +
-    `var isChapterPage=Boolean((hasReaderScopes||isChapterUrl)&&imgs.length>=2);` +
-    `var nextU='',prevU='';` +
-    `document.querySelectorAll('a[href]').forEach(function(a){` +
-    `var rh=(a.getAttribute('href')||'').trim();if(!rh||rh.charAt(0)==='#'||/^javascript:/i.test(rh))return;` +
-    `var ah='';try{ah=new URL(rh,PAGE_URL).href;}catch(_e){return;}if(ah===PAGE_URL)return;` +
-    `var lb=((a.textContent||'')+' '+(a.getAttribute('title')||'')+' '+(a.getAttribute('aria-label')||'')).replace(/\\s+/g,' ').trim();` +
-    `var rl=(a.getAttribute('rel')||'').toLowerCase();` +
-    `if(!nextU&&(/\\bnext\\b/.test(rl)||/(?:다음화|다음\\s*화|next\\s*(?:chapter|ep|episode)|^\\s*next\\s*$)/i.test(lb)))nextU=ah;` +
-    `else if(!prevU&&(/\\bprev(?:ious)?\\b/.test(rl)||/(?:이전화|이전\\s*화|prev(?:ious)?\\s*(?:chapter|ep|episode)|^\\s*prev(?:ious)?\\s*$)/i.test(lb)))prevU=ah;` +
-    `});` +
-    `window.parent.postMessage({type:'mangax:pageinfo',url:PAGE_URL,title:document.title||'',isChapterPage:isChapterPage,images:isChapterPage?imgs:[],imageCount:isChapterPage?imgs.length:0,nextChapterUrl:nextU,prevChapterUrl:prevU},'*');` +
+    `var deb=null;function sched(){clearTimeout(deb);deb=setTimeout(collect,400);}` +
+    `function startObs(){try{var obs=new MutationObserver(function(){sched();});obs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src','data-src','data-url']});}catch(_e){}}` +
+    `window.addEventListener('hashchange',sched);window.addEventListener('popstate',sched);` +
+    `if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){collect();startObs();setTimeout(collect,900);});}else{collect();startObs();setTimeout(collect,900);}` +
+    `window.addEventListener('message',function(e){` +
+    `var d=e.data;if(!d||typeof d!=='object')return;` +
+    `if(d.type==='mangax:extract'){collect();}` +
+    `else if(d.type==='mangax:pickMode'){pickMode=Boolean(d.enabled);document.documentElement.classList.toggle('__mangax_pick_mode__',pickMode);}` +
+    `else if(d.type==='mangax:stepImage'){` +
+    `var reqId=d.reqId||'';var dir=Number(d.dir)>=0?1:-1;` +
+    `var before=collectImages().imgs;var bSet={};before.forEach(function(u){bSet[u]=1;});` +
+    `var btn=findJsControl(dir);if(btn){btn.click();}else{try{document.dispatchEvent(new KeyboardEvent('keydown',{key:dir>0?'ArrowRight':'ArrowLeft',bubbles:true}));}catch(_e){}}` +
+    `var done=false;var startT=Date.now();` +
+    `function finish(){if(done)return;done=true;clearInterval(iv);if(mObs)mObs.disconnect();` +
+    `var after=collectImages().imgs;var added=after.filter(function(u){return !bSet[u];});` +
+    `var nav=findNavLinks(after);` +
+    `var stepUrl=location.href;if(stepUrl.indexOf(WORKER_ORIGIN+'/browse')===0)stepUrl=PAGE_URL;` +
+    `window.parent.postMessage({type:'mangax:stepResult',reqId:reqId,ok:added.length>0,newImages:added,images:after,url:stepUrl,title:document.title||'',nextPageUrl:nav.nextU,prevPageUrl:nav.prevU,hasJsNextControl:Boolean(findJsControl(1)),hasJsPrevControl:Boolean(findJsControl(-1))},'*');}` +
+    `var mObs=null;try{mObs=new MutationObserver(function(){var nowI=collectImages().imgs;if(nowI.some(function(u){return !bSet[u];}))setTimeout(finish,220);});mObs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src','data-src','data-url']});}catch(_e){}` +
+    `var iv=setInterval(function(){var nowI=collectImages().imgs;if(nowI.some(function(u){return !bSet[u];})||Date.now()-startT>3100)finish();},180);` +
     `}` +
-    `if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){collect();setTimeout(collect,900);});}else{collect();setTimeout(collect,900);}` +
-    `window.addEventListener('message',function(e){if(e.data&&e.data.type==='mangax:extract')collect();});` +
+    `});` +
     `})();<\/script>`;
 }
 
@@ -991,7 +1590,7 @@ async function handleBrowse(reqUrl) {
       headers: {
         'User-Agent': IPHONE_UA,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
-        'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,th;q=0.6'
+        'Accept-Language': 'th-TH,th;q=0.9,ko-KR,ko;q=0.8,ja-JP,ja;q=0.7,en-US;q=0.6'
       },
       redirect: 'follow'
     });
@@ -1003,7 +1602,7 @@ async function handleBrowse(reqUrl) {
     if (ctype.startsWith('image/')) {
       const proxySrc = `${reqUrl.origin}/image?url=${encodeURIComponent(finalUrl)}&referer=${encodeURIComponent(finalUrl)}`;
       return new Response(
-        `<!doctype html><html><body style="margin:0;background:#0a0910;display:flex;justify-content:center;"><img src="${escapeHtmlAttr(proxySrc)}" style="max-width:100%;height:auto;"></body></html>`,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${buildBrowseBridgeScript(finalUrl, reqUrl.origin)}</head><body style="margin:0;background:#0a0910;display:flex;justify-content:center;align-items:center;min-height:100vh;"><img src="${escapeHtmlAttr(proxySrc)}" style="max-width:100%;height:auto;"></body></html>`,
         { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS } }
       );
     }
@@ -1046,7 +1645,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '8.0.0',
+        version: '8.2.0',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
@@ -1058,6 +1657,10 @@ export default {
 
     if (reqUrl.pathname === '/search' && request.method === 'GET') {
       return handleSearch(reqUrl);
+    }
+
+    if (reqUrl.pathname === '/suggest' && request.method === 'GET') {
+      return handleSuggest(reqUrl);
     }
 
     if (reqUrl.pathname === '/browse' && request.method === 'GET') {
@@ -1150,7 +1753,7 @@ export default {
           headers: {
             'User-Agent': IPHONE_UA,
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,th;q=0.6'
+            'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,es;q=0.7,th;q=0.6'
           },
           redirect: 'follow'
         });
@@ -1168,6 +1771,9 @@ export default {
           coverUrl: extracted.coverUrl,
           nextChapterUrl: extracted.nextChapterUrl,
           prevChapterUrl: extracted.prevChapterUrl,
+          nextPageUrl: extracted.nextPageUrl,
+          prevPageUrl: extracted.prevPageUrl,
+          isSingleImagePage: extracted.isSingleImagePage,
           count: extracted.images.length,
           images: extracted.images
         });

@@ -2986,6 +2986,128 @@ body.overlay-active .bottom-nav {
   color: #86efac;
 }
 
+.browser-suggest-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface, #161522);
+  border-bottom: 1px solid var(--border);
+  max-height: 250px;
+  overflow-y: auto;
+  z-index: 8;
+  flex-shrink: 0;
+}
+
+.browser-suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--text);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="paper"] .browser-suggest-item {
+  border-bottom-color: rgba(20, 22, 26, 0.06);
+}
+
+.browser-suggest-item:active {
+  background: var(--surface-2, rgba(255, 255, 255, 0.08));
+}
+
+.browser-suggest-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-start-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: var(--surface, #171625);
+  border: 1.5px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+
+.browser-start-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 14.5px;
+  color: var(--text);
+  min-height: 36px;
+}
+
+.browser-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  margin-bottom: 8px;
+}
+
+.browser-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.browser-banner-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.browser-translate-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+}
+
+#btnBrowserPickImage.active {
+  background: linear-gradient(135deg, #ff4fd8, #7c3aed);
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(46, 242, 255, 0.45);
+}
+
+.browser-load-more-btn {
+  margin-top: 6px;
+  min-height: 40px;
+}
+
+.browser-search-footer {
+  margin-top: 10px;
+  padding: 10px 0 24px;
+  text-align: center;
+}
+
+.browser-google-link {
+  display: inline-block;
+  font-size: 12.5px;
+  color: var(--muted, var(--text-muted));
+  text-decoration: underline;
+  padding: 6px 10px;
+}
+
 /* ─── MangaThai X v6.1 — Reader Top Progress + 5-Col Dock + Zero FAB Overlap ─── */
 
 .reader-top {
@@ -3090,6 +3212,34 @@ body.overlay-active .bottom-nav {
 .reader-bottom {
   padding: 8px 12px calc(8px + var(--safe-bottom));
   gap: 7px;
+}
+
+.reader-stream-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 2px 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.reader-stream-bar .mini-btn {
+  min-height: 36px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stream-counter-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.14);
+  border: 1px solid rgba(168, 85, 247, 0.28);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .reader-paged-nav {

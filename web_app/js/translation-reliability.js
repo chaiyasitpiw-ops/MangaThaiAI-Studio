@@ -39,7 +39,7 @@ export function isValidTranslatedBubble(bubble) {
   const orig = String(bubble?.original || '').trim();
   if (!orig || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(orig)) return false;
   if (thai.trim() !== orig) return false;
-  return !/[a-zA-Z]/.test(orig) || /^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(orig);
+  return !/[a-zA-Z\u00C0-\u024F]/.test(orig) || /^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(orig);
 }
 
 export function retryAfterSeconds(value) {

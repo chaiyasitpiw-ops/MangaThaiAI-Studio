@@ -1,0 +1,606 @@
+#!/usr/bin/env node
+/**
+ * E2E verification for:
+ *  1. General all-website Browser (start page, /suggest autocomplete, DDG pagination, non-manga search)
+ *  2. Continuous unlimited stream reader across single-image paginated sites (loop guard, auto-stream, DB single-chapter append)
+ *  3. Tap-to-Pick (pick image #2 on multi-image page) & JS-only Next viewer stepping
+ */
+'use strict';
+
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const WEB_APP_DIR = path.join(ROOT, 'web_app');
+const WORKER_FILE = path.join(ROOT, 'cloudflare_worker', 'worker.js');
+const WORKER_ORIGIN = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp'
+};
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function makeSolidPng(r, g, b, width = 220, height = 260) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const p = rowStart + 1 + x * 3;
+      raw[p] = r;
+      raw[p + 1] = g;
+      raw[p + 2] = b;
+    }
+  }
+  const idat = zlib.deflateSync(raw);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+
+function startStaticServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(WEB_APP_DIR, rel);
+      if (!fullPath.startsWith(WEB_APP_DIR)) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+      }
+      fs.readFile(fullPath, (err, data) => {
+        if (err) {
+          res.writeHead(404);
+          return res.end('Not found');
+        }
+        const ext = path.extname(fullPath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+        res.end(data);
+      });
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, url: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+function createMockFetch() {
+  const pngs = {
+    1: makeSolidPng(220, 40, 40),
+    2: makeSolidPng(40, 180, 40),
+    3: makeSolidPng(40, 80, 220),
+    4: makeSolidPng(220, 180, 40),
+    5: makeSolidPng(180, 40, 220),
+    6: makeSolidPng(40, 200, 200),
+    m1: makeSolidPng(120, 50, 90),
+    m2: makeSolidPng(50, 140, 90),
+    m3: makeSolidPng(50, 90, 160),
+    js1: makeSolidPng(100, 100, 30),
+    js2: makeSolidPng(30, 150, 120),
+    js3: makeSolidPng(150, 50, 120)
+  };
+
+  return async function mockFetch(input, init) {
+    const s = String(typeof input === 'string' ? input : input?.url || '');
+    if (s.includes('lite.duckduckgo.com/lite/')) {
+      const bodyText = String(init?.body || '');
+      if (bodyText.includes('s=10')) {
+        return new Response(
+          '<html><body><table>' +
+            '<tr><td><a rel="nofollow" href="https://docs.python.org/3/" class="result-link">Python Docs Page 2</a></td></tr>' +
+            '<tr><td class="result-snippet">Documentation on the web page 2</td></tr>' +
+          '</table></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+      return new Response(
+        '<html><body><table>' +
+          '<tr><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad_domain=bad.test" class="result-link">Ad Result</a></td></tr>' +
+          '<tr><td><a rel="nofollow" href="https://th.wikipedia.org/wiki/News" class="result-link">วิกิพีเดีย ภาษาไทย</a></td></tr>' +
+          '<tr><td class="result-snippet">สารานุกรมเสรีทั่วไป</td></tr>' +
+          '<tr><td><a rel="nofollow" href="https://pantip.com/forum/siliconvalley" class="result-link">Pantip Silicon Valley</a></td></tr>' +
+          '<tr><td class="result-snippet">เว็บบอร์ดพูดคุยเรื่องทั่วไป</td></tr>' +
+        '</table>' +
+        '<form class="next_form" action="/lite/" method="post">' +
+          '<input type="hidden" name="q" value="ข่าว">' +
+          '<input type="hidden" name="s" value="10">' +
+          '<input type="hidden" name="dc" value="11">' +
+          '<input type="hidden" name="vqd" value="tok1">' +
+        '</form></body></html>',
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
+    if (s.includes('duckduckgo.com/ac/')) {
+      return new Response(
+        JSON.stringify(['ข่าว', ['ข่าววันนี้', 'ข่าวเทคโนโลยี']]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const galImgMatch = s.match(/^https:\/\/gallery\.example\/img\/(\d+)\.png$/);
+    if (galImgMatch) {
+      return new Response(pngs[galImgMatch[1]], {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+
+    const galPageMatch = s.match(/^https:\/\/(gallery|autostream)\.example\/page\/(\d+)$/);
+    if (galPageMatch) {
+      const host = galPageMatch[1];
+      const n = Number(galPageMatch[2]);
+      const nextN = host === 'gallery' ? (n < 6 ? n + 1 : 1) : (n < 2 ? n + 1 : 0);
+      const prevHtml = n > 1 ? `<a rel="prev" href="/page/${n - 1}">Prev</a>` : '';
+      const nextLinkHead = nextN ? `<link rel="next" href="/page/${nextN}">` : '';
+      const nextAnchorOpen = nextN ? `<a href="/page/${nextN}">` : '';
+      const nextAnchorClose = nextN ? `</a>` : '';
+      const nextBtn = nextN ? `<a rel="next" href="/page/${nextN}">Next Image</a>` : '';
+      const html = `<!doctype html><html><head><title>${host === 'autostream' ? 'AutoStream' : 'Gallery'} Image ${n}</title>${nextLinkHead}</head><body><main>${nextAnchorOpen}<img src="https://${host}.example/img/${n}.png" width="220" height="260" alt="Photo ${n}">${nextAnchorClose}${prevHtml}${nextBtn}</main></body></html>`;
+      return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    const autoImgMatch = s.match(/^https:\/\/autostream\.example\/img\/([12])\.png$/);
+    if (autoImgMatch) {
+      return new Response(pngs[autoImgMatch[1]], {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+
+    const multiImgMatch = s.match(/^https:\/\/multi\.example\/img\/(m\d)\.png$/);
+    if (multiImgMatch) {
+      return new Response(pngs[multiImgMatch[1]], {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+    if (s === 'https://multi.example/gallery') {
+      return new Response(
+        `<!doctype html><html><head><title>Multi Gallery</title></head><body><article>` +
+          `<img src="/img/m1.png" width="220" height="260" alt="First">` +
+          `<img src="/img/m2.png" width="220" height="260" alt="Second">` +
+          `<img src="/img/m3.png" width="220" height="260" alt="Third">` +
+        `</article></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
+    const jsImgMatch = s.match(/^https:\/\/jsviewer\.example\/img\/(js\d)\.png$/);
+    if (jsImgMatch) {
+      return new Response(pngs[jsImgMatch[1]], {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
+    if (s === 'https://jsviewer.example/viewer') {
+      return new Response(
+        `<!doctype html><html><head><title>JS Single Viewer</title></head><body>` +
+          `<div id="viewer"><img id="mainImg" src="/img/js1.png" width="220" height="260"></div>` +
+          `<button id="jsNextBtn" type="button" onclick="window.__jsIdx=(window.__jsIdx||1)+1;var im=document.getElementById('mainImg');im.src='/img/js'+window.__jsIdx+'.png';">Next Slide</button>` +
+        `</body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
+    if (s.includes('th.wikipedia.org') || s.includes('pantip.com')) {
+      return new Response('<html><head><title>General Page</title></head><body><h1>General Content</h1></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+      });
+    }
+
+    return new Response('Not mocked: ' + s, { status: 404 });
+  };
+}
+
+const OFFLINE_TRANSLATOR_MOCK = `
+export function loadedTesseractLanguage() { return null; }
+export function inferLangFromUrl() { return 'en'; }
+export function isEmptyOcrText(v) { return !String(v || '').trim(); }
+export function cleanAndValidateOcrText(v) { return String(v || '').trim(); }
+export function detectSpeechBubbles() { return []; }
+export async function translateSingleClient(t) { return 'แปล:' + String(t || ''); }
+export async function translatePageOffline(srcOrBlob, options = {}) {
+  const id = 'b-' + Math.random().toString(36).slice(2, 7);
+  return {
+    bubbles: [{
+      id,
+      xmin: 15,
+      ymin: 15,
+      xmax: 85,
+      ymax: 45,
+      original: 'Sample dialogue',
+      thai: 'ทดสอบแปลต่อเนื่อง',
+      fontPx: 18,
+      bgHex: '#ffffff',
+      textHex: '#111111'
+    }],
+    watermarks: [],
+    width: 220,
+    height: 260,
+    draft: null
+  };
+}
+export async function retranslateRegionOffline() {
+  return { text: 'ทดสอบแปลต่อเนื่อง', source: 'Sample' };
+}
+`;
+
+async function run() {
+  const workerMod = await import(pathToFileURL(WORKER_FILE).href);
+  const worker = workerMod.default;
+  const mockFetch = createMockFetch();
+  const prevGlobalFetch = globalThis.fetch;
+
+  const { server, url: localUrl } = await startStaticServer();
+  const appUrl = process.env.APP_URL || localUrl;
+  let browser, page;
+  const errors = [];
+
+  try {
+    globalThis.fetch = mockFetch;
+
+    const launchOpts = {
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage']
+    };
+    if (process.env.CHROMIUM_PATH) launchOpts.executablePath = process.env.CHROMIUM_PATH;
+    else if (fs.existsSync('/usr/bin/google-chrome')) launchOpts.executablePath = '/usr/bin/google-chrome';
+
+    browser = await chromium.launch(launchOpts);
+    const context = await browser.newContext({
+      viewport: { width: 412, height: 915 },
+      serviceWorkers: 'block'
+    });
+    page = await context.newPage();
+
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        if (!text.includes('favicon.ico')) errors.push(`console.error: ${text}`);
+      }
+    });
+
+    await context.route('**/js/translator-offline.js', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/javascript; charset=utf-8',
+        body: OFFLINE_TRANSLATOR_MOCK
+      });
+    });
+
+    await context.route(`${WORKER_ORIGIN}/**`, async (route) => {
+      const req = route.request();
+      const bodyBuf = req.postDataBuffer();
+      const workerReq = new Request(req.url(), {
+        method: req.method(),
+        headers: req.headers(),
+        body: bodyBuf && req.method() !== 'GET' && req.method() !== 'HEAD' ? bodyBuf : undefined
+      });
+      const res = await worker.fetch(workerReq, {});
+      const buf = Buffer.from(await res.arrayBuffer());
+      const headers = {};
+      res.headers.forEach((v, k) => { headers[k] = v; });
+      await route.fulfill({
+        status: res.status,
+        headers,
+        body: buf
+      });
+    });
+
+    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**']) {
+      await context.route(prefix, async (route) => {
+        const res = await mockFetch(route.request().url());
+        const buf = Buffer.from(await res.arrayBuffer());
+        const headers = {};
+        res.headers.forEach((v, k) => { headers[k] = v; });
+        await route.fulfill({ status: res.status, headers, body: buf });
+      });
+    }
+
+    await context.route('https://fonts.googleapis.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/css', body: '' })
+    );
+    await context.route('https://fonts.gstatic.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'font/woff2', body: '' })
+    );
+
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-tab="browser"]', { timeout: 15000 });
+
+    // =========================================================================
+    // TEST A: General all-website Browser (start page, /suggest, pagination)
+    // =========================================================================
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+    await page.waitForSelector('#browserStartSearchForm', { timeout: 10000 });
+
+    const startText = await page.locator('#browserStartView').innerText();
+    assert.ok(startText.includes('Wikipedia ไทย') && startText.includes('Pantip'), 'Start page should show general quick sites');
+    assert.equal(startText.includes('Newxtoon5'), false, 'Start page must not show Newxtoon5 when private shelf is locked');
+
+    await page.fill('#browserAddressInput', 'ข่าว');
+    await page.waitForSelector('#browserSuggestList .browser-suggest-item', { timeout: 10000 });
+    const suggestText = await page.locator('#browserSuggestList').innerText();
+    assert.ok(suggestText.includes('ข่าววันนี้') && suggestText.includes('ข่าวเทคโนโลยี'), 'Autocomplete suggestions should appear');
+    await page.press('#browserAddressInput', 'Escape');
+
+    await page.fill('#browserStartSearchInput', 'ข่าว');
+    await page.click('#browserStartSearchForm button[type="submit"]');
+    await page.waitForFunction(() => {
+      const sv = document.getElementById('browserSearchView');
+      const res = document.getElementById('browserSearchResults');
+      return sv && !sv.hidden && res && res.innerText.includes('วิกิพีเดีย');
+    }, { timeout: 10000 });
+    const page1Text = await page.locator('#browserSearchResults').innerText();
+    assert.ok(page1Text.includes('วิกิพีเดีย') && page1Text.includes('Pantip Silicon Valley'), 'Search page 1 should display general websites');
+
+    await page.waitForSelector('#btnBrowserSearchMore', { timeout: 10000 });
+    await page.click('#btnBrowserSearchMore');
+    await page.waitForFunction(() => {
+      const el = document.getElementById('browserSearchResults');
+      return el && el.innerText.includes('Python Docs Page 2');
+    }, { timeout: 10000 });
+    console.log('TEST A PASSED: All-web start page, /suggest, search & pagination verified.');
+
+    // =========================================================================
+    // TEST B: 6-page single-image website -> continuous unlimited reader + loop guard + auto-stream + DB single chapter
+    // =========================================================================
+    await page.fill('#browserAddressInput', 'https://gallery.example/page/1');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForSelector('#browserChapterBanner.show, #browserChapterBanner:not([hidden])', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const b = document.getElementById('browserChapterBanner');
+      return b && getComputedStyle(b).display !== 'none' && !b.hidden;
+    }, { timeout: 15000 });
+
+    await page.click('#btnBrowserTranslateBanner');
+    await page.waitForSelector('#readerOverlay.open', { timeout: 15000 });
+    await page.waitForSelector('#readerStreamBar:not([hidden])', { timeout: 15000 });
+
+    // Wait for page 1 translation to finish
+    await page.waitForFunction(() => {
+      const s = document.getElementById('readerSubtitle')?.textContent || '';
+      return s.includes('แปลแล้ว 1/1') || s.includes('1/1 หน้า');
+    }, { timeout: 15000 });
+
+    // Step through pages 2..6 via #btnStreamNext
+    for (let targetCount = 2; targetCount <= 6; targetCount++) {
+      await page.waitForFunction(() => {
+        const btn = document.getElementById('btnStreamNext');
+        return btn && !btn.disabled;
+      }, { timeout: 15000 });
+      await page.click('#btnStreamNext');
+      await page.waitForFunction((n) => {
+        const cards = document.querySelectorAll('#readerPages .reader-page-card');
+        const sub = document.getElementById('readerSubtitle')?.textContent || '';
+        return cards.length === n && (sub.includes(`แปลแล้ว ${n}/${n}`) || sub.includes(`${n}/${n} หน้า`));
+      }, targetCount, { timeout: 15000 });
+    }
+
+    // Verify loop guard after page 6 (whose <link rel="next"> points back to /page/1)
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnStreamNext');
+      const ctr = document.getElementById('streamCounterText')?.textContent || '';
+      return btn && btn.disabled && ctr.includes('6 / 6');
+    }, { timeout: 15000 });
+
+    // Also switch to Paged mode (manga_ltr) and test stepPage navigation backward/forward without crash
+    await page.click('#btnReaderDrawerToggle');
+    await page.waitForSelector('#readerModeSelect', { state: 'visible', timeout: 5000 });
+    await page.selectOption('#readerModeSelect', 'manga_ltr');
+    await page.click('#btnReaderDrawerToggle');
+    await page.click('#btnReaderPrevPage');
+    await page.click('#btnReaderNextPage');
+    await page.click('#btnReaderDrawerToggle');
+    await page.selectOption('#readerModeSelect', 'webtoon');
+    await page.click('#btnReaderDrawerToggle');
+
+    // Verify DB persisted all 6 pages inside a SINGLE chapter
+    const dbCheck = await page.evaluate(async () => {
+      const mod = await import('/js/db.js');
+      const series = await mod.getAllSeries();
+      const targetSeries = series.find((s) => String(s.sourceUrl || s.title || '').includes('gallery.example') || String(s.title || '').includes('Gallery Image'));
+      if (!targetSeries) return { found: false, titles: series.map((s) => s.title) };
+      const chapters = await mod.getChaptersBySeries(targetSeries.id);
+      const pages = chapters[0] ? await mod.getPagesByChapter(chapters[0].id) : [];
+      const translatedCount = pages.filter((p) => Array.isArray(p.bubbles) && p.bubbles.length > 0).length;
+      return { found: true, chapterCount: chapters.length, pageCount: pages.length, translatedCount };
+    });
+    assert.equal(dbCheck.found, true, `Expected Gallery Image series in DB, got: ${JSON.stringify(dbCheck)}`);
+    assert.equal(dbCheck.chapterCount, 1, 'Expected all streamed images in 1 chapter');
+    assert.equal(dbCheck.pageCount, 6, 'Expected 6 pages in streamed chapter');
+    assert.equal(dbCheck.translatedCount, 6, 'Expected all 6 streamed pages translated');
+
+    await page.click('#btnReaderClose');
+    await page.waitForFunction(() => !document.getElementById('readerOverlay')?.classList.contains('open'), { timeout: 10000 });
+
+    // Also verify Auto-Stream scroll trigger on a distinct URL pair (/page/1 -> /page/2)
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+    await page.fill('#browserAddressInput', 'https://autostream.example/page/1');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForFunction(() => {
+      const b = document.getElementById('browserChapterBanner');
+      return b && getComputedStyle(b).display !== 'none' && !b.hidden;
+    }, { timeout: 15000 });
+    await page.click('#btnBrowserTranslateBanner');
+    await page.waitForSelector('#readerOverlay.open', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const sub = document.getElementById('readerSubtitle')?.textContent || '';
+      return sub.includes('1/1');
+    }, { timeout: 15000 });
+
+    await page.click('#btnStreamAutoNext');
+    await page.waitForSelector('#btnStreamAutoNext.accent', { timeout: 5000 });
+    await page.evaluate(() => {
+      const st = document.getElementById('readerStage');
+      if (st) {
+        st.scrollTop = st.scrollHeight;
+        st.dispatchEvent(new Event('scroll'));
+      }
+    });
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll('#readerPages .reader-page-card');
+      const sub = document.getElementById('readerSubtitle')?.textContent || '';
+      return cards.length >= 2 && sub.includes('2/2');
+    }, { timeout: 15000 });
+
+    await page.click('#btnReaderClose');
+    await page.waitForFunction(() => !document.getElementById('readerOverlay')?.classList.contains('open'), { timeout: 10000 });
+    console.log('TEST B PASSED: 6-page stream, loop guard, auto-stream & single-chapter DB verified.');
+
+    // =========================================================================
+    // TEST C1: Tap-to-Pick (#btnBrowserPickImage -> click image #2 on multi-image page)
+    // =========================================================================
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+    await page.fill('#browserAddressInput', 'https://multi.example/gallery');
+    await page.press('#browserAddressInput', 'Enter');
+
+    const multiFrame = page.frameLocator('#browserWebView iframe');
+    await multiFrame.locator('img[src*="m2.png"]').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForFunction(() => {
+      const b = document.getElementById('browserChapterBanner');
+      const btn = document.getElementById('btnBrowserPickImage');
+      return b && !b.hidden && btn && !btn.disabled;
+    }, { timeout: 15000 });
+    await page.click('#btnBrowserPickImage');
+    await page.waitForSelector('#btnBrowserPickImage.active', { timeout: 5000 });
+
+    await multiFrame.locator('img[src*="m2.png"]').click();
+
+    await page.waitForSelector('#readerOverlay.open', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll('#readerPages .reader-page-card');
+      return cards.length === 3;
+    }, { timeout: 15000 });
+    const counterPick = await page.locator('#streamCounterText').innerText();
+    assert.ok(counterPick.includes('2 / 3') || counterPick.includes('รูปที่ 2'), `Expected picked page 2 / 3, got: ${counterPick}`);
+    await page.click('#btnReaderClose');
+    await page.waitForFunction(() => !document.getElementById('readerOverlay')?.classList.contains('open'), { timeout: 10000 });
+    console.log('TEST C1 PASSED: Tap-to-Pick opened Reader directly at picked image #2.');
+
+    // =========================================================================
+    // TEST C2: JS-only Next button viewer (iframe button click -> stream append)
+    // =========================================================================
+    await page.click('[data-tab="browser"]');
+    await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
+    await page.fill('#browserAddressInput', 'https://jsviewer.example/viewer');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForFunction(() => {
+      const b = document.getElementById('browserChapterBanner');
+      return b && getComputedStyle(b).display !== 'none' && !b.hidden;
+    }, { timeout: 15000 });
+
+    await page.click('#btnBrowserTranslateBanner');
+    await page.waitForSelector('#readerOverlay.open', { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const sub = document.getElementById('readerSubtitle')?.textContent || '';
+      return sub.includes('1/1');
+    }, { timeout: 15000 });
+
+    await page.waitForFunction(() => {
+      const btn = document.getElementById('btnStreamNext');
+      return btn && !btn.disabled;
+    }, { timeout: 15000 });
+
+    await page.click('#btnStreamNext');
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll('#readerPages .reader-page-card');
+      const sub = document.getElementById('readerSubtitle')?.textContent || '';
+      return cards.length === 2 && sub.includes('2/2');
+    }, { timeout: 15000 });
+
+    await page.click('#btnStreamNext');
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll('#readerPages .reader-page-card');
+      const sub = document.getElementById('readerSubtitle')?.textContent || '';
+      return cards.length === 3 && sub.includes('3/3');
+    }, { timeout: 15000 });
+
+    console.log('TEST C2 PASSED: JS-only Next button stepped through js1 -> js2 -> js3 in reader.');
+
+    assert.equal(errors.length, 0, `Unexpected runtime console/page errors:\n${errors.join('\n')}`);
+    console.log('ALL E2E BROWSER & STREAM TESTS PASSED WITH ZERO ERRORS!');
+  } catch (err) {
+    try {
+      if (page) {
+        const diag = await page.evaluate(() => ({
+          browserOpen: document.getElementById('browserOverlay')?.classList.contains('open'),
+          startHidden: document.getElementById('browserStartView')?.hidden,
+          searchHidden: document.getElementById('browserSearchView')?.hidden,
+          bannerText: document.getElementById('browserChapterBannerText')?.textContent,
+          bannerHidden: document.getElementById('browserChapterBanner')?.hidden,
+          pickDisabled: document.getElementById('btnBrowserPickImage')?.disabled,
+          readerOpen: document.getElementById('readerOverlay')?.classList.contains('open'),
+          readerSubtitle: document.getElementById('readerSubtitle')?.textContent,
+          streamCounter: document.getElementById('streamCounterText')?.textContent,
+          streamNextDisabled: document.getElementById('btnStreamNext')?.disabled,
+          cardCount: document.querySelectorAll('#readerPages > *').length,
+          cardClasses: Array.from(document.querySelectorAll('#readerPages > *')).slice(0, 5).map((e) => e.className),
+          toastText: document.getElementById('toastContainer')?.innerText || document.querySelector('.toast')?.innerText
+        }));
+        console.error('LIVE DOM SNAPSHOT:', JSON.stringify(diag, null, 2));
+      }
+      console.error('COLLECTED ERRORS:', errors);
+    } catch (e2) {
+      console.error('DIAG FAIL:', e2);
+    }
+    throw err;
+  } finally {
+    globalThis.fetch = prevGlobalFetch;
+    if (browser) await browser.close();
+    server.close();
+  }
+}
+
+run().catch((err) => {
+  console.error('E2E TEST FAILED:', err);
+  process.exit(1);
+});

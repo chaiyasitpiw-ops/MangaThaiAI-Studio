@@ -99,25 +99,245 @@ function parseChapterTitles(rawTitle, pageUrl) {
     return { seriesTitle: host, title: host };
   }
   clean = clean.replace(/\s+(?:—|\|)\s+[^—|]+$/, '').trim();
-  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
+  clean = clean.replace(/\s*[-–—]\s*(?:Read\b.*|Asura\s*(?:Scans?|Comic).*|Reaper\s*Scans?.*|Flame\s*(?:Scans?|Comics?).*|MangaDex.*|Comick.*|MangaFire.*|Webtoons?.*|SubManhwa.*|Newtoki.*|뉴엑스툰.*)$/i, '').trim();
+  clean = clean.replace(/\s+en\s+espa[nñ]ol\b.*$/i, '').trim();
   const koEpMatch = clean.match(/^(제\s*\d+(?:\.\d+)?\s*화)\s*[·:\-–—]\s*(.+)$/);
   if (koEpMatch) {
     const series = koEpMatch[2].trim();
     return { seriesTitle: series, title: `${koEpMatch[1].trim()} · ${series}` };
   }
-  const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
+  const chMatch = clean.match(/^(.+?)\s*[-–—:]\s*(?:chapter|ch\.?|ep\.?|episode|cap[ií]tulo|cap\.?|episodio|ตอนที่)\s*(\d+(?:\.\d+)?(?:\s*[-–—]\s*.*)?)$/i);
   if (chMatch) {
     return { seriesTitle: chMatch[1].trim(), title: clean };
   }
-  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
+  const spaceChMatch = clean.match(/^(.+?)\s+((?:Chapter|Ch\.|Episode|Ep\.|Cap[ií]tulo|Cap\.|Episodio|ตอนที่)\s*\d+(?:\.\d+)?(?:\s*[-–—:].*)?)$/);
   if (spaceChMatch) {
     return { seriesTitle: spaceChMatch[1].trim(), title: clean };
   }
   return { seriesTitle: clean, title: clean };
 }
 
+function parseSrcsetBestUrl(srcset) {
+  if (!srcset) return '';
+  let bestUrl = '';
+  let bestScore = -1;
+  for (const part of String(srcset).split(',')) {
+    const tokens = part.trim().split(/\s+/);
+    const u = tokens[0];
+    if (!u) continue;
+    let score = 1;
+    const desc = tokens[1] || '';
+    if (/^\d+w$/i.test(desc)) score = parseInt(desc, 10);
+    else if (/^\d+(?:\.\d+)?x$/i.test(desc)) score = parseFloat(desc) * 1000;
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = u;
+    }
+  }
+  return bestUrl;
+}
+
+export function computeNextSequentialImageUrl(imageUrl) {
+  try {
+    const u = new URL(String(imageUrl || '').trim());
+    const m = u.pathname.match(/^(.*?\/(?:[a-z_-]*?)?)(\d{1,5})(\.(?:jpg|jpeg|png|webp|avif))$/i);
+    if (!m) return '';
+    const prefix = m[1];
+    const numStr = m[2];
+    const ext = m[3];
+    const nextNum = parseInt(numStr, 10) + 1;
+    let nextStr = String(nextNum);
+    if (numStr.length > nextStr.length && numStr.startsWith('0')) {
+      nextStr = nextStr.padStart(numStr.length, '0');
+    }
+    const nextUrl = new URL(u.href);
+    nextUrl.pathname = `${prefix}${nextStr}${ext}`;
+    return nextUrl.href;
+  } catch {
+    return '';
+  }
+}
+
+function detectNextPrevUrls(doc, pageUrl, primaryImageUrls = []) {
+  let nextUrl = '';
+  let prevUrl = '';
+  let pageHost = '';
+  let pageNorm = pageUrl;
+  try {
+    const u = new URL(pageUrl);
+    u.hash = '';
+    pageNorm = u.href;
+    pageHost = u.hostname.replace(/^www\./, '').toLowerCase();
+  } catch {}
+
+  const normalizeHref = (rawHref) => {
+    const raw = String(rawHref || '').trim();
+    if (!raw || raw.startsWith('#') || /^(?:javascript|mailto|tel|data):/i.test(raw)) return '';
+    const abs = resolveUrl(raw, pageUrl);
+    if (!abs || !/^https?:\/\//i.test(abs)) return '';
+    try {
+      const u = new URL(abs);
+      u.hash = '';
+      if (u.href === pageNorm) return '';
+      return u.href;
+    } catch {
+      return '';
+    }
+  };
+
+  // 1. <link rel="next" / "prev">
+  for (const lnk of doc.querySelectorAll('link[rel][href]')) {
+    const rel = (lnk.getAttribute('rel') || '').toLowerCase();
+    const norm = normalizeHref(lnk.getAttribute('href'));
+    if (!norm) continue;
+    if (!nextUrl && /\bnext\b/.test(rel)) nextUrl = norm;
+    else if (!prevUrl && /\bprev(?:ious)?\b/.test(rel)) prevUrl = norm;
+  }
+
+  const anchors = [...doc.querySelectorAll('a[href]')];
+  const anchorNorms = new Set();
+
+  // 2. <a href> directly wrapping a primary <img> on single-image pages
+  if (!nextUrl && primaryImageUrls.length === 1) {
+    const primarySet = new Set(primaryImageUrls);
+    for (const a of anchors) {
+      const cls = `${a.className || ''} ${a.id || ''}`;
+      if (/\b(?:disabled|inactive|is-disabled)\b/i.test(cls) || a.getAttribute('aria-disabled') === 'true') continue;
+      const im = a.querySelector('img');
+      if (!im) continue;
+      const absNorm = normalizeHref(a.getAttribute('href'));
+      if (!absNorm) continue;
+      let aUrl;
+      try { aUrl = new URL(absNorm); } catch { continue; }
+      const aHost = aUrl.hostname.replace(/^www\./, '').toLowerCase();
+      if (pageHost && aHost !== pageHost) continue;
+      if (aUrl.pathname === '/' && !aUrl.search) continue;
+      const label = `${a.textContent || ''} ${a.getAttribute('title') || ''} ${aUrl.pathname}`;
+      if (/\b(?:back|home|index|gallery|list|menu|return|parent)\b/i.test(label)) continue;
+
+      let wrapsPrimary = true;
+      for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
+        const val = im.getAttribute(attr);
+        if (val && primarySet.has(resolveUrl(val, pageUrl))) {
+          wrapsPrimary = true;
+          break;
+        }
+      }
+      if (wrapsPrimary) {
+        nextUrl = absNorm;
+        break;
+      }
+    }
+  }
+
+  // 3. Multilingual Next/Prev text, rel, title, aria-label, class, id
+  const NEXT_LABEL_RE = /(?:다음\s*화|다음\s*페이지|다음|다음장|next\s*(?:chapter|ch\.?|ep\.?|episode|page|image|img|photo|pic)|siguiente(?:\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\s*siguiente|pr[oó]ximo(?:\s*cap[ií]tulo)?|^\s*(?:next|siguiente|ต่อไป|ถัดไป|หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|次へ|次のページ|次の画像|下一页|下一頁|下一张|下一張|›|»|>|→|▶)\s*$|(?:หน้าถัดไป|รูปถัดไป|ภาพถัดไป|ตอนถัดไป|ถัดไป|次へ|下一页|下一頁|下一张))/i;
+  const PREV_LABEL_RE = /(?:이전\s*화|이전\s*페이지|이전|prev(?:ious)?\s*(?:chapter|ch\.?|ep\.?|episode|page|image|img|photo|pic)|anterior(?:\s*(?:cap[ií]tulo|p[aá]gina|imagen|episodio))?|cap[ií]tulo\s*anterior|^\s*(?:prev(?:ious)?|anterior|ก่อนหน้า|หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|前へ|前のページ|上一页|上一頁|上一张|上一張|‹|«|<|←|◀)\s*$|(?:หน้าก่อน|รูปก่อนหน้า|ภาพก่อนหน้า|ตอนก่อนหน้า|ก่อนหน้า|前へ|上一页|上一頁|上一张))/i;
+  const NEXT_CLASS_RE = /\b(?:next|next[-_]?page|next[-_]?img|next[-_]?btn|btn[-_]?next|page[-_]?next|img[-_]?next|nav[-_]?next|go[-_]?next|arrow[-_]?right|pagination[-_]?next)\b/i;
+  const PREV_CLASS_RE = /\b(?:prev|previous|prev[-_]?page|prev[-_]?img|prev[-_]?btn|btn[-_]?prev|page[-_]?prev|img[-_]?prev|nav[-_]?prev|go[-_]?prev|arrow[-_]?left|pagination[-_]?prev)\b/i;
+
+  for (const a of anchors) {
+    const absNorm = normalizeHref(a.getAttribute('href'));
+    if (!absNorm) continue;
+    anchorNorms.add(absNorm);
+    const classId = `${a.className || ''} ${a.id || ''}`;
+    if (/\b(?:disabled|inactive|is-disabled)\b/i.test(classId) || a.getAttribute('aria-disabled') === 'true') continue;
+    const label = `${a.textContent || ''} ${a.getAttribute('title') || ''} ${a.getAttribute('aria-label') || ''}`.replace(/\s+/g, ' ').trim();
+    const rel = (a.getAttribute('rel') || '').toLowerCase();
+    if (!nextUrl && (/\bnext\b/.test(rel) || NEXT_LABEL_RE.test(label) || NEXT_CLASS_RE.test(classId))) {
+      nextUrl = absNorm;
+    } else if (!prevUrl && (/\bprev(?:ious)?\b/.test(rel) || PREV_LABEL_RE.test(label) || PREV_CLASS_RE.test(classId))) {
+      prevUrl = absNorm;
+    }
+  }
+
+  // 4. Numeric URL pagination matched against actual same-host <a href> links
+  if (!nextUrl || !prevUrl) {
+    try {
+      const pu = new URL(pageNorm);
+      const paramNames = ['page', 'p', 'pg', 'img', 'photo', 'idx', 'num', 'pic', 'i'];
+      const candidateNexts = [];
+      const candidatePrevs = [];
+
+      const padMatch = (num, rawStr) => {
+        const nextStr = String(num);
+        return rawStr.length > nextStr.length && rawStr.startsWith('0')
+          ? nextStr.padStart(rawStr.length, '0')
+          : nextStr;
+      };
+
+      for (const key of paramNames) {
+        const val = pu.searchParams.get(key);
+        if (val && /^\d{1,5}$/.test(val)) {
+          const n = parseInt(val, 10);
+          const uNext = new URL(pu.href);
+          uNext.searchParams.set(key, padMatch(n + 1, val));
+          candidateNexts.push(uNext.href);
+          if (n > 1) {
+            const uPrev = new URL(pu.href);
+            uPrev.searchParams.set(key, padMatch(n - 1, val));
+            candidatePrevs.push(uPrev.href);
+          }
+        }
+      }
+
+      const pathMatch = pu.pathname.match(/^(.*?)(\d+)(\/?(?:\.html?)?)$/i);
+      if (pathMatch) {
+        const prefix = pathMatch[1];
+        const numStr = pathMatch[2];
+        const suffix = pathMatch[3];
+        const n = parseInt(numStr, 10);
+        if (prefix.endsWith('/') || /[-_=]$/.test(prefix) || prefix === '') {
+          const uNext = new URL(pu.href);
+          uNext.pathname = `${prefix}${padMatch(n + 1, numStr)}${suffix}`;
+          candidateNexts.push(uNext.href);
+          if (n > 1) {
+            const uPrev = new URL(pu.href);
+            uPrev.pathname = `${prefix}${padMatch(n - 1, numStr)}${suffix}`;
+            candidatePrevs.push(uPrev.href);
+          }
+        }
+      }
+
+      if (!nextUrl) {
+        const hit = candidateNexts.find((cand) => anchorNorms.has(cand));
+        if (hit) nextUrl = hit;
+      }
+      if (!prevUrl) {
+        const hit = candidatePrevs.find((cand) => anchorNorms.has(cand));
+        if (hit) prevUrl = hit;
+      }
+    } catch {}
+  }
+
+  // 5. <select> page dropdown options
+  if (!nextUrl || !prevUrl) {
+    for (const sel of doc.querySelectorAll('select')) {
+      const opts = [];
+      let selectedIdx = -1;
+      for (const opt of sel.querySelectorAll('option')) {
+        const val = (opt.getAttribute('value') || '').trim();
+        if (/^(?:https?:\/\/|\/)/i.test(val)) {
+          const norm = normalizeHref(val);
+          if (norm) {
+            if (opt.hasAttribute('selected') || opt.selected) selectedIdx = opts.length;
+            opts.push(norm);
+          }
+        }
+      }
+      if (selectedIdx >= 0) {
+        if (!nextUrl && selectedIdx + 1 < opts.length) nextUrl = opts[selectedIdx + 1];
+        if (!prevUrl && selectedIdx - 1 >= 0) prevUrl = opts[selectedIdx - 1];
+        break;
+      }
+    }
+  }
+
+  return { nextUrl, prevUrl };
+}
+
 /**
- * Parse raw HTML from any manga/webtoon website and extract clean chapter page images in reading order.
+ * Parse raw HTML from any website and extract clean page images in reading order.
  */
 export function extractImagesFromHtml(html, pageUrl) {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -150,37 +370,17 @@ export function extractImagesFromHtml(html, pageUrl) {
     if (absCover && isValidCoverImage(absCover)) coverUrl = absCover;
   }
 
-  // Extract next / prev chapter links
-  let nextChapterUrl = '';
-  let prevChapterUrl = '';
-  const pageNorm = (() => {
-    try { const u = new URL(pageUrl); u.hash = ''; return u.href; } catch { return pageUrl; }
-  })();
-  for (const a of doc.querySelectorAll('a[href]')) {
-    const rawHref = (a.getAttribute('href') || '').trim();
-    if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) continue;
-    const abs = resolveUrl(rawHref, pageUrl);
-    if (!abs) continue;
-    let absNorm = abs;
-    try { const u = new URL(abs); u.hash = ''; absNorm = u.href; } catch {}
-    if (absNorm === pageNorm) continue;
-    const label = `${a.textContent || ''} ${a.getAttribute('title') || ''} ${a.getAttribute('aria-label') || ''}`.replace(/\s+/g, ' ').trim();
-    const rel = (a.getAttribute('rel') || '').toLowerCase();
-    if (!nextChapterUrl && (/\bnext\b/.test(rel) || /(?:다음화|다음\s*화|next\s*(?:chapter|ep|episode)|^\s*next\s*$)/i.test(label))) {
-      nextChapterUrl = absNorm;
-    } else if (!prevChapterUrl && (/\bprev(?:ious)?\b/.test(rel) || /(?:이전화|이전\s*화|prev(?:ious)?\s*(?:chapter|ep|episode)|^\s*prev(?:ious)?\s*$)/i.test(label))) {
-      prevChapterUrl = absNorm;
-    }
-  }
-
   const readerFrames = doc.querySelectorAll('[data-reader-page], .reader-page-frame');
-  const container = doc.querySelector('#_imageList, .reading-content, #readerarea, .chapter-content, .container-chapter-reader');
+  const container = doc.querySelector('#_imageList, .reading-content, #readerarea, .chapter-content, .container-chapter-reader, .viewer-cnt #all, .rd-main #all');
+  const galleryContainer = doc.querySelector(
+    '#image-container, .image-container, #img-wrapper, .viewer-img, .view_img, #main-image, .comic-page, .gallery-image, #toon_content_imgs, .board-view-img'
+  );
 
   const found = [];
   const seen = new Set();
   const add = (raw) => {
     if (!raw || raw.startsWith('data:')) return;
-    const cleaned = raw.replace(/\\\//g, '/').replace(/&amp;/g, '&').trim();
+    const cleaned = raw.replace(/\\\//g, '/').replace(/&amp;/gi, '&').trim();
     const abs = resolveUrl(cleaned, pageUrl);
     if (abs && isValidMangaImage(abs) && !seen.has(abs)) {
       seen.add(abs);
@@ -190,25 +390,61 @@ export function extractImagesFromHtml(html, pageUrl) {
 
   function scanImages(scope) {
     for (const image of scope.querySelectorAll('img')) {
+      if (image.closest?.('.rd-sb, .rd-scan, .rd-sb-av, .rd-end, .rd-side')) continue;
+      let addedThisImg = false;
       for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
         const before = found.length;
         const value = image.getAttribute(attr);
         if (value) add(value);
-        if (found.length > before) break;
+        if (found.length > before) {
+          addedThisImg = true;
+          break;
+        }
         // A repeated primary image must not add its lower-resolution placeholder.
-        if (value && seen.has(resolveUrl(value, pageUrl))) break;
+        if (value && seen.has(resolveUrl(value, pageUrl))) {
+          addedThisImg = true;
+          break;
+        }
+      }
+      if (!addedThisImg) {
+        const srcset = image.getAttribute('data-srcset') || image.getAttribute('srcset');
+        if (srcset) {
+          const best = parseSrcsetBestUrl(srcset);
+          if (best) add(best);
+        }
       }
     }
   }
 
   if (readerFrames.length) {
     for (const frame of readerFrames) scanImages(frame);
+  } else if (container) {
+    scanImages(container);
+  } else if (galleryContainer) {
+    scanImages(galleryContainer);
   } else {
-    scanImages(container || doc);
+    const mainScope = doc.querySelector('main, article, figure');
+    if (mainScope) scanImages(mainScope);
+    if (!found.length) scanImages(doc);
   }
 
-  // Only fall back when the reader itself supplied no pages.
-  if ((readerFrames.length || container) && !found.length) scanImages(doc);
+  if (!found.length && /\b(?:viewer-cnt|rd-viewer|rd-main|scan-page|page_image)\b/i.test(html)) {
+    const pagesJsonMatch = html.match(/\bvar\s+pages\s*=\s*(\[[\s\S]*?\])\s*;/i);
+    if (pagesJsonMatch) {
+      try {
+        const parsedPages = JSON.parse(pagesJsonMatch[1]);
+        if (Array.isArray(parsedPages)) {
+          const ordered = parsedPages
+            .filter((p) => p && typeof p.page_image === 'string')
+            .sort((a, b) => (Number(a.page_slug) || 0) - (Number(b.page_slug) || 0));
+          for (const p of ordered) add(p.page_image);
+        }
+      } catch {}
+    }
+  }
+
+  // Only fall back when the reader/gallery itself supplied no pages.
+  if ((readerFrames.length || container || galleryContainer) && !found.length) scanImages(doc);
   if (!found.length) {
     const attrRe = /(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/gi;
     let m;
@@ -218,13 +454,19 @@ export function extractImagesFromHtml(html, pageUrl) {
     while ((m = jsonUrlRe.exec(html)) !== null) add(m[0]);
   }
 
+  const finalImages = filterDominantHost(uniqueChapterImageUrls(found));
+  const { nextUrl, prevUrl } = detectNextPrevUrls(doc, pageUrl, finalImages);
+
   return {
     seriesTitle,
     title,
     coverUrl,
-    nextChapterUrl,
-    prevChapterUrl,
-    images: filterDominantHost(uniqueChapterImageUrls(found))
+    nextChapterUrl: nextUrl,
+    prevChapterUrl: prevUrl,
+    nextPageUrl: nextUrl,
+    prevPageUrl: prevUrl,
+    isSingleImagePage: finalImages.length === 1,
+    images: finalImages
   };
 }
 
@@ -239,13 +481,19 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   const lines = input.split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean);
   const directImgs = lines.filter((l) => /^https?:\/\//i.test(l) && DIRECT_IMG_RE.test(l));
   if (directImgs.length > 0 && directImgs.length === lines.length) {
+    const uniqueImgs = uniqueChapterImageUrls(directImgs);
+    const nextDirectImg = uniqueImgs.length === 1 ? computeNextSequentialImageUrl(uniqueImgs[0]) : '';
     return {
-      seriesTitle: 'มังงะจากลิงก์ภาพ',
-      title: directImgs.length > 1 ? `ตอนจากลิงก์ (${directImgs.length} หน้า)` : 'ภาพมังงะจากลิงก์',
-      sourceUrl: directImgs[0],
-      importSource: directImgs.join('\n'),
-      images: uniqueChapterImageUrls(directImgs),
-      referer: new URL(directImgs[0]).origin + '/'
+      seriesTitle: 'ภาพจากลิงก์',
+      title: uniqueImgs.length > 1 ? `ชุดภาพจากลิงก์ (${uniqueImgs.length} หน้า)` : 'ภาพจากลิงก์',
+      sourceUrl: uniqueImgs[0],
+      importSource: uniqueImgs.join('\n'),
+      images: uniqueImgs,
+      nextPageUrl: nextDirectImg,
+      nextChapterUrl: nextDirectImg,
+      isSingleImagePage: uniqueImgs.length === 1,
+      streamMode: uniqueImgs.length === 1,
+      referer: new URL(uniqueImgs[0]).origin + '/'
     };
   }
 
@@ -255,16 +503,23 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   let source;
   try { source = new URL(url); } catch { throw new Error('ลิงก์ตอนมังงะไม่ถูกต้อง'); }
   if (source.username || source.password) throw new Error('ไม่รองรับลิงก์ที่ฝังรหัสผ่าน');
-  const importResult = (data) => ({
-    seriesTitle: data.seriesTitle || data.title || source.hostname,
-    title: data.title || source.hostname,
-    coverUrl: data.coverUrl || '',
-    nextChapterUrl: data.nextChapterUrl || '',
-    prevChapterUrl: data.prevChapterUrl || '',
-    sourceUrl: url,
-    images: data.images,
-    referer: url
-  });
+  const importResult = (data) => {
+    const nextUrl = data.nextPageUrl || data.nextChapterUrl || '';
+    const prevUrl = data.prevPageUrl || data.prevChapterUrl || '';
+    return {
+      seriesTitle: data.seriesTitle || data.title || source.hostname,
+      title: data.title || source.hostname,
+      coverUrl: data.coverUrl || '',
+      nextChapterUrl: nextUrl,
+      prevChapterUrl: prevUrl,
+      nextPageUrl: nextUrl,
+      prevPageUrl: prevUrl,
+      isSingleImagePage: Boolean(data.isSingleImagePage ?? (data.images?.length === 1)),
+      sourceUrl: url,
+      images: data.images,
+      referer: url
+    };
+  };
   const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
   let workerUnavailable = false;
   if (cleanWorker) {
@@ -295,7 +550,19 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
         error.isCorsOrCloudflare = true;
         throw error;
       }
-      return res.ok ? extractImagesFromHtml(await res.text(), url) : null;
+      const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+      if (res.ok && ctype.startsWith('image/')) {
+        const nextImg = computeNextSequentialImageUrl(res.url || url);
+        return {
+          seriesTitle: source.hostname,
+          title: source.pathname.split('/').pop() || source.hostname,
+          nextPageUrl: nextImg,
+          nextChapterUrl: nextImg,
+          isSingleImagePage: true,
+          images: [res.url || url]
+        };
+      }
+      return res.ok ? extractImagesFromHtml(await res.text(), res.url || url) : null;
     });
     if (extracted?.images.length) return importResult(extracted);
   } catch (err) {
@@ -352,13 +619,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
     if (html) {
       const extracted = extractImagesFromHtml(html, url);
       if (extracted.images.length > 0) {
-        return {
-          seriesTitle: extracted.seriesTitle,
-          title: extracted.title,
-          sourceUrl: url,
-          images: extracted.images,
-          referer: url
-        };
+        return importResult(extracted);
       }
     }
   } catch (err) {

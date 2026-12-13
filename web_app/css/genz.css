@@ -93,3 +93,6 @@ button, .nav-item { -webkit-tap-highlight-color: transparent; }
 .browser-result-url { color:#188038; font-size:12px; }
 .browser-result-snippet { color:var(--text-muted); font-size:14px; }
 .browser-result-actions .mini-btn, .browser-result-actions button { border-radius:999px; }
+.browser-start-logo.gz-logo { font-size: 46px; }
+.browser-start-search-form:focus-within { border-color: #4285f4; box-shadow: 0 4px 20px rgba(66,133,244,.3); }
+

@@ -83,6 +83,10 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   if (/rawkuma|klmanga|nicovideo|pixiv|comic-walker|shonenjumpplus|\/ja\/|\/jp\//.test(u)) return 'jp';
   if (/manhuagui|ac\.qq|kuaikan|colamanga|\/zh/.test(u)) return 'cn';
   if (/mangalib|remanga|readmanga|\/ru\//.test(u)) return 'ru';
+  if (/[¡¿ñÑ]|cap[ií]tulo|en\s+espa[nñ]ol|\bespa[nñ]ol\b|\bepisodio\s*\d+/i.test(hint)) return 'es';
+  if (/submanhwa|olympus(?:v2|biblioteca|scanlation)|lectormanga|tumanga|zonatmo|tmohentai|manhwaweb|manhwaes|manhwaonline|mangatigre|inmanga|vermanhwa|leermanga|leercapitulo|lectorjpg|ikigaimangas|\/es\/|\/capitulo|\/serie\/[^/]+-(?:para|con|del|las|los|una|por|que|como|mi)-/.test(u)) {
+    return 'es';
+  }
   // Default to English for international scanlation sites (Asura, Webtoons EN, MangaDex EN, etc.)
   return 'en';
 }
@@ -100,12 +104,22 @@ export function isEmptyOcrText(value) {
 /**
  * Strictly validate OCR text to reject non-dialogue noise.
  */
-const VALID_2CHAR_PLAIN = new Set(['no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um']);
+const VALID_2CHAR_PLAIN = new Set([
+  'no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me', 'se', 'lo', 'la', 'un', 'en', 'de', 'es'
+]);
 const VALID_SHORT_EN = new Set([
   'no', 'yes', 'ok', 'oh', 'ah', 'ha', 'hm', 'hmm', 'huh', 'hey', 'hi', 'bye',
   'why', 'who', 'how', 'run', 'go', 'die', 'now', 'you', 'sir', 'god', 'wow',
   'ugh', 'tsk', 'tch', 'heh', 'hah', 'eh', 'ow', 'uh', 'um', 'nah', 'yep',
-  'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad'
+  'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me',
+  'se', 'lo', 'la', 'un', 'en', 'de', 'es', 'qué', 'que', 'por', 'con', 'más',
+  'mas', 'muy', 'ven', 'ver', 'vez', 'voy', 'vas', 'soy', 'son', 'fue', 'ser',
+  'dar', 'hay', 'hoy', 'mal', 'eso', 'ese', 'esa', 'uno', 'dos', 'mil', 'ojo',
+  'oye', 'ten', 'pon', 'sal', 'haz', 'luz', 'paz', 'pan', 'mar', 'sol', 'rey',
+  'día', 'dia', 'tío', 'tio', 'mía', 'mia', 'mío', 'mio', 'así', 'asi', 'ahí',
+  'ahi', 'ahh', 'ooh', 'mmm', 'uff', 'pff', 'bah', 'aja', 'ajá'
 ]);
 
 export function cleanAndValidateOcrText(rawText) {
@@ -115,7 +129,7 @@ export function cleanAndValidateOcrText(rawText) {
 
   const hardJunk = raw.match(/[@©®™¥€£«»`^_+<>$•◆■□▪▫★☆●○]/g) || [];
   const junkSymbols = raw.match(/[\\|[\]{}@©®™¥€£«»~`^_=+<>$•◆■□▪▫★☆●○]/g) || [];
-  const rawNonSpace = raw.replace(/\s/g, '').length;
+  const rawNonSpace = raw.replace(/[\s¡¿]/g, '').length;
   if (hardJunk.length >= 1 && rawNonSpace < 12) {
     return null;
   }
@@ -156,25 +170,25 @@ export function cleanAndValidateOcrText(rawText) {
 
   if (text.length < 2) return null;
 
-  // English / Latin (alphanumeric-aware for RPG numbers like "NOT 500, BUT 5,000 PEOPLE?!" or "LV. 550")
-  const letters = text.match(/[a-zA-Z]/g) || [];
-  const alnum = text.match(/[a-zA-Z0-9]/g) || [];
-  const nonSpaceLen = text.replace(/\s/g, '').length;
+  // English / Spanish / Latin (alphanumeric-aware for RPG numbers and Spanish accented short utterances)
+  const letters = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  const alnum = text.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || [];
+  const nonSpaceLen = text.replace(/[\s¡¿]/g, '').length;
   if (!nonSpaceLen || letters.length < 2) return null;
 
   if (alnum.length / nonSpaceLen < 0.52) return null;
 
   const words = text.split(/\s+/).filter(Boolean);
-  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z']/g, '')).filter(Boolean);
+  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z\u00C0-\u024F']/g, '')).filter(Boolean);
   if (!alphaWords.length) return null;
 
   const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
-  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUY]/.test(w));
+  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUYáéíóúüÁÉÍÓÚÜ]/.test(w));
 
   if (!isRpgStat) {
     if (words.length === 1 && alphaWords[0].length <= 2) {
       const lw = alphaWords[0].toLowerCase();
-      if (!VALID_2CHAR_PLAIN.has(lw) && !(/[!?]/.test(text) && VALID_SHORT_EN.has(lw))) {
+      if (!VALID_2CHAR_PLAIN.has(lw) && !(/[!?¡¿]/.test(text) && VALID_SHORT_EN.has(lw))) {
         return null;
       }
     } else if (words.length === 1 && alphaWords[0].length === 3) {
@@ -186,7 +200,7 @@ export function cleanAndValidateOcrText(rawText) {
     const maxAlphaLen = Math.max(...alphaWords.map((w) => w.length));
     const totalLetters = letters.length;
     const singleValid2Char = alphaWords.length === 1 && VALID_2CHAR_PLAIN.has(alphaWords[0].toLowerCase());
-    if (words.length >= 2 && maxAlphaLen <= 2 && totalLetters <= 4 && !/[!?]/.test(text) && !singleValid2Char) {
+    if (words.length >= 2 && maxAlphaLen <= 2 && totalLetters <= 4 && !/[!?¡¿]/.test(text) && !singleValid2Char) {
       return null;
     }
     if (alphaWords.length >= 2 && totalLetters <= 5 && realWords.length < alphaWords.length) {
@@ -194,14 +208,14 @@ export function cleanAndValidateOcrText(rawText) {
     }
 
     if (realWords.length === 0) return null;
-    const nonNumericWords = words.filter((w) => /[a-zA-Z]/.test(w));
+    const nonNumericWords = words.filter((w) => /[a-zA-Z\u00C0-\u024F]/.test(w));
     if (nonNumericWords.length >= 3 && realWords.length / nonNumericWords.length < 0.5) return null;
   }
 
   const avgWordLen = alphaWords.reduce((s, w) => s + w.length, 0) / alphaWords.length;
   if (alphaWords.length >= 4 && avgWordLen < 2.5) return null;
 
-  const weirdCaseCount = alphaWords.filter((w) => /[a-z][A-Z]/.test(w)).length;
+  const weirdCaseCount = alphaWords.filter((w) => /[a-z\u00DF-\u00F6\u00F8-\u00FF][A-Z\u00C0-\u00D6\u00D8-\u00DE]/.test(w)).length;
   if (weirdCaseCount >= 2 && weirdCaseCount / alphaWords.length > 0.30) return null;
   if (alphaWords.length <= 2 && weirdCaseCount >= 1 && !/[!?]/.test(text)) return null;
 
@@ -763,7 +777,7 @@ function normalizeSourceForLang(text, sourceLang) {
   if (sourceLang === 'kr' || /[\uAC00-\uD7AF]/.test(raw)) {
     return normalizeKoreanOcrText(raw);
   }
-  return normalizeEnglishComicText(raw);
+  return normalizeEnglishComicText(raw, sourceLang);
 }
 
 function getCompactGlossary(glossary) {
@@ -788,7 +802,7 @@ function needsThaiOutput(src) {
   const s = String(src || '').trim();
   if (!s) return false;
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
-  const letters = s.match(/[a-zA-Z]/g) || [];
+  const letters = s.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
   if (!letters.length) return false;
   if (/^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(s)) return false;
   return true;

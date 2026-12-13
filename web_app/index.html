@@ -63,8 +63,9 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
       <section class="room-mast gz-mast gz-google">
+        <h1 id="roomTitle" hidden>ห้องอ่านของฉัน</h1>
         <div class="gz-logo" aria-label="Hanru"><i>H</i><i>a</i><i>n</i><i>r</i><i>u</i></div>
-        <p class="gz-tag">ค้นหามังงะ แล้วอ่านเป็นภาษาไทยได้ทันที</p>
+        <p class="gz-tag">ค้นหาได้ทุกเว็บ แล้วอ่านหรือแปลเป็นไทยได้ทันที</p>
         <button type="button" id="btnMastPaste" hidden></button>
         <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
       </section>
@@ -107,6 +108,7 @@
               <option value="kr">KR ⇄ TH</option>
               <option value="jp">JP ⇄ TH</option>
               <option value="en">EN ⇄ TH</option>
+              <option value="es">ES ⇄ TH</option>
               <option value="cn">CN ⇄ TH</option>
               <option value="ru">RU ⇄ TH</option>
             </select>
@@ -275,6 +277,7 @@
             <option value="kr">🇰🇷 เกาหลี</option>
             <option value="jp">🇯🇵 ญี่ปุ่น</option>
             <option value="en">🇺🇸 อังกฤษ</option>
+            <option value="es">🇪🇸 สเปน</option>
             <option value="cn">🇨🇳 จีน</option>
             <option value="ru">🇷🇺 รัสเซีย</option>
           </select>
@@ -546,6 +549,14 @@
         <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
       </div>
 
+      <div id="readerStreamBar" class="reader-stream-bar" style="display:none;">
+        <button id="btnStreamPrev" class="mini-btn" type="button" title="รูปก่อนหน้า">◀ รูปก่อน</button>
+        <span id="streamCounterText" class="stream-counter-pill">รูปที่ 1</span>
+        <button id="btnStreamAutoNext" class="mini-btn" type="button" title="โหลดและแปลรูปถัดไปอัตโนมัติไม่จำกัด">♾️ อัตโนมัติ</button>
+        <button id="btnStreamBackWeb" class="mini-btn" type="button" title="กลับหน้าเว็บเพื่อเลือกรูปอื่น">🌐 เว็บ</button>
+        <button id="btnStreamNext" class="mini-btn accent" type="button" title="โหลดและแปลรูปถัดไปไม่จำกัด">ดูรูปต่อไป ▶</button>
+      </div>
+
       <div id="readerPagedNav" class="reader-paged-nav" style="display:none;">
         <button id="btnReaderPrevPage" class="mini-btn" style="display:none;">◀ หน้าก่อน</button>
         <button id="btnReaderNextPage" class="mini-btn" style="display:none;">หน้าถัดไป ▶</button>
@@ -736,6 +747,7 @@
                     <option value="kr">KR Korean</option>
                     <option value="jp">JP Japanese</option>
                     <option value="en">EN English</option>
+                    <option value="es">ES Spanish</option>
                     <option value="cn">CN Chinese</option>
                     <option value="ru">RU Russian</option>
                   </select>
@@ -884,11 +896,12 @@
     <div class="browser-topbar">
       <form id="browserAddressForm" class="browser-address-form">
         <span class="browser-lock">🔎</span>
-        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาหรือพิมพ์ URL เว็บมังงะ...">
+        <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาทุกอย่าง หรือพิมพ์ URL เว็บ...">
       </form>
       <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
       <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
     </div>
+    <div id="browserSuggestList" class="browser-suggest-list" style="display:none;" role="listbox"></div>
     <div id="browserProgressBar" class="browser-progress"><div id="browserProgressFill" class="browser-progress-fill"></div></div>
 
     <div class="browser-body">
@@ -901,8 +914,11 @@
     </div>
 
     <div id="browserChapterBanner" class="browser-chapter-banner" style="display:none;">
-      <span id="browserChapterBannerText">พบตอนมังงะ • กดเพื่อแปลเป็นไทยทั้งตอน</span>
-      <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปลทั้งตอน</button>
+      <span id="browserChapterBannerText">พบภาพในหน้านี้ • กดเพื่อแปลเป็นไทย</span>
+      <div class="browser-banner-actions">
+        <button id="btnBrowserTranslateBanner" type="button" class="btn btn-primary btn-sm">✨ แปล</button>
+        <button id="btnBrowserBannerDismiss" type="button" class="browser-banner-close" aria-label="ซ่อนแถบนี้">✕</button>
+      </div>
     </div>
 
     <div class="browser-bottom-bar">
@@ -911,7 +927,10 @@
         <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า">▶</button>
         <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าเริ่ม Browser">🏠</button>
       </div>
-      <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลหน้านี้</button>
+      <div class="browser-translate-group">
+        <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled>🎯</button>
+        <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลหน้านี้</button>
+      </div>
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด">🗂️ <span id="browserTabCount">1</span></button>
         <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่">+</button>

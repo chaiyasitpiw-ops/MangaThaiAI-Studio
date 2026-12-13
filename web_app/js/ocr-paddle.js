@@ -39,6 +39,17 @@ export const OCR_MODEL_REGISTRY = {
       'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/en_PP-OCRv4_rec/dict.txt'
     ]
   },
+  es: {
+    label: 'Spanish / Latin (PP-OCRv5)',
+    recUrls: [
+      'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/rec.onnx',
+      'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/latin_PP-OCRv3_rec/model.onnx'
+    ],
+    dictUrls: [
+      'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/dict.txt',
+      'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/latin_PP-OCRv3_rec/dict.txt'
+    ]
+  },
   jp: {
     label: 'Japanese (PP-OCRv3)',
     recUrls: [
@@ -69,15 +80,15 @@ export const OCR_MODEL_REGISTRY = {
 };
 
 const WATERMARK_RE =
-  /^(?:(?:ca|a|e|[a-z]{1,2})?toon\d*|tr[o0]n\d*|(?:뉴|노|유)?[에엑]스?[툰트분문토톤]|(?:newxtoon|newtoki|manatoki|blacktoon|toonkor|booktoki|marumaru|asura|reaper|flame|luminous|mangadex).*|(?:뉴|마나|북)토끼.*)$/i;
+  /^(?:(?:ca|a|e|[a-z]{1,2})?toon\d*|tr[o0]n\d*|(?:뉴|노|유)?[에엑]스?[툰트분문토톤]|(?:newxtoon|newtoki|manatoki|blacktoon|toonkor|booktoki|marumaru|asura|reaper|flame|luminous|mangadex|submanhwa).*|(?:뉴|마나|북)토끼.*)$/i;
 const WATERMARK_ANYWHERE_RES = [
   /(?:[가기]장\s*[빠받][른를]|[가기]장[빠받][른를]).{0,14}(?:웹툰|미리보기|의문|일론|만화|[토로도][끼기])/i,
   /(?:웹툰\s*미리보기|미리보기\s*(?:뉴|마나|북|구|누|노)?\s*[토로도][끼기])/i,
   /(?:구?글|구을|글)\s*(?:검색|겸색|겸)\s*(?:뉴|마나|북)?[토로도]?[끼기]?/i,
   /(?:검색\s*뉴|뉴\s*토끼|마나\s*토끼|북\s*토끼|밤\s*토끼|[뉴노누마북밤구][토로도][끼기])/i,
-  /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan)\d*/i,
+  /(?:newtoki|manatoki|booktoki|bamtoki|newxtoon|xtoon|newtoon|toonkor|blacktoon|hoducomics|funbe|agitoon|wolfdotcom|marumaru|colamanga|baozimh|manhuagui|kuaikan|submanhwa)\d*/i,
   /(?:호두코믹스|펀비|아지툰|늑대닷컴|툰코|블랙툰|조아툰|오케이툰|카피툰|마루마루|와우코믹스|뉴엑스[툰트분문토톤]|노엑스[툰트분문토톤]|유엑스[툰트분문토톤]|에툰)/i,
-  /(?:asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|luminous\s*scans?|void\s*scans?|hive\s*toons?|rizz\s*fables?|manhuaplus|discord\.gg\/\S+|read\s+(?:only\s+)?(?:at|on)\s+[a-z0-9.-]+)/i
+  /(?:asura\s*scans?|asuracomic|reaper\s*scans?|flame\s*(?:scans?|comics?)|luminous\s*scans?|void\s*scans?|hive\s*toons?|rizz\s*fables?|manhuaplus|submanhwa(?:\.(?:com|net))?|discord\.gg\/\S+|(?:read|leer)\s+(?:only\s+|solo\s+)?(?:at|on|en)\s+[a-z0-9.-]+)/i
 ];
 const WATERMARK_CORNER_FRAGMENT_RE =
   /^(?:가장빠른|기장빠른|기장받를|미리보기|일론|웹툰|구?글검색|구을검색|글검색|구글겸|겸색|검색뉴|검색|로끼|구로끼|토끼|뉴토|뉴토끼|마나토끼|북토끼)$/i;
@@ -89,7 +100,10 @@ const SHORT_VALID_WORDS_EN = new Set([
   'hey', 'run', 'die', 'now', 'you', 'wow', 'ugh', 'huh', 'hmm', 'oof', 'yay',
   'to', 'of', 'in', 'on', 'is', 'it', 'at', 'by', 'we', 'he', 'me', 'my',
   'us', 'up', 'so', 'do', 'be', 'as', 'or', 'if', 'an', 'am', 'eh', 'ow',
-  'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr'
+  'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr',
+  'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'se',
+  'lo', 'la', 'un', 'en', 'de', 'es', 'ni', 'su', 'al', 've', 'va', 'ir',
+  'di', 'vi'
 ]);
 
 // ─── RUNTIME SINGLETONS (lazy-initialized inside browser only) ───────────────
@@ -532,7 +546,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     // Must contain at least one letter, CJK/Hangul/Kana character, or multi-digit stat
     const cjkChars = text.match(/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/g) || [];
     const cyrillicChars = text.match(/[\u0400-\u04FF]/g) || [];
-    const latinChars = text.match(/[a-zA-Z]/g) || [];
+    const latinChars = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
     const digits = text.match(/\d/g) || [];
     const alnumCount = cjkChars.length + cyrillicChars.length + latinChars.length + digits.length;
 
@@ -551,7 +565,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     if (inBubble && conf < 0.55) continue;
 
     // Reject noisy symbol strings (e.g. "×…", "dedd" at low conf handled above, or pure junk symbols)
-    const nonSpaceLen = text.replace(/\s/g, '').length;
+    const nonSpaceLen = text.replace(/[\s¡¿]/g, '').length;
     if (nonSpaceLen > 0 && alnumCount / nonSpaceLen < 0.35 && cjkChars.length === 0) continue;
 
     const orientedH = Number(line.obbH || lineH);
@@ -559,7 +573,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     const isBracketedTag = /^<[^<>]{2,18}>$|^\[[^\[\]]{2,24}\]$/.test(text) && conf >= 0.85;
     const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
     const words = text.split(/\s+/).filter(Boolean);
-    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()]/g, '').length;
+    const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '').length;
 
     // Oversized non-bubble graphic/logo guards (giant stylized letters / title splash art)
     if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
@@ -572,7 +586,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
       if (latinChars.length === 1) continue;
       if (isCjkLang && !inBubble && !isOrientedUiTag && !isBracketedTag && latinChars.length <= 6 && !/\s/.test(text)) continue;
 
-      const cleanAlpha = text.replace(/[^a-zA-Z]/g, '');
+      const cleanAlpha = text.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
       const cleanAlphaLower = cleanAlpha.toLowerCase();
       if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(cleanAlphaLower)) {
         continue;
@@ -594,12 +608,12 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
           }
           if (
             latinChars.length >= 3 &&
-            !/[aeiouy]/i.test(text) &&
+            !/[aeiouyáéíóúü]/i.test(text) &&
             !/^(?:sh+h*|h+m+|z+z+|tsk|tch|gr+r*|br+r*|ps+h*|pff+t*|mm+m*|ngh+|ffs|wtf|omg|lv|hp|mp|sp|exp|npc|pvp|rpg|sfx|mr|ms|mrs|dr|vs|tv|pc|vr|id|pm|am)$/i.test(cleanAlphaLower)
           ) {
             continue;
           }
-          if (/[a-z][A-Z]/.test(cleanAlpha)) continue;
+          if (/[a-z\u00DF-\u00F6\u00F8-\u00FF][A-Z\u00C0-\u00D6\u00D8-\u00DE]/.test(cleanAlpha)) continue;
           if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(cleanAlpha) && !/([a-z])\1\1/i.test(cleanAlpha)) {
             continue;
           }

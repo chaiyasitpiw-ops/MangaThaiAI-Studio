@@ -302,18 +302,37 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
   const prevFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const s = String(url);
-      if (s.includes('duckduckgo.com')) {
+      if (s.includes('lite.duckduckgo.com/lite/')) {
+        const bodyText = String(init?.body || '');
+        if (bodyText.includes('s=10')) {
+          return new Response(
+            '<html><body><table><tr><td><a rel="nofollow" href="https://en.wikipedia.org/wiki/Solo_Page_2" class="result-link">Solo Page 2</a></td></tr><tr><td class="result-snippet">Second page general result</td></tr></table></body></html>',
+            { status: 200, headers: { 'Content-Type': 'text/html' } }
+          );
+        }
         return new Response(
-          '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fcomic.example%2Fmanga%2Fsolo">Solo Web</a><a class="result__snippet">Read Solo Leveling online</a></div>',
+          '<html><body><table>' +
+            '<tr><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad_domain=spam.test" class="result-link">Sponsored Ad</a></td></tr>' +
+            '<tr><td><a rel="nofollow" href="https://comic.example/manga/solo" class="result-link">Solo Web</a></td></tr><tr><td class="result-snippet">General web result for solo</td></tr>' +
+            '<tr><td><a rel="nofollow" href="https://th.wikipedia.org/wiki/Solo" class="result-link">Wikipedia Solo</a></td></tr><tr><td class="result-snippet">Encyclopedia entry</td></tr>' +
+          '</table>' +
+          '<form class="next_form" action="/lite/" method="post"><input type="hidden" name="q" value="solo"><input type="hidden" name="s" value="10"><input type="hidden" name="dc" value="11"><input type="hidden" name="vqd" value="v123"></form>' +
+          '</body></html>',
           { status: 200, headers: { 'Content-Type': 'text/html' } }
         );
       }
-      if (s.includes('api.mangadex.org/manga')) {
+      if (s.includes('duckduckgo.com/ac/')) {
         return new Response(
-          JSON.stringify({ data: [{ id: '11111111-1111-1111-1111-111111111111', attributes: { title: { en: 'Solo Leveling' }, description: { en: 'Dungeon hunter story' } } }] }),
+          JSON.stringify(['solo', ['solo travel', 'solo wikipedia']]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (s === 'https://comic.example/single/1') {
+        return new Response(
+          '<!doctype html><html><head><title>Photo 1</title><link rel="next" href="/single/2"></head><body><main><a href="/single/2"><img src="/img/001.jpg" width="900" height="1200"></a></main></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
         );
       }
       if (s === 'https://comic.example/') {
@@ -328,7 +347,22 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     const searchData = await (await worker.fetch(new Request('https://example.org/search?q=solo'), {})).json();
     assert.equal(searchData.status, 'ok');
     assert.equal(searchData.results[0].url, 'https://comic.example/manga/solo');
-    assert.ok(searchData.results.some((r) => r.source === 'mangadex' && r.url.includes('11111111')));
+    assert.equal(searchData.results.some((r) => r.url.includes('y.js')), false);
+    assert.equal(searchData.results.some((r) => r.source === 'mangadex'), false);
+    assert.ok(searchData.nextCursor, 'Expected nextCursor for pagination');
+
+    const searchPage2 = await (await worker.fetch(new Request('https://example.org/search?q=solo&cursor=' + encodeURIComponent(searchData.nextCursor)), {})).json();
+    assert.equal(searchPage2.status, 'ok');
+    assert.equal(searchPage2.results[0].url, 'https://en.wikipedia.org/wiki/Solo_Page_2');
+
+    const suggestData = await (await worker.fetch(new Request('https://example.org/suggest?q=solo'), {})).json();
+    assert.equal(suggestData.query, 'solo');
+    assert.ok(Array.isArray(suggestData.suggestions) && suggestData.suggestions.includes('solo travel'));
+
+    const extractSingle = await (await worker.fetch(new Request('https://example.org/extract?url=' + encodeURIComponent('https://comic.example/single/1')), {})).json();
+    assert.equal(extractSingle.images[0], 'https://comic.example/img/001.jpg');
+    assert.equal(extractSingle.nextPageUrl, 'https://comic.example/single/2');
+    assert.equal(extractSingle.isSingleImagePage, true);
 
     const browseRes = await worker.fetch(new Request('https://example.org/browse?url=' + encodeURIComponent('https://comic.example/')), {});
     assert.equal(browseRes.status, 200);
@@ -337,19 +371,19 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.ok(browseHtml.includes('data-mangax-bridge="1"'));
     assert.ok(browseHtml.includes('/image?url=https%3A%2F%2Fcomic.example%2Fp1.webp'));
     assert.equal(/Content-Security-Policy/i.test(browseHtml), false);
-    assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('hasReaderScopes'), 'Expected v7.0 strict isChapterPage bridge');
+    assert.ok(browseHtml.includes('isChapterPage') && browseHtml.includes('mangax:pickMode'), 'Expected v8.1 bridge script');
   } finally {
     globalThis.fetch = prevFetch;
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v7.0.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.2.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.0.0');
+  assert.equal(health.version, '8.2.0');
   assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
 
   const rawLines = [
@@ -836,7 +870,70 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability & slang tests passed');
+// 16. v8.2.0 SubManhwa MMR extraction, Spanish (es) OCR/validation, and /serie/<slug>/<num> classification
+{
+  assert.equal(
+    inferLangFromUrl('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49', 'auto', 'Uso mi Cuerpo para Trabajar Capítulo 49 en Español'),
+    'es'
+  );
+  assert.equal(cleanAndValidateOcrText('¡Sí!'), '¡Sí!');
+  assert.equal(cleanAndValidateOcrText('¡¿Qué estás haciendo?!'), '¡¿Qué estás haciendo?!');
+  assert.equal(
+    classifyOmniboxInput('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49').kind,
+    'chapter'
+  );
+  assert.equal(
+    classifyOmniboxInput('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar').kind,
+    'browse'
+  );
+
+  const esOcrLines = filterOcrLines([
+    { x0: 120, y0: 200, x1: 300, y1: 245, text: '¿Qué pasa?', conf: 0.92, inBubble: true },
+    { x0: 120, y0: 270, x1: 200, y1: 310, text: '¡Sí!', conf: 0.88, inBubble: true },
+    { x0: 120, y0: 400, x1: 360, y1: 430, text: 'SubManhwa.com', conf: 0.95, inBubble: false }
+  ], 720, 1200, 'es');
+  assert.deepEqual(esOcrLines.map((l) => l.text), ['¿Qué pasa?', '¡Sí!']);
+
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s === 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/48') {
+        return new Response(
+          '<!doctype html><html><head><title>Uso mi Cuerpo para Trabajar Capítulo 48 en Español | SubManhwa</title></head><body>' +
+            '<a class="rd-scan" href="/scan/20"><img src="https://media3.submanhwa.net/avatar.webp"></a>' +
+            '<div class="rd-viewer viewer-cnt"><div class="rd-main"><div id="all">' +
+              '<img class="img-responsive" src="https://media3.submanhwa.net/p1.jpg">' +
+              '<img class="img-responsive" src="https://media3.submanhwa.net/p2.jpg">' +
+              '<div class="rd-sb"><a class="rd-sb-head" href="/scan/20"><span class="rd-sb-av"><img src="https://media3.submanhwa.net/avatar2.webp"></span></a></div>' +
+            '</div></div></div>' +
+            '<a class="rd-end-btn" href="/serie/uso-mi-cuerpo-para-trabajar/47"><small>← Anterior</small><b>Capítulo 47</b></a>' +
+            '<a class="rd-end-btn next" href="/serie/uso-mi-cuerpo-para-trabajar/49"><small>Siguiente →</small><b>Capítulo 49</b></a>' +
+          '</body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      throw new Error('Unexpected fetch: ' + s);
+    };
+
+    const subRes = await (await worker.fetch(
+      new Request('https://example.org/extract?url=' + encodeURIComponent('https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/48')),
+      {}
+    )).json();
+    assert.equal(subRes.seriesTitle, 'Uso mi Cuerpo para Trabajar');
+    assert.equal(subRes.title, 'Uso mi Cuerpo para Trabajar Capítulo 48');
+    assert.deepEqual(subRes.images, [
+      'https://media3.submanhwa.net/p1.jpg',
+      'https://media3.submanhwa.net/p2.jpg'
+    ]);
+    assert.equal(subRes.nextChapterUrl, 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/49');
+    assert.equal(subRes.prevChapterUrl, 'https://submanhwa.com/serie/uso-mi-cuerpo-para-trabajar/47');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
 
 
 

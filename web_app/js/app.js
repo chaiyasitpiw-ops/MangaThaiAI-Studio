@@ -146,6 +146,7 @@ const readerEditor = createReaderEditor({
   onOpenTabsSwitcher: () => {
     browserTabs?.openTabsSwitcher();
   },
+  onStepBrowserNextImage: (tabId, dir) => browserTabs?.stepTabNextImage(tabId, dir),
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 
@@ -844,8 +845,19 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
     } catch {}
   }
 
-  const { series, chapter, reused } = await importChapter(data, {
-    title: data.seriesTitle || data.title || 'มังงะจากลิงก์',
+  const streamMode = Boolean(
+    data.streamMode ||
+    (total === 1 && (data.nextPageUrl || data.nextChapterUrl || data.hasJsNextControl))
+  );
+  const chapterPayload = {
+    ...data,
+    streamMode,
+    nextPageUrl: streamMode ? (data.nextPageUrl || data.nextChapterUrl || '') : (data.nextPageUrl || ''),
+    prevPageUrl: data.prevPageUrl || data.prevChapterUrl || ''
+  };
+
+  const { series, chapter, reused } = await importChapter(chapterPayload, {
+    title: data.seriesTitle || data.title || 'จากลิงก์',
     coverDataUrl, privateShelf: privateSpace,
     sourceLang: document.getElementById('homeLangSelect').value,
     tone: document.getElementById('homeToneSelect').value
@@ -853,7 +865,14 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
   setGlobalProgress(false);
   await refreshHomeAndLibrary();
   showToast(reused ? 'เปิดตอนที่บันทึกไว้แล้ว' : `โหลด "${chapter.title}" (${total} หน้า) เรียบร้อย!`);
-  await readerEditor.openChapter(series, chapter, readerOptions);
+  await readerEditor.openChapter(series, chapter, {
+    ...readerOptions,
+    autoTranslateMissing: data.autoTranslateMissing ?? readerOptions.autoTranslateMissing,
+    startPageIndex: data.startPageIndex,
+    sourceTabId: data.sourceTabId,
+    hasJsNextControl: data.hasJsNextControl,
+    singleImagePick: Boolean(data.startPageIndex > 0)
+  });
 }
 
 async function handleFetchUrl(appendToSeriesId = null, readerOptions = {}) {
