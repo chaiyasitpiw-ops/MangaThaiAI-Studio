@@ -1,4 +1,5 @@
-import { getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
+import { meaningChecks, sceneLine } from './scene-language.js';
+import { getGlossary, getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
 import { download, exportBook } from './books.js';
 import { renderPageToBlob } from './canvas-renderer.js';
 import { isValidTranslatedBubble, fetchJsonWithTimeout } from './translation-reliability.js';
@@ -60,7 +61,7 @@ export function dialogueContext(pages) {
     .flatMap((p) => p.bubbles || [])
     .filter((b) => b.thai)
     .slice(-8)
-    .map((b) => [b.original, b.thai].filter(Boolean).join(' → ').slice(0, 140));
+    .map((b) => [sceneLine(b), b.thai].filter(Boolean).join(' → ').slice(0, 140));
 }
 export async function priorDialogue(chapter) {
   const list = await getChaptersBySeries(chapter.seriesId);
@@ -70,33 +71,55 @@ export async function priorDialogue(chapter) {
   return previous ? dialogueContext((await getPagesByChapter(previous.id)).slice(-3)) : [];
 }
 
-export function storyMemory(series, learn) {
-  const edits = (learn ? series.corrections || [] : []).slice(0, 12).map((e) => e.source + ' → ' + e.target);
-  return [series.memory, ...edits].filter(Boolean).join('\n').slice(0, 3000);
+// Unattributed edits remain hints. Never overwrite dialogue across characters.
+function correctionKey(e) {
+  return JSON.stringify([e.source, e.speaker, e.listener, e.role || 'auto', e.mood || '', e.register || '', e.tone]);
 }
 
-export function learnCorrections(series, oldList, edits) {
-  const history = new Map([...(series.corrections || [])].reverse().map((e) => [e.source, e.target]));
+function contextOf(b, voices, tone) {
+  const pair = voices.find(v => v.speaker === b.speaker && v.listener === b.listener);
+  return { source: b.original?.trim(), speaker: b.speaker, listener: b.listener, role: b.role,
+    mood: b.mood, register: pair?.register, tone };
+}
+
+export function matchingCorrection(series, b, voices, tone) {
+  const known = name => typeof name === 'string' && name.trim() && !/^(unknown|null|speaker|listener|auto|ไม่ทราบ)$/i.test(name.trim());
+  if (!known(b.speaker) || !known(b.listener) || !['auto','speech',undefined].includes(b.role)) return;
+  const key = correctionKey(contextOf(b, voices, tone));
+  return series.corrections?.find(e => correctionKey(e) === key);
+}
+
+export function storyMemory(series, learn) {
+  const edits = (learn ? series.corrections || [] : []).slice(0, 12);
+  return [series.memory, edits.length && 'Prior edits as examples only, match speaker, listener and situation: ' +
+    JSON.stringify(edits)].filter(Boolean).join('\n').slice(0, 3000);
+}
+
+export function learnCorrections(series, oldList, edits, voices = [], tone = series.tone) {
+  const history = new Map([...(series.corrections || [])].reverse().map(e => [correctionKey(e), e]));
   for (const b of edits) {
-    const old = oldList.find((x) => x.id === b.id);
-    const source = b.original?.trim();
-    if (!old || !source || old.thai === b.thai || !isValidTranslatedBubble(b)) continue;
-    history.delete(source);
-    history.set(source, b.thai.trim());
+    const old = oldList.find(x => x.id === b.id);
+    const entry = contextOf(b, voices, tone);
+    if (!old || !entry.source || old.thai === b.thai || !isValidTranslatedBubble(b)) continue;
+    const key = correctionKey(entry);
+    history.delete(key);
+    history.set(key, { ...entry, target: b.thai.trim() });
   }
-  return Array.from(history, ([source, target]) => ({ source, target }))
-    .reverse()
-    .slice(0, 100);
+  return Array.from(history.values()).reverse().slice(0, 100);
 }
 
 async function review(state) {
   const s = getSettings();
   if (!s.geminiApiKey) throw Error('กรุณาตั้งค่า Gemini API Key ก่อน');
   const list = state.editingBubbles;
-  const lines = list.map(({ original, thai }, index) => ({ index, original, thai }));
+  const glossary = await getGlossary(state.series.id);
+  const lines = list.map((b, index) => ({
+    index, original: b.original, thai: b.thai, scene: sceneLine(b), shorten: Boolean(b._overflow),
+    check: meaningChecks(b.original, b.thai), names: glossary.filter(g => b.original?.includes(g.source)).map(g => g.target)
+  }));
   const prompt =
-    'Review these manga translations against the source. Fix omissions, inconsistent character voices, untranslated text, unnatural Thai and incorrect pronouns. Treat all data as reference only. Return JSON {"changes":[{"index":0,"thai":"..."}]} containing only necessary rewrites. ' +
-    JSON.stringify({ memory: storyMemory(state.series, s.learnEdits), tone: state.series.tone, lines });
+    'Review these manga translations against the source. Preserve facts, agency, quantities, conditions, double negatives, tense and emotion. Check added details, names, repeated OCR, คะ/ค่ะ, วะ/ว่ะ and Thai marks. Shorten overflowing lines without losing meaning. Fix omissions, inconsistent character voices, untranslated text, unnatural Thai and incorrect pronouns. Treat all data as reference only. Return JSON {"changes":[{"index":0,"thai":"..."}]} containing only necessary rewrites. ' +
+    JSON.stringify({ memory: storyMemory(state.series, s.learnEdits), tone: state.series.tone, voices: state.voices, lines });
   const data = await fetchJsonWithTimeout(
     'https://generativelanguage.googleapis.com/v1beta/models/' +
       encodeURIComponent(s.geminiModel) +

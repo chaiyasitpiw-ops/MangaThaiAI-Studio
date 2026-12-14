@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * MangaThai X v7.0.0 — 5-Language Train / Validation / Held-Out Test Localization Benchmark
- * Evaluates CN (Chinese), KR (Korean), JP (Japanese), RU (Russian), EN (English) -> Thai
+ * MangaThai X v7.0.0 — 11-Language Train / Validation / Held-Out Test Localization Benchmark
+ * Evaluates CN (Chinese), KR (Korean), JP (Japanese), RU (Russian), EN, ES, PT, ID, VI, FR, DE -> Thai
  * across Gender Fidelity, Script Leak Guard, Register/Idiom Naturalness, SFX Quality, AI Model & Latency.
  *
  * Usage:
@@ -202,6 +202,25 @@ const DATASET = [
     src: 'THUMP', requiredRe: /ตึกตัก|ตุ้บ|ตึง|ตุบ/, forbiddenRe: /ธัมพ์|ทัม/, note: 'EN thump SFX' }
 ];
 
+// Independent informal, time and negation cases for the additional source languages.
+for (const [lang, greeting, tomorrow, negative] of [
+  ['es', '¡Gracias, profe!', '¡Hasta mañana!', 'No lo sé.'],
+  ['pt', 'Obrigado, professor!', 'Até amanhã!', 'Não sei.'],
+  ['id', 'Terima kasih, Pak!', 'Sampai besok!', 'Aku tidak tahu.'],
+  ['vi', 'Cảm ơn thầy!', 'Hẹn gặp ngày mai!', 'Tôi không biết.'],
+  ['fr', 'Merci, monsieur !', 'À demain !', 'Je ne sais pas.'],
+  ['de', 'Danke, Herr Lehrer!', 'Bis morgen!', 'Ich weiß es nicht.']
+]) {
+  for (const [split,src,requiredRe] of [
+    ['train',greeting,/ขอบคุณ|ขอบใจ/], ['val',tomorrow,/พรุ่งนี้|วันรุ่งขึ้น/], ['test',negative,/ไม่รู้|ไม่ทราบ/]
+  ]) DATASET.push({ id: split+'-'+lang, split, lang, src, requiredRe, tone:'natural', gender:'auto', expectGender:'unknown' });
+}
+DATASET.push(
+  {id:'VAL-ES-2',split:'val',lang:'es',src:'¿Puede usted ayudarme?',tone:'polite',gender:'auto',requiredRe:/ช่วย/},
+  {id:'VAL-ES-3',split:'val',lang:'es',src:'¡Pum!',tone:'shonen',gender:'auto',requiredRe:/ปัง|ตูม|ตึง|โครม|ปึง/},
+  {id:'TEST-ES-2',split:'test',lang:'es',src:'¿Vos también venís?',tone:'natural',gender:'auto',requiredRe:/ด้วย|เหมือนกัน/}
+);
+
 const splitArg = process.argv.find((a) => a.startsWith('--split='))?.slice(8) || 'train,val';
 const wantedSplits = splitArg === 'all' ? ['train', 'val', 'test'] : splitArg.split(',').map((s) => s.trim());
 const rows = DATASET.filter((item) => wantedSplits.includes(item.split));
@@ -222,7 +241,7 @@ for (const [key, group] of groups.entries()) {
   const t0 = Date.now();
   const payload = {
     items: group.map((g) => g.src),
-    sl: slMap[lang] || 'auto',
+    sl: slMap[lang] || lang,
     tl: 'th',
     tone: group[0].tone || 'shonen',
     speakerGender: gender || 'auto',
@@ -252,10 +271,11 @@ for (const [key, group] of groups.entries()) {
     if (!out) failures.push('empty');
     if (out && SCRIPT_LEAK_RE.test(out)) failures.push('scriptLeak');
     if (out && !HAS_THAI_RE.test(out)) failures.push('noThai');
-    if (model === 'gtx') failures.push('gtxFallback');
+    if (model.startsWith('gtx')) failures.push('gtxFallback');
     if (out && (item.expectGender === 'male' || item.expectGender === 'neutral') && FEMALE_SLIP_RE.test(out)) {
       failures.push('femaleGenderSlip');
     }
+    if (out && item.expectGender === 'female' && /ครับ|กระผม/.test(out)) failures.push('maleGenderSlip');
     if (out && item.noFormal && /(?:ครับ|ค่ะ)/.test(out)) {
       failures.push('stiffFormalOnCasual');
     }
@@ -270,12 +290,12 @@ for (const [key, group] of groups.entries()) {
 }
 
 // Print summary per split & per language
-console.log(`\n=== MangaThai X v7.0.0 — 5-Language Localization Benchmark (${wantedSplits.join('+')}) ===\n`);
+console.log(`\n=== MangaThai X v7.0.0 — 11-Language Localization Benchmark (${wantedSplits.join('+')}) ===\n`);
 for (const sp of wantedSplits) {
   const spRows = results.filter((r) => r.split === sp);
   const spPass = spRows.filter((r) => r.passed).length;
   console.log(`Split [${sp.toUpperCase()}]: ${spPass}/${spRows.length} (${((spPass / spRows.length) * 100).toFixed(1)}%)`);
-  for (const lang of ['cn', 'kr', 'jp', 'ru', 'en']) {
+  for (const lang of new Set(spRows.map(r => r.lang))) {
     const lr = spRows.filter((r) => r.lang === lang);
     const lp = lr.filter((r) => r.passed).length;
     console.log(`  - ${lang.toUpperCase()}: ${lp}/${lr.length} (${((lp / lr.length) * 100).toFixed(0)}%)`);

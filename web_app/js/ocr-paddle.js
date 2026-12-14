@@ -40,7 +40,7 @@ export const OCR_MODEL_REGISTRY = {
     ]
   },
   es: {
-    label: 'Spanish / Latin (PP-OCRv5)',
+    label: 'Latin (PP-OCRv5)',
     recUrls: [
       'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/latin/rec.onnx',
       'https://huggingface.co/deepghs/paddleocr/resolve/main/rec/latin_PP-OCRv3_rec/model.onnx'
@@ -103,7 +103,7 @@ const SHORT_VALID_WORDS_EN = new Set([
   'uh', 'um', 'lv', 'hp', 'mp', 'sp', 'vs', 'mr', 'ms', 'dr',
   'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'se',
   'lo', 'la', 'un', 'en', 'de', 'es', 'ni', 'su', 'al', 've', 'va', 'ir',
-  'di', 'vi'
+  'di', 'vi', 'eu', 'oi', 'ja', 'du', 'ou', 'da', 'đi', 'em', 'ai', 'je', 'il'
 ]);
 
 // ─── RUNTIME SINGLETONS (lazy-initialized inside browser only) ───────────────
@@ -230,7 +230,7 @@ async function getDetSession(onProgress, workerUrl = '') {
 }
 
 async function getRecSession(langKey, onProgress, workerUrl = '') {
-  const key = OCR_MODEL_REGISTRY[langKey] ? langKey : 'en';
+  const key = ['pt','id','vi','fr','de'].includes(langKey) ? 'es' : OCR_MODEL_REGISTRY[langKey] ? langKey : 'en';
   if (currentRecLang === key && currentRecSession && currentRecMeta) {
     return { session: currentRecSession, meta: currentRecMeta };
   }
@@ -570,7 +570,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     // Must contain at least one letter, CJK/Hangul/Kana character, or multi-digit stat
     const cjkChars = text.match(/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/g) || [];
     const cyrillicChars = text.match(/[\u0400-\u04FF]/g) || [];
-    const latinChars = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+    const latinChars = text.match(/[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/g) || [];
     const digits = text.match(/\d/g) || [];
     const alnumCount = cjkChars.length + cyrillicChars.length + latinChars.length + digits.length;
 
@@ -610,7 +610,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
       if (latinChars.length === 1) continue;
       if (isCjkLang && !inBubble && !isOrientedUiTag && !isBracketedTag && latinChars.length <= 6 && !/\s/.test(text)) continue;
 
-      const cleanAlpha = text.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
+      const cleanAlpha = text.replace(/[^a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/g, '');
       const cleanAlphaLower = cleanAlpha.toLowerCase();
       if (latinChars.length === 2 && !inBubble && !SHORT_VALID_WORDS_EN.has(cleanAlphaLower)) {
         continue;
@@ -632,7 +632,7 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
           }
           if (
             latinChars.length >= 3 &&
-            !/[aeiouyáéíóúü]/i.test(text) &&
+            !/[aeiouy]/i.test(text.normalize('NFD')) &&
             !/^(?:sh+h*|h+m+|z+z+|tsk|tch|gr+r*|br+r*|ps+h*|pff+t*|mm+m*|ngh+|ffs|wtf|omg|lv|hp|mp|sp|exp|npc|pvp|rpg|sfx|mr|ms|mrs|dr|vs|tv|pc|vr|id|pm|am)$/i.test(cleanAlphaLower)
           ) {
             continue;

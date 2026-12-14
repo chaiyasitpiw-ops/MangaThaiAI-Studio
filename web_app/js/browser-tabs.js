@@ -1493,7 +1493,7 @@ export function createBrowserTabs({
     if (l === 'ja' || l === 'jp') return 'jp';
     if (l === 'ko' || l === 'kr') return 'kr';
     if (l === 'zh' || l === 'cn') return 'cn';
-    if (l === 'es' || l === 'ru' || l === 'en') return l;
+    if (['es','ru','en','pt','vi','id','fr','de'].includes(l)) return l;
     return '';
   }
 

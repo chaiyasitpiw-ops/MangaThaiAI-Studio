@@ -13,10 +13,10 @@ import {
   applyGlossary,
   lookupSlang,
   polishThaiDialogue,
-  maleizeThai,
   normalizeEnglishComicText,
   normalizeKoreanOcrText
 } from './slang.js';
+import { languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
 import { scanPage } from './ocr-dispatch.js';
@@ -84,6 +84,13 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   if (/rawkuma|klmanga|nicovideo|pixiv|comic-walker|shonenjumpplus|\/ja\/|\/jp\//.test(u)) return 'jp';
   if (/manhuagui|ac\.qq|kuaikan|colamanga|\/zh/.test(u)) return 'cn';
   if (/mangalib|remanga|readmanga|\/ru\//.test(u)) return 'ru';
+  const pathLang = u.match(/\/(pt|id|vi|fr|de)(?:-[a-z]{2})?\//);
+  if (pathLang) return pathLang[1];
+  if (/português|capítulo .* em português|não\b|você/i.test(hint)) return 'pt';
+  if (/bahasa indonesia|\bbab \d+/i.test(hint)) return 'id';
+  if (/chương|truyện|tiếng việt/i.test(hint)) return 'vi';
+  if (/chapitre|français/i.test(hint)) return 'fr';
+  if (/kapitel|deutsch/i.test(hint)) return 'de';
   if (/[¡¿ñÑ]|cap[ií]tulo|en\s+espa[nñ]ol|\bespa[nñ]ol\b|\bepisodio\s*\d+/i.test(hint)) return 'es';
   if (/submanhwa|olympus(?:v2|biblioteca|scanlation)|lectormanga|tumanga|zonatmo|tmohentai|manhwaweb|manhwaes|manhwaonline|mangatigre|inmanga|vermanhwa|leermanga|leercapitulo|lectorjpg|ikigaimangas|\/es\/|\/capitulo|\/serie\/[^/]+-(?:para|con|del|las|los|una|por|que|como|mi)-/.test(u)) {
     return 'es';
@@ -107,6 +114,7 @@ export function isEmptyOcrText(value) {
  */
 const VALID_2CHAR_PLAIN = new Set([
   'no', 'ok', 'oh', 'ah', 'ha', 'go', 'eh', 'ow', 'uh', 'um',
+  'eu','oi','ja','du','tu','ou','da','đi','em','ai','ya','de','je','il',
   'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me', 'se', 'lo', 'la', 'un', 'en', 'de', 'es'
 ]);
 const VALID_SHORT_EN = new Set([
@@ -114,12 +122,14 @@ const VALID_SHORT_EN = new Set([
   'why', 'who', 'how', 'run', 'go', 'die', 'now', 'you', 'sir', 'god', 'wow',
   'ugh', 'tsk', 'tch', 'heh', 'hah', 'eh', 'ow', 'uh', 'um', 'nah', 'yep',
   'yay', 'wtf', 'oof', 'end', 'war', 'one', 'two', 'ten', 'out', 'off', 'bad',
+  'eu','oi','ja','du','tu','ou','da','đi','em','ai','ya','de','je','il',
   'si', 'sí', 'ya', 'ay', 'yo', 'tu', 'tú', 'el', 'él', 'mi', 'te', 'me',
   'se', 'lo', 'la', 'un', 'en', 'de', 'es', 'qué', 'que', 'por', 'con', 'más',
   'mas', 'muy', 'ven', 'ver', 'vez', 'voy', 'vas', 'soy', 'son', 'fue', 'ser',
   'dar', 'hay', 'hoy', 'mal', 'eso', 'ese', 'esa', 'uno', 'dos', 'mil', 'ojo',
   'oye', 'ten', 'pon', 'sal', 'haz', 'luz', 'paz', 'pan', 'mar', 'sol', 'rey',
   'día', 'dia', 'tío', 'tio', 'mía', 'mia', 'mío', 'mio', 'así', 'asi', 'ahí',
+  'não','sim','vai','aku','kak','dia','iya','anh','tôi','chị','oui','non','toi','ich','wir','was',
   'ahi', 'ahh', 'ooh', 'mmm', 'uff', 'pff', 'bah', 'aja', 'ajá'
 ]);
 
@@ -172,19 +182,19 @@ export function cleanAndValidateOcrText(rawText) {
   if (text.length < 2) return null;
 
   // English / Spanish / Latin (alphanumeric-aware for RPG numbers and Spanish accented short utterances)
-  const letters = text.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
-  const alnum = text.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || [];
+  const letters = text.match(/[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/g) || [];
+  const alnum = text.match(/[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]/g) || [];
   const nonSpaceLen = text.replace(/[\s¡¿]/g, '').length;
   if (!nonSpaceLen || letters.length < 2) return null;
 
   if (alnum.length / nonSpaceLen < 0.52) return null;
 
   const words = text.split(/\s+/).filter(Boolean);
-  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z\u00C0-\u024F']/g, '')).filter(Boolean);
+  const alphaWords = words.map((w) => w.replace(/[^a-zA-Z\u00C0-\u024F\u1E00-\u1EFF']/g, '')).filter(Boolean);
   if (!alphaWords.length) return null;
 
   const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
-  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouyAEIOUYáéíóúüÁÉÍÓÚÜ]/.test(w));
+  const realWords = alphaWords.filter((w) => w.length >= 2 && /[aeiouy]/i.test(w.normalize('NFD')));
 
   if (!isRpgStat) {
     if (words.length === 1 && alphaWords[0].length <= 2) {
@@ -209,7 +219,7 @@ export function cleanAndValidateOcrText(rawText) {
     }
 
     if (realWords.length === 0) return null;
-    const nonNumericWords = words.filter((w) => /[a-zA-Z\u00C0-\u024F]/.test(w));
+    const nonNumericWords = words.filter((w) => /[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/.test(w));
     if (nonNumericWords.length >= 3 && realWords.length / nonNumericWords.length < 0.5) return null;
   }
 
@@ -791,7 +801,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v10|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v11|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -804,7 +814,7 @@ function needsThaiOutput(src) {
   const s = String(src || '').trim();
   if (!s) return false;
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s)) return true;
-  const letters = s.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
+  const letters = s.match(/[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/g) || [];
   if (!letters.length) return false;
   if (/^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(s)) return false;
   return true;
@@ -851,6 +861,11 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
  * Translate a single text string (fallback when batch split mismatches).
  */
 // Older Worker deployments accept context lines but do not have a dedicated memory field.
+function workerMemory(meta, sourceLang) {
+  const guide = languageGuide(sourceLang, meta.speakerGender);
+  return [guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
+}
+
 function workerContext(lines, memory) {
   const recent = Array.isArray(lines) ? lines.slice(-8) : [];
   if (!memory) return recent;
@@ -867,7 +882,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-4)]);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-8)]);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
     if (isValidTranslatedBubble({original: normalized, thai: cached})) return cached;
@@ -891,17 +906,17 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
           sl: gtxSl,
           tl: 'th',
           tone,
-          speakerGender,
+          speakerGender: 'auto',
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
-          memory: meta.memory,
+          memory: workerMemory(meta, sourceLang),
           prevContext: workerContext(prevContext, meta.memory)
         })
       }, 35000);
       if (json?.quotaFallback) markCloudQuotaExhausted();
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
-      const isLlm = Boolean(json?.model && json.model !== 'gtx');
+      const isLlm = Boolean(json?.model && !json.model.startsWith('gtx'));
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
         const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm);
         setTranslationCache(cacheKey, out);
@@ -1017,16 +1032,16 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             sl: gtxSl,
             tl: 'th',
             tone,
-            speakerGender,
+            speakerGender: 'auto',
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
-            memory: meta.memory,
+            memory: workerMemory(meta, sourceLang),
             prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory)
           })
         }, 35000);
         if (result?.quotaFallback) markCloudQuotaExhausted();
-        isLlm = Boolean(result?.model && result.model !== 'gtx');
+        isLlm = Boolean(result?.model && !result.model.startsWith('gtx'));
         if (
           Array.isArray(result?.translations) &&
           result.translations.length === group.length &&
@@ -1477,7 +1492,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       continue;
     }
     if (cleanForOrig(rawThai, bubble.original)) {
-      ready.push({ ...bubble, thai: maleizeThai(cleanThai(rawThai) ? rawThai : String(rawThai).trim(), meta?.speakerGender || 'auto', bubble.original) });
+      ready.push({ ...bubble, thai: String(rawThai).trim() });
     } else {
       missing.push({ ...bubble, thai: '' });
     }

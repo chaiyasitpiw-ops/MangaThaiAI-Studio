@@ -1,10 +1,14 @@
+import { languageWarnings } from './language-review.js';
 // Notes are advisory. A fluent translation can express these meanings implicitly.
 const meanings = [
   ['เกือบ / แทบจะ', /\b(?:almost|nearly|почти)\b|почти|差点|差點|险些|もう少しで|뻔했/iu, /เกือบ|แทบ|อีกนิด/],
   ['ยังไม่', /\bnot yet\b|\b(?:haven't|hasn't|hadn't)\b.*\byet\b|ещ[её] не|还没|還沒|まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)/iu, /ยัง|ไม่ได้.*เลย/],
-  ['วันหรือเวลา', /\byesterday\b|昨日|昨天|어제|вчера/iu, /เมื่อวาน|วานนี้|วันก่อน/],
-  ['วันหรือเวลา', /\btomorrow\b|明日|明天|내일|завтра/iu, /พรุ่งนี้|วันรุ่งขึ้น|วันถัดไป/],
-  ['คำปฏิเสธ', /\b(?:not|never|cannot|no longer)\b|n['’]t\b|(?:^|\s)не\s|没有|沒有|不能|하지 않|ないよ/iu, /ไม่|ไม่ได้|ยัง|ห้าม|อย่า|หมด|เลิก|ไร้|เปล่า|มิ|ปราศจาก/]
+  ['วันหรือเวลา', /\byesterday\b|昨日|昨天|어제|вчера|\bayer\b|ontem|kemarin|hôm qua|\bhier\b|gestern/iu, /เมื่อวาน|วานนี้|วันก่อน/],
+  ['วันหรือเวลา', /\btomorrow\b|明日|明天|내일|завтра|mañana|amanhã|besok|ngày mai|demain|morgen/iu, /พรุ่งนี้|วันรุ่งขึ้น|วันถัดไป/],
+  ['เงื่อนไข', /\b(?:if|unless|wenn|jika)\b|もし|如果|만약|если|nếu/iu, /ถ้า|หาก|เว้นแต่|ยกเว้น|สมมติ|เมื่อ|ก็ต่อเมื่อ/],
+  ['ความเป็นไปได้', /\b(?:maybe|perhaps|might|possibly|vielleicht|talvez|peut-être|mungkin)\b|quizás|かもしれ|可能|어쩌면|может быть|có thể/iu, /อาจ|บางที|คง|น่าจะ|เป็นไปได้|มั้ง/],
+  ['ปฏิเสธซ้อน', /not (?:impossible|uncommon)|cannot not|ないわけではない|不是不|не могу не|no es imposible/iu, /ไม่ใช่|ใช่ว่า|ไม่ได้แปลว่า|พอเป็นไปได้|เป็นไปได้อยู่|อด.+ไม่ได้|ต้อง/],
+  ['คำปฏิเสธ', /\b(?:not|never|cannot|no longer)\b|n['’]t\b|(?:^|\s)не\s|没有|沒有|不能|하지 않|ないよ|ません|(?:^|\s)(?:no|não|tidak|không|nicht|pas)\s/iu, /ไม่|ไม่ได้|ยัง|ห้าม|อย่า|หมด|เลิก|ไร้|เปล่า|มิ|ปราศจาก/]
 ];
 
 export const roles = { auto: 'ดูตามบริบท', speech: 'บทพูด', thought: 'ความคิด', narration: 'คำบรรยาย', sfx: 'เสียงประกอบ', sign: 'ป้ายหรือข้อความในฉาก' };
@@ -12,22 +16,16 @@ export const roles = { auto: 'ดูตามบริบท', speech: 'บท�
 export function meaningChecks(source = '', thai = '') {
   if (!source || !thai) return [];
   const notes = meanings.filter(([, from, to]) => from.test(source) && !to.test(thai)).map(([label]) => label);
-  const numbers = s => (s.replace(/[๐-๙]/g, d => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d))).replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1').match(/\d+(?:\.\d+)?/g) || []).sort();
-  const a = numbers(source), b = numbers(thai);
-  if (a.length && b.length && a.join('|') !== b.join('|')) notes.push('จำนวนหรือตัวเลข');
-  if (a.length && !b.length && !/ศูนย์|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ครึ่ง|ครั้งเดียว/.test(thai)) notes.push('จำนวนหรือตัวเลข');
-  if ((/\bI (?:helped|saved|called|hit) you\b/i.test(source) && /(?:คุณ|เธอ|นาย|แก)(?:ช่วย|โทรหา|ตี)(?:ฉัน|ผม)/.test(thai)) ||
-      (/\byou (?:helped|saved|called|hit) me\b/i.test(source) && /(?:ฉัน|ผม)(?:ช่วย|โทรหา|ตี)(?:คุณ|เธอ|นาย|แก)/.test(thai))) notes.push('ผู้กระทำและผู้รับการกระทำ');
-  return notes;
+  return [...notes, ...languageWarnings(source, thai)];
 }
 
 export function voiceNotes(pairs) {
-  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}: ${p.register || 'previous dialogue: ' + p.sample}`);
+  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${p.register || 'previous dialogue: ' + p.sample}`);
 }
 
 export function sceneLine(b) {
   return [b.role && b.role !== 'auto' ? roles[b.role] : b.shape === 'transparent' ? 'ข้อความนอกกรอบ' : '',
-    b.speaker ? b.speaker + (b.listener ? ' → ' + b.listener : '') : '', b.original].filter(Boolean).join(' · ');
+    b.speaker ? b.speaker + (b.listener ? ' → ' + b.listener : '') : '', b.mood, b.original].filter(Boolean).join(' · ');
 }
 
 export function nearbyContext(lines, start, end, history, voices) {

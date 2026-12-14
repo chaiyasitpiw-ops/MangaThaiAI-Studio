@@ -5,7 +5,7 @@ import requests
 from PIL import Image
 import pytesseract
 
-TESS = {'en': 'eng', 'ko': 'kor', 'ja': 'jpn', 'zh': 'chi_sim', 'ru': 'rus', 'auto': 'eng'}
+TESS = {'en': 'eng', 'ko': 'kor', 'ja': 'jpn', 'zh': 'chi_sim', 'ru': 'rus', 'es': 'spa', 'pt': 'por', 'vi': 'vie', 'id': 'ind', 'fr': 'fra', 'de': 'deu', 'auto': 'eng'}
 job, lang = os.environ['JOB_ID'], os.environ.get('LANG_KEY', 'en')
 lang = {'kr': 'ko', 'jp': 'ja', 'cn': 'zh'}.get(lang, lang)
 referer = os.environ.get('REFERER', '')
@@ -13,7 +13,7 @@ if not re.fullmatch(r'[a-zA-Z0-9_-]{1,76}', job):
     raise ValueError('Invalid job ID')
 urls = json.loads(os.environ['IMAGES'])
 tess = TESS.get(lang, 'eng')
-SL = {'en': 'en', 'ko': 'ko', 'ja': 'ja', 'zh': 'zh-CN', 'ru': 'ru', 'auto': 'auto'}.get(lang, 'en')
+SL = 'zh-CN' if lang == 'zh' else lang if lang in TESS else 'auto'
 
 def good(t):
     t = t.strip()

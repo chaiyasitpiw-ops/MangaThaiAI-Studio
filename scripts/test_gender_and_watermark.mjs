@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { maleizeThai } from '../web_app/js/slang.js';
 
-assert.equal(maleizeThai('อาจารย์คะ', 'auto'), 'อาจารย์ครับ');
+assert.equal(maleizeThai('อาจารย์คะ', 'auto'), 'อาจารย์คะ');
 assert.equal(maleizeThai('ไม่เป็นไรค่ะ ดิฉันไหว', 'male'), 'ไม่เป็นไรครับ ผมไหว');
 assert.equal(maleizeThai('คะแนนดี คณะนี้', 'male'), 'คะแนนดี คณะนี้');
 assert.equal(maleizeThai('ค่ะ', 'female'), 'ค่ะ');

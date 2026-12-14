@@ -550,9 +550,9 @@ export async function rememberSpokenExamples(seriesId, bubbles) {
     ['auto','speech',undefined].includes(b.role) && b.original && b.thai && !meaningChecks(b.original, b.thai).length);
   if (!examples.length) return;
   await tx('glossary', 'readwrite', store => {
-    for (const { speaker, listener, thai } of examples) store.put({
+    for (const { speaker, listener, thai, mood } of examples) store.put({
       id: JSON.stringify(['voiceSample', seriesId, speaker, listener]), kind: 'voiceSample',
-      seriesId, speaker, listener, sample: thai.slice(0, 100)
+      seriesId, speaker, listener, mood, sample: thai.slice(0, 100)
     });
   });
 }
@@ -637,7 +637,7 @@ export const DEFAULT_SETTINGS = {
   geminiModel: 'gemini-2.5-flash',
   ghToken: '',
   workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (contextual AI + web crawling)
-  sourceLang: 'auto',           // 'auto' | 'kr' | 'jp' | 'en' | 'cn' | 'ru'
+  sourceLang: 'auto',           // LANG_PRESETS key
   tone: 'natural',              // 'natural' | 'shonen' | 'fantasy' | 'shojo' | 'comedy' | 'seinen' | 'polite' | 'adult_18'
   speakerGender: 'auto',        // 'auto' | 'male' | 'female'
   eraseWatermarks: true,        // visually erase site watermarks (TOON/뉴엑스툰/ATOON etc.)

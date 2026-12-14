@@ -1,3 +1,5 @@
+import './test_language_review.mjs';
+import './test_gender_and_watermark.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
@@ -120,7 +122,7 @@ try {
   assert.deepEqual(modelsCalled, ['@cf/google/gemma-4-26b-a4b-it']);
 
 
-  for (const [sl,source] of Object.entries({ja:'ただいま',ko:'다녀왔어',en:'I am back',ru:'Я вернулся', 'zh-CN':'我回来了'})) {
+  for (const [sl,source] of Object.entries({ja:'ただいま',ko:'다녀왔어',en:'I am back',es:'Ya volví',pt:'Voltei',id:'Aku kembali',fr:'Je suis de retour',de:'Ich bin zurück',vi:'Tôi về rồi',ru:'Я вернулся', 'zh-CN':'我回来了'})) {
     let prompt;
     const response=await worker.fetch(new Request('https://example.org/translate',{
       method:'POST',body:JSON.stringify({sl,tl:'th',items:[source],memory:'จินอูเรียกแม่ว่าแม่',prevContext:['กลับมานะ']})
@@ -293,7 +295,7 @@ assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
 
 // 8. v6.0 polishThaiDialogue isLlmOutput, classifyOmniboxInput, /search, /browse & SSRF guard
 assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', true), 'ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย ห้อง 3');
-assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', false), 'ไม่รู้สิว่าแกจะทำยังไงกับนาย ห้อง 3');
+assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', false), 'ไม่รู้สิว่าคุณจะทำยังไงกับนาย ห้อง 3');
 
 assert.deepEqual(classifyOmniboxInput('newxtoon solo leveling'), { kind: 'search', query: 'newxtoon solo leveling' });
 assert.deepEqual(classifyOmniboxInput('newxtoon5.com'), { kind: 'browse', url: 'https://newxtoon5.com/' });
@@ -961,11 +963,11 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
   const politeThanks = polishThaiDialogue('ขอบคุณมากครับ', 'polite', false);
   assert.ok(politeThanks.includes('ครับ'), `Polite tone must preserve polite ending: ${politeThanks}`);
-  assert.equal(polishThaiDialogue('ข้าพเจ้าไม่รู้', 'polite', false).includes('ผม'), true);
+  assert.equal(polishThaiDialogue('ข้าพเจ้าไม่รู้', 'polite', false).includes('ฉัน'), true);
   assert.equal(polishThaiDialogue('ฉันไม่สามารถเชื่อได้เลย', 'polite', false), 'ไม่อยากจะเชื่อเลย!');
 
   const comedyLine = polishThaiDialogue('อะไรกัน จริงเหรอ', 'comedy', false);
-  assert.ok(comedyLine.includes('อะไรวะเนี่ย') && comedyLine.includes('เอาจริงดิ'), `Unexpected comedy line: ${comedyLine}`);
+  assert.ok(comedyLine.includes('อะไรเนี่ย') && comedyLine.includes('เอาจริงดิ'), `Unexpected comedy line: ${comedyLine}`);
 
   assert.equal(polishThaiDialogue('มันเป็นไปไม่ได้ อย่างแท้จริง', 'natural', true), 'เป็นไปไม่ได้น่า จริงๆ');
 

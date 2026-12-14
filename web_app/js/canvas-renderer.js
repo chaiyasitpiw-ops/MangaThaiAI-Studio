@@ -61,6 +61,13 @@ export function segmentThaiWords(text) {
     if (out.length > 0) out[out.length - 1] += pendingPrefix;
     else out.push(pendingPrefix);
   }
+  // Keep short negations and polite endings with the word they modify.
+  for (let i = out.length - 1; i > 0; i--) {
+    if ((/^(?:ไม่|อย่า|ยัง|นะ)$/.test(out[i-1]) || /^(?:ครับ|ค่ะ|คะ|นะคะ|นะครับ)[!?…]*$/.test(out[i]))
+        && !/\s/.test(out[i-1] + out[i]) && out[i-1].length + out[i].length <= 14) {
+      out.splice(i-1, 2, out[i-1] + out[i]);
+    }
+  }
   return out;
 }
 

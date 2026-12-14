@@ -86,6 +86,11 @@ export const LANG_PRESETS = {
   jp: { label: '🇯🇵 ญี่ปุ่น', tesseract: 'jpn', apiCode: 'ja' },
   en: { label: '🇺🇸 อังกฤษ', tesseract: 'eng', apiCode: 'en' },
   es: { label: '🇪🇸 สเปน', tesseract: 'spa', apiCode: 'es' },
+  pt: { label: '🇵🇹 โปรตุเกส', tesseract: 'por', apiCode: 'pt' },
+  id: { label: '🇮🇩 อินโดนีเซีย', tesseract: 'ind', apiCode: 'id' },
+  vi: { label: '🇻🇳 เวียดนาม', tesseract: 'vie', apiCode: 'vi' },
+  fr: { label: '🇫🇷 ฝรั่งเศส', tesseract: 'fra', apiCode: 'fr' },
+  de: { label: '🇩🇪 เยอรมัน', tesseract: 'deu', apiCode: 'de' },
   cn: { label: '🇨🇳 จีน', tesseract: 'chi_sim', apiCode: 'zh-CN' },
   ru: { label: '🇷🇺 รัสเซีย', tesseract: 'rus', apiCode: 'ru' }
 };
@@ -114,7 +119,7 @@ export function normalizeEnglishComicText(text, langKey = 'en') {
     // Capitalize start of string, after sentence punctuation, and after opening ¡ / ¿
     t = t.replace(/(^\s*|[.!?]\s+|[¡¿]+)([a-z\u00DF-\u00F6\u00F8-\u00FF])/g, (_, p, c) => p + c.toUpperCase());
     // Capitalize English standalone "i" and contractions "i'm", "i'll", "i've", "i'd"
-    if (langKey !== 'es') {
+    if (langKey === 'en') {
       t = t.replace(/\bi(?=('m|'ll|'ve|'d|\b))/g, 'I');
     }
   }
@@ -205,7 +210,7 @@ export const SLANG_MAP = {
   '어': 'เอ๊ะ',
   '어?': 'เอ๊ะ?',
   '응': 'อืม',
-  '네': 'ครับ',
+  '네': 'ได้เลย',
   '뭐?': 'อะไรนะ?',
   '왜?': 'ทำไมเหรอ?',
   '헉': 'เฮือก!',
@@ -221,7 +226,7 @@ export const SLANG_MAP = {
   '긁적': 'เกาหัว',
   '힐끔': 'ชำเลือง',
   '힐끔..': 'ชำเลือง...',
-  '누나, 일어났어?': 'พี่ครับ ตื่นแล้วเหรอ?',
+  '누나, 일어났어?': 'พี่ ตื่นแล้วเหรอ?',
   '두근': 'ตึกตัก',
   '두큰': 'ตึกตัก',
   '스윽': 'ฟุ่บ',
@@ -394,13 +399,12 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
   });
 }
 
-export function maleizeThai(text, speakerGender = 'auto', original = '') {
-  if (!text || speakerGender === 'female') return text || '';
-  // Auto mode: respect clear female-speaker cues in the source (오빠/언니, あたし/わよ/かしら).
-  if (speakerGender === 'auto' && /오빠|언니|あたし|わよ|かしら|だわ/.test(String(original))) return text;
+// Apply only to a positively identified speaker, never to an entire page.
+export function maleizeThai(text, speakerGender = 'auto') {
+  if (!text || speakerGender !== 'male') return text || '';
   return String(text)
-    .replace(/นะ(ค่ะ|คะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
-    .replace(/(ค่ะ|คะ|ค่า)(?![ก-ฺเ-๎])/g, 'ครับ')
+    .replace(/นะ(ค่ะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
+    .replace(/(ค่ะ|คะ)(?![ก-ฺเ-๎])/g, 'ครับ')
     .replace(/ดิฉัน/g, 'ผม');
 }
 
@@ -416,6 +420,10 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
     if (tone === 'natural' && !isLlmOutput) {
       t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')
+        .replace(/คุณกำลังทำอะไรอยู่ที่นี่/g, 'มาทำอะไรที่นี่')
+        .replace(/ฉันไม่สามารถเชื่อมันได้เลย/g, 'ไม่อยากจะเชื่อเลย')
+        .replace(/คุณไม่จำเป็นต้องกังวลเกี่ยวกับฉัน/g, 'ไม่ต้องห่วงฉันหรอก')
+        .replace(/ฉันมีความรู้สึกไม่ดีเกี่ยวกับเรื่องนี้/g, 'สังหรณ์ใจไม่ดีเลย')
         .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้น')
         .replace(/ฉันคิดว่าบางที/g, 'บางที')
         .replace(/โปรดรอสักครู่/g, 'รอสักครู่นะ');
@@ -430,7 +438,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     t = t.replace(pattern, replacement);
   }
 
-  if (tone !== 'polite') {
+  if (tone !== 'polite' && !/(?:ครับ|ค่ะ|คะ|ขอรับ)(?=$|[!?… .])/.test(t)) {
     for (const [pattern, replacement] of CASUAL_SPOKEN_RULES) {
       t = t.replace(pattern, replacement);
     }
@@ -448,12 +456,10 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   // Tone-specific natural pronouns & particles
   if (tone === 'shonen') {
     t = t.replace(/กระผม/g, 'ฉัน');
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'แก', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
     t = replaceStandaloneThaiPronoun(t, 'ผม', 'ฉัน', PHOM_BLOCKED_PREFIXES, []);
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ทำไมคุณถึง/g, 'ทำไมแกถึง')
-      .replace(/ฉันจะฆ่าแก/g, 'ฉันจะเชือดแกทิ้งซะ!');
+      .replace(/ทำไมคุณถึง/g, 'ทำไมถึง');
   } else if (tone === 'natural') {
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
@@ -478,7 +484,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/อะไรกัน/g, 'อะไรวะเนี่ย')
+      .replace(/อะไรกัน/g, 'อะไรเนี่ย')
       .replace(/จริงเหรอ/g, 'เอาจริงดิ');
   } else if (tone === 'seinen') {
     t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
@@ -486,7 +492,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   } else if (tone === 'polite') {
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ข้าพเจ้า/g, 'ผม')
+      .replace(/ข้าพเจ้า/g, 'ฉัน')
       .replace(/กรุณาหยุด/g, 'รบกวนหยุดก่อนนะ')
       .replace(/รอสักครู่/g, 'รอสักครู่นะ')
       .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้นเหรอ')

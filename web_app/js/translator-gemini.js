@@ -7,6 +7,7 @@
  * - Single-region crop re-translation
  */
 
+import { languageGuide } from './language-review.js';
 import { roles, voiceNotes } from './scene-language.js';
 import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
 import { fetchJsonWithTimeout } from './translation-reliability.js';
@@ -17,12 +18,7 @@ const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models
 function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glossary = [], memory = '', prevContext = [], voices = [], corrected = '', isRegion = false }) {
   const toneInfo = TONE_PRESETS[tone] || TONE_PRESETS.natural;
   const langLabel = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).label;
-  const genderRule = speakerGender === 'male'
-    ? 'Speaker Gender LOCKED MALE: use natural male/plain Thai, NEVER use female endings ("ค่ะ/คะ/ขา/หนู").'
-    : speakerGender === 'female'
-      ? 'Speaker Gender LOCKED FEMALE: use natural female/casual Thai as fitting the scene.'
-      : 'Speaker Gender AUTO: honor source cues strictly; never blindly default to "ค่ะ/คะ/หนู" on male or neutral speakers.';
-
+  const genderRule = languageGuide(sourceLang, speakerGender);
   let glossaryText = '';
   if (glossary && glossary.length > 0) {
     const pairs = glossary
@@ -47,7 +43,7 @@ Infer the speaker and listener for each line. Match their age, voice, pronouns a
 Use the preceding lines only to resolve speakers, pronouns and repeated names. Translate only text visible in this image. Preserve hesitations, politeness and uncertainty. Read the Thai reply together with the preceding line before finalizing it.
 Preceding dialogue: ${JSON.stringify(prevContext.slice(-8))}
 Read the entire panel before translating individual lines. Infer question/answer pairs, irony and who addresses whom from the artwork. When identities are uncertain, omit optional pronouns and gendered endings. Apply directed relationship notes only to the identified pair: ${JSON.stringify(voiceNotes(voices))}.
-Distinguish speech, inner thoughts, narration, signs and sound effects. Pick sounds for the depicted action. Check negation, nearly vs actually, not yet, quantities, and the agent and recipient of each action against the source.
+Distinguish speech, inner thoughts, narration, signs and sound effects. Read faces, posture, motion lines and adjacent panels for emotion and SFX. For ドン distinguish door slam ปัง! from heavy drop ตึง!; 하아 can be เฮ้อ... (sigh) or แฮ่ก... (panting). Preserve pauses and emphasis. Leave mood blank when uncertain. Check negation, nearly vs actually, not yet, quantities, and the agent and recipient of each action against the source.
 ${corrected ? 'The reader corrected this single region. Translate this transcription exactly as source: ' + JSON.stringify(corrected) : ''}
 Coordinate & Grouping Rules:
 1. Return bounding boxes in normalized 0..1000 integer coordinates: ymin, xmin, ymax, xmax.
@@ -60,7 +56,7 @@ Coordinate & Grouping Rules:
 8. If a text region is illegible set unreadableText to true and list its tight coordinates and any legible original characters in unreadableRegions. Never guess the missing letters. Set noReadableText to true only if the image has no story text.
 
 Respond strictly as JSON:
-{"bubbles":[{"ymin":0,"xmin":0,"ymax":100,"xmax":100,"original":"source text","thai":"natural Thai translation","role":"speech|thought|narration|sign|sfx","speaker":"empty string unless identified","listener":"empty string unless identified","shape":"ellipse","bgColor":"#ffffff","textColor":"#111111"}],"watermarks":[],"unreadableText":false,"unreadableRegions":[],"noReadableText":false}`;
+{"bubbles":[{"ymin":0,"xmin":0,"ymax":100,"xmax":100,"original":"source text","thai":"natural Thai translation","mood":"brief Thai mood or action if visible","role":"speech|thought|narration|sign|sfx","speaker":"empty string unless identified","listener":"empty string unless identified","shape":"ellipse","bgColor":"#ffffff","textColor":"#111111"}],"watermarks":[],"unreadableText":false,"unreadableRegions":[],"noReadableText":false}`;
 }
 
 async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
@@ -132,6 +128,7 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
       original: String(b.original || '').trim(),
       thai: String(b.thai || b.text || '').trim(),
       role: Object.hasOwn(roles, b.role) ? b.role : 'auto',
+      mood: typeof b.mood === 'string' ? b.mood.trim().slice(0, 60) : '',
       speaker: typeof b.speaker === 'string' ? b.speaker.trim().slice(0, 60) : '',
       listener: typeof b.listener === 'string' ? b.listener.trim().slice(0, 60) : '',
       shape: ['ellipse', 'rounded', 'rect', 'transparent'].includes(b.shape) ? b.shape : 'ellipse',
@@ -211,7 +208,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     if (y + h >= imgH) break;
   }
 
-  const version = JSON.stringify(['gemini-strip', imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
+  const version = JSON.stringify(['gemini-strip-v2', options.memory, options.voices, imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
   const prior = options.resume?.version === version ? options.resume : null;
   const allBubbles = [...(prior?.ready || [])];
   const allMarks = [...(prior?.watermarks || [])];

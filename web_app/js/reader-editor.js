@@ -1,5 +1,5 @@
 import { translateWithReview } from './chapter-queue.js';
-import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,wireReaderTools} from './reader-tools.js';
+import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
 /**
  * Hanru — Fullscreen MangaX Reader & Interactive Bubble Editor
  * Unlimited pages & unlimited chapters:
@@ -51,6 +51,7 @@ import {
 } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
+import { alternatives } from './language-review.js';
 import { applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
@@ -748,7 +749,7 @@ export function createReaderEditor({
 
   async function syncModalFromSettings() {
     const s = getSettings();
-    if (modalLangFromSelect) modalLangFromSelect.value = s.sourceLang || 'auto';
+    if (modalLangFromSelect) modalLangFromSelect.value = state.series?.sourceLang || s.sourceLang || 'auto';
     if (modalEngineSelect) {
       if (s.engine === 'gemini') modalEngineSelect.value = 'gemini';
       else if (s.ocrEngine === 'tesseract') modalEngineSelect.value = 'tesseract';
@@ -2185,8 +2186,9 @@ export function createReaderEditor({
       }
       if (!result.bubbles?.length && !result.draft) throw Error('ไม่พบข้อความ คงคำแปลเดิมไว้');
       if (settings.learnEdits) for(const bubble of result.bubbles || []) {
-        const learned=series.corrections?.find(c=>c.source===bubble.original?.trim());
-        if(learned) bubble.thai=learned.target;
+        const learned=matchingCorrection(series, bubble, voices, common.tone);
+        if (learned && !glossary.some(g => bubble.original.includes(g.source) && !learned.target.includes(g.target))
+          && !meaningChecks(bubble.original, learned.target).length) bubble.thai = learned.target;
       }
       const pageWatermarks = Array.isArray(result.watermarks) ? result.watermarks : (page.watermarks || []);
       if (result.draft?.missing?.length) {
@@ -2488,7 +2490,7 @@ export function createReaderEditor({
     }
     history.reset(state.editingBubbles);
     state.selectedBubbleId = selectedId || state.editingBubbles[0]?.id || null;
-    state.voices = await getVoicePairs(state.series.id);
+    [state.voices, state.editorTerms] = await Promise.all([getVoicePairs(state.series.id), getGlossary(state.series.id)]);
     state.regionScanMode = false;
     document.getElementById('btnEdRegionScan').classList.remove('accent');
 
@@ -2626,6 +2628,7 @@ export function createReaderEditor({
     edRole.value = b.role || 'auto';
     edSpeaker.value = b.speaker || '';
     edListener.value = b.listener || '';
+    edMood.value = b.mood || '';
     const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
     if (edRegister.dataset.pair !== pairKey) {
       edRegister.value = state.voices.find(p => p.speaker === b.speaker && p.listener === b.listener)?.register || '';
@@ -3384,15 +3387,20 @@ export function createReaderEditor({
   settingsModalBackdrop?.addEventListener('click', closeSettingsModal);
   btnCloseSettingsModal?.addEventListener('click', closeSettingsModal);
 
-  modalLangFromSelect?.addEventListener('change', () => {
-    saveSettings({ sourceLang: modalLangFromSelect.value });
+  async function setReaderLanguage(sourceLang) {
+    saveSettings({ sourceLang });
+    if (state.series) {
+      const series = state.series;
+      const saved = await saveSeries({ ...series, sourceLang });
+      if (state.series === series) state.series = saved;
+    }
     onSettingsChanged?.();
-  });
+  }
+  modalLangFromSelect?.addEventListener('change', () => setReaderLanguage(modalLangFromSelect.value));
 
   btnModalLangSwap?.addEventListener('click', () => {
-    saveSettings({ sourceLang: 'auto' });
+    setReaderLanguage('auto');
     if (modalLangFromSelect) modalLangFromSelect.value = 'auto';
-    onSettingsChanged?.();
     showToast('ตั้งค่าตรวจจับภาษาต้นฉบับอัตโนมัติ → ไทย');
   });
 
@@ -3526,7 +3534,7 @@ export function createReaderEditor({
     await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
     await rememberSpokenExamples(state.series.id, page.bubbles);
     if (getSettings().learnEdits) {
-      state.series = await saveSeries({...state.series,corrections:learnCorrections(state.series,oldBubbles,page.bubbles)});
+      state.series = await saveSeries({...state.series,corrections:learnCorrections(state.series,oldBubbles,page.bubbles,state.voices,getActiveTone())});
     }
     await saveReadingProgress();
     edOverlay.classList.remove('open');
@@ -3665,12 +3673,30 @@ export function createReaderEditor({
   };
   const edRole = document.getElementById('edRole');
   const edSpeaker = document.getElementById('edSpeaker');
+  const edMood = document.getElementById('edMood');
   const edListener = document.getElementById('edListener');
   const edRegister = document.getElementById('edRegister');
   for (const [value, label] of Object.entries(roles)) edRole.add(new Option(label, value));
   const selectedBubble = () => state.editingBubbles.find(b => b.id === state.selectedBubbleId);
   function updateMeaning(b) {
     const hints = meaningChecks(b.original, b.thai);
+    for (const g of state.editorTerms || []) {
+      if (b.original?.includes(g.source) && !b.thai?.includes(g.target)) hints.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
+    }
+    const choices = document.getElementById('edAlternatives');
+    choices.replaceChildren();
+    for (const text of alternatives(b, state.editorTerms)) {
+      const button = document.createElement('button');
+      button.className = 'mini-btn';
+      button.type = 'button';
+      button.textContent = 'ลองใช้ “' + text + '”';
+      button.onclick = () => {
+        if (selectedBubble() !== b) return;
+        edText.value = text;
+        edText.dispatchEvent(new Event('input'));
+      };
+      choices.append(button);
+    }
     document.getElementById('edMeaning').textContent = hints.length ? 'ลองเทียบต้นฉบับอีกครั้ง · ' + hints.join(' · ') : '';
   }
   edOriginalText.oninput = () => {
@@ -3678,7 +3704,7 @@ export function createReaderEditor({
     if (b) { b.original = edOriginalText.value; updateMeaning(b); }
   };
   edRole.onchange = () => { if (selectedBubble()) selectedBubble().role = edRole.value; };
-  for (const [field, key] of [[edSpeaker, 'speaker'], [edListener, 'listener']]) {
+  for (const [field, key] of [[edSpeaker, 'speaker'], [edListener, 'listener'], [edMood, 'mood']]) {
     field.onchange = () => {
       if (selectedBubble()) { selectedBubble()[key] = field.value.trim(); syncInspector(); }
     };
@@ -3706,7 +3732,7 @@ export function createReaderEditor({
     context.push(sceneLine(b));
     const options = { sourceLang: inferLangFromUrl(state.chapter.sourceUrl || '', state.series.sourceLang || settings.sourceLang, state.series.title),
       tone: getActiveTone(), speakerGender: state.series.speakerGender || settings.speakerGender, prevContext: context,
-      voices: pair, corrected: source, apiKey: settings.geminiApiKey, model: settings.geminiModel || 'gemini-2.5-flash' };
+      voices: pair, memory: storyMemory(state.series, settings.learnEdits), corrected: source, apiKey: settings.geminiApiKey, model: settings.geminiModel || 'gemini-2.5-flash' };
     button.disabled = true;
     try {
       options.glossary = await getGlossary(state.series.id);
@@ -3717,7 +3743,7 @@ export function createReaderEditor({
       } else {
         const { translateSingleClient } = await import('./translator-offline.js');
         thai = await translateSingleClient(source, options.sourceLang, options.tone, options.glossary,
-          settings.workerUrl, context, { force: true, speakerGender: options.speakerGender });
+          settings.workerUrl, context, { force: true, speakerGender: options.speakerGender, memory: options.memory });
       }
       if (selectedBubble() !== b || source !== b.original || previousThai !== b.thai || !edOverlay.classList.contains('open')) return;
       if (!isValidTranslatedBubble({ original: source, thai })) return showToast('ยังแปลข้อความนี้ไม่ได้ ลองอีกครั้งหรือพิมพ์คำแปลเอง');
@@ -3774,12 +3800,14 @@ export function createReaderEditor({
     try {
       await saveGlossaryEntry({ seriesId, source: src, target: tgt });
       const count = await applyNameToSeries(seriesId, src, tgt);
+      const terms = await getGlossary(seriesId);
       if (state.series?.id !== seriesId) return;
       for (const page of state.pages) {
         for (const bubble of [...(page.bubbles || []), ...(page.translationDraft?.ready || [])]) {
           if (applySavedName(bubble, src, tgt)) page.updatedAt = Date.now();
         }
       }
+      state.editorTerms = terms;
       for (const bubble of state.editingBubbles) applySavedName(bubble, src, tgt);
       await repaintEditor();
       repaintVisibleTranslatedPages();
