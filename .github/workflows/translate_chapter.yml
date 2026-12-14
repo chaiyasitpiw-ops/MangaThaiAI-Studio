@@ -35,7 +35,7 @@ jobs:
         if: steps.previous.outputs.result == 'false'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-rus
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-rus tesseract-ocr-spa tesseract-ocr-por tesseract-ocr-ind tesseract-ocr-vie tesseract-ocr-fra tesseract-ocr-deu
           pip install -q pytesseract pillow requests
       - name: Translate
         if: steps.previous.outputs.result == 'false'
