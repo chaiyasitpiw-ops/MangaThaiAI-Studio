@@ -1,0 +1,87 @@
+// Deterministic latency fixture. Run against web_app on port 4189.
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { readFile } = require('node:fs/promises');
+const path = require('node:path');
+
+async function main() {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH, args:['--no-sandbox']});
+  try {
+    const page = await browser.newPage({serviceWorkers:'block'});
+    await page.route('**/js/*.js', async route => {
+      const file = path.basename(route.request().url());
+      if (file === 'app.js') return route.fulfill({contentType:'text/javascript',body:''});
+      if (file === 'ocr-dispatch.js') return route.fulfill({contentType:'text/javascript',body:`
+        export async function scanPage(img) {
+          const n = img.naturalWidth - 200;
+          const stats = window.stats;
+          stats.scans.push(n);
+          stats.maxOCR = Math.max(stats.maxOCR, ++stats.ocr);
+          if (stats.requests) stats.overlaps++;
+          await new Promise(resolve => setTimeout(resolve, 90));
+          stats.ocr--;
+          return {regions:[{id:'b'+n,xmin:10,xmax:400,ymin:10,ymax:200,confidence:0.96,original:'Read this sentence '+n}]};
+        }
+      `});
+      if (process.env.BENCH_ROOT) {
+        const body = await readFile(path.join(process.env.BENCH_ROOT,'js',file));
+        return route.fulfill({contentType:'text/javascript',body});
+      }
+      return route.continue();
+    });
+    await page.route('https://**', route => route.abort());
+    await page.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
+    await page.evaluate(async () => {
+      window.db = await import('./js/db.js');
+      const {createReaderEditor} = await import('./js/reader-editor.js');
+      window.reader = createReaderEditor({showToast:console.log});
+      window.series = await db.saveSeries({id:'speed',title:'Fixture',sourceLang:'en'});
+      const realFetch = window.fetch;
+      window.fetch = async (url, init) => {
+        if (url !== location.origin + '/translate') return realFetch(url,init);
+        const input = JSON.parse(init.body);
+        const n = Number(input.items[0].split(' ').at(-1));
+        stats.calls.push(n);
+        stats.maxRequests = Math.max(stats.maxRequests, ++stats.requests);
+        await new Promise(resolve => setTimeout(resolve, 110));
+        stats.requests--;
+        return Response.json({model:'fixture',translations:['ข้อความที่ '+n]});
+      };
+    });
+    for (const economy of [false,true]) {
+      await page.evaluate(async economy => {
+        db.saveSettings({workerUrl:location.origin,engine:'offline',sourceLang:'en',autoTranslateAhead:false,readingMode:'manga_ltr',economy});
+        window.stats={calls:[],scans:[],requests:0,ocr:0,maxRequests:0,maxOCR:0,overlaps:0};
+        const id = economy ? 'low' : 'normal';
+        const chapter = await db.saveChapter({id,seriesId:series.id,title:id,pageCount:8});
+        for (let i=0;i<8;i++) {
+          const canvas = document.createElement('canvas');
+          canvas.width=200+i+(economy?10:0);
+          canvas.height=300;
+          canvas.getContext('2d').fillRect(0,0,100,100);
+          await db.savePage({id:id+i,index:i,chapterId:id,imageBlob:await new Promise(r=>canvas.toBlob(r))});
+        }
+        await reader.openChapter(series,chapter);
+        stats.start=performance.now();
+        document.querySelector('#btnReaderTranslateAll').click();
+      }, economy);
+      await page.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('8/8') && stats.calls.length===8);
+      const result = await page.evaluate(async economy => {
+        const elapsed = Math.round(performance.now()-stats.start);
+        const pages = await db.getPagesByChapter(economy?'low':'normal');
+        return {...stats,elapsed,translations:pages.map(p=>p.translated && p.bubbles[0].thai)};
+      },economy);
+      console.log({economy,ms:result.elapsed,overlaps:result.overlaps});
+      const order = Array.from({length:8},(_,i)=>i+(economy?10:0));
+      assert.deepEqual(result.scans,order);
+      assert.deepEqual(result.calls,order);
+      assert.deepEqual(result.translations,order.map(n=>'ข้อความที่ '+n));
+      assert.equal(result.maxRequests,1);
+      assert.equal(result.maxOCR,1);
+      if (economy) assert.equal(result.overlaps,0);
+      else if (!process.env.BENCH_ROOT) assert.ok(result.overlaps>0);
+      await page.click('#btnReaderClose');
+    }
+  } finally { await browser.close(); }
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

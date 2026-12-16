@@ -1974,6 +1974,42 @@ function buildSmartSlices(img) {
 
 const yieldToMain = () => new Promise((r) => setTimeout(r, 0));
 
+export function normalizePageGroups(pageGroups, imgW, imgH) {
+  return pageGroups
+    // Measure noise in pixels. A 30px line is only 1.5 normalized units on a 20,000px strip.
+    .filter(g => g.y1 - g.y0 >= 4)
+    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
+    .map((g, idx) => ({
+      id: `px_${idx}`,
+      xmin: Math.max(0, Math.min(995, Math.round((g.x0 / imgW) * 1000))),
+      ymin: Math.max(0, Math.min(1000, g.y0 * 1000 / imgH)),
+      xmax: Math.max(5, Math.min(1000, Math.round((g.x1 / imgW) * 1000))),
+      ymax: Math.max(0, Math.min(1000, g.y1 * 1000 / imgH)),
+      original: g.text,
+      confidence: g.confidence,
+      kind: g.shape === 'rounded' ? 'narration' : g.shape === 'transparent' && g.text.length <= 8 ? 'sfx' : 'dialogue',
+      shape: g.shape,
+      bgColor: g.bgColor,
+      textColor: g.textColor,
+      ...(Array.isArray(g.eraseLines) && g.eraseLines.length ? {
+        eraseLines: g.eraseLines.map((el) => ({
+          xmin: Math.max(0, Math.min(998, Math.round(((el.x0 / imgW) * 1000) * 10) / 10)),
+          ymin: Math.max(0, Math.min(998, Math.round(((el.y0 / imgH) * 1000) * 10) / 10)),
+          xmax: Math.max(2, Math.min(1000, Math.round(((el.x1 / imgW) * 1000) * 10) / 10)),
+          ymax: Math.max(2, Math.min(1000, Math.round(((el.y1 / imgH) * 1000) * 10) / 10))
+        }))
+      } : {}),
+      ...(Math.abs(g.angleDeg || 0) >= 4 && g.obbW > 0 && g.obbH > 0 ? {
+        angleDeg: g.angleDeg,
+        cx: Math.round(((g.cx / imgW) * 1000) * 10) / 10,
+        cy: Math.round(((g.cy / imgH) * 1000) * 10) / 10,
+        obbW: Math.round(((g.obbW / imgW) * 1000) * 10) / 10,
+        obbH: Math.round(((g.obbH / imgH) * 1000) * 10) / 10
+      } : {})
+    }))
+    .filter((b) => b.ymax > b.ymin && b.xmax > b.xmin + 3);
+}
+
 /**
  * Full-page on-device PaddleOCR recognition + MangaX line-to-bubble grouping.
  * Returns normalized 0..1000 regions ready for contextual page-batch translation.
@@ -2154,37 +2190,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
     }
   }
 
-  const normalized = pageGroups
-    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
-    .map((g, idx) => ({
-      id: `px_${idx}`,
-      xmin: Math.max(0, Math.min(995, Math.round((g.x0 / imgW) * 1000))),
-      ymin: Math.max(0, Math.min(995, Math.round((g.y0 / imgH) * 1000))),
-      xmax: Math.max(5, Math.min(1000, Math.round((g.x1 / imgW) * 1000))),
-      ymax: Math.max(5, Math.min(1000, Math.round((g.y1 / imgH) * 1000))),
-      original: g.text,
-      confidence: g.confidence,
-      kind: g.shape === 'rounded' ? 'narration' : g.shape === 'transparent' && g.text.length <= 8 ? 'sfx' : 'dialogue',
-      shape: g.shape,
-      bgColor: g.bgColor,
-      textColor: g.textColor,
-      ...(Array.isArray(g.eraseLines) && g.eraseLines.length ? {
-        eraseLines: g.eraseLines.map((el) => ({
-          xmin: Math.max(0, Math.min(998, Math.round(((el.x0 / imgW) * 1000) * 10) / 10)),
-          ymin: Math.max(0, Math.min(998, Math.round(((el.y0 / imgH) * 1000) * 10) / 10)),
-          xmax: Math.max(2, Math.min(1000, Math.round(((el.x1 / imgW) * 1000) * 10) / 10)),
-          ymax: Math.max(2, Math.min(1000, Math.round(((el.y1 / imgH) * 1000) * 10) / 10))
-        }))
-      } : {}),
-      ...(Math.abs(g.angleDeg || 0) >= 4 && g.obbW > 0 && g.obbH > 0 ? {
-        angleDeg: g.angleDeg,
-        cx: Math.round(((g.cx / imgW) * 1000) * 10) / 10,
-        cy: Math.round(((g.cy / imgH) * 1000) * 10) / 10,
-        obbW: Math.round(((g.obbW / imgW) * 1000) * 10) / 10,
-        obbH: Math.round(((g.obbH / imgH) * 1000) * 10) / 10
-      } : {})
-    }))
-    .filter((b) => b.ymax > b.ymin + 3 && b.xmax > b.xmin + 3);
+  const normalized = normalizePageGroups(pageGroups, imgW, imgH);
 
   const watermarks = pageWatermarks
     .map((wm) => ({

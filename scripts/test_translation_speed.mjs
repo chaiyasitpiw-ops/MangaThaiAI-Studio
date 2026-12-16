@@ -8,6 +8,7 @@ import {
   splitTranslationBatches,
   retryableTranslationError,
   isValidTranslatedBubble,
+  isCompleteImageTranslation,
   getChapterTranslationStatus,
   getSeriesTranslationSummary,
   buildLibraryArchiveSnapshot,
@@ -16,7 +17,8 @@ import {
   formatMissingPagesTh
 } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
-import { filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
+import { mergeOcrReview } from '../web_app/js/chapter-queue.js';
+import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
@@ -27,6 +29,35 @@ import {
   resetImageHostRoutes
 } from '../web_app/js/url-fetcher.js';
 import worker from '../cloudflare_worker/worker.js';
+
+{
+  const [caption] = normalizePageGroups([
+    { x0: 50, x1: 150, y0: 19960, y1: 19990, text: 'Wait!' },
+    { x0: 50, x1: 150, y0: 200, y1: 201, text: 'noise' }
+  ], 1000, 20000);
+  assert.equal(caption.ymin, 998);
+  assert.equal(caption.ymax, 999.5);
+
+  const original = { ...caption, id: 'first', thai: 'รอ', confidence: 0.61 };
+  const extra = { ...original, ymin: 450, ymax: 500, original: 'Go!', thai: 'ไปเลย', confidence: 0.92 };
+  const primary = { bubbles: [original], resumeVersion: 'primary', watermarks: [{...extra, ymin: 60, ymax: 70}] };
+  mergeOcrReview(primary, {
+    bubbles: [
+      {...original, confidence: 0.91, thai: 'รอก่อน'},
+      extra, {...extra, ymin: 470}, {...extra, ymin: 60, ymax: 70},
+      {...extra, ymin: 120, ymax: 140, confidence: 0.55}
+    ],
+    draft: {missing: [{...extra, ymin: 650, ymax: 680, original: 'Stop!', thai: ''}]}
+  });
+  assert.deepEqual(primary.bubbles.map(b => b.thai), ['ไปเลย', 'รอก่อน']);
+  assert.equal(primary.draft.missing.length, 1);
+  assert.equal(primary.draft.version, 'primary');
+  assert.equal(new Set([...primary.bubbles, ...primary.draft.missing].map(b => b.id)).size, 3);
+  assert.equal(isCompleteImageTranslation(primary), false);
+  assert.equal(isCompleteImageTranslation({bubbles: []}), false);
+  assert.equal(isCompleteImageTranslation({bubbles: [extra, {...extra, thai:'Go!'}]}), false);
+  assert.equal(isCompleteImageTranslation({bubbles: primary.bubbles}), true);
+}
 
 for (const empty of ['EMPTY', '*no text*', '**Empty**', '"No visible text in the image."', '```text\nEMPTY\n```']) {
   assert.equal(isEmptyOcrText(empty), true, empty);

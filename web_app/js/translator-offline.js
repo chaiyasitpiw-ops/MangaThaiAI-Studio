@@ -848,7 +848,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    return `ocr_v6_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    return `ocr_v7_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
   } finally {
@@ -1004,6 +1004,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
 
   await meta.checkpoint?.(results);
   if (!pendingTexts.length) return results;
+  meta.prepareNext?.();
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
@@ -1085,7 +1086,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   // 2. Client-side Google GTX batch fallback -> per-item fallback
   const fallback = [];
   const remTexts = remainingAfterAi.map((g) => g.text);
-  await mapLimited(splitTranslationBatches(remTexts), 1, async (group) => {
+  await mapLimited(splitTranslationBatches(remTexts), meta.economy ? 1 : 2, async (group) => {
     if (group.length === 1) {
       fallback.push(remainingAfterAi[group[0].index]);
       return;
@@ -1126,6 +1127,31 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
  * Translate a manga/webtoon page using On-Device Neural OCR (PaddleOCR ONNX) + Whole-Page Contextual Thai.
  */
 let ocrChain = Promise.resolve();
+
+// One Paddle worker handles both foreground and speculative scans. Never let a
+// second call replace its message handler. Only reuse work for the same image.
+let scanQueue = Promise.resolve();
+const prepared = new WeakMap();
+
+function scanInOrder(img, options) {
+  const work = scanQueue.then(() => scanPage(img, options));
+  scanQueue = work.catch(() => {});
+  return work;
+}
+
+async function prepareNextImage(nextImage, langKey, workerUrl) {
+  const img = await nextImage();
+  if (!img || prepared.has(img)) return;
+  const key = computeImageHashKey(img, img.naturalWidth, img.naturalHeight, langKey, 'paddle');
+  const work = (async () => {
+    const cached = key && await getOcrCache(key);
+    if (cached?.regions?.length || cached?.watermarks?.length) return cached;
+    return scanInOrder(img, { langKey, workerUrl });
+  })();
+  prepared.set(img, {langKey, workerUrl, work});
+  // A speculative failure leaves the normal page retry policy in control.
+  try { await work; } catch { prepared.delete(img); }
+}
 export function translatePageOffline(srcOrBlob, options = {}) {
   // Keep normal page work serialized. An expired attempt must not hold later retries in this lane.
   const signal = options.signal;
@@ -1179,12 +1205,15 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     speakerGender: speakerGender || 'auto'
   };
 
-  const img = await loadImageElement(srcOrBlob);
+  const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
+  if (options.nextImage && !meta.economy && ocrEngine === 'paddle' && !options.allowFallbackOcr && !force) {
+    meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase).catch(() => {});
+  }
   const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
@@ -1203,7 +1232,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
-  if (!force && !options.allowFallbackOcr && imageHashKey) {
+  const ahead = prepared.get(img);
+  prepared.delete(img);
+  const reuse = !force && !options.allowFallbackOcr && ocrEngine === 'paddle'
+    && ahead?.langKey === langKey && ahead.workerUrl === cloudBase;
+  if (!reuse && !force && !options.allowFallbackOcr && imageHashKey) {
     const cachedOcr = await getOcrCache(imageHashKey);
     const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
     const cachedWatermarks = Array.isArray(cachedOcr?.watermarks) ? cachedOcr.watermarks : [];
@@ -1223,7 +1256,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   let paddleFailed = Boolean(options.allowFallbackOcr && ocrEngine !== 'tesseract');
   if (ocrEngine !== 'tesseract' && !paddleFailed) {
     try {
-      const paddleRes = await scanPage(img, { langKey, workerUrl: cloudBase, onProgress });
+      if (reuse) onProgress?.('กำลังอ่านข้อความที่เตรียมไว้...');
+      const scanned = reuse && await ahead.work.catch(() => null);
+      const paddleRes = scanned || await scanInOrder(img, { langKey, workerUrl: cloudBase, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
       const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
       if (imageHashKey && (regions.length || watermarks.length)) {
@@ -1408,7 +1443,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         if (hits.some(hit => hit && cx >= hit.reg.x0 && cx <= hit.reg.x1 &&
             cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
         const text = cleanAndValidateOcrText(line.text);
-        if (text) hits.push({reg: {x0, x1, fullY0, fullY1, shape: 'transparent'}, text, thai: ''});
+        if (text) hits.push({reg: {x0, x1, fullY0, fullY1, shape: 'transparent'}, confidence: line.confidence / 100, text, thai: ''});
       }
     }
   } finally {
@@ -1427,9 +1462,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     confidence,
     id: `sb_${i}`,
     xmin: Math.round(reg.x0 / imgW * 1000),
-    ymin: Math.round(reg.fullY0 / imgH * 1000),
+    ymin: reg.fullY0 / imgH * 1000,
     xmax: Math.round(reg.x1 / imgW * 1000),
-    ymax: Math.round(reg.fullY1 / imgH * 1000),
+    ymax: reg.fullY1 / imgH * 1000,
     original: text,
     thai,
     shape: reg.shape,
@@ -1504,6 +1539,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   ];
   return {
     bubbles: ready,
+    resumeVersion: version,
     watermarks: safeWatermarks,
     width: imgW,
     height: imgH,

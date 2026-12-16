@@ -1128,7 +1128,7 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     eraseWatermarks = true,
     maxPixels = (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ? 12_000_000 : 24_000_000
   } = options;
-  const img = await loadImageElement(srcOrBlob);
+  const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const srcW = Math.max(1, img.naturalWidth);
   const srcH = Math.max(1, img.naturalHeight);
   const totalPx = srcW * srcH;

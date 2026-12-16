@@ -155,7 +155,7 @@ const readerEditor = createReaderEditor({
   onOpenTabsSwitcher: () => {
     browserTabs?.openTabsSwitcher();
   },
-  onStepBrowserNextImage: (tabId, dir) => browserTabs?.stepTabNextImage(tabId, dir),
+  onStepBrowserNextImage: (tabId, dir, seen) => browserTabs?.stepTabNextImage(tabId, dir, seen),
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
 

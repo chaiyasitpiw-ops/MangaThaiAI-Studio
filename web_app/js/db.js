@@ -5,7 +5,7 @@
  */
 
 import { allowedTone, globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
-import { CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
+import { CURRENT_OCR_VERSION, isCompleteImageTranslation } from './translation-reliability.js';
 import { applySavedName, meaningChecks } from './scene-language.js';
 
 const DB_NAME = 'MangaThaiX_DB';
@@ -350,9 +350,10 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed) {
           if (!inShelf(owner)) return tr.abort();
           if (page.translated || page.bubbles?.length) return;
           const { bubbles, watermarks, width, height, draft } = result;
-          const translated = Array.isArray(bubbles) && bubbles.every(isValidTranslatedBubble) && !draft?.missing?.length;
+          const translated = isCompleteImageTranslation(result);
+          const reviewEmpty = !bubbles?.length && !draft;
           pages.put(pageRecord({ ...page, bubbles, watermarks, width, height, engineUsed,
-            translated, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
+            translated, reviewEmpty, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
           if (translated) chapter.translatedCount = (chapter.translatedCount || 0) + 1;
           chapters.put(chapterRecord(chapter));
           series.put(seriesRecord({ ...owner, lastChapterId: chapter.id, lastReadAt: Date.now() }));

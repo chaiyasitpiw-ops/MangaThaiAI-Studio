@@ -354,7 +354,9 @@ export function createReaderEditor({
   function needsTranslation(p) {
     if (!p) return false;
     if (!p.translated) return true;
-    return (p.bubbles?.length || 0) === 0 && (p.ocrVersion || 0) < CURRENT_OCR_VERSION;
+    // Earlier browser saves counted an empty automatic result as a completed page.
+    return !p.bubbles?.length && ((p.ocrVersion || 0) < CURRENT_OCR_VERSION
+      || p.engineUsed === 'smart_auto' || p.engineUsed === 'gemini');
   }
 
   function setDockButton(btn, ico, lbl) {
@@ -962,7 +964,7 @@ export function createReaderEditor({
           if (!confirm('ตรวจหน้า '+item.pageNumber+' แล้ว ไม่มีบทพูดใช่ไหม?')) return;
           const generation=state.readerGeneration;
           verify.disabled=true;
-          const updated={...candidate,reviewEmpty:false,translated:true,ocrVersion:CURRENT_OCR_VERSION};
+          const updated={...candidate,reviewEmpty:false,translated:true,engineUsed:'manual',ocrVersion:CURRENT_OCR_VERSION};
           try { await savePage(updated); }
           catch (err) { verify.disabled=false; return showToast(err.message); }
           if (generation!==state.readerGeneration) return;
@@ -1064,6 +1066,7 @@ export function createReaderEditor({
     priorContext = historyLines;
     for (const page of pages) {
       if (page.translated && (needsTranslation(page) || page.translationDraft?.missing?.length || (page.bubbles || []).some(b => !isValidTranslatedBubble(b)))) {
+        if (!page.bubbles?.length && !page.translationDraft) page.reviewEmpty = true;
         page.translated = false;
         await savePage(page);
       }
@@ -1388,7 +1391,7 @@ export function createReaderEditor({
           prevPageUrl = data.prevPageUrl || data.prevChapterUrl || '';
         }
       } else if (state.hasJsNextControl && state.sourceTabId && typeof onStepBrowserNextImage === 'function') {
-        const stepRes = await onStepBrowserNextImage(state.sourceTabId, 1);
+        const stepRes = await onStepBrowserNextImage(state.sourceTabId, 1, existingImageUrls);
         if (generation !== state.readerGeneration) return false;
         if (stepRes) {
           const candImgs = [
@@ -2099,7 +2102,7 @@ export function createReaderEditor({
 
   // ─── UNLIMITED TRANSLATION QUEUE (With Smart Rate-Limit Backoff) ─────────
 
-  async function translateSinglePage(idx, force = false, allowFallbackOcr = false) {
+  async function translateSinglePage(idx, force = false, allowFallbackOcr = false, nextIdx = -1) {
     const page = state.pages[idx];
     if (!page) return false;
     const generation = state.readerGeneration;
@@ -2108,7 +2111,7 @@ export function createReaderEditor({
     const translatingSet = state.translatingSet;
     if (translatingSet.has(page.id)) return false;
     if (!needsTranslation(page) && !force) return true;
-    const rescuingLegacyZero = Boolean(page.translated && !(page.bubbles?.length) && (page.ocrVersion || 0) < CURRENT_OCR_VERSION);
+    const rescuingLegacyZero = page.translated && needsTranslation(page);
 
     const settings = getSettings();
     const statusEl = document.getElementById(`pgStatus_${idx}`);
@@ -2138,7 +2141,7 @@ export function createReaderEditor({
     };
     try {
       heartbeat();
-      await Promise.race([ensurePageImage(page), stalled]);
+      const decodedImage = await Promise.race([ensurePageImage(page), stalled]);
       if (!isCurrent()) return false;
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
       const [glossary, voices] = await Promise.all([getGlossary(series.id), getVoicePairs(series.id)]);
@@ -2158,7 +2161,16 @@ export function createReaderEditor({
       };
       const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
       const prevContext = [...priorContext, ...dialogueContext(state.pages.slice(Math.max(0,idx-3),idx))].slice(-8);
+      const queueGeneration = state.queueGeneration;
+      const nextImage = async () => {
+        const next = state.pages[nextIdx];
+        const active = () => isCurrent() && state.queueGeneration === queueGeneration && state.queueRunning && !state.cancelQueue;
+        if (!active() || !needsTranslation(next) || next.translationDraft || next.reviewEmpty) return null;
+        const img = await ensurePageImage(next);
+        return active() ? img : null;
+      };
       const common = {
+        decodedImage, nextImage: nextIdx >= 0 ? nextImage : null,
         sourceLang: series?.sourceLang || settings.sourceLang,
         sourceUrl: chapter?.sourceUrl || '',
         titleHint: [series.title, chapter.title].join(' '),
@@ -2392,7 +2404,7 @@ export function createReaderEditor({
 
     let blockedIndex = -1;
     let retryable = true;
-    for (const idx of order) {
+    for (const [pos, idx] of order.entries()) {
       let fallback = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         if (!active() || state.cancelQueue || !needsTranslation(state.pages[idx])) break;
@@ -2403,7 +2415,7 @@ export function createReaderEditor({
         }
         prefetchNextPages(idx, 1);
         try {
-          await translateSinglePage(idx, false, fallback || attempt === 2);
+          await translateSinglePage(idx, false, fallback || attempt === 2, order[pos + 1]);
         } catch (err) {
           if (!active()) return;
           if (!navigator.onLine || err.code === 'NETWORK_UNAVAILABLE') rememberQueue('offline');

@@ -184,7 +184,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     throw new Error('ยังไม่ได้ใส่ Gemini API Key (ไปที่แท็บ "ตั้งค่า" เพื่อวางคีย์ฟรี หรือสลับไปใช้ Hanru Auto)');
   }
 
-  const img = await loadImageElement(srcOrBlob);
+  const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
   const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, memory: options.memory, prevContext, voices: options.voices || [], isRegion: false });

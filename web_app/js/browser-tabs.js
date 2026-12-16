@@ -3,6 +3,7 @@
  */
 
 import { adultLabel, globalScope, privateSpace } from './private-space.js';
+import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
 import { getSettings } from './db.js';
 
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
@@ -417,7 +418,7 @@ export function createBrowserTabs({
       tab.url &&
       (tab.inPageState === 'done' || tab.inPageState === 'stopped') &&
       tab.inPageUrl === tab.url &&
-      (tab.inPageDoneImages > 0 || tab.inPageTranslatedTexts > 0)
+      (tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0)
     );
   }
 
@@ -480,6 +481,12 @@ export function createBrowserTabs({
       chapterBannerText.textContent = tab.inPagePhase || `กำลังแปลในหน้านี้ ${tab.inPageDoneImages}/${tab.inPageTotalImages}...`;
       if (btnTranslateBanner) btnTranslateBanner.textContent = '⏹ หยุดแปล';
       if (btnOpenReaderBanner) btnOpenReaderBanner.style.display = 'none';
+    } else if (tab.inPagePending?.size && tab.inPageUrl === tab.url) {
+      const pending = formatMissingPagesTh([...tab.inPagePending], 5);
+      chapterBannerText.textContent = `⚠️ แปลแล้ว ${tab.inPageDoneImages}/${tab.inPageTotalImages} รูป • ${pending}`;
+      if (btnTranslateBanner) btnTranslateBanner.textContent = hasTx
+        ? (tab.inPageShowingTranslated ? '👁 ต้นฉบับ' : '✨ แปลไทย') : 'ลองอีกครั้ง';
+      if (btnOpenReaderBanner) btnOpenReaderBanner.style.display = 'inline-flex';
     } else if (hasTx) {
       const parts = [];
       if (tab.inPageDoneImages > 0) parts.push(`${tab.inPageDoneImages} รูป`);
@@ -1009,12 +1016,13 @@ export function createBrowserTabs({
       tab.inPageState = 'idle';
       tab.inPageShowingTranslated = false;
       tab.inPageTotalImages = 0;
+      tab.inPagePending = null;
       tab.inPageDoneImages = 0;
       tab.inPageTranslatedBubbles = 0;
       tab.inPageTranslatedTexts = 0;
       tab.inPagePhase = '';
       tab.inPageUrl = '';
-    } else if ((tab.inPageDoneImages || 0) > 0 || (tab.inPageTranslatedTexts || 0) > 0) {
+    } else if (tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0) {
       tab.inPageState = 'stopped';
       tab.inPageShowingTranslated = true;
       if (!tab.inPageUrl) tab.inPageUrl = tab.url || '';
@@ -1636,6 +1644,7 @@ export function createBrowserTabs({
     const rawPageLang = String(payload.lang || tab.pageLang || '').trim();
     if (rawPageLang) tab.pageLang = rawPageLang.slice(0, 24);
     tab.inPageTotalImages = images.length;
+    tab.inPagePending = new Set(images.map((_, i) => i + 1));
 
     if (!images.length && !texts.length) {
       cancelInPageTranslation(tab, { reset: true });
@@ -1659,12 +1668,12 @@ export function createBrowserTabs({
       const settings = getSettings();
       const workerBase = getWorkerBase();
       const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
-      const [fetcherMod, offlineMod, canvasMod, dbMod, geminiMod] = await Promise.all([
+      const [fetcherMod, offlineMod, canvasMod, dbMod, queueMod] = await Promise.all([
         import('./url-fetcher.js'),
         import('./translator-offline.js'),
         import('./canvas-renderer.js'),
         import('./db.js'),
-        useGemini ? import('./translator-gemini.js') : Promise.resolve(null)
+        import('./chapter-queue.js')
       ]);
       if (isStale()) return;
 
@@ -1751,6 +1760,13 @@ export function createBrowserTabs({
         const eraseWatermarks = settings.eraseWatermarks !== false;
         const defaultFont = settings.fontFamily || 'mali';
         const fontScale = (Number(settings.fontSize) || 16) / 16;
+        const economy = settings.economy || navigator.connection?.saveData;
+        const load = async url => {
+          const blob = await fetcherMod.fetchImageAsBlob(url, sourceUrl, workerBase);
+          if (isStale()) return null;
+          return { blob, decodedImage: await canvasMod.loadImageElement(blob) };
+        };
+        let ahead = null;
 
         for (let i = 0; i < images.length; i++) {
           if (isStale()) return;
@@ -1762,9 +1778,6 @@ export function createBrowserTabs({
           }
 
           try {
-            const blob = await fetcherMod.fetchImageAsBlob(imgUrl, tab.url, workerBase);
-            if (isStale()) return;
-
             const onProgress = (msg) => {
               if (!isStale() && msg) {
                 tab.inPagePhase = `รูป ${i + 1}/${images.length}: ${msg}`;
@@ -1772,36 +1785,48 @@ export function createBrowserTabs({
               }
             };
 
-            let res;
-            if (useGemini && geminiMod) {
-              res = await geminiMod.translatePageWithGemini(blob, {
-                apiKey: settings.geminiApiKey,
-                model: settings.geminiModel || 'gemini-2.5-flash',
-                sourceLang: imgSourceLang,
-                tone: settings.tone || 'natural',
-                speakerGender: settings.speakerGender || 'auto',
-                glossary,
-                prevContext: rollingContext.slice(-8),
-                onProgress
-              });
-            } else {
-              res = await offlineMod.translatePageOffline(blob, {
-                sourceLang: imgSourceLang,
-                sourceUrl: tab.url,
-                titleHint: tab.title || '',
-                seriesTitle: tab.title || '',
-                tone: settings.tone || 'natural',
-                speakerGender: settings.speakerGender || 'auto',
-                glossary,
-                prevContext: rollingContext.slice(-8),
-                workerUrl: workerBase,
-                ocrEngine: settings.ocrEngine || 'paddle',
-                signal: abortCtrl.signal,
-                onProgress
-              });
-            }
+            const common = {
+              sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
+              seriesTitle: rawTitle || '', tone: settings.tone || 'natural',
+              speakerGender: settings.speakerGender || 'auto', glossary,
+              prevContext: rollingContext.slice(-8), workerUrl: workerBase,
+              ocrEngine: settings.ocrEngine || 'paddle',
+              economy,
+              nextImage: async () => {
+                if (isStale() || economy || !images[i+1]) return null;
+                ahead ??= load(images[i+1]).catch(() => null);
+                const next = await ahead;
+                return isStale() ? null : next?.decodedImage;
+              },
+              signal: abortCtrl.signal, onProgress
+            };
+            let current = await ahead;
+            ahead = null;
             if (isStale()) return;
+            let res;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                current ??= await load(imgUrl);
+                if (isStale()) return;
+                common.decodedImage = current.decodedImage;
+                if (!economy && !ahead && images[i+1]) ahead = load(images[i+1]).catch(() => null);
+                res = await queueMod.translateWithReview({
+                  src: current.blob, common, settings, useGemini, isCurrent: () => !isStale()
+                });
+                if (isStale()) return;
+                if (attempt || useGemini || !res.draft?.missing?.length) break;
+                common.resume = res.draft;
+                onProgress('ลองแปลกล่องที่เหลืออีกครั้ง');
+              } catch (err) {
+                if (isStale()) return;
+                if (attempt && res?.draft) break; // Keep the first pass if the retry failed.
+                if (attempt || err.status === 429 || !retryableTranslationError(err)) throw err;
+                common.allowFallbackOcr = ['OCR_RETRYABLE', 'TIMEOUT'].includes(err.code);
+                onProgress('ลองแปลรูปนี้อีกครั้ง');
+              }
+            }
 
+            const {blob, decodedImage} = current;
             const bubbles = Array.isArray(res?.bubbles) ? res.bubbles : [];
             const watermarks = Array.isArray(res?.watermarks) ? res.watermarks : [];
             await saveResult(imgUrl, blob, res);
@@ -1809,7 +1834,7 @@ export function createBrowserTabs({
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
             if (needsRender) {
               const outBlob = await canvasMod.renderPageToBlob(blob, bubbles, {
-                defaultFont,
+                decodedImage, defaultFont,
                 fontScale,
                 watermarks,
                 eraseWatermarks,
@@ -1832,15 +1857,19 @@ export function createBrowserTabs({
             }
             if (rollingContext.length > 24) rollingContext.splice(0, rollingContext.length - 24);
 
-            tab.inPageDoneImages += 1;
+            if (isCompleteImageTranslation(res)) {
+              tab.inPagePending.delete(i + 1);
+              tab.inPageDoneImages += 1;
+            }
             tab.inPageTranslatedBubbles += bubbles.length;
             if (tab.id === state.activeTabId) {
               syncNavButtons(tab);
               syncChapterBanner(tab);
             }
           } catch (err) {
-            if (isStale() || err?.name === 'AbortError') return;
-            console.warn('[BrowserInPage] Skip image:', imgUrl, err);
+            if (isStale()) return;
+            console.warn('[BrowserInPage] Incomplete image', i + 1, err);
+            if (err.status === 429 || err.code === 'API_KEY_INVALID' || !navigator.onLine) break;
           }
         }
       };
@@ -1848,8 +1877,8 @@ export function createBrowserTabs({
       await Promise.all([translateDomTexts(), translateAllImages()]);
       if (isStale()) return;
 
-      if (tab.inPageDoneImages > 0 || tab.inPageTranslatedTexts > 0) {
-        tab.inPageState = 'done';
+      if (tab.inPagePending.size || tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0) {
+        tab.inPageState = tab.inPagePending.size ? 'stopped' : 'done';
         tab.inPageAbort = null;
         tab.inPagePhase = '';
         tab.bannerDismissedUrl = '';
@@ -1858,7 +1887,12 @@ export function createBrowserTabs({
         if (tab.inPageTranslatedTexts > 0) parts.push(`${tab.inPageTranslatedTexts} ข้อความ`);
         if (archiveError) parts.push('บันทึกไม่ครบ • ' + archiveError);
         else if (archive) parts.push('บันทึกเข้าคลังแล้ว');
-        showToast(`แปลทั้งหน้าเรียบร้อย (${parts.join(' • ')})`);
+        if (tab.inPagePending.size) {
+          parts.unshift(formatMissingPagesTh([...tab.inPagePending], 5));
+          showToast(`แปลยังไม่ครบ • ${parts.join(' • ')} • เปิดตัวอ่านเพื่อแปลต่อ`);
+        } else {
+          showToast(`แปลทั้งหน้าเรียบร้อย (${parts.join(' • ')})`);
+        }
       } else {
         cancelInPageTranslation(tab, { reset: true });
         showToast('ไม่พบข้อความหรือคำพูดที่แปลได้ในหน้านี้');
@@ -1880,7 +1914,7 @@ export function createBrowserTabs({
     }
   }
 
-  async function stepTabNextImage(tabId, dir = 1) {
+  async function stepTabNextImage(tabId, dir = 1, seen = new Set()) {
     const tab = state.tabs.find((t) => t.id === tabId) || getActiveTab();
     if (!tab || !webView) return null;
     const frame = ensureTabIframe(tab);
@@ -1901,6 +1935,8 @@ export function createBrowserTabs({
         resolve(result);
       });
       pendingNavSteps.set(tab.id, (result) => {
+        // A delayed pageinfo for the previous slide must not end the chapter.
+        if (!result.images.some(url => url && !seen.has(url))) return;
         cleanup();
         resolve(result);
       });
@@ -2010,7 +2046,7 @@ export function createBrowserTabs({
     const count = tab.detectedImages?.length || 0;
     const running = tab.inPageState === 'running';
     const hasTx = isTabTranslatedForCurrentUrl(tab);
-    if (!running && !hasTx && count === 1 && (tab.detectedNextUrl || tab.hasJsNextControl)) {
+    if (!running && !hasTx && !tab.inPagePending?.size && count === 1 && (tab.detectedNextUrl || tab.hasJsNextControl)) {
       translateCurrentTab();
       return;
     }
@@ -2147,6 +2183,8 @@ export function createBrowserTabs({
         hasJsNextControl: targetTab.hasJsNextControl
       }).catch(() => {});
     } else if (data.type === 'mangax:stepResult') {
+      const cb = pendingSteps.get(data.reqId);
+      if (!cb) return;
       if (data.url) targetTab.url = data.url;
       if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);
       if (Array.isArray(data.images)) targetTab.detectedImages = data.images;
@@ -2155,8 +2193,7 @@ export function createBrowserTabs({
       targetTab.hasJsNextControl = Boolean(data.hasJsNextControl);
       targetTab.hasJsPrevControl = Boolean(data.hasJsPrevControl);
       saveState();
-      const cb = data.reqId ? pendingSteps.get(data.reqId) : null;
-      if (cb) cb(data);
+      cb(data);
     } else if (data.type === 'mangax:translatePayload') {
       const cb = data.reqId ? pendingTranslatePayloads.get(data.reqId) : null;
       if (cb) cb(data);

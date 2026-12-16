@@ -42,6 +42,12 @@ export function isValidTranslatedBubble(bubble) {
   return !/[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]/.test(orig) || /^(?:HP|MP|EXP|[A-Z]+[.\s-]*\d+)$/.test(orig);
 }
 
+// A successful OCR call can still be empty or contain only a partial draft.
+export function isCompleteImageTranslation(result) {
+  return Array.isArray(result?.bubbles) && result.bubbles.length > 0
+    && !result.draft && result.bubbles.every(isValidTranslatedBubble);
+}
+
 export function retryAfterSeconds(value) {
   if (!value) return 0;
   const seconds = Number(value);

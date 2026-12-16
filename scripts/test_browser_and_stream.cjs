@@ -237,7 +237,7 @@ function createMockFetch() {
       return new Response(
         `<!doctype html><html><head><title>JS Single Viewer</title></head><body>` +
           `<div id="viewer"><img id="mainImg" src="/img/js1.png" width="220" height="260"></div>` +
-          `<button id="jsNextBtn" type="button" onclick="window.__jsIdx=(window.__jsIdx||1)+1;var im=document.getElementById('mainImg');im.src='/img/js'+window.__jsIdx+'.png';">Next Slide</button>` +
+          `<button id="jsNextBtn" type="button" onclick="window.parent.postMessage({type:'mangax:pageinfo',images:['https://jsviewer.example/img/js1.png'],hasJsNextControl:true},'*');window.__jsIdx=(window.__jsIdx||1)+1;var im=document.getElementById('mainImg');im.src='/img/js'+window.__jsIdx+'.png';">Next Slide</button>` +
         `</body></html>`,
         { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
       );
@@ -314,6 +314,11 @@ export function cleanAndValidateOcrText(v) { return String(v || '').trim(); }
 export function detectSpeechBubbles() { return []; }
 export async function translateSingleClient(t) { return 'แปล:' + String(t || ''); }
 export async function translatePageOffline(srcOrBlob, options = {}) {
+  const action = window.ocrActions?.shift();
+  if (action === 'transient') throw Object.assign(new Error('unavailable'), {status:503});
+  if (action === 'blank') return {bubbles: []};
+  if (action === 'draft') return {bubbles: [], draft: {ready: [], missing: [{id:'unfinished'}]}};
+  if (action === 'resume') window.didResume = options.resume?.missing[0].id === 'unfinished';
   const id = 'b-' + Math.random().toString(36).slice(2, 7);
   return {
     bubbles: [{
@@ -720,6 +725,7 @@ async function run() {
       return btn && !btn.disabled && btn.textContent.includes('2 รูป') && b && getComputedStyle(b).display !== 'none';
     }, { timeout: 15000 });
 
+    await page.evaluate(() => { window.ocrActions = ['transient', 'ok', 'draft', 'resume']; });
     await page.click('#btnBrowserTranslatePage');
 
     // Must stay inside #browserOverlay and never open #readerOverlay
@@ -728,6 +734,7 @@ async function run() {
       return btn && btn.classList.contains('is-translated');
     }, { timeout: 25000 });
 
+    assert.equal(await page.evaluate(() => window.didResume), true);
     const subFrame = page.frames().find((f) => f.url().includes('submanhwa-mock.example'));
     assert.ok(subFrame, 'Expected submanhwa-mock iframe');
 
@@ -839,7 +846,10 @@ async function run() {
       });
       await page.fill('#browserAddressInput', root + n);
       await page.press('#browserAddressInput', 'Enter');
-      if (n === 2) await page.waitForSelector('#browserChapterBanner');
+      if (n === 2) {
+        await page.waitForSelector('#browserChapterBanner');
+        await page.evaluate(() => { window.ocrActions = ['ok', 'blank', 'blank']; });
+      }
       else {
         await page.frameLocator('#browserWebView iframe:visible').getByText('Waiting for images').waitFor({ timeout: 5000 });
         // Simulate late chapter 2 metadata arriving after navigation to chapter 3.
@@ -856,6 +866,15 @@ async function run() {
       await page.click('#btnBrowserTranslatePage');
       if (n === 2) {
         await page.waitForSelector('#btnBrowserTranslatePage.is-translated');
+        await page.locator('#browserChapterBannerText', {hasText:'เหลือหน้า 2'}).waitFor({timeout:5000});
+        assert.equal(await page.isVisible('#btnBrowserOpenReaderBanner'), true);
+        const partial = await page.evaluate(async url => {
+          const db = await import('/js/db.js');
+          const {chapter} = await db.findSavedChapter(url);
+          const pages = await db.getPagesByChapter(chapter.id);
+          return [chapter.translatedCount, pages[0].translated, pages[1].translated, pages[1].reviewEmpty, window.ocrActions.length];
+        }, root + n);
+        assert.deepEqual(partial, [1, true, false, true, 0]);
         await page.click('#btnBrowserClose');
       } else {
         await waitTranslated();

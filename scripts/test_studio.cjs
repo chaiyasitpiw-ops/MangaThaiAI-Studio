@@ -86,6 +86,8 @@ async function main() {
       }
       const second = await books.importBook([file], 'second', () => {}, series);
       const third = await books.importBook([file], 'blank', () => {}, series);
+      const [legacy] = await db.getPagesByChapter(third.chapter.id);
+      await db.savePage({...legacy, translated: true, engineUsed: 'smart_auto', ocrVersion: 3});
       window.ids = [chapter.id, second.chapter.id, third.chapter.id];
       window.series = series;
     });
