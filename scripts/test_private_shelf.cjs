@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
     const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers:'block' });
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
+    await p.route(/^https:\/\/fonts\./, route => route.abort());
     await p.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
     await p.evaluate(async () => {
       const db = await import('./js/db.js');

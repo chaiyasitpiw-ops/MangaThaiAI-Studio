@@ -74,7 +74,7 @@ jobs:
           path: previous
       - name: Install test browser
         run: |
-          npm install --prefix "$RUNNER_TEMP/hanru-tests" playwright@1.55.1
+          npm install --prefix "$RUNNER_TEMP/hanru-tests" playwright@1.55.1 http-server@14.1.1
           "$RUNNER_TEMP/hanru-tests/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
       - name: Verify upgrade and mobile reader
         env:
@@ -83,7 +83,8 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
           node scripts/test_mobile_upgrade.cjs
-          python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app &
+          "$RUNNER_TEMP/hanru-tests/node_modules/.bin/http-server" web_app -a 127.0.0.1 -p 4189 -c-1 &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
           node scripts/test_private_shelf.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
