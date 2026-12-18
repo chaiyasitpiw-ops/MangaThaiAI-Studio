@@ -336,6 +336,7 @@ async function main() {
         if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
         if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
         if(page>0 && page<=5 && attempt===1) throw Object.assign(new Error('HTTP 503'),{status:503});
+        if(window.emptyPage===page) return {bubbles:[]};
         if(window.unreadable===page) throw Object.assign(new Error('unreadable'),{code:'OCR_RETRYABLE'});
         return {bubbles:[bubble]};
       }
@@ -359,7 +360,7 @@ async function main() {
       const db=await import(new URL('js/db.js',location.href));
       return {attempts:window.attempts,resumedDraft:window.resumedDraft,pages:(await db.getPagesByChapter('whole')).map(p=>[p.id,p.translated,p.bubbles[0]?.id,p.translationDraft])};
     });
-    assert.deepEqual(coverage.attempts,[0,0,0,1,1,2,2,3,3,4,4,5,5,...Array.from({length:15},(_,i)=>i+6)]);
+    assert.deepEqual(coverage.attempts,[...Array.from({length:21},(_,i)=>i),0,1,2,3,4,5,0]);
     assert.equal(coverage.resumedDraft,true);
     assert.deepEqual(coverage.pages,Array.from({length:21},(_,i)=>['p'+i,true,'fixture'+i,null]));
     await fullPage.reload();
@@ -369,18 +370,23 @@ async function main() {
       const series=await db.getSeries('whole');
       const chapter=await db.getChapter('whole');
       const pages=await db.getPagesByChapter('whole');
-      for(const i of [6,7]) await db.savePage({...pages[i],translated:false,bubbles:[]});
-      window.unreadable=6;
+      for(const i of [6,7,8]) await db.savePage({...pages[i],translated:false,bubbles:[]});
+      window.unreadable=6; window.emptyPage=7;
       window.testMessages=[];
       await createReaderEditor({showToast:m=>window.testMessages.push(m)}).openChapter(series,chapter);
     });
     await fullPage.locator('#btnReaderTranslateAll').click();
-    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('ค้างที่หน้า 7')));
-    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,7,8,6,6]);
     assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'retry');
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/19\/21/);
+    assert.deepEqual(await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const pages=await db.getPagesByChapter('whole');
+      return [db.getChapterQueue('whole').retryIds, pages[7].reviewEmpty, pages[8].translated];
+    }),[['p6'],true,true]);
     await fullPage.evaluate(()=>{
-      window.unreadable=null;
+      window.unreadable=null; window.emptyPage=null;
       window.holdNext=true;
     });
     const queueButton=fullPage.locator('#btnReaderTranslateAll');
@@ -391,7 +397,7 @@ async function main() {
     await queueButton.click();
     await fullPage.evaluate(()=>window.releasePage());
     await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('แปลครบทั้งหมด 21 หน้า')));
-    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6,6,7]);
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,7,8,6,6,6,7]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/21\/21/);
     // An already-started chapter must resume its saved retries on each new reader instance.
     await fullPage.evaluate(async()=>{
@@ -412,9 +418,31 @@ async function main() {
     }
     await fullPage.waitForFunction(()=>document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 21/21'));
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6]);
+    await fullPage.reload();
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const {createReaderEditor}=await import('./js/reader-editor.js');
+      const series=await db.getSeries('whole');
+      const pages=await db.getPagesByChapter('whole');
+      const chapter=await db.saveChapter({id:'empty',seriesId:series.id,title:'Empty',pageCount:1});
+      await db.saveChapter({id:'after',seriesId:series.id,title:'After',pageCount:1});
+      for(const [idx,id] of [[7,'empty'],[8,'after']]) {
+        await db.savePage({id,chapterId:id,index:0,imageBlob:pages[idx].imageBlob});
+      }
+      window.emptyPage=7;
+      window.done=false;
+      await createReaderEditor({showToast:m=>{if(m.includes('แปลครบทั้งหมด 1 หน้า')) window.done=true;}}).openChapter(series,chapter,{autoTranslateMissing:true,remaining:['after']});
+    });
+    await fullPage.waitForFunction(()=>window.done);
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[7,7,8]);
+    assert.deepEqual(await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      return [(await db.getPagesByChapter('empty'))[0].reviewEmpty, db.getChapterQueue('empty').remaining];
+    }),[true,[]]);
+    console.log('PASS: blank chapter stays pending while the next chapter completes');
     console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
     console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
-    console.log('PASS: one click recovers partial drafts and five transient failures; persistent failure gates the next page until Resume succeeds');
+    console.log('PASS: one click recovers partial drafts and five transient failures; unreadable and empty pages do not block later pages');
     console.log('PASS: pasted cross-origin chapter; Worker unavailable; all three nested lazy images in order; explicit translate action processes every page');
     console.log('PASS: mobile viewport; chapter switch, partial results, retry only missing pages, and IndexedDB persistence');
   } finally {

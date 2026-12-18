@@ -1171,7 +1171,7 @@ export function createReaderEditor({
       }
     } else if (generation === state.readerGeneration && queueTicket) {
       if (queueTicket.reason === 'running' && !navigator.onLine) {
-        rememberQueue('offline');
+        rememberQueue('offline', 0, queueTicket.retryRound, queueTicket.retryIds);
         updateSubtitle();
       }
       scheduleQueueResume();
@@ -1575,7 +1575,7 @@ export function createReaderEditor({
     if (!cloudJob && !isBusy && queueTicket && progressSummaryEl && !info.isComplete) {
       if (queueTicket.reason === 'offline') progressSummaryEl.textContent = `รออินเทอร์เน็ต · เหลือ ${info.remainingCount} หน้า`;
       if (queueTicket.reason === 'quota') progressSummaryEl.textContent = `รอโควตาถึง ${new Date(queueTicket.until).toLocaleTimeString('th-TH')} · เหลือ ${info.remainingCount} หน้า`;
-      if (queueTicket.reason === 'retry') progressSummaryEl.textContent = `รอแปลหน้า ${info.missingPageNumbers[0]} · ลองอัตโนมัติอีกครั้งเวลา ${new Date(queueTicket.until).toLocaleTimeString('th-TH')}`;
+      if (queueTicket.reason === 'retry') progressSummaryEl.textContent = `${formatMissingPagesTh(info.missingPageNumbers)} · ลองอัตโนมัติอีกครั้งเวลา ${new Date(queueTicket.until).toLocaleTimeString('th-TH')}`;
       if (queueTicket.reason === 'key') progressSummaryEl.textContent = 'คีย์ Gemini ใช้งานไม่ได้ · แตะตั้งค่า API Key';
     }
     if (queueBar && total > 0) {
@@ -2278,8 +2278,8 @@ export function createReaderEditor({
     }
   }
 
-  function rememberQueue(reason, until = 0, retryRound = 0) {
-    queueTicket = reason ? { reason, until, retryRound, remaining: [...remainingChapters] } : null;
+  function rememberQueue(reason, until = 0, retryRound = 0, retryIds = null, remaining = remainingChapters) {
+    queueTicket = reason ? { reason, until, retryRound, retryIds, remaining: [...remaining] } : null;
     setChapterQueue(state.chapter.id, queueTicket);
   }
 
@@ -2296,7 +2296,7 @@ export function createReaderEditor({
       queueTicket = getChapterQueue(state.chapter.id);
       if (!queueTicket || !['running','retry','offline','quota'].includes(queueTicket.reason)) return;
       if (queueTicket.until > Date.now()) return scheduleQueueResume();
-      if (!state.queueRunning && !pendingJob(state.chapter.id)) translateAllPages();
+      if (!state.queueRunning && !pendingJob(state.chapter.id)) translateAllPages(true);
     }, Math.min(delay, 2147483647));
   }
 
@@ -2313,8 +2313,8 @@ export function createReaderEditor({
     translateAllPages();
   }
 
-  async function translateAllPages() {
-    if (state.queueRunning) return runTranslationQueue();
+  async function translateAllPages(automatic = false) {
+    if (state.queueRunning) return runTranslationQueue(automatic);
     const generation = state.readerGeneration;
     if (state.translatingSet.size || lockRequestGeneration === generation) {
       // Ignore duplicate taps during startup, but keep a resume requested while a paused run drains.
@@ -2325,7 +2325,7 @@ export function createReaderEditor({
       }
       return;
     }
-    if (!navigator.locks || !state.chapter) return runTranslationQueue();
+    if (!navigator.locks || !state.chapter) return runTranslationQueue(automatic);
     const chapterId = state.chapter.id;
     lockRequestGeneration = generation;
     try {
@@ -2347,7 +2347,7 @@ export function createReaderEditor({
           if (byId.has(page.id)) Object.assign(page, byId.get(page.id));
         }
         queueTicket = getChapterQueue(chapterId);
-        await runTranslationQueue();
+        await runTranslationQueue(automatic);
       });
     } finally {
       if (lockRequestGeneration === generation) lockRequestGeneration = null;
@@ -2355,7 +2355,7 @@ export function createReaderEditor({
     }
   }
 
-  async function runTranslationQueue() {
+  async function runTranslationQueue(automatic) {
     if (submitting) return;
     if (pendingJob(state.chapter?.id)) return showToast('กำลังแปลตอนนี้บนคลาวด์');
     if (state.cloudController || state.restarting || !state.pages.length) return;
@@ -2393,51 +2393,53 @@ export function createReaderEditor({
       scheduleQueueResume();
       return;
     }
+    // Manual requests include review pages. A scheduled retry only revisits transient failures.
+    const retryIds = automatic ? queueTicket?.retryIds ?? null : null;
+    const targets = retryIds ? new Set(retryIds) : null;
     const retryRound = queueTicket?.retryRound || 0;
     clearTimeout(retryTimer);
-    rememberQueue('running', 0, retryRound);
+    rememberQueue('running', 0, retryRound, retryIds);
     state.queueRunning = true;
     state.cancelQueue = false;
     queueBar.style.display = 'block';
     btnTranslateAll.textContent = '⏸ หยุดแปล';
-    startEtaTicker(order.length);
-
-    let blockedIndex = -1;
-    let retryable = true;
-    for (const [pos, idx] of order.entries()) {
-      let fallback = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!active() || state.cancelQueue || !needsTranslation(state.pages[idx])) break;
+    // Finish each pass before retrying, so a bad page never blocks the next one.
+    let pass = order.filter(idx => !targets || targets.has(state.pages[idx].id));
+    startEtaTicker(pass.length);
+    const fallback = new Set();
+    for (let attempt = 0; attempt < 3 && pass.length; attempt++) {
+      const retry = [];
+      for (const [pos, idx] of pass.entries()) {
+        if (!active() || state.cancelQueue) break;
+        if (!needsTranslation(state.pages[idx])) continue;
         if (!navigator.onLine) {
-          rememberQueue('offline');
+          rememberQueue('offline', 0, retryRound, retryIds);
           state.cancelQueue = true;
           break;
         }
-        prefetchNextPages(idx, 1);
+        const next = pass[pos + 1];
+        if (next !== undefined) prefetchNextPages(next - 1, 1);
         try {
-          await translateSinglePage(idx, false, fallback || attempt === 2, order[pos + 1]);
+          await translateSinglePage(idx, false, fallback.has(idx) || attempt === 2, next);
         } catch (err) {
           if (!active()) return;
-          if (!navigator.onLine || err.code === 'NETWORK_UNAVAILABLE') rememberQueue('offline');
-          else if (err.status === 429) rememberQueue('quota', Date.now() + 1000 * (err.retryAfter || 60));
+          if (!navigator.onLine || err.code === 'NETWORK_UNAVAILABLE') rememberQueue('offline', 0, retryRound, retryIds);
+          else if (err.status === 429) rememberQueue('quota', Date.now() + 1000 * (err.retryAfter || 60), retryRound, retryIds);
           else if (err.code === 'API_KEY_INVALID' || /API_KEY_INVALID/i.test(err.message)) rememberQueue('key');
           else {
-            retryable = retryableTranslationError(err);
-            fallback = err.code === 'TIMEOUT' || err.code === 'OCR_RETRYABLE';
-            if (!retryable) break;
+            if (retryableTranslationError(err)) retry.push(idx);
+            if (err.code === 'TIMEOUT' || err.code === 'OCR_RETRYABLE') fallback.add(idx);
             continue;
           }
           state.cancelQueue = true;
           break;
         }
+        if (!active()) return;
+        state.queueDoneThisRun++;
+        updateEtaDisplay();
       }
+      pass = retry;
       if (!active() || state.cancelQueue) break;
-      if (needsTranslation(state.pages[idx])) {
-        blockedIndex = idx;
-        break;
-      }
-      state.queueDoneThisRun++;
-      updateEtaDisplay();
     }
 
     if (!active()) return;
@@ -2454,12 +2456,16 @@ export function createReaderEditor({
       scheduleQueueResume();
       return;
     }
-    const canRetry = !wasCanceled && blockedIndex >= 0 && retryable;
+    const missingPages = state.pages.flatMap((page, idx) => needsTranslation(page) ? [idx + 1] : []);
+    const canRetry = !wasCanceled && pass.length > 0 && !summary.complete;
+    const moveOn = !wasCanceled && remainingChapters.length > 0;
     if (canRetry) {
       const nextRound = summary.remaining < order.length ? 1 : Math.min(retryRound + 1, 6);
-      rememberQueue('retry', Date.now() + Math.min(900000, 30000 * 2 ** (nextRound - 1)), nextRound);
-      scheduleQueueResume();
-    } else rememberQueue(summary.complete ? null : 'paused');
+      rememberQueue('retry', Date.now() + Math.min(900000, 30000 * 2 ** (nextRound - 1)), nextRound,
+        pass.map(idx => state.pages[idx].id), []);
+      if (!moveOn) scheduleQueueResume();
+    } else if (summary.complete) rememberQueue(null);
+    else rememberQueue('paused', 0, 0, null, []);
     if (!wasCanceled && summary.complete) {
       updateSubtitle();
       stopEtaTicker(`✅ ครบ ${state.pages.length} หน้า (${formatDurationTh(totalElapsed)})`);
@@ -2473,9 +2479,12 @@ export function createReaderEditor({
     } else {
       updateSubtitle();
       if (btnTranslateAll) btnTranslateAll.textContent = `↻ แปลอีก ${summary.remaining} หน้า`;
-      const missing = `ค้างที่หน้า ${blockedIndex + 1} จาก ${state.pages.length} · ${state.pageErrors.get(state.pages[blockedIndex]?.id) || 'ยังตรวจคำแปลไม่ครบ'}`;
+      const missing = formatMissingPagesTh(missingPages, 5);
       stopEtaTicker(missing);
-      showToast(canRetry ? `${missing} · บันทึกแล้ว จะลองแปลต่ออัตโนมัติ` : `${missing} · เปิดหน้าเพื่อดูข้อผิดพลาด`);
+      const hint = moveOn ? 'เปิดตอนนี้อีกครั้งเพื่อแปลต่อ'
+        : canRetry ? 'จะลองหน้าที่ผิดพลาดชั่วคราวอีกครั้ง' : 'เปิดสถานะตอนเพื่อตรวจสอบ';
+      showToast(`${missing} · ${hint}`);
+      if (moveOn) await advanceQueue();
     }
   }
 

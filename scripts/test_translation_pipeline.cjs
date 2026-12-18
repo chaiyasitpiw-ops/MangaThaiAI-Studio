@@ -42,10 +42,11 @@ async function main() {
         const input = JSON.parse(init.body);
         const n = Number(input.items[0].split(' ').at(-1));
         stats.calls.push(n);
+        if (stats.ocr) stats.overlaps++;
         stats.maxRequests = Math.max(stats.maxRequests, ++stats.requests);
-        await new Promise(resolve => setTimeout(resolve, 110));
+        await new Promise(resolve => setTimeout(resolve, input.items.length > 1 ? (n === 0 ? 500 : 400) : 110));
         stats.requests--;
-        return Response.json({model:'fixture',translations:['ข้อความที่ '+n]});
+        return Response.json({model:'fixture',translations:input.items.map(text=>'ข้อความที่ '+text.split(' ').at(-1))});
       };
     });
     for (const economy of [false,true]) {
@@ -80,6 +81,26 @@ async function main() {
       assert.equal(result.maxOCR,1);
       if (economy) assert.equal(result.overlaps,0);
       else if (!process.env.BENCH_ROOT) assert.ok(result.overlaps>0);
+      // Two batches, the second response arrives first. Match by source index.
+      const dense = await page.evaluate(async economy => {
+        const {translatePageOffline} = await import('./js/translator-offline.js');
+        stats.calls = [];
+        stats.maxRequests = 0;
+        const missing = Array.from({length:40},(_,i)=>({
+          id:'d'+i, original:'Another dialogue line '+i, xmin:10,xmax:400,ymin:i*24,ymax:i*24+20
+        }));
+        const start = performance.now();
+        const result = await translatePageOffline(null, {
+          decodedImage:{naturalWidth:500,naturalHeight:2000}, economy, force:true,
+          workerUrl:location.origin, sourceLang:'en', resume:{version:'github_cloud',ready:[],missing}
+        });
+        return {ms:Math.round(performance.now()-start),peak:stats.maxRequests,calls:stats.calls,
+          translations:result.bubbles.map(b=>b.thai)};
+      },economy);
+      console.log({economy,denseMs:dense.ms,peak:dense.peak});
+      assert.deepEqual(dense.calls,[0,20]);
+      assert.equal(dense.peak,economy || process.env.BENCH_ROOT ? 1 : 2);
+      assert.deepEqual(dense.translations,Array.from({length:40},(_,i)=>'ข้อความที่ '+i));
       await page.click('#btnReaderClose');
     }
   } finally { await browser.close(); }

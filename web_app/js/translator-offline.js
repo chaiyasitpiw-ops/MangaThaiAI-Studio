@@ -958,6 +958,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
 
+  meta.prepareNext?.();
   const scene = meta.scene || texts.map(original => ({ original }));
   const position = i => meta.positions?.[i] ?? i;
   const contextFor = (first, last) => {
@@ -1004,7 +1005,6 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
 
   await meta.checkpoint?.(results);
   if (!pendingTexts.length) return results;
-  meta.prepareNext?.();
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
@@ -1021,7 +1021,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const remainingAfterAi = [];
   if (cloudBase && isCloudQuotaAvailable()) {
     const aiGroups = splitTranslationBatches(pendingTexts, 20, 3200);
-    for (const group of aiGroups) {
+    await mapLimited(aiGroups, meta.economy ? 1 : 2, async (group) => {
       let parts = null;
       let isLlm = false;
       try {
@@ -1076,7 +1076,8 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       } else {
         remainingAfterAi.push(...group);
       }
-    }
+    });
+    remainingAfterAi.sort((a, b) => a.index - b.index);
   } else {
     pendingTexts.forEach((text, index) => remainingAfterAi.push({ index, text }));
   }
