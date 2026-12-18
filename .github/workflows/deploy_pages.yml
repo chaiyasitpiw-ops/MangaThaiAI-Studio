@@ -35,7 +35,7 @@ jobs:
           - browser: chromium
             runner: ubuntu-24.04
           - browser: webkit
-            runner: macos-15
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
