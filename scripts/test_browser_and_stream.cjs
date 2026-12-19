@@ -368,7 +368,7 @@ async function run() {
     browser = await chromium.launch(launchOpts);
     const context = await browser.newContext({
       viewport: { width: 412, height: 915 },
-      serviceWorkers: 'block'
+      serviceWorkers: 'allow'
     });
     page = await context.newPage();
 
@@ -735,7 +735,7 @@ async function run() {
     }, { timeout: 25000 });
 
     assert.equal(await page.evaluate(() => window.didResume), true);
-    const subFrame = page.frames().find((f) => f.url().includes('submanhwa-mock.example'));
+    const subFrame = await (await page.locator('#browserWebView iframe[data-target-url*="submanhwa-mock.example"]').elementHandle()).contentFrame();
     assert.ok(subFrame, 'Expected submanhwa-mock iframe');
 
     const overlayState1 = await page.evaluate(() => ({

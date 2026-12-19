@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = process.env.TEST_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
   try {
-    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers:'block' });
+    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
     await p.route(/^https:\/\/fonts\./, route => route.abort());
