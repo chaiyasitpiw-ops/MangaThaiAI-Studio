@@ -379,7 +379,8 @@ async function run() {
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text();
-        if (!text.includes('favicon.ico')) errors.push(`console.error: ${text}`);
+        const url = msg.location().url;
+        if (!text.includes('favicon.ico') && !url.endsWith('/favicon.ico')) errors.push('console.error ' + url + ': ' + text);
       }
     });
 
