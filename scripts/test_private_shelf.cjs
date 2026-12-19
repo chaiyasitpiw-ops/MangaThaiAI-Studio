@@ -61,10 +61,13 @@ const assert = require('node:assert/strict');
         clean.includes('/ads/banner.jpg'),clean.includes('/widget'),clean.includes('>ad</div>')];
     });
     assert.deepEqual(checks,['เอ',['สอง',undefined,'หนึ่ง'],true,true,false,false,false]);
-    await p.route('**/browse?**', route=>route.fulfill({
-      contentType:'text/html',headers:{'Access-Control-Allow-Origin':'*'},
-      body:'<html><head><base href="https://comic.example/"></head><body><div class="ad-banner">ad</div><main>Chapter</main><script data-mangax-bridge="1">window.parent.postMessage({type:"mangax:pageinfo",title:"Test",url:"https://comic.example/chapter/1",isChapterPage:true,images:["https://comic.example/a.jpg","https://comic.example/ads/banner.jpg"]},"*");</script></body></html>'
-    }));
+    // WebKit can skip network interception for service-worker-controlled clients.
+    await p.evaluate(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, init) => String(url).includes('/browse?')
+        ? Promise.resolve(new Response('<html><head><base href="https://comic.example/"></head><body><div class="ad-banner">ad</div><main>Chapter</main><script data-mangax-bridge="1">window.parent.postMessage({type:"mangax:pageinfo",title:"Test",url:"https://comic.example/chapter/1",isChapterPage:true,images:["https://comic.example/a.jpg","https://comic.example/ads/banner.jpg"]},"*");</script></body></html>', {headers:{'Content-Type':'text/html'}}))
+        : realFetch(url, init);
+    });
     await p.click('[data-tab="browser"]');
     await p.fill('#browserAddressInput','https://comic.example/chapter/1');
     await p.press('#browserAddressInput','Enter');
