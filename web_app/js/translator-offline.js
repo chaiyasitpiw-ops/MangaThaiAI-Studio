@@ -1220,7 +1220,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   if (options.nextImage && !meta.economy && ocrEngine === 'paddle' && !options.allowFallbackOcr && !force) {
     meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase).catch(() => {});
   }
-  const version = JSON.stringify(['v12', langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,

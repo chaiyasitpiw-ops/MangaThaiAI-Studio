@@ -208,7 +208,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     if (y + h >= imgH) break;
   }
 
-  const version = JSON.stringify(['gemini-strip-v3', options.memory, options.voices, imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
+  const version = JSON.stringify(['gemini-strip-v2', options.memory, options.voices, imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
   const prior = options.resume?.version === version ? options.resume : null;
   const allBubbles = [...(prior?.ready || [])];
   const allMarks = [...(prior?.watermarks || [])];
