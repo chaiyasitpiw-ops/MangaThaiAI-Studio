@@ -663,6 +663,28 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
   }
 }
 
+// A manual size is the preferred maximum. Bound layout passes even for very long lines.
+export function fitThaiText(ctx, text, weight, font, width, height, upper, noSplit, ratio) {
+  const measure = size => {
+    ctx.font = weight + ' ' + size + 'px ' + font;
+    const {lines, hadForcedSplit} = wrapTextLinesWithInfo(ctx, text, width);
+    const lineHeight = size * ratio;
+    const fits = lines.length * lineHeight <= height && (!hadForcedSplit || size <= noSplit)
+      && lines.every(line => ctx.measureText(line).width <= width);
+    return {size, lines, lineHeight, fits};
+  };
+  let high = Math.max(1, Math.min(Number.isFinite(upper) ? upper : 12, height / ratio));
+  const first = measure(high);
+  if (first.fits) return first;
+  let best = measure(1);
+  for (let pass = 0; pass < 8 && high - best.size > .15; pass++) {
+    const next = measure((best.size + high) / 2);
+    if (next.fits) best = next;
+    else high = next.size;
+  }
+  return best;
+}
+
 /**
  * Draw a single cleaned bubble + auto-fitted Thai typography onto ctx.
  * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
@@ -785,24 +807,12 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     const fitW = Math.max(16, ow * 1.04);
     const fitH = Math.max(12, oh * 1.06);
     const rotMinNoSplit = Math.max(7, Math.min(10, imgW * 0.012));
-    let rotFontSize = bubble.fontSize
+    const rotMax = bubble.fontSize
       ? Math.max(8, (bubble.fontSize / 1000) * imgW * scaleFactor)
       : Math.max(9, Math.min(oh * 0.78 * scaleFactor, imgW * 0.048 * scaleFactor));
-    let rotLines, rotLH;
-    const ROT_LH_RATIO = 1.16;
-    while (true) {
-      ctx.font = `${fontWeight} ${rotFontSize}px ${fontCss}`;
-      const rotInfo = wrapTextLinesWithInfo(ctx, text, fitW);
-      rotLines = rotInfo.lines;
-      rotLH = rotFontSize * ROT_LH_RATIO;
-      const widest = Math.max(...rotLines.map((l) => ctx.measureText(l).width), 1);
-      const fits = rotLines.length * rotLH <= fitH && widest <= fitW && (!rotInfo.hadForcedSplit || rotFontSize <= rotMinNoSplit);
-      if (bubble.fontSize || fits || rotFontSize <= 6) {
-        Object.defineProperty(bubble,'_overflow',{value:!fits,configurable:true});
-        break;
-      }
-      rotFontSize = Math.max(6, rotFontSize - Math.max(0.5, rotFontSize * 0.06));
-    }
+    const rotated = fitThaiText(ctx, text, fontWeight, fontCss, fitW, fitH, rotMax, rotMinNoSplit, 1.16);
+    const {size:rotFontSize, lines:rotLines, lineHeight:rotLH} = rotated;
+    Object.defineProperty(bubble,'_overflow',{value:!rotated.fits || rotFontSize < imgW * .009, configurable:true});
 
     ctx.save();
     ctx.translate(cx, cy);
@@ -895,28 +905,18 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const innerH = Math.max(12, h - padY * 2);
 
   // Auto-size font from max down to min so Thai text never overflows bubble or splits words unnecessarily
-  let fontSize = bubble.fontSize
+  const preferredSize = bubble.fontSize
     ? Math.max(10, (bubble.fontSize / 1000) * imgW * scaleFactor)
     : Math.max(11, Math.min(imgW * 0.055 * scaleFactor, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72)) * scaleFactor));
 
-  let lines, lineHeight;
   const LINE_HEIGHT_RATIO = isSmallBox ? 1.24 : 1.30;
   const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
   const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
   const minNoSplitFont = Math.max(9, Math.min(12, imgW * 0.015));
-  while (true) {
-    ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
-    const wrapInfo = wrapTextLinesWithInfo(ctx, text, fitW);
-    lines = wrapInfo.lines;
-    lineHeight = fontSize * LINE_HEIGHT_RATIO;
-    const widest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
-    const fits = lines.length * lineHeight <= fitH && widest <= fitW && (!wrapInfo.hadForcedSplit || fontSize <= minNoSplitFont);
-    if (bubble.fontSize || fits || fontSize <= 1) {
-      Object.defineProperty(bubble,'_overflow',{value:!fits || fontSize < imgW * 0.009,configurable:true});
-      break;
-    }
-    fontSize = Math.max(1, fontSize - Math.max(0.5, fontSize * 0.05));
-  }
+  const fitted = fitThaiText(ctx, text, fontWeight, fontCss, fitW, fitH, preferredSize, minNoSplitFont, LINE_HEIGHT_RATIO);
+  const {size:fontSize, lineHeight} = fitted;
+  let lines = fitted.lines;
+  Object.defineProperty(bubble,'_overflow',{value:!fitted.fits || fontSize < imgW * .009, configurable:true});
   if (!bubble.fontSize && lines.length >= 2) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
     const balanced = balanceWrappedLines(ctx, text, fitW, lines);

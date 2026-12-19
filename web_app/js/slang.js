@@ -1,3 +1,4 @@
+import { applySpeakerVoice } from './scene-language.js';
 /**
  * MangaThai X 3.1 — Natural Thai Manga Localization Engine
  * Transforms stiff ALL-CAPS comic OCR & machine translations into natural,
@@ -402,10 +403,7 @@ function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixe
 // Apply only to a positively identified speaker, never to an entire page.
 export function maleizeThai(text, speakerGender = 'auto') {
   if (!text || speakerGender !== 'male') return text || '';
-  return String(text)
-    .replace(/นะ(ค่ะ|คะ)(?![ก-ฺเ-๎])/g, 'นะครับ')
-    .replace(/(ค่ะ|คะ)(?![ก-ฺเ-๎])/g, 'ครับ')
-    .replace(/ดิฉัน/g, 'ผม');
+  return applySpeakerVoice({speakerVoices:[{name:'identified',voice:'male'}]}, {speaker:'identified',thai:String(text)});
 }
 
 export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto') {
@@ -417,6 +415,10 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
   if (isLlmOutput || tone === 'natural' || tone === 'adult_18') {
+    if (!/["“”「」]/.test(t)) {
+      t = t.replace(/(นะ|ไหม|หรือเปล่า|เหรอ|ยังไง)ค่ะ(?=$|[\s.!?…])/gu,'$1คะ')
+        .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu,'ขอบคุณค่ะ');
+    }
     // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
     if (!isLlmOutput) {
       t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')

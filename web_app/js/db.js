@@ -93,6 +93,7 @@ function seriesRecord(series) {
     sourceLang: series.sourceLang || 'auto',
     tone: series.tone || 'shonen',
     speakerGender: series.speakerGender || getSettings().speakerGender || 'auto',
+    portraits: Array.isArray(series.portraits) ? series.portraits : [],
     speakerVoices: Array.isArray(series.speakerVoices) ? series.speakerVoices : [],
     createdAt: series.createdAt || now,
     updatedAt: now,
@@ -321,6 +322,7 @@ function pageRecord(page) {
     bubbles: page.bubbles || [],           // Array of editable bubble objects
     watermarks: Array.isArray(page.watermarks) ? page.watermarks : [],
     reviewEmpty: Boolean(page.reviewEmpty),
+    reviewUnavailable: Boolean(page.reviewUnavailable),
     translated: Boolean(page.translated),
     ocrVersion: Number(page.ocrVersion || 0),
     engineUsed: page.engineUsed || '',
@@ -354,7 +356,7 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed) {
           const translated = isCompleteImageTranslation(result);
           const reviewEmpty = !bubbles?.length && !draft;
           pages.put(pageRecord({ ...page, bubbles, watermarks, width, height, engineUsed,
-            translated, reviewEmpty, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
+            translated, reviewEmpty, reviewUnavailable:result.reviewUnavailable, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
           if (translated) chapter.translatedCount = (chapter.translatedCount || 0) + 1;
           chapters.put(chapterRecord(chapter));
           series.put(seriesRecord({ ...owner, lastChapterId: chapter.id, lastReadAt: Date.now() }));
@@ -663,6 +665,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'paper',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
   brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
+  translationMode: 'balanced',
   economy: false,
   learnEdits: false,
   watchFavorites: false,

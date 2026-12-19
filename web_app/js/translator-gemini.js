@@ -59,13 +59,23 @@ Respond strictly as JSON:
 {"bubbles":[{"ymin":0,"xmin":0,"ymax":100,"xmax":100,"original":"source text","thai":"natural Thai translation","mood":"brief Thai mood or action if visible","role":"speech|thought|narration|sign|sfx","speaker":"empty string unless identified","listener":"empty string unless identified","shape":"ellipse","bgColor":"#ffffff","textColor":"#111111"}],"watermarks":[],"unreadableText":false,"unreadableRegions":[],"noReadableText":false}`;
 }
 
-async function callGeminiVision(base64Jpeg, apiKey, model, promptText) {
+export function portraitParts(portraits = []) {
+  if (!Array.isArray(portraits)) return [];
+  return portraits.filter(p=>p?.name && typeof p.jpeg === 'string' && p.jpeg.length < 100000 &&
+    /^\/9j\/[a-zA-Z0-9+/=]+$/.test(p.jpeg)).slice(0,6).flatMap(p=>[
+      {text:'Character reference only, name '+JSON.stringify(p.name)+'. Do not translate this reference or assume who speaks.'},
+      {inline_data:{mime_type:'image/jpeg',data:p.jpeg}}
+    ]);
+}
+
+async function callGeminiVision(base64Jpeg, apiKey, model, promptText, portraits) {
   const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const body = {
     contents: [
       {
         parts: [
-          { text: promptText },
+          ...portraitParts(portraits),
+          { text: promptText + '\nTranslate the following page only. Match a reference by appearance only if clear. Follow speech bubble tails. Never infer gender from appearance.' },
           {
             inline_data: {
               mime_type: 'image/jpeg',
@@ -193,8 +203,8 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
   if (!isTallStrip) {
     onProgress?.('กำลังส่งภาพให้ Gemini AI แปล...');
-    const b64 = canvasSliceToBase64(img, 0, imgH, 1280);
-    const result = await callGeminiVision(b64, apiKey, model, promptText);
+    const b64 = canvasSliceToBase64(img, 0, imgH, options.mode === 'fast' ? 960 : options.mode === 'quality' ? 1600 : 1280);
+    const result = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
     for (const b of result.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
     return { ...result, draft: result.missing.length ? { ready: result.bubbles, missing: result.missing } : null, width: imgW, height: imgH };
   }
@@ -216,9 +226,9 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   for (let i = prior?.nextSlice || 0; i < slices.length; i++) {
     const { y, h } = slices[i];
     onProgress?.(`กำลังแปลช่วงที่ ${i + 1}/${slices.length}...`);
-    const b64 = canvasSliceToBase64(img, y, h, 1150);
+    const b64 = canvasSliceToBase64(img, y, h, options.mode === 'fast' ? 900 : options.mode === 'quality' ? 1440 : 1150);
     const slicePrompt = i ? buildPrompt({ ...options, prevContext: [...prevContext, ...allBubbles.slice(-6).map(b => b.original + ' → ' + b.thai)] }) : promptText;
-    const chunk = await callGeminiVision(b64, apiKey, model, slicePrompt);
+    const chunk = await callGeminiVision(b64, apiKey, model, slicePrompt, options.portraits);
 
     for (const b of chunk.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
     // Remap slice 0..1000 Y-coords back to full page 0..1000 Y-coords
@@ -262,7 +272,7 @@ export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) 
   const b64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
 
   const promptText = buildPrompt({ ...options, sourceLang, tone, speakerGender, glossary, isRegion: true });
-  const { bubbles: localBubbles, missing } = await callGeminiVision(b64, apiKey, model, promptText);
+  const { bubbles: localBubbles, missing } = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
 
   if (missing.length) throw new Error('อ่านข้อความในกรอบไม่ครบ กรุณาตรวจต้นฉบับ');
   const rw = normRect.xmax - normRect.xmin;

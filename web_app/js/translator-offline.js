@@ -801,7 +801,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v12|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v13|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -820,13 +820,17 @@ function needsThaiOutput(src) {
   return true;
 }
 
-function setTranslationCache(key, value) {
+function rememberTranslation(key, value) {
   if (!key || !value) return;
   if (translationCache.size >= MAX_TRANSLATION_CACHE) {
     const oldestKey = translationCache.keys().next().value;
     if (oldestKey !== undefined) translationCache.delete(oldestKey);
   }
   translationCache.set(key, value);
+}
+
+function setTranslationCache(key, value) {
+  rememberTranslation(key, value);
   setTxCache(key, value).catch(() => {});
 }
 
@@ -889,7 +893,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   }
   const persisted = !meta.force && await getTxCache(cacheKey);
   if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
-    translationCache.set(cacheKey, persisted);
+    rememberTranslation(cacheKey, persisted);
     return persisted;
   }
 
@@ -995,7 +999,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   for (const [offset, { i, cacheKey, normalized, preGlossary }] of lookups.entries()) {
     const persisted = hits[offset];
     if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
-      translationCache.set(cacheKey, persisted);
+      rememberTranslation(cacheKey, persisted);
       results[i] = persisted;
       continue;
     }
@@ -1121,8 +1125,16 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     await meta.checkpoint?.(results);
   });
 
+  // The final GTX fallback uses the same context for all lines in this batch.
+  const fallbackRequests = new Map();
   await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
-    results[pendingIndices[index]] = await translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta);
+    if (!fallbackRequests.has(text)) {
+      fallbackRequests.set(text, translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta));
+    }
+    results[pendingIndices[index]] = await fallbackRequests.get(text);
+    if (isValidTranslatedBubble({original:text, thai:results[pendingIndices[index]]})) {
+      setTranslationCache(pendingCacheKeys[index], results[pendingIndices[index]]);
+    }
     await meta.checkpoint?.(results);
   });
 
@@ -1145,16 +1157,16 @@ function scanInOrder(img, options) {
   return work;
 }
 
-async function prepareNextImage(nextImage, langKey, workerUrl) {
+async function prepareNextImage(nextImage, langKey, workerUrl, mode) {
   const img = await nextImage();
   if (!img || prepared.has(img)) return;
-  const key = computeImageHashKey(img, img.naturalWidth, img.naturalHeight, langKey, 'paddle');
+  const key = computeImageHashKey(img, img.naturalWidth, img.naturalHeight, langKey, 'paddle-' + mode);
   const work = (async () => {
     const cached = key && await getOcrCache(key);
     if (cached?.regions?.length || cached?.watermarks?.length) return cached;
-    return scanInOrder(img, { langKey, workerUrl });
+    return scanInOrder(img, { langKey, workerUrl, mode });
   })();
-  prepared.set(img, {langKey, workerUrl, work});
+  prepared.set(img, {langKey, workerUrl, mode, work});
   // A speculative failure leaves the normal page retry policy in control.
   try { await work; } catch { prepared.delete(img); }
 }
@@ -1202,7 +1214,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     onProgress = null
   } = options;
 
+  const mode = options.mode || 'balanced';
   const meta = {
+    mode,
     memory: options.memory || '',
     economy: options.economy,
     force, onCheckpoint: options.onCheckpoint, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
@@ -1218,7 +1232,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
   if (options.nextImage && !meta.economy && ocrEngine === 'paddle' && !options.allowFallbackOcr && !force) {
-    meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase).catch(() => {});
+    meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase, mode).catch(() => {});
   }
   const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
@@ -1237,11 +1251,11 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     });
   }
 
-  const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine);
+  const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine + '-' + mode);
   const ahead = prepared.get(img);
   prepared.delete(img);
   const reuse = !force && !options.allowFallbackOcr && ocrEngine === 'paddle'
-    && ahead?.langKey === langKey && ahead.workerUrl === cloudBase;
+    && ahead?.langKey === langKey && ahead.workerUrl === cloudBase && ahead.mode === mode;
   if (!reuse && !force && !options.allowFallbackOcr && imageHashKey) {
     const cachedOcr = await getOcrCache(imageHashKey);
     const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
@@ -1264,7 +1278,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     try {
       if (reuse) onProgress?.('กำลังอ่านข้อความที่เตรียมไว้...');
       const scanned = reuse && await ahead.work.catch(() => null);
-      const paddleRes = scanned || await scanInOrder(img, { langKey, workerUrl: cloudBase, onProgress });
+      const paddleRes = scanned || await scanInOrder(img, { langKey, workerUrl: cloudBase, mode, onProgress });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
       const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
       if (imageHashKey && (regions.length || watermarks.length)) {
@@ -1510,6 +1524,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   for (const [i, bubble] of outstanding.entries()) {
     let value = translated[i];
     if (!(value === '__WM_SKIP__' && isWatermarkText(bubble.original)) && !cleanForOrig(value, bubble.original)) {
+      if (meta.mode === 'fast') continue; // Leave failed lines in the resumable draft.
       value = await translateSingleClient(bubble.original, langKey, tone, glossary, '',
         nearbyContext(scene, positions[i], positions[i], prevContext, meta.voices || []), meta);
       if (!cleanForOrig(value, bubble.original)) continue;

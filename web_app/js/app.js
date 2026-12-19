@@ -1052,6 +1052,17 @@ function initSettingsUI() {
     }
   });
 
+  const translationMode = document.getElementById('translationMode');
+  translationMode.value = s.translationMode || 'balanced';
+  const explainMode = () => {
+    document.getElementById('modeNotice').textContent = ({
+      fast: 'ลดการตรวจซ้ำและย่อภาพที่ส่งให้ Gemini ยังตรวจซ้ำหน้าว่าง',
+      balanced: 'ตรวจภาพซ้ำเมื่ออ่านไม่ชัดหรือไม่พบข้อความ',
+      quality: 'ตรวจ OCR เพิ่ม ส่งจุดเสี่ยงพร้อมบริบทให้บริการแปลที่เลือกตรวจอีกครั้ง ใช้โควตาเพิ่ม ดูคำแนะนำในตัวแก้ไข'
+    })[translationMode.value];
+  };
+  explainMode();
+  translationMode.onchange = () => { saveSettings({translationMode:translationMode.value}); explainMode(); };
   const autoBackground = document.getElementById('autoBackground');
   const modeKey = privateSpace ? 'privateAutoBackground' : 'autoBackground';
   autoBackground.checked = Boolean(s[modeKey]);

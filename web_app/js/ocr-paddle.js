@@ -1787,7 +1787,12 @@ async function detectTextLinesOnSlice(sliceCanvas, detSession) {
   }
 }
 
-async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straight = false) {
+export function verticalGlyphCount(w,h,lang) {
+  if (!['jp','ja','cn','zh','kr','ko'].includes(lang) || w < 8 || h < 42 || h/w < 1.7) return 0;
+  return Math.min(28, Math.round(h/w));
+}
+
+async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straight = false, enhance = false) {
   const ort = globalThis.ort;
   const { session, meta } = recBundle;
   const srcW = sliceCanvas.width;
@@ -1800,7 +1805,8 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
   const cw = Math.max(4, sx1 - sx0);
   const ch = Math.max(4, sy1 - sy0);
 
-  const rotateVertical = !straight && langKey === 'jp' && ch > cw * 1.45 && ch > 50;
+  const glyphs = enhance ? verticalGlyphCount(cw,ch,langKey) : 0;
+  const rotateVertical = glyphs || (!straight && ['jp','ja','cn','zh'].includes(langKey) && ch > cw * 1.45 && ch > 50);
   const isTilted = Boolean(!straight && !rotateVertical && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
   const effW = rotateVertical ? ch : isTilted ? Math.max(8, box.obbW + 4) : cw;
   const effH = rotateVertical ? cw : isTilted ? Math.max(6, box.obbH + 4) : ch;
@@ -1817,7 +1823,14 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
       throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
     }
 
-    if (rotateVertical) {
+    if (glyphs) {
+      // Upright CJK columns read top-to-bottom. Reassemble into a horizontal
+      // strip for the line recognizer without turning the characters sideways.
+      for (let i=0;i<glyphs;i++) {
+        ctx.drawImage(sliceCanvas,sx0,sy0+i*ch/glyphs,cw,ch/glyphs,
+          Math.round(i*targetW/glyphs),0,Math.ceil(targetW/glyphs),targetH);
+      }
+    } else if (rotateVertical) {
       ctx.translate(targetW / 2, targetH / 2);
       ctx.rotate(-Math.PI / 2);
       ctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, -targetH / 2, -targetW / 2, targetH, targetW);
@@ -1839,6 +1852,18 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
     }
 
     d = ctx.getImageData(0, 0, targetW, targetH).data;
+    if (enhance) {
+      // Normalize faint lettering while keeping anti-aliased edges.
+      let lo=255, hi=0;
+      for (let i=0;i<d.length;i+=4) {
+        const v = (d[i]*77+d[i+1]*150+d[i+2]*29) >> 8;
+        d[i]=v;
+        lo=Math.min(lo,v);
+        hi=Math.max(hi,v);
+      }
+      const gain = Math.min(3, 300 / Math.max(1,hi-lo));
+      for (let i=0;i<d.length;i+=4) d[i]=d[i+1]=d[i+2]=(d[i]-(lo+hi)/2)*gain+128;
+    }
   } finally {
     c.width = 0;
     c.height = 0;
@@ -2024,6 +2049,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
 
   const slices = buildSmartSlices(img);
   const pageGroups = [];
+  let retryBudget = options.mode === 'quality' ? 24 : options.mode === 'fast' ? 0 : 8;
   const pageWatermarks = [];
   let detectedText = false;
 
@@ -2065,17 +2091,21 @@ export async function recognizePageWithPaddle(img, options = {}) {
         if (boxIdx > 0 && boxIdx % 2 === 0) await yieldToMain();
         const box = detBoxes[boxIdx];
         let rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
-        if (rec.conf < 0.72 && (Math.abs(box.angle || 0) >= 0.075 ||
-            (langKey === 'jp' && box.y1 - box.y0 > (box.x1 - box.x0) * 1.45))) {
-          const alternative = await recognizeBoxOnSlice(sc, box, recBundle, langKey, true);
-          if (alternative.text && alternative.conf > rec.conf) rec = alternative;
-        }
-        if (!rec.text) continue;
         const cx = (box.x0 + box.x1) / 2;
         const cy = (box.y0 + box.y1) / 2;
         const inBubble = contours.some(
           (c) => c.area < imgW * h * 0.42 && cx >= c.x0 && cx <= c.x1 && cy >= c.y0 && cy <= c.y1
         );
+        const vertical = verticalGlyphCount(box.x1-box.x0,box.y1-box.y0,langKey);
+        const tilted = Math.abs(box.angle || 0) >= 0.075;
+        if (retryBudget && rec.conf < (options.mode === 'quality' ? .86 : .72) &&
+            (tilted || vertical || !inBubble || options.mode === 'quality')) {
+          retryBudget--;
+          const alternative = await recognizeBoxOnSlice(sc,box,recBundle,langKey,tilted,true);
+          if (alternative.text && alternative.conf > rec.conf &&
+              (!vertical || alternative.text.length >= Math.min(2,rec.text.length))) rec = alternative;
+        }
+        if (!rec.text) continue;
         rawLines.push({
           x0: box.x0,
           y0: box.y0,
@@ -2227,7 +2257,11 @@ export async function recognizeRegionWithPaddle(sliceCanvas, options = {}) {
 
   const lines = [];
   for (const box of detBoxes) {
-    const rec = await recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey);
+    let rec = await recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey);
+    if (rec.conf < .75) {
+      const other = await recognizeBoxOnSlice(sliceCanvas,box,recBundle,langKey,Boolean(box.angle),true);
+      if (other.text && other.conf>rec.conf) rec = other;
+    }
     if (rec.text && rec.conf >= 0.45) {
       lines.push({ ...box, text: rec.text, conf: rec.conf, inBubble: true });
     }

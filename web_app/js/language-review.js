@@ -77,10 +77,15 @@ export function alternatives(b, glossary = []) {
   const original = b.original?.trim() || '', thai = b.thai || '';
   const sound = original.toLowerCase().replace(/[！!¡…。.ッ]+/gu, '');
   const options = Object.hasOwn(soundChoices, sound) ? [...soundChoices[sound]] : [];
+  // Repetition may be intentional. Only offer a shorter alternative.
+  const single = thai.slice(0,800).replace(/([ก-๙]{5,})\s*\1/gu,'$1');
+  if (thai.length <= 800 && single !== thai) options.push(single);
   const revised = thai.replace(/นะค่ะ/g,'นะคะ').replace(/(ไหม|เหรอ|หรือเปล่า)ค่ะ/g,'$1คะ')
     .replace(/ขอบคุณคะ(?=$|\s|[.!])/g,'ขอบคุณค่ะ').replace(/(ทำไม|อะไร|ไหน|ไง)ว่ะ/g,'$1วะ');
   if (revised !== thai) options.push(revised);
-  const short = thai.replace(/ในขณะนี้/g,'ตอนนี้').replace(/มีความจำเป็นต้อง/g,'ต้อง')
+  const short = thai.replace(/มีความรู้สึกว่า/g,'รู้สึกว่า').replace(/ในเวลานี้/g,'ตอนนี้')
+    .replace(/ไม่ต้องเป็นกังวล/g,'ไม่ต้องห่วง').replace(/มีความต้องการที่จะ/g,'อยาก')
+    .replace(/ในขณะนี้/g,'ตอนนี้').replace(/มีความจำเป็นต้อง/g,'ต้อง')
     .replace(/คุณไม่จำเป็นต้องกังวลเกี่ยวกับฉัน/g,'ไม่ต้องห่วงฉันหรอก').replace(/คุณกำลังทำอะไรอยู่ที่นี่/g,'มาทำอะไรที่นี่')
     .replace(/ฉันมีความรู้สึกไม่ดีเกี่ยวกับเรื่องนี้/g,'สังหรณ์ใจไม่ดีเลย');
   if (short.length < thai.length) options.push(short);

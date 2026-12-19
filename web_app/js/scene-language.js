@@ -30,16 +30,48 @@ export function applySpeakerVoice(series, b) {
   const text = b.thai || '';
   if (!['auto', 'speech', undefined].includes(b.role) || /["“”「」]/.test(text)) return text;
   const voice = speakerVoice(series, b.speaker);
-  if (voice === 'male') {
-    return text.replace(/^ดิฉัน/, 'ผม').replace(/(?:ค่ะ|คะ)(?=[!?！？.…\s]*$)/u, 'ครับ');
+  if (voice === 'auto') return text;
+  // Keep the matched boundary intact. ผม can refer to hair, and คะ can end a noun.
+  const subject = /(^|[\s!?…。])(?:ดิฉัน|ฉัน|ผม)(?!จะ(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง))(?=จะ|อยาก|คิดว่า|ขอ(?!ง)|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน|ไหว|กลับ|ไป|มา|ทำ|พูด|บอก|เห็น|เข้าใจ)/gu;
+  const line = text.replace(subject, (word, prefix) => {
+    if (voice === 'male' && word.endsWith('ผม')) return word;
+    if (voice === 'female' && !word.endsWith('ผม')) return word;
+    return prefix + (voice === 'male' ? 'ผม' : 'ฉัน');
+  });
+  return line.replace(/(?:ครับ|ค่ะ|คะ)(?=$|[\s!?！？.,…ฯ。])/gu, (word, index) => {
+    const before = line.slice(Math.max(0, index - 30), index);
+    if (word === 'คะ' && /(?:โย|รา|อุท)$/.test(before)) return word;
+    if (voice === 'male') return 'ครับ';
+    const question = /(?:นะ|ไหม|มั้ย|เหรอ|หรือ|เปล่า|อะไร|ทำไม|ใคร|ไหน|ยังไง|เมื่อไร|เมื่อไหร่|กี่โมง|เท่าไร|เท่าไหร่)$/.test(before)
+      || /^\s*[?？]/.test(line.slice(index + word.length));
+    if (question) return 'คะ';
+    return word === 'ครับ' ? 'ค่ะ' : word;
+  });
+}
+
+// Qualitative checks, not a probability of translation correctness.
+export function assessLine(b, series, glossary = []) {
+  const notes = meaningChecks(b.original, b.thai);
+  if (!b.thai?.trim()) notes.push('ยังไม่มีคำแปล');
+  if (b.confidence != null && b.confidence < 0.72) notes.push('OCR ไม่ชัด');
+  if (b._overflow) notes.push('ข้อความแน่นหรือล้นกรอบ');
+  if (b.thai && applySpeakerVoice(series,b) !== b.thai) notes.push('คำลงท้ายไม่ตรงกับผู้พูด');
+  if (/(?:ครับ.*(?:ค่ะ|(?<!โย|รา|อุท)คะ)|(?:ค่ะ|(?<!โย|รา|อุท)คะ).*ครับ)(?=$|[\s!?….,])/u.test(b.thai || '')) notes.push('คำลงท้ายต่างกันในกล่องเดียว');
+  if (b.original?.length >= 36 && b.thai?.trim().length < 5) notes.push('อาจแปลตกหล่น');
+  for (const g of glossary) {
+    if (g.source && b.original?.includes(g.source) && !b.thai?.includes(g.target)) notes.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
   }
-  if (voice === 'female') {
-    const line = text.replace(/^ผม(?=จะ|อยาก|คิดว่า|ขอ|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน)/, 'ฉัน');
-    return line.replace(/ครับ(?=[!?！？.…\s]*$)/u, (_, index) =>
-      /(?:นะ|ไหม|มั้ย|เหรอ|หรือ|เปล่า|อะไร|ทำไม|ใคร|ไหน|ยังไง|เมื่อไร|เมื่อไหร่)$/.test(line.slice(0,index))
-      || /[?？]/.test(line.slice(index)) ? 'คะ' : 'ค่ะ');
-  }
-  return text;
+  const level = notes.length ? 'ต่ำ' : !b.original || !Number.isFinite(b.confidence) || b.confidence < .88 ? 'ปานกลาง' : 'สูง';
+  return {notes,level};
+}
+
+export function chapterReport(pages, series) {
+  const flagged = pages.map(p => (p.bubbles || []).filter(b => !b.hidden &&
+    (assessLine(b,series).notes.length || b.aiSuggestion?.before === b.thai && b.aiSuggestion?.source === b.original && b.aiSuggestion?.thai)));
+  const numbers = flagged.flatMap((list,i) => list.length ? [i+1] : []);
+  const count = flagged.reduce((n,list) => n + list.length, 0);
+  const pending = pages.filter(p => !p.translated || p.translationDraft?.missing?.length).length;
+  return {flagged, numbers, count, pending};
 }
 
 export function voiceNotes(pairs) {

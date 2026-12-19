@@ -333,6 +333,17 @@
         </div>
       </div>
 
+      <div class="panel">
+        <div class="setting-row">
+          <div class="setting-info"><strong>ความเร็วและการตรวจทาน</strong>
+            <span id="modeNotice"></span></div>
+          <select class="select-input" id="translationMode" aria-label="ความเร็วและการตรวจทาน" style="width:auto">
+            <option value="fast">เร็ว</option>
+            <option value="balanced">ปกติ</option>
+            <option value="quality">คุณภาพสูง</option>
+          </select>
+        </div>
+      </div>
       <div class="setting-group-title">การอ่านและฟอนต์ภาษาไทย</div>
       <div class="panel">
         <div class="setting-row">
@@ -784,7 +795,8 @@
           <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>
         </div>
         <div class="status-grid-hint">แตะหมายเลขหน้าเพื่อกระโดดไปอ่าน หรือแตะ ⚡ เพื่อแปลเฉพาะหน้านั้น</div>
-        <div id="readerStatusPageGrid" class="status-page-grid"></div>
+        <p id="qualityReport" class="status-verdict-sub" aria-live="polite"></p>
+        <div id="readerStatusPageGrid"  class="status-page-grid"></div>
       </div>
     </div>
 
@@ -1070,7 +1082,10 @@
         <div>
           <label for="edOriginalText" class="field-label">ต้นฉบับที่อ่านได้</label>
           <textarea id="edOriginalText" class="textarea-input" rows="2"></textarea>
-          <button id="edTranslateSource" class="mini-btn" type="button">แปลจากต้นฉบับที่แก้</button>
+          <button id="edTranslateSource" class="mini-btn" type="button">แปลใหม่เฉพาะกล่องนี้</button>
+          <div id="edConfidence"></div>
+          <button class="mini-btn" type="button" id="edNextRisk" hidden>จุดถัดไปที่ควรตรวจ</button>
+          <div id="edAiAdvice" hidden></div>
           <span id="edMeaning" aria-live="polite"></span>
           <div id="edAlternatives"></div>
           <button id="edCompare" class="mini-btn" hidden>เทียบคำแปล A/B</button>
@@ -1089,6 +1104,9 @@
             </select>
           </label>
           <button type="button" id="edSaveSpeakerVoice" class="mini-btn">จำเสียงตามชื่อและปรับกล่องนี้</button>
+          <label>บุคลิกและวิธีพูด <input maxlength="140" id="edPersonality" class="text-input" placeholder="เช่น พูดสั้น สุภาพกับรุ่นพี่"></label>
+          <button type="button" class="mini-btn" id="edPortrait">ลากกรอบเก็บภาพอ้างอิงผู้พูด</button>
+          <div id="edPortraitList"></div>
           <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
           <label>อารมณ์หรือสถานการณ์ <input id="edMood" class="text-input" maxlength="60" placeholder="เช่น โกรธ พูดประชด หรือถอนหายใจ"></label>
           <label>น้ำเสียงที่ใช้กับคนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น แทนตัวว่าผม เรียกครูว่าอาจารย์ พูดสั้น เวลาตกใจชอบพูดว่าแย่แล้ว"></label>

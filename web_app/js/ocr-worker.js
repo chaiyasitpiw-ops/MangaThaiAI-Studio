@@ -1,9 +1,9 @@
 // Classic worker lets ONNX Runtime load its browser bundle with importScripts.
-self.onmessage = async ({ data: { bitmap, langKey, workerUrl } }) => {
+self.onmessage = async ({ data: { bitmap, langKey, workerUrl, mode } }) => {
   try {
     const { recognizePageWithPaddle } = await import('./ocr-paddle.js');
     const result = await recognizePageWithPaddle(bitmap, {
-      langKey,
+      langKey, mode,
       workerUrl,
       onProgress: (progress) => postMessage({ progress })
     });

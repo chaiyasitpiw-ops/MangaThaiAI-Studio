@@ -32,8 +32,37 @@ export function blockedResource(raw, base, mode = 'normal') {
   } catch { return false; }
 }
 
+// Runs inside the isolated frame. Only examine newly inserted or modified elements.
+function watchPageAds(selector, mode) {
+  const attrs = ['src','href','data-src','data-original'];
+  const resources = 'script,link,img,iframe,source,video,a';
+  const query = selector + ',' + resources;
+  function check(node) {
+    if (node.matches(selector) || (node.matches(resources) &&
+        attrs.some(attr => blockedResource(node.getAttribute(attr),document.baseURI,mode)))) {
+      node.remove();
+      return true;
+    }
+    return false;
+  }
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        if (record.target.isConnected) check(record.target);
+        continue;
+      }
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1 || !node.isConnected || check(node)) continue;
+        if (node.childElementCount) node.querySelectorAll(query).forEach(check);
+      }
+    }
+  }).observe(document,{subtree:true, childList:true, attributes:true,
+    attributeFilter:[...attrs,'class','id','data-ad-client','data-ad-slot']});
+}
+
 // Parse in a detached document. The result must only run in an opaque sandbox.
 export function filterBrowserHtml(html, target, mode) {
+  if (mode === 'off') return html;
   const doc = document.implementation.createHTMLDocument('');
   doc.documentElement.innerHTML = html;
   const selector = AD_ELEMENTS + (mode === 'normal' ? '' : STRICT_ELEMENTS);
@@ -62,6 +91,13 @@ export function filterBrowserHtml(html, target, mode) {
   const style = doc.createElement('style');
   style.textContent = selector + '{display:none!important;pointer-events:none!important}';
   doc.head.append(style);
+  // Only serialize our constants, never any URL or source HTML into executable code.
+  const watcher = doc.createElement('script');
+  const safeMode = ['normal','strict','reader'].includes(mode) ? mode : 'normal';
+  watcher.textContent = '(()=>{const AD_NETWORK=' + AD_NETWORK + ',TRACKERS=' + TRACKERS +
+    ',BLOCKED_AD_NAV_HOST_RE=' + BLOCKED_AD_NAV_HOST_RE + ';' + blockedResource.toString() +
+    ';(' + watchPageAds.toString() + ')(' + JSON.stringify(selector) + ',' + JSON.stringify(safeMode) + ')})();';
+  doc.head.prepend(watcher);
   return '<!doctype html>' + doc.documentElement.outerHTML;
 }
 
@@ -1899,6 +1935,7 @@ export function createBrowserTabs({
               sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
               seriesTitle: profile?.title || rawTitle || '', tone: profile?.tone || settings.tone || 'natural',
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
+              portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
               prevContext: rollingContext.slice(-8), workerUrl: workerBase,
               ocrEngine: settings.ocrEngine || 'paddle',
               economy,

@@ -44,7 +44,7 @@ export async function scanPage(img, options) {
             resolve(data.result);
           }
         };
-        worker.postMessage({ bitmap, langKey: options.langKey, workerUrl: options.workerUrl }, [bitmap]);
+        worker.postMessage({ bitmap, mode:options.mode, langKey: options.langKey, workerUrl: options.workerUrl }, [bitmap]);
       });
     } catch (err) {
       if (!worker && pending) throw err;

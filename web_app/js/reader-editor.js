@@ -52,7 +52,7 @@ import {
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
-import { speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
+import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
@@ -897,6 +897,14 @@ export function createReaderEditor({
     pinButton.disabled = pinningGeneration === state.readerGeneration;
     pinButton.textContent = pinButton.disabled ? 'กำลังบันทึกภาพ…' : `เก็บภาพที่เหลือ ${missing} หน้า`;
     if (!statusPageGrid) return;
+    const report = chapterReport(state.pages,state.series);
+    const unavailable = state.pages.filter(p=>p.reviewUnavailable).length;
+    const affected = report.numbers.slice(0,8).join(', ') + (report.numbers.length>8 ? '…' : '');
+    document.getElementById('qualityReport').textContent =
+      'รายงานการแปล · ค้าง ' + report.pending + ' หน้า · ' +
+      (report.count ? 'ควรตรวจ ' + report.count + ' กล่อง ในหน้า ' + affected : 'ยังไม่พบจุดเสี่ยงในคำแปล') +
+      ' · ประเมินจาก OCR และกฎภาษา' +
+      (unavailable ? ' · ตรวจซ้ำไม่ครบ ' + unavailable + ' หน้า เก็บคำแปลรอบแรกไว้แล้ว' : '');
     statusPageGrid.innerHTML = '';
     for (const item of info.items) {
       const tile = document.createElement('div');
@@ -918,7 +926,7 @@ export function createReaderEditor({
       else if (item.status === 'error') lbl.textContent = '⚠️ ลองใหม่';
       else lbl.textContent = '📄 รอแปล';
       tile.appendChild(lbl);
-      const flagged = (state.pages[item.index]?.bubbles || []).filter(b => meaningChecks(b.original, b.thai).length);
+      const flagged = report.flagged[item.index];
       if (flagged.length) {
         const check = document.createElement('button');
         check.className = 'mini-btn';
@@ -2176,7 +2184,7 @@ export function createReaderEditor({
         titleHint: [series.title, chapter.title].join(' '),
         seriesTitle: series.title, chapterTitle: chapter.title,
         memory: storyMemory(series, settings.learnEdits), prevContext, glossary,
-        economy: economy(), tone: getActiveTone(),
+        economy: economy(), tone: getActiveTone(), portraits:series.portraits, speakerVoices:series.speakerVoices,
         speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
         workerUrl: settings.workerUrl,
         ocrEngine: settings.ocrEngine || 'paddle',
@@ -2228,7 +2236,7 @@ export function createReaderEditor({
         throw Object.assign(new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้'), { code: 'THAI_INCOMPLETE' });
       }
       preservePreviousReadings(result.bubbles, page.bubbles || []);
-      const updated = { ...page, reviewEmpty:false, updatedAt: Date.now(), bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
+      const updated = { ...page, reviewEmpty:false, reviewUnavailable:Boolean(result.reviewUnavailable), updatedAt: Date.now(), bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
         ocrVersion: CURRENT_OCR_VERSION,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: useGemini && !result.usedFallback ? 'gemini' : 'smart_auto' };
@@ -2477,7 +2485,9 @@ export function createReaderEditor({
           body: privateSpace ? 'แตะเพื่อเปิด Hanru' : state.chapter.title, tag: 'hanru-local-'+state.chapter.id, data: {chapter:state.chapter.id}
         })).catch(() => {});
       }
-      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!`);
+      const report = chapterReport(state.pages,state.series);
+      const hint = report.count ? ' · ควรตรวจ ' + report.count + ' กล่อง แตะแถบสถานะเพื่อดูรายงาน' : '';
+      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!${hint}`, 5000);
       await advanceQueue();
     } else {
       updateSubtitle();
@@ -2516,6 +2526,8 @@ export function createReaderEditor({
     state.selectedBubbleId = selectedId || state.editingBubbles[0]?.id || null;
     [state.voices, state.editorTerms] = await Promise.all([getVoicePairs(state.series.id), getGlossary(state.series.id)]);
     state.regionScanMode = false;
+    portraitBtn.classList.remove('accent');
+    delete edSpeakerVoice.dataset.key;
     document.getElementById('btnEdRegionScan').classList.remove('accent');
 
     edTitle.textContent = `แก้บับเบิล • หน้า ${pageIdx + 1}`;
@@ -2651,7 +2663,13 @@ export function createReaderEditor({
     edOriginalText.value = b.original || '';
     edRole.value = b.role || 'auto';
     edSpeaker.value = b.speaker || '';
-    edSpeakerVoice.value = speakerVoice(state.series, b.speaker);
+    const profileKey = JSON.stringify([state.series.id,b.id,b.speaker]);
+    if (edSpeakerVoice.dataset.key !== profileKey) {
+      edSpeakerVoice.dataset.key = profileKey;
+      edSpeakerVoice.value = speakerVoice(state.series, b.speaker);
+      edPersonality.value = state.series.speakerVoices?.find(v=>v.name===b.speaker)?.personality || '';
+      renderPortraits();
+    }
     edListener.value = b.listener || '';
     edMood.value = b.mood || '';
     const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
@@ -2678,6 +2696,8 @@ export function createReaderEditor({
   // Region drag-to-retranslate
   edStageBox.addEventListener('pointerdown', (e) => {
     if (!state.regionScanMode) return;
+    const portrait = state.regionScanMode === 'portrait' ? selectedBubble()?.speaker?.trim() : null;
+    const session = state.editingBubbles;
     e.preventDefault();
     const rect = edStageBox.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -2703,6 +2723,8 @@ export function createReaderEditor({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       edMarquee.style.display = 'none';
+      if (session !== state.editingBubbles || !edOverlay.classList.contains('open')) return;
+      portraitBtn.classList.remove('accent');
       state.regionScanMode = false;
       document.getElementById('btnEdRegionScan').classList.remove('accent');
 
@@ -2717,6 +2739,23 @@ export function createReaderEditor({
         ymax: Math.round((Math.max(sy, ey) / rect.height) * 1000)
       };
 
+      if (portrait) {
+        const series = state.series;
+        if (!confirm('เก็บภาพที่เลือกของ ' + portrait + ' ในเรื่องนี้และไฟล์สำรองคลัง และส่งภาพนี้ให้ Google ทุกครั้งที่แปลเรื่องนี้ด้วย Gemini จนกว่าจะลบภาพหรือไม่?')) return;
+        try {
+          const img = await ensurePageImage(state.pages[state.editingPageIndex]);
+          if (session !== state.editingBubbles || state.series !== series) return;
+          const sw = img.naturalWidth * w / rect.width, sh = img.naturalHeight * h / rect.height;
+          const scale = Math.min(1,192/Math.max(sw,sh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1,Math.round(sw*scale));
+          canvas.height = Math.max(1,Math.round(sh*scale));
+          canvas.getContext('2d').drawImage(img, img.naturalWidth*normRect.xmin/1000,
+            img.naturalHeight*normRect.ymin/1000, sw,sh,0,0,canvas.width,canvas.height);
+          await storePortrait(series,portrait,canvas.toDataURL('image/jpeg',.82).split(',')[1]);
+        } catch { showToast('เก็บภาพไม่สำเร็จ กรุณาตรวจภาพต้นฉบับ'); }
+        return;
+      }
       const settings = getSettings();
       const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
 
@@ -2729,7 +2768,7 @@ export function createReaderEditor({
         let found;
         if (useGemini) {
           found = await retranslateRegionWithGemini(src, normRect, {
-            memory:storyMemory(state.series, settings.learnEdits),
+            memory:storyMemory(state.series, settings.learnEdits), portraits:state.series.portraits,
             apiKey: settings.geminiApiKey,
             model: settings.geminiModel || 'gemini-2.5-flash',
             sourceLang: state.series?.sourceLang || settings.sourceLang,
@@ -2740,7 +2779,7 @@ export function createReaderEditor({
         } else {
           const { retranslateRegionOffline } = await import('./translator-offline.js');
           found = await retranslateRegionOffline(src, normRect, {
-            memory:storyMemory(state.series, settings.learnEdits),
+            memory:storyMemory(state.series, settings.learnEdits), portraits:state.series.portraits,
             sourceLang: state.series?.sourceLang || settings.sourceLang,
             sourceUrl: state.chapter?.sourceUrl || '',
             titleHint: `${state.series?.title || ''} ${state.chapter?.title || ''}`.trim(),
@@ -3596,7 +3635,8 @@ export function createReaderEditor({
   });
 
   document.getElementById('btnEdRegionScan').addEventListener('click', (e) => {
-    state.regionScanMode = !state.regionScanMode;
+    portraitBtn.classList.remove('accent');
+    state.regionScanMode = state.regionScanMode !== true;
     e.currentTarget.classList.toggle('accent', state.regionScanMode);
     if (state.regionScanMode) {
       showToast('ลากนิ้ว/เมาส์คลุมจุดที่ต้องการแปลใหม่บนภาพได้เลย');
@@ -3698,6 +3738,43 @@ export function createReaderEditor({
   };
   const edRole = document.getElementById('edRole');
   const edSpeaker = document.getElementById('edSpeaker');
+  const edPersonality = document.getElementById('edPersonality');
+  const portraitBtn = document.getElementById('edPortrait');
+  const portraitList = document.getElementById('edPortraitList');
+  portraitBtn.onclick = () => {
+    if (!selectedBubble()?.speaker?.trim()) return showToast('กรอกชื่อผู้พูดก่อน');
+    state.regionScanMode = state.regionScanMode === 'portrait' ? false : 'portrait';
+    document.getElementById('btnEdRegionScan').classList.remove('accent');
+    portraitBtn.classList.toggle('accent',Boolean(state.regionScanMode));
+    if (state.regionScanMode) showToast('ลากกรอบรอบใบหน้าของ ' + selectedBubble().speaker + ' ในภาพด้านบน');
+  };
+  async function storePortrait(series, name, jpeg) {
+    const portraits = (series.portraits || []).filter(p=>p.name!==name);
+    if (jpeg) {
+      if (portraits.length >= 6) return showToast('เก็บได้ 6 ตัวละครต่อเรื่อง ลบภาพเดิมก่อน');
+      portraits.unshift({name,jpeg});
+    }
+    const saved = await saveSeries({...series, portraits});
+    if (state.series?.id !== series.id) return;
+    state.series = saved;
+    renderPortraits();
+    showToast(jpeg ? 'เก็บภาพอ้างอิงแล้ว' : 'ลบภาพอ้างอิงแล้ว');
+  }
+  function renderPortraits() {
+    portraitList.replaceChildren();
+    for (const ref of state.series.portraits || []) {
+      const photo = document.createElement('img');
+      photo.width = 48;
+      photo.alt = ref.name;
+      photo.src = 'data:image/jpeg;base64,' + ref.jpeg;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'mini-btn';
+      remove.textContent = 'ลบภาพ ' + ref.name;
+      remove.onclick = () => storePortrait(state.series,ref.name,null).catch(()=>showToast('ลบภาพไม่สำเร็จ'));
+      portraitList.append(photo,remove);
+    }
+  }
   const edSpeakerVoice = document.getElementById('edSpeakerVoice');
   document.getElementById('edSaveSpeakerVoice').onclick = async event => {
     const button = event.currentTarget;
@@ -3707,7 +3784,8 @@ export function createReaderEditor({
     const series = state.series;
     const voice = edSpeakerVoice.value;
     const speakerVoices = (series.speakerVoices || []).filter(v => v.name !== name);
-    if (voice !== 'auto') speakerVoices.unshift({name, voice});
+    const personality = edPersonality.value.trim();
+    if (voice !== 'auto' || personality) speakerVoices.unshift({name, voice, personality});
     button.disabled = true;
     try {
       const saved = await saveSeries({...series, speakerVoices});
@@ -3717,7 +3795,7 @@ export function createReaderEditor({
         b.thai = applySpeakerVoice(saved, b);
         await repaintEditor();
       }
-      showToast(voice === 'auto' ? 'คืนค่าเป็นตามบริบทแล้ว' : 'จำเสียงสำหรับชื่อนี้แล้ว กดบันทึกเพื่อเก็บคำแปล');
+      showToast(voice === 'auto' && !personality ? 'คืนค่าเป็นตามบริบทแล้ว' : 'จำเสียงสำหรับชื่อนี้แล้ว กดบันทึกเพื่อเก็บคำแปล');
     } catch { showToast('บันทึกเสียงผู้พูดไม่สำเร็จ'); }
     finally { button.disabled = false; }
   };
@@ -3726,12 +3804,44 @@ export function createReaderEditor({
   const edRegister = document.getElementById('edRegister');
   for (const [value, label] of Object.entries(roles)) edRole.add(new Option(label, value));
   const selectedBubble = () => state.editingBubbles.find(b => b.id === state.selectedBubbleId);
-  function updateMeaning(b) {
-    const hints = meaningChecks(b.original, b.thai);
-    if (b.thai && applySpeakerVoice(state.series,b) !== b.thai) hints.push('คำลงท้ายไม่ตรงกับผู้พูด');
-    for (const g of state.editorTerms || []) {
-      if (b.original?.includes(g.source) && !b.thai?.includes(g.target)) hints.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
+  function hasSuggestion(b) {
+    return b.aiSuggestion?.before === b.thai && b.aiSuggestion?.source === b.original && Boolean(b.aiSuggestion?.thai);
+  }
+  function needsReview(b) {
+    return !b.hidden && (hasSuggestion(b) || assessLine(b,state.series,state.editorTerms).notes.length);
+  }
+  document.getElementById('edNextRisk').onclick = () => {
+    const list = state.editingBubbles;
+    const start = list.indexOf(selectedBubble());
+    const next = [...list.slice(start+1),...list.slice(0,start)].find(needsReview);
+    if (next) {
+      state.selectedBubbleId = next.id;
+      renderEditorBubbleHandles();
+      syncInspector();
+      edBubblesLayer.querySelector('.selected')?.scrollIntoView({block:'center'});
     }
+  };
+  function updateMeaning(b) {
+    const {level,notes:hints} = assessLine(b,state.series,state.editorTerms);
+    document.getElementById('edConfidence').textContent = 'ความมั่นใจโดยประมาณ · ' + level + ' (จาก OCR และกฎภาษา)';
+    const advice = document.getElementById('edAiAdvice');
+    advice.replaceChildren();
+    const proposal = b.aiSuggestion;
+    advice.hidden = !hasSuggestion(b);
+    if (!advice.hidden) {
+      const accept = document.createElement('button');
+      accept.type = 'button';
+      accept.className = 'mini-btn';
+      accept.textContent = 'ใช้คำแนะนำ AI · ' + proposal.thai;
+      accept.onclick = () => {
+        if (selectedBubble() !== b || !hasSuggestion(b)) return;
+        b.thai = proposal.thai;
+        delete b.aiSuggestion;
+        repaintEditor();
+      };
+      advice.appendChild(accept);
+    }
+    document.getElementById('edNextRisk').hidden = !state.editingBubbles.some(other=>other!==b && needsReview(other));
     const choices = document.getElementById('edAlternatives');
     choices.replaceChildren();
     for (const text of alternatives(b, state.editorTerms)) {
@@ -3752,7 +3862,7 @@ export function createReaderEditor({
     const b = selectedBubble();
     if (b) { b.original = edOriginalText.value; updateMeaning(b); }
   };
-  edRole.onchange = () => { if (selectedBubble()) selectedBubble().role = edRole.value; };
+  edRole.onchange = () => { const b = selectedBubble(); if (b) { b.role = edRole.value; updateMeaning(b); } };
   for (const [field, key] of [[edSpeaker, 'speaker'], [edListener, 'listener'], [edMood, 'mood']]) {
     field.onchange = () => {
       if (selectedBubble()) { selectedBubble()[key] = field.value.trim(); syncInspector(); }
@@ -3781,7 +3891,7 @@ export function createReaderEditor({
     context.push(sceneLine(b));
     const options = { sourceLang: inferLangFromUrl(state.chapter.sourceUrl || '', state.series.sourceLang || settings.sourceLang, state.series.title),
       tone: getActiveTone(), speakerGender: state.series.speakerGender || settings.speakerGender, prevContext: context,
-      voices: pair, memory: storyMemory(state.series, settings.learnEdits), corrected: source, apiKey: settings.geminiApiKey, model: settings.geminiModel || 'gemini-2.5-flash' };
+      voices: pair, portraits:state.series.portraits, memory: storyMemory(state.series, settings.learnEdits), corrected: source, apiKey: settings.geminiApiKey, model: settings.geminiModel || 'gemini-2.5-flash' };
     button.disabled = true;
     try {
       options.glossary = await getGlossary(state.series.id);

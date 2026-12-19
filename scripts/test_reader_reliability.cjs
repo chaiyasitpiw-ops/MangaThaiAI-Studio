@@ -111,6 +111,25 @@ async function main() {
     await page.locator('#edRole').selectOption('thought');
     await page.locator('#edSpeaker').fill('มิน');
     await page.locator('#edListener').fill('ครู');
+    assert.match(await page.locator('#edConfidence').textContent(), /ความมั่นใจโดยประมาณ/);
+    await page.locator('#edSpeakerVoice').selectOption('male');
+    await page.locator('#edPersonality').fill('พูดสั้น สุภาพกับครู');
+    await page.locator('#edSaveSpeakerVoice').click();
+    await page.waitForFunction(async () => (await window.db.getSeries('fixture')).speakerVoices?.[0]?.personality === 'พูดสั้น สุภาพกับครู');
+    page.once('dialog', dialog=>dialog.accept());
+    await page.locator('#edPortrait').click();
+    await page.locator('#editorStageBox').evaluate(stage=>{
+      const {left,top} = stage.getBoundingClientRect();
+      for (const [type,offset] of [['pointerdown',20],['pointermove',80],['pointerup',80]]) {
+        stage.dispatchEvent(new PointerEvent(type,{clientX:left+offset,clientY:top+offset,bubbles:true}));
+      }
+    });
+    await page.locator('#edPortraitList img').waitFor({timeout:5000});
+    const ref = await page.evaluate(async () => (await window.db.getSeries('fixture')).portraits[0]);
+    assert.equal(ref.name,'มิน');
+    assert.ok(ref.jpeg.startsWith('/9j/'));
+    await page.locator('#edPortraitList button').click();
+    await page.locator('#edPortraitList img').waitFor({state:'detached',timeout:5000});
     await page.locator('#edRegister').fill('แทนตัวว่าผม');
     await page.locator('#edRememberVoice').click();
     await page.locator('#btnEditorSave').click();
@@ -122,6 +141,7 @@ async function main() {
     });
     assert.deepEqual(review, ['I almost won.', 'thought', [4,4], 'แทนตัวว่าผม', 0]);
     await page.locator('#readerProgressStrip').click();
+    assert.match(await page.locator('#qualityReport').innerText(), /ควรตรวจ 1 กล่อง/);
     await page.getByRole('button', {name:'ตรวจความหมาย 1 จุด'}).first().click();
     await page.waitForSelector('#editorOverlay.open');
     await page.locator('#btnEditorCancel').click();

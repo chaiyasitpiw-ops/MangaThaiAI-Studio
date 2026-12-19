@@ -531,8 +531,15 @@ async function run() {
       link.target = '_blank';
       link.textContent = 'Late ad';
       body.append(link);
+      link.click();
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = '<div class="ad-overlay"></div><img id="late-image"><img id="chapter-art" data-src="/ch/2.jpg">';
+      body.append(wrapper);
     });
-    await popFrame.getByText('Late ad').click();
+    await popFrame.locator('#late-image').evaluate(node=>node.dataset.src='/ads/late.jpg');
+    await popFrame.getByText('Late ad').waitFor({state:'detached',timeout:3000});
+    await popFrame.locator('.ad-overlay,#late-image').waitFor({state:'detached',timeout:3000});
+    assert.equal(await popFrame.locator('#chapter-art').count(),1);
     await page.waitForTimeout(350);
     assert.equal(context.pages().length, 1, 'No popup windows may open from proxied iframe');
     assert.equal(Number(await page.locator('#browserTabCount').innerText()), tabsBeforePop, 'Ad popunder must not open extra browser tab');
