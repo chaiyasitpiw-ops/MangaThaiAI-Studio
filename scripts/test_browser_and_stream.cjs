@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const WEB_APP_DIR = path.join(ROOT, 'web_app');
 const WORKER_FILE = path.join(ROOT, 'cloudflare_worker', 'worker.js');
-const WORKER_ORIGIN = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
+
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -352,6 +352,26 @@ async function run() {
 
   const { server, url: localUrl } = await startStaticServer();
   const appUrl = process.env.APP_URL || localUrl;
+  // A separate origin also covers speculative image loads from opaque frames,
+  // which can bypass Playwright's network routing on some browser versions.
+  const proxyServer = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, WORKER_ORIGIN);
+      if (url.pathname === '/browse' && url.searchParams.get('url') === 'https://multi.example/chapter/3') {
+        res.writeHead(200, {'Content-Type':'text/html','Access-Control-Allow-Origin':'*'});
+        return res.end('<html><body>Waiting for images</body></html>');
+      }
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const response = await worker.fetch(new Request(url, {
+        method:req.method, headers:req.headers, body:chunks.length ? Buffer.concat(chunks) : undefined
+      }), {});
+      res.writeHead(response.status,Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch (error) { res.writeHead(500); res.end(String(error)); }
+  });
+  await new Promise(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+  const WORKER_ORIGIN = 'http://127.0.0.1:' + proxyServer.address().port;
   let browser, page;
   const errors = [];
 
@@ -394,29 +414,12 @@ async function run() {
       });
     });
 
-    await context.route(`${WORKER_ORIGIN}/**`, async (route) => {
-      const req = route.request();
-      // The browser has no detected images yet, but URL extraction still works.
-      const proxy = new URL(req.url());
-      if (proxy.pathname === '/browse' && proxy.searchParams.get('url') === 'https://multi.example/chapter/3') {
-        return route.fulfill({ contentType: 'text/html', body: '<html><body>Waiting for images</body></html>' });
+    await context.addInitScript(origin => {
+      if (window === window.top) {
+        const key = 'mangathai_x_settings_v2';
+        localStorage.setItem(key, JSON.stringify({...JSON.parse(localStorage.getItem(key)||'{}'),workerUrl:origin}));
       }
-      const bodyBuf = req.postDataBuffer();
-      const workerReq = new Request(req.url(), {
-        method: req.method(),
-        headers: req.headers(),
-        body: bodyBuf && req.method() !== 'GET' && req.method() !== 'HEAD' ? bodyBuf : undefined
-      });
-      const res = await worker.fetch(workerReq, {});
-      const buf = Buffer.from(await res.arrayBuffer());
-      const headers = {};
-      res.headers.forEach((v, k) => { headers[k] = v; });
-      await route.fulfill({
-        status: res.status,
-        headers,
-        body: buf
-      });
-    });
+    }, WORKER_ORIGIN);
 
     for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**', 'https://submanhwa-mock.example/**', 'https://media-mock.submanhwa.example/**']) {
       await context.route(prefix, async (route) => {
@@ -948,6 +951,7 @@ async function run() {
   } finally {
     globalThis.fetch = prevGlobalFetch;
     if (browser) await browser.close();
+    proxyServer.close();
     server.close();
   }
 }
