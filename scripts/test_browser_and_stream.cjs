@@ -372,6 +372,9 @@ async function run() {
     });
     page = await context.newPage();
 
+    page.on('response', response => {
+      if(response.status() >= 400) console.warn('Fixture request failed', response.status(), response.url());
+    });
     page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -380,6 +383,8 @@ async function run() {
       }
     });
 
+    // Keep the mock translator and fixture resources under Playwright's control.
+    await context.route('**/sw.js', route=>route.fulfill({contentType:'application/javascript',body:'// test worker'}));
     await context.route('**/js/translator-offline.js', async (route) => {
       await route.fulfill({
         status: 200,
@@ -515,7 +520,15 @@ async function run() {
     assert.equal(String(sandboxAttr || '').includes('allow-popups'), false, 'iframe sandbox must not include allow-popups');
     const tabsBeforePop = Number(await page.locator('#browserTabCount').innerText());
     await popFrame.locator('body').click();
-    await popFrame.locator('#adLink').click();
+    assert.equal(await popFrame.locator('#adLink').count(),0,'Ad link removed before display');
+    await popFrame.locator('body').evaluate(body => {
+      const link = document.createElement('a');
+      link.href = 'https://juicyads.com/click';
+      link.target = '_blank';
+      link.textContent = 'Late ad';
+      body.append(link);
+    });
+    await popFrame.getByText('Late ad').click();
     await page.waitForTimeout(350);
     assert.equal(context.pages().length, 1, 'No popup windows may open from proxied iframe');
     assert.equal(Number(await page.locator('#browserTabCount').innerText()), tabsBeforePop, 'Ad popunder must not open extra browser tab');

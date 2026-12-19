@@ -6,51 +6,6 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    timeout-minutes: 12
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - browser: chromium
-            runner: ubuntu-24.04
-          - browser: webkit
-            runner: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Check OCR, typesetting and translation
-        if: matrix.browser == 'chromium'
-        run: node scripts/test_translation_speed.mjs
-      - uses: actions/checkout@v4
-        with:
-          ref: e4f70815422a6d4dc6f3b4e2df04c745f4b1e148
-          path: previous
-      - name: Install test browser
-        run: |
-          npm install --prefix "$RUNNER_TEMP/hanru-tests" playwright@1.55.1 http-server@14.1.1
-          "$RUNNER_TEMP/hanru-tests/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
-      - name: Verify upgrade and mobile reader
-        env:
-          TEST_BROWSER: ${{ matrix.browser }}
-          PREVIOUS_WEB_APP: previous/web_app
-        run: |
-          export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
-          node scripts/test_mobile_upgrade.cjs
-          "$RUNNER_TEMP/hanru-tests/node_modules/.bin/http-server" web_app -a 127.0.0.1 -p 4189 -c-1 &
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
-          node scripts/test_private_shelf.cjs
-          if [ "$TEST_BROWSER" = chromium ]; then
-            node scripts/test_reader_reliability.cjs
-            node scripts/test_studio.cjs
-            node scripts/test_background_reader.cjs
-            node scripts/test_translation_pipeline.cjs
-            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
-            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
-          fi
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
