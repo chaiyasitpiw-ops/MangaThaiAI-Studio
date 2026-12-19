@@ -19,6 +19,29 @@ export function meaningChecks(source = '', thai = '') {
   return [...notes, ...languageWarnings(source, thai)];
 }
 
+// Only explicit, series-scoped preferences may change Thai endings.
+export function speakerVoice(series, speaker) {
+  const name = speaker?.trim();
+  if (!name || /^(?:unknown|null|speaker|auto|ไม่ทราบ)$/i.test(name)) return 'auto';
+  return series?.speakerVoices?.find(v => v.name === name)?.voice || 'auto';
+}
+
+export function applySpeakerVoice(series, b) {
+  const text = b.thai || '';
+  if (!['auto', 'speech', undefined].includes(b.role) || /["“”「」]/.test(text)) return text;
+  const voice = speakerVoice(series, b.speaker);
+  if (voice === 'male') {
+    return text.replace(/^ดิฉัน/, 'ผม').replace(/(?:ค่ะ|คะ)(?=[!?！？.…\s]*$)/u, 'ครับ');
+  }
+  if (voice === 'female') {
+    const line = text.replace(/^ผม(?=จะ|อยาก|คิดว่า|ขอ|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน)/, 'ฉัน');
+    return line.replace(/ครับ(?=[!?！？.…\s]*$)/u, (_, index) =>
+      /(?:นะ|ไหม|มั้ย|เหรอ|หรือ|เปล่า|อะไร|ทำไม|ใคร|ไหน|ยังไง|เมื่อไร|เมื่อไหร่)$/.test(line.slice(0,index))
+      || /[?？]/.test(line.slice(index)) ? 'คะ' : 'ค่ะ');
+  }
+  return text;
+}
+
 export function voiceNotes(pairs) {
   return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${p.register || 'previous dialogue: ' + p.sample}`);
 }

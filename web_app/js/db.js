@@ -92,7 +92,8 @@ function seriesRecord(series) {
     coverDataUrl: series.coverDataUrl || '',
     sourceLang: series.sourceLang || 'auto',
     tone: series.tone || 'shonen',
-    speakerGender: series.speakerGender || 'auto',
+    speakerGender: series.speakerGender || getSettings().speakerGender || 'auto',
+    speakerVoices: Array.isArray(series.speakerVoices) ? series.speakerVoices : [],
     createdAt: series.createdAt || now,
     updatedAt: now,
     lastReadAt: series.lastReadAt || 0,
@@ -483,6 +484,20 @@ export async function getOcrCache(key) {
 
 export async function setOcrCache(key, value) {
   return setCacheEntry('ocrCache', key, value, 600);
+}
+
+// Issue all reads in one transaction and keep source order even on partial hits.
+export async function getCachedLines(keys) {
+  if (!keys.length || typeof indexedDB === 'undefined') return [];
+  try {
+    const db = await openDB();
+    const store = db.transaction('txCache', 'readonly').objectStore('txCache');
+    return await Promise.all(keys.map(key => new Promise(resolve => {
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result?.value);
+      req.onerror = () => resolve(undefined);
+    })));
+  } catch { return []; }
 }
 
 export async function getTxCache(key) {

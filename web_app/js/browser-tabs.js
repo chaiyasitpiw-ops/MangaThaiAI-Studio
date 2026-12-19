@@ -2,7 +2,7 @@
  * Hanru — Interactive Multi-Tab All-Web Browser & Search
  */
 
-import { adultLabel, globalScope, privateSpace } from './private-space.js';
+import { adultLabel, globalScope, privateSpace, inShelf } from './private-space.js';
 import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
 import { getSettings } from './db.js';
 
@@ -14,6 +14,56 @@ const MAX_MOUNTED_IFRAMES = IS_MOBILE ? 2 : 4;
 const MAX_TAB_HISTORY = 25;
 const MAX_RECENT_HISTORY = 12;
 const BLOCKED_AD_NAV_HOST_RE = /(?:^|\.)(?:juicyads\.com|jads\.co|massive-hall\.com|popads\.net|popcash\.net|exoclick\.com|exosrv\.com|magsrv\.com|realsrv\.com|hilltopads\.net|propellerads\.com|monetag\.com|adsterra\.com|highperformanceformat\.com|profitablegate\w*\.com|clickadu\.com|adcash\.com|trafficjunky\.net|onclkds\.com|pushame\.com|cougr\.com)$/i;
+
+const AD_NETWORK = /(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|googletagservices\.com|adnxs\.com|adform\.net|taboola\.com|outbrain\.com|criteo\.com|criteo\.net|trafficstars\.com|popads\.net|adsterra\.com|adservice\.google\.com|ads\.yahoo\.com)$/i;
+const TRACKERS = /(?:^|\.)(?:google-analytics\.com|googletagmanager\.com|hotjar\.com|connect\.facebook\.net|clarity\.ms)$/i;
+const AD_ELEMENTS = 'ins.adsbygoogle,[data-ad-slot],[data-ad-client],.ad-banner,.ad-container,.ad-overlay,.ad-slot,.advertisement,[id^="google_ads_iframe_"],[id^="div-gpt-ad-"]';
+const STRICT_ELEMENTS = ',.popup-ad,.floating-ad,.sponsored-links,.sticky-ads,.push-notification,.notification-prompt,iframe,object,embed';
+
+export function blockedResource(raw, base, mode = 'normal') {
+  if (!raw || mode === 'off') return false;
+  try {
+    let url = new URL(raw, base);
+    if (url.pathname === '/image' && url.searchParams.has('url')) url = new URL(url.searchParams.get('url'), base);
+    const host = url.hostname.replace(/\.$/, '');
+    return BLOCKED_AD_NAV_HOST_RE.test(host) || AD_NETWORK.test(host)
+      || /\/(?:ads?|adserver|adverts?|advertising|popunder|adshow\.php)(?:\/|$)/i.test(url.pathname)
+      || (mode !== 'normal' && TRACKERS.test(host));
+  } catch { return false; }
+}
+
+// Parse in a detached document. The result must only run in an opaque sandbox.
+export function filterBrowserHtml(html, target, mode) {
+  const doc = document.implementation.createHTMLDocument('');
+  doc.documentElement.innerHTML = html;
+  const selector = AD_ELEMENTS + (mode === 'normal' ? '' : STRICT_ELEMENTS);
+  const remove = query => doc.querySelectorAll(query).forEach(node => node.remove());
+  remove(selector);
+  remove('meta[http-equiv="refresh" i]');
+  for (const node of doc.querySelectorAll('script[src],link[href],img,iframe[src],source,video[src],a[href]')) {
+    if (['src','href','data-src','data-original'].some(attr => blockedResource(node.getAttribute(attr),target,mode))) {
+      node.remove();
+    }
+  }
+  if (mode === 'reader') {
+    remove('script:not([data-mangax-bridge]),video,audio,aside,.sidebar,.comments,.social-share');
+    for (const node of doc.querySelectorAll('*')) {
+      for (const attr of [...node.attributes]) if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
+    }
+    for (const img of doc.images) {
+      if (img.dataset.src) img.setAttribute('src', img.dataset.src);
+    }
+  }
+  if (!doc.querySelector('base')) {
+    const base = doc.createElement('base');
+    base.href = target;
+    doc.head.prepend(base);
+  }
+  const style = doc.createElement('style');
+  style.textContent = selector + '{display:none!important;pointer-events:none!important}';
+  doc.head.append(style);
+  return '<!doctype html>' + doc.documentElement.outerHTML;
+}
 
 function isBlockedAdNavUrl(rawUrl) {
   try {
@@ -219,6 +269,22 @@ export function createBrowserTabs({
   const addressInput = document.getElementById('browserAddressInput');
   const suggestList = document.getElementById('browserSuggestList');
   const btnReload = document.getElementById('btnBrowserReload');
+  const shield = document.getElementById('browserShield');
+  // Do not store visited private hosts in shared preferences.
+  const hostModes = new Map();
+  const modeFor = tab => hostModes.get(getHostname(tab.url)) || 'normal';
+  const cleanImages = (images, tab) => Array.isArray(images)
+    ? images.filter(url => typeof url === 'string' && !blockedResource(url, tab.url, modeFor(tab))) : [];
+  shield?.addEventListener('change', () => {
+    const tab = getActiveTab();
+    if (tab?.mode !== 'web') return;
+    if (tab.inPageState === 'running') {
+      shield.value = modeFor(tab);
+      return showToast('หยุดแปลก่อนเปลี่ยนตัวกรอง');
+    }
+    hostModes.set(getHostname(tab.url), shield.value);
+    btnReload.click();
+  });
   const btnClose = document.getElementById('btnBrowserClose');
 
   const startView = document.getElementById('browserStartView');
@@ -922,11 +988,42 @@ export function createBrowserTabs({
     }
   }
 
+  async function loadFilteredFrame(frame, url, mode) {
+    const proxy = getBrowseProxyUrl(url);
+    if (mode === 'off' || proxy === url) {
+      frame.src = proxy;
+      return;
+    }
+    const controller = new AbortController();
+    frame.cancelLoad = () => controller.abort();
+    const timer = setTimeout(frame.cancelLoad, 25000);
+    try {
+      const res = await fetch(proxy, {signal:controller.signal, credentials:'omit'});
+      if (!res.ok || !res.headers.get('Content-Type')?.includes('text/html')) throw Error('browse');
+      const html = await res.text();
+      if (!frame.isConnected) return;
+      const filtered = filterBrowserHtml(html, url, mode);
+      // Never combine srcdoc and allow-same-origin with third-party scripts.
+      frame.srcdoc = filtered;
+    } catch {
+      if (!frame.isConnected) return;
+      if (mode === 'normal') {
+        frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
+        frame.src = proxy;
+        showToast('ใช้ตัวกรองพื้นฐานของเว็บแทนชั่วคราว');
+      } else {
+        setLoadingProgress(false);
+        showToast('โหลดเว็บผ่านตัวกรองไม่ได้ ลองเปลี่ยนเป็นโหมดปกติ');
+      }
+    } finally { clearTimeout(timer); }
+  }
+
   function ensureTabIframe(tab, forceReload = false) {
     if (!webView || !tab?.url) return null;
     let frame = webView.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tab.id)}"]`);
     // A reused WindowProxy can still deliver the previous chapter's queued messages.
-    if (frame && frame.dataset.targetUrl !== tab.url) {
+    if (frame && (forceReload || frame.dataset.targetUrl !== tab.url || frame.dataset.filter !== modeFor(tab))) {
+      frame.cancelLoad?.();
       frame.remove();
       frame = null;
     }
@@ -934,7 +1031,7 @@ export function createBrowserTabs({
       frame = document.createElement('iframe');
       frame.className = 'browser-frame';
       frame.dataset.tabId = tab.id;
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
+      frame.setAttribute('sandbox', modeFor(tab) === 'off' ? 'allow-scripts allow-forms allow-same-origin' : 'allow-scripts allow-forms');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.addEventListener('load', () => {
         if (!frame.isConnected) return;
@@ -950,12 +1047,13 @@ export function createBrowserTabs({
     if (forceReload || frame.dataset.targetUrl !== tab.url) {
       frame.dataset.targetUrl = tab.url;
       setLoadingProgress(true, 62);
-      frame.src = getBrowseProxyUrl(tab.url);
+      frame.dataset.filter = modeFor(tab);
+      loadFilteredFrame(frame, tab.url, frame.dataset.filter);
     }
     return frame;
   }
 
-  function syncActiveView() {
+  function syncActiveView(reloadFrame = false) {
     const tab = getActiveTab();
     if (!tab) return;
     hideSuggestions();
@@ -963,6 +1061,10 @@ export function createBrowserTabs({
     syncNavButtons(tab);
     syncChapterBanner(tab);
 
+    if (shield) {
+      shield.hidden = tab.mode !== 'web';
+      shield.value = modeFor(tab);
+    }
     if (addressLock) {
       addressLock.textContent = tab.mode === 'web' ? '🔒' : '🔎';
     }
@@ -981,7 +1083,7 @@ export function createBrowserTabs({
       setLoadingProgress(false);
       renderSearchView(tab);
     } else if (tab.mode === 'web') {
-      const frame = ensureTabIframe(tab);
+      const frame = ensureTabIframe(tab, reloadFrame);
       webView.querySelectorAll('iframe.browser-frame').forEach((f) => {
         f.style.display = f === frame ? 'block' : 'none';
       });
@@ -1209,8 +1311,7 @@ export function createBrowserTabs({
     pushRecentHistory({ kind: 'url', value: cleanUrl, label: host, sub: cleanUrl.slice(0, 60) });
     saveState();
     if (tab.id === state.activeTabId) {
-      syncActiveView();
-      if (forceReload) ensureTabIframe(tab, true);
+      syncActiveView(forceReload);
     }
   }
 
@@ -1677,7 +1778,15 @@ export function createBrowserTabs({
       ]);
       if (isStale()) return;
 
-      const glossary = await dbMod.getGlossary(globalScope).catch(() => []);
+      const saved = await dbMod.findSavedChapter(tab.url).catch(() => null);
+      const profile = inShelf(saved?.series) ? saved.series : null;
+      const glossary = await dbMod.getGlossary(profile?.id || globalScope).catch(() => []);
+      let voices = [], memory = '';
+      if (profile) {
+        const tools = await import('./reader-tools.js');
+        voices = await dbMod.getVoicePairs(profile.id);
+        memory = tools.storyMemory(profile, settings.learnEdits);
+      }
       if (isStale()) return;
 
       const userLang = settings.sourceLang || 'auto';
@@ -1754,6 +1863,7 @@ export function createBrowserTabs({
         }
       };
 
+      const {applySpeakerVoice} = await import('./scene-language.js');
       const translateAllImages = async () => {
         if (!images.length) return;
         const rollingContext = [];
@@ -1787,8 +1897,8 @@ export function createBrowserTabs({
 
             const common = {
               sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
-              seriesTitle: rawTitle || '', tone: settings.tone || 'natural',
-              speakerGender: settings.speakerGender || 'auto', glossary,
+              seriesTitle: profile?.title || rawTitle || '', tone: profile?.tone || settings.tone || 'natural',
+              speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               prevContext: rollingContext.slice(-8), workerUrl: workerBase,
               ocrEngine: settings.ocrEngine || 'paddle',
               economy,
@@ -1829,6 +1939,7 @@ export function createBrowserTabs({
             const {blob, decodedImage} = current;
             const bubbles = Array.isArray(res?.bubbles) ? res.bubbles : [];
             const watermarks = Array.isArray(res?.watermarks) ? res.watermarks : [];
+            for (const b of bubbles) b.thai = applySpeakerVoice(profile, b);
             await saveResult(imgUrl, blob, res);
             if (isStale()) return;
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
@@ -2098,16 +2209,23 @@ export function createBrowserTabs({
     try {
       if (workerBase) workerOrigin = new URL(workerBase).origin;
     } catch {}
-    if (event.origin !== workerOrigin && event.origin !== window.location.origin) return;
 
     const senderFrame = [...webView.querySelectorAll('iframe.browser-frame')]
       .find(frame => frame.contentWindow === event.source);
     if (!senderFrame) return;
+    const filtered = senderFrame.hasAttribute('srcdoc') && !senderFrame.sandbox.contains('allow-same-origin');
+    if (filtered ? event.origin !== 'null' : event.origin !== workerOrigin && event.origin !== window.location.origin) return;
     const targetTab = state.tabs.find(t => t.id === senderFrame.dataset.tabId);
     if (!targetTab || targetTab.mode !== 'web') return;
 
+    if (data.url && (typeof data.url !== 'string' || !/^https?:\/\//i.test(data.url))) return;
+    if (Array.isArray(data.images)) {
+      const picked = data.images[data.imageIndex];
+      data.images = cleanImages(data.images, targetTab);
+      if (picked) data.imageIndex = data.images.indexOf(picked);
+    }
     if (data.type === 'mangax:navigate' && data.url) {
-      if (isBlockedAdNavUrl(data.url)) return;
+      if (isBlockedAdNavUrl(data.url) || blockedResource(data.url, targetTab.url, modeFor(targetTab))) return;
       if (data.newTab) {
         openUrl(data.url, { newTab: true });
       } else {
@@ -2158,6 +2276,7 @@ export function createBrowserTabs({
       }
     } else if (data.type === 'mangax:imagePicked') {
       targetTab.pickMode = false;
+      if (data.imageIndex === -1 || blockedResource(data.imageUrl, targetTab.url, modeFor(targetTab))) return;
       if (data.url) targetTab.url = data.url;
       if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);
       const imgs = Array.isArray(data.images) && data.images.length

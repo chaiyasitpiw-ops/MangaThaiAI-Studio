@@ -1,11 +1,33 @@
 import assert from 'node:assert/strict';
-import { maleizeThai } from '../web_app/js/slang.js';
+import { applySpeakerVoice } from '../web_app/js/scene-language.js';
+import { blockedResource } from '../web_app/js/browser-tabs.js';
+import { maleizeThai, polishThaiDialogue } from '../web_app/js/slang.js';
 
 assert.equal(maleizeThai('อาจารย์คะ', 'auto'), 'อาจารย์คะ');
 assert.equal(maleizeThai('ไม่เป็นไรค่ะ ดิฉันไหว', 'male'), 'ไม่เป็นไรครับ ผมไหว');
 assert.equal(maleizeThai('คะแนนดี คณะนี้', 'male'), 'คะแนนดี คณะนี้');
 assert.equal(maleizeThai('ค่ะ', 'female'), 'ค่ะ');
 assert.equal(maleizeThai('ไปด้วยกันนะคะ', 'auto', '오빠 같이 가요'), 'ไปด้วยกันนะคะ');
+
+const series = {speakerVoices: [{name:'มิน',voice:'female'}, {name:'จิน',voice:'male'}]};
+const spoken = (speaker, thai, role='speech') => applySpeakerVoice(series, {speaker,thai,role,listener:'จิน'});
+assert.equal(spoken('จิน','ขอบคุณค่ะ'), 'ขอบคุณครับ');
+assert.equal(spoken('มิน','ผมจะไปด้วยครับ'), 'ฉันจะไปด้วยค่ะ');
+assert.equal(spoken('มิน','พร้อมไหมครับ?'), 'พร้อมไหมคะ?');
+assert.equal(spoken('มิน','ผมสวยครับ'), 'ผมสวยค่ะ');
+assert.equal(spoken('มิน','“ครับ”'), '“ครับ”');
+assert.equal(spoken('', 'ขอบคุณค่ะ'), 'ขอบคุณค่ะ');
+assert.equal(spoken('จิน', 'ขอบคุณค่ะ', 'narration'), 'ขอบคุณค่ะ');
+assert.equal(polishThaiDialogue('คุณอยู่ไหนครับ', 'adult_18'), 'คุณอยู่ไหนครับ');
+assert.equal(polishThaiDialogue('ได้โปรดอย่าไป', 'adult_18'), 'ได้โปรดอย่าไป');
+const origin = 'https://reader.example/';
+assert.equal(blockedResource('/ads/banner.jpg',origin),true);
+assert.equal(blockedResource('https://cdn.doubleclick.net/foo.js',origin),true);
+assert.equal(blockedResource('https://worker.example/image?url=https%3A%2F%2Fcdn.doubleclick.net%2Fa.png',origin),true);
+assert.equal(blockedResource('https://doubleclick.net.example/chapter/1.jpg',origin),false);
+assert.equal(blockedResource('/uploads/chapters/adsense-hero.jpg',origin),false);
+assert.equal(blockedResource('/ads/banner.jpg',origin,'off'),false);
+assert.equal(blockedResource('https://www.google-analytics.com/a.js',origin,'strict'),true);
 
 const { cleanEdgeMarginWatermark } = await import('../web_app/js/canvas-renderer.js');
 function mockCtx(w, h, fill) {

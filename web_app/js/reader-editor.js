@@ -52,7 +52,7 @@ import {
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
-import { applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
+import { speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
@@ -2202,6 +2202,9 @@ export function createReaderEditor({
         if (learned && !glossary.some(g => bubble.original.includes(g.source) && !learned.target.includes(g.target))
           && !meaningChecks(bubble.original, learned.target).length) bubble.thai = learned.target;
       }
+      for (const bubble of result.bubbles || []) {
+        bubble.thai = applySpeakerVoice(series, bubble);
+      }
       const pageWatermarks = Array.isArray(result.watermarks) ? result.watermarks : (page.watermarks || []);
       if (result.draft?.missing?.length) {
         const partial = {
@@ -2648,6 +2651,7 @@ export function createReaderEditor({
     edOriginalText.value = b.original || '';
     edRole.value = b.role || 'auto';
     edSpeaker.value = b.speaker || '';
+    edSpeakerVoice.value = speakerVoice(state.series, b.speaker);
     edListener.value = b.listener || '';
     edMood.value = b.mood || '';
     const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
@@ -2751,6 +2755,7 @@ export function createReaderEditor({
           showToast('ไม่พบข้อความในกรอบที่เลือก');
           return;
         }
+        for (const bubble of found) bubble.thai = applySpeakerVoice(state.series, bubble);
         state.editingBubbles.push(...found);
         state.selectedBubbleId = found[0].id;
         await repaintEditor();
@@ -3454,11 +3459,10 @@ export function createReaderEditor({
 
   modalGenderSelect?.addEventListener('change', async () => {
     const val = modalGenderSelect.value || 'auto';
-    saveSettings({ speakerGender: val });
     if (state.series) {
       state.series = await saveSeries({ ...state.series, speakerGender: val });
     }
-    const labels = { auto: 'อัตโนมัติ (ตามต้นฉบับ)', male: 'ล็อกเพศชาย (ไม่หลุดค่ะ/คะ)', female: 'ล็อกเพศหญิง' };
+    const labels = { auto: 'อัตโนมัติ (ตามต้นฉบับ)', male: 'ชาย เฉพาะตัวเอก', female: 'หญิง เฉพาะตัวเอก' };
     showToast(`ตั้งค่าเสียงตัวเอก: ${labels[val] || val}`);
     onSettingsChanged?.();
   });
@@ -3694,6 +3698,29 @@ export function createReaderEditor({
   };
   const edRole = document.getElementById('edRole');
   const edSpeaker = document.getElementById('edSpeaker');
+  const edSpeakerVoice = document.getElementById('edSpeakerVoice');
+  document.getElementById('edSaveSpeakerVoice').onclick = async event => {
+    const button = event.currentTarget;
+    const b = selectedBubble();
+    const name = b?.speaker?.trim();
+    if (!name || /^(?:unknown|null|speaker|auto|ไม่ทราบ)$/i.test(name)) return showToast('กรอกชื่อผู้พูดก่อน');
+    const series = state.series;
+    const voice = edSpeakerVoice.value;
+    const speakerVoices = (series.speakerVoices || []).filter(v => v.name !== name);
+    if (voice !== 'auto') speakerVoices.unshift({name, voice});
+    button.disabled = true;
+    try {
+      const saved = await saveSeries({...series, speakerVoices});
+      if (state.series?.id !== series.id) return;
+      state.series = saved;
+      if (selectedBubble() === b && name === b.speaker) {
+        b.thai = applySpeakerVoice(saved, b);
+        await repaintEditor();
+      }
+      showToast(voice === 'auto' ? 'คืนค่าเป็นตามบริบทแล้ว' : 'จำเสียงสำหรับชื่อนี้แล้ว กดบันทึกเพื่อเก็บคำแปล');
+    } catch { showToast('บันทึกเสียงผู้พูดไม่สำเร็จ'); }
+    finally { button.disabled = false; }
+  };
   const edMood = document.getElementById('edMood');
   const edListener = document.getElementById('edListener');
   const edRegister = document.getElementById('edRegister');
@@ -3701,6 +3728,7 @@ export function createReaderEditor({
   const selectedBubble = () => state.editingBubbles.find(b => b.id === state.selectedBubbleId);
   function updateMeaning(b) {
     const hints = meaningChecks(b.original, b.thai);
+    if (b.thai && applySpeakerVoice(state.series,b) !== b.thai) hints.push('คำลงท้ายไม่ตรงกับผู้พูด');
     for (const g of state.editorTerms || []) {
       if (b.original?.includes(g.source) && !b.thai?.includes(g.target)) hints.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
     }
@@ -3768,7 +3796,7 @@ export function createReaderEditor({
       }
       if (selectedBubble() !== b || source !== b.original || previousThai !== b.thai || !edOverlay.classList.contains('open')) return;
       if (!isValidTranslatedBubble({ original: source, thai })) return showToast('ยังแปลข้อความนี้ไม่ได้ ลองอีกครั้งหรือพิมพ์คำแปลเอง');
-      b.thai = thai;
+      b.thai = applySpeakerVoice(state.series, { ...b, thai });
       await repaintEditor();
     } catch { showToast('แปลข้อความนี้ไม่สำเร็จ ลองอีกครั้งได้'); }
     finally { button.disabled = false; }

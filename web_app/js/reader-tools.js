@@ -91,7 +91,10 @@ export function matchingCorrection(series, b, voices, tone) {
 
 export function storyMemory(series, learn) {
   const edits = (learn ? series.corrections || [] : []).slice(0, 12);
-  return [series.memory, edits.length && 'Prior edits as examples only, match speaker, listener and situation: ' +
+  const profiles = (series.speakerVoices || []).map(({name, voice}) =>
+    [name, voice === 'male' ? 'ผม / ครับ' : 'ฉัน / ค่ะ (คะ for questions)']);
+  const voices = profiles.length ? 'Explicit speaker preferences, only for the named speaker, never the listener. Override conflicting prior examples. Do not add particles unnecessarily: ' + JSON.stringify(profiles) : '';
+  return [voices, series.memory, edits.length && 'Prior edits as examples only, match speaker, listener and situation: ' +
     JSON.stringify(edits)].filter(Boolean).join('\n').slice(0, 3000);
 }
 

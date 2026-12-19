@@ -47,6 +47,32 @@ const assert = require('node:assert/strict');
     await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน' && document.getElementById('heroTitle').textContent==='หนังสือทั่วไป');
     assert.equal(await p.locator('[data-tone=adult_18]').count(),0);
+    const checks = await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const {filterBrowserHtml}=await import('./js/browser-tabs.js');
+      const series=await db.getSeries('ordinary');
+      await db.saveSeries({...series,speakerVoices:[{name:'เอ',voice:'male'}]});
+      await db.setTxCache('one','หนึ่ง');
+      await db.setTxCache('two','สอง');
+      const html='<html><head><script data-mangax-bridge="1">void 0</script></head><body><div class="ad-banner">ad</div><img src="/ads/banner.jpg"><main><img src="/page.jpg"></main><iframe src="/widget"></iframe></body></html>';
+      const clean=filterBrowserHtml(html,'https://example.test/','strict');
+      return [(await db.getSeries('ordinary')).speakerVoices[0].name,
+        await db.getCachedLines(['two','nohit','one']),clean.includes('/page.jpg'),clean.includes('data-mangax-bridge'),
+        clean.includes('/ads/banner.jpg'),clean.includes('/widget'),clean.includes('>ad</div>')];
+    });
+    assert.deepEqual(checks,['เอ',['สอง',undefined,'หนึ่ง'],true,true,false,false,false]);
+    await p.route('**/browse?**', route=>route.fulfill({
+      contentType:'text/html',headers:{'Access-Control-Allow-Origin':'*'},
+      body:'<html><head><base href="https://comic.example/"></head><body><div class="ad-banner">ad</div><main>Chapter</main><script data-mangax-bridge="1">window.parent.postMessage({type:"mangax:pageinfo",title:"Test",url:"https://comic.example/chapter/1",isChapterPage:true,images:["https://comic.example/a.jpg","https://comic.example/ads/banner.jpg"]},"*");</script></body></html>'
+    }));
+    await p.click('[data-tab="browser"]');
+    await p.fill('#browserAddressInput','https://comic.example/chapter/1');
+    await p.press('#browserAddressInput','Enter');
+    const frame=p.frameLocator('#browserWebView iframe:visible');
+    await frame.locator('main').waitFor();
+    assert.equal(await frame.locator('.ad-banner').count(),0);
+    assert.doesNotMatch(await p.locator('#browserWebView iframe:visible').getAttribute('sandbox'),/allow-same-origin|allow-popups/);
+    await p.waitForFunction(()=>document.getElementById('browserChapterBannerText').textContent.includes('พบ 1 รูปภาพ'));
     assert.deepEqual(errors,[]);
     console.log('PASS public/private shelves, legacy records, reading history, glossary, backup and auto-exit');
   } finally { await browser.close(); }

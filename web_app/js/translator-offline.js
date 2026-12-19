@@ -18,7 +18,7 @@ import {
 } from './slang.js';
 import { languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
-import { getOcrCache, setOcrCache, getTxCache, setTxCache } from './db.js';
+import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache } from './db.js';
 import { scanPage } from './ocr-dispatch.js';
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
@@ -801,7 +801,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v11|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v12|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -906,7 +906,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
           sl: gtxSl,
           tl: 'th',
           tone,
-          speakerGender: 'auto',
+          speakerGender,
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
@@ -961,6 +961,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   meta.prepareNext?.();
   const scene = meta.scene || texts.map(original => ({ original }));
   const position = i => meta.positions?.[i] ?? i;
+  const lookups = [];
   const contextFor = (first, last) => {
     const start = position(first), end = position(last);
     const context = nearbyContext(scene, start, end, prevContext, meta.voices || []);
@@ -988,7 +989,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
         continue;
       }
     }
-    const persisted = !meta.force && await getTxCache(cacheKey);
+    lookups.push({ i, cacheKey, normalized, preGlossary });
+  }
+  const hits = meta.force ? [] : await getCachedLines(lookups.map(item => item.cacheKey));
+  for (const [offset, { i, cacheKey, normalized, preGlossary }] of lookups.entries()) {
+    const persisted = hits[offset];
     if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
       translationCache.set(cacheKey, persisted);
       results[i] = persisted;
@@ -1033,7 +1038,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             sl: gtxSl,
             tl: 'th',
             tone,
-            speakerGender: 'auto',
+            speakerGender,
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
@@ -1215,7 +1220,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   if (options.nextImage && !meta.economy && ocrEngine === 'paddle' && !options.allowFallbackOcr && !force) {
     meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase).catch(() => {});
   }
-  const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
+  const version = JSON.stringify(['v12', langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,

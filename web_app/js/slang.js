@@ -68,7 +68,7 @@ export const TONE_PRESETS = {
     desc: 'เป็นธรรมชาติ ถึงอารมณ์ บทพูดและเสียงครางลื่นไหลไม่แข็ง',
     sample: 'อ๊ะ... อย่าเพิ่งรีบสิ เธอนี่ใจร้อนจังเลยนะ...',
     promptRule:
-      'Translate adult romance/manhwa dialogue naturally and expressively in colloquial Thai manga style (intimate pronouns, natural emotional exclamations like อ๊ะ..., อื้อ..., หยุดนะ..., ไม่ไหวแล้ว...). Never use overly formal or clinical Thai.'
+      'Use natural spoken Thai. Preserve each character’s register, boundaries and intent. Never invent intimacy, exclamations, gender, or relationships. Keep requests, refusals and questions distinct.'
   }
 };
 
@@ -416,9 +416,9 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
-  if (isLlmOutput || tone === 'natural') {
+  if (isLlmOutput || tone === 'natural' || tone === 'adult_18') {
     // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
-    if (tone === 'natural' && !isLlmOutput) {
+    if (!isLlmOutput) {
       t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')
         .replace(/คุณกำลังทำอะไรอยู่ที่นี่/g, 'มาทำอะไรที่นี่')
         .replace(/ฉันไม่สามารถเชื่อมันได้เลย/g, 'ไม่อยากจะเชื่อเลย')
@@ -498,12 +498,6 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
       .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้นเหรอ')
       .replace(/ไอ้บ้า/g, 'คนบ้า')
       .replace(/ช่างแม่ง/g, 'ช่างเถอะ');
-  } else if (tone === 'adult_18') {
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'เธอ', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
-    t = t
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/กรุณาอย่า/g, 'อย่านะ...')
-      .replace(/ได้โปรด/g, 'ขอร้องล่ะ...');
   } else {
     t = t.replace(/อย่างไร/g, 'ยังไง');
   }

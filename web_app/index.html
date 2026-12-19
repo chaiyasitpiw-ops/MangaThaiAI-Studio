@@ -867,7 +867,7 @@
               <div class="mx-group-row">
                 <div class="mx-row-ico mx-ico-violet">🗣️</div>
                 <div class="mx-group-text">
-                  <strong>เพศตัวเอก / เสียงพูด</strong>
+                  <strong>เพศตัวเอกเฉพาะเรื่องนี้</strong>
                   <select id="modalGenderSelect" class="mx-sub-select" aria-label="เพศตัวเอก / เสียงพูด">
                     <option value="auto">🤖 อัตโนมัติ (ตามต้นฉบับ)</option>
                     <option value="male">👨 เพศชาย</option>
@@ -969,6 +969,12 @@
         <span class="browser-lock">🔎</span>
         <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาใน Google หรือพิมพ์ URL...">
       </form>
+      <select id="browserShield" hidden aria-label="กรองโฆษณาในเว็บนี้" title="กรองโฆษณาในเว็บนี้" style="width:3.3rem;min-width:0;padding:5px 2px;border-radius:10px;background:var(--bg,#202331);color:inherit">
+        <option value="normal">🛡️ ปกติ</option>
+        <option value="strict">🔒 เข้มงวด</option>
+        <option value="reader">📖 อ่านมังงะ</option>
+        <option value="off">⚪ ปิดตัวกรองเพิ่ม</option>
+      </select>
       <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
       <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
     </div>
@@ -1075,6 +1081,14 @@
           <summary>ประเภทข้อความและน้ำเสียงตัวละคร</summary>
           <label>ประเภทข้อความ <select id="edRole"></select></label>
           <label>ผู้พูด <input id="edSpeaker" class="text-input" maxlength="60"></label>
+          <label>คำลงท้ายของผู้พูดในเรื่องนี้
+            <select id="edSpeakerVoice" class="select-input">
+              <option value="auto">ตามบริบท</option>
+              <option value="male">ผม / ครับ</option>
+              <option value="female">ฉัน / ค่ะ / คะ</option>
+            </select>
+          </label>
+          <button type="button" id="edSaveSpeakerVoice" class="mini-btn">จำเสียงตามชื่อและปรับกล่องนี้</button>
           <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
           <label>อารมณ์หรือสถานการณ์ <input id="edMood" class="text-input" maxlength="60" placeholder="เช่น โกรธ พูดประชด หรือถอนหายใจ"></label>
           <label>น้ำเสียงที่ใช้กับคนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น แทนตัวว่าผม เรียกครูว่าอาจารย์ พูดสั้น เวลาตกใจชอบพูดว่าแย่แล้ว"></label>

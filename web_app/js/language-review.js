@@ -15,7 +15,7 @@ const guides = {
 export function languageGuide(lang, protagonist = 'auto') {
   return [guides[lang] || 'Infer the source language from the dialogue.',
     protagonist === 'auto' ? '' : 'Only the identified protagonist is ' + protagonist + '.',
-    'Resolve each speaker separately. Omit uncertain pronouns/endings. Preserve relationships, mood, catchphrases and changes of register.',
+    'Resolve each speaker separately. Never infer gender from genre, partner, addressee or turn order. Do not copy a previous speaker’s endings. Omit uncertain pronouns/endings. Never add ครับ/ค่ะ/คะ to ambiguous lines. Preserve relationships, mood, catchphrases and changes of register.',
     'Keep agency, double negatives, conditions, probability, time and quantities intact. Add no facts or profanity. Fit concise Thai to each bubble.'
   ].filter(Boolean).join(' ');
 }
