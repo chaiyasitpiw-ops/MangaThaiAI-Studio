@@ -173,6 +173,35 @@ async function main() {
     });
     releaseImage();
     assert.deepEqual(cacheRetry,[0,'Retry the translation','ลองแปลอีกครั้ง']);
+    const imageRecovery = await page.evaluate(async () => {
+      const {fetchReaderImage, IMAGE_CACHE_NAME} = await import('./js/url-fetcher.js');
+      const {loadImageElement} = await import('./js/canvas-renderer.js');
+      const originalFetch = window.fetch;
+      const cached = await caches.open(IMAGE_CACHE_NAME);
+      const url = 'https://slow.example/chapter/1.jpg';
+      const jpeg = await (await originalFetch('./assets/demo_page_1.jpg')).blob();
+      await cached.put(url,new Response(new Blob(['x'.repeat(900)],{type:'image/jpeg'})));
+      let direct=0,worker=0,cancelled=false;
+      window.fetch = async (input,opts)=>{
+        if (input===url) {
+          direct++;
+          return new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{
+            cancelled=true;
+            reject(new Error('cancelled'));
+          }));
+        }
+        if (input.startsWith(location.origin+'/image?')) { worker++; return new Response(jpeg); }
+        throw Error('Unexpected fallback');
+      };
+      try {
+        const start=performance.now();
+        const load=()=>fetchReaderImage(url,'',location.origin,loadImageElement);
+        const [a,b] = await Promise.all([load(),load()]);
+        return {direct,worker,cancelled,shared:a.decodedImage===b.decodedImage && a.decodedImage.naturalWidth>0,
+          beforeTimeout:performance.now()-start < 3400};
+      } finally {window.fetch=originalFetch;}
+    });
+    assert.deepEqual(imageRecovery,{direct:1,worker:1,cancelled:true,shared:true,beforeTimeout:true});
     const lang = await page.evaluate(async () => {
       const { meaningChecks, readingOrder } = await import('./js/scene-language.js');
       const { translatePageOffline } = await import('./js/translator-offline.js');

@@ -790,7 +790,7 @@ export async function clearImageCache() {
   }
 }
 
-async function tryFetchImageCandidate(cand, host, externalSignal = null) {
+async function tryFetchImageCandidate(cand, host, externalSignal, decode) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), cand.timeout);
   const onExternalAbort = () => ctrl.abort();
@@ -805,7 +805,8 @@ async function tryFetchImageCandidate(cand, host, externalSignal = null) {
     }
     const blob = await res.blob();
     if (blob && blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) {
-      return { ok: true, blob, route: cand.route };
+      const decodedImage = decode && await decode(blob);
+      return { ok: true, blob, decodedImage, route: cand.route };
     }
     return { ok: false, status: res.status };
   } catch {
@@ -819,101 +820,70 @@ async function tryFetchImageCandidate(cand, host, externalSignal = null) {
   }
 }
 
-async function fetchWorkerAndWsrvHedged(workerCand, wsrvCand, host) {
-  const workerCtrl = new AbortController();
-  const wsrvCtrl = new AbortController();
-  let hedgeTimer = null;
-
-  const pWorker = tryFetchImageCandidate(workerCand, host, workerCtrl.signal).finally(() => {
-    if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-  });
-
-  const pHedge = new Promise((resolve) => {
-    let started = false;
-    const startWsrv = () => {
-      if (started) return;
-      started = true;
-      resolve(tryFetchImageCandidate(wsrvCand, host, wsrvCtrl.signal));
-    };
-    hedgeTimer = setTimeout(startWsrv, 2800);
-    pWorker.then((res) => {
-      if (!res?.ok) startWsrv();
-    });
-  });
-
-  const winner = await new Promise((resolve) => {
-    let pending = 2;
-    let settled = false;
-    const handle = (res, source) => {
-      if (settled) return;
-      if (res?.ok) {
-        settled = true;
-        resolve({ ...res, source });
-        return;
-      }
-      pending--;
-      if (pending === 0) {
-        settled = true;
-        resolve(null);
-      }
-    };
-    pWorker.then((res) => handle(res, 'worker'));
-    pHedge.then((res) => handle(res, 'wsrv'));
-  });
-
-  if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-  if (winner?.ok) {
-    if (winner.source === 'worker') wsrvCtrl.abort();
-    else workerCtrl.abort();
-    return winner;
+// Start a second route only if the preferred one fails or stalls. Never let a
+// fast HTTP 200 with a broken image cancel a slower usable result.
+async function raceImageRoutes(first, second, host, decode, delay) {
+  const primary = new AbortController();
+  const backup = new AbortController();
+  let timer;
+  const one = tryFetchImageCandidate(first, host, primary.signal, decode);
+  if (!second) return one;
+  try {
+    const early = await Promise.race([one, new Promise(resolve => {
+      timer = setTimeout(()=>resolve(null),delay);
+    })]);
+    if (early?.ok) return early;
+    const two = tryFetchImageCandidate(second, host, backup.signal, decode);
+    if (early) return await two;
+    const winner = await Promise.race([one,two]);
+    if (winner.ok) return winner;
+    const both = await Promise.all([one,two]);
+    return both.find(result=>result.ok);
+  } finally {
+    clearTimeout(timer);
+    primary.abort();
+    backup.abort();
   }
-  return null;
 }
 
-/**
- * Fetch a remote image URL as a clean Blob so Canvas & AI can read pixels without CORS taint.
- * Uses persistent CacheStorage, in-flight deduplication, per-host route memory, and hedged fallback.
- */
-export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
-  const cachedBlob = await readCachedImageBlob(imageUrl);
-  if (cachedBlob) return cachedBlob;
-
-  if (inFlightImageFetches.has(imageUrl)) {
-    return inFlightImageFetches.get(imageUrl);
-  }
-
+export async function fetchReaderImage(imageUrl, referer = '', workerUrl = '', decode = null) {
+  const key = JSON.stringify([imageUrl,referer,workerUrl,Boolean(decode)]);
+  if (inFlightImageFetches.has(key)) return inFlightImageFetches.get(key);
   const job = (async () => {
+    const cached = await readCachedImageBlob(imageUrl);
+    if (cached) {
+      try {
+        return {blob:cached, decodedImage:decode && await decode(cached)};
+      } catch {
+        // A partial download may be cached as image/jpeg. Discard only this entry.
+        try { await (await caches.open(IMAGE_CACHE_NAME)).delete(imageUrl); } catch {}
+      }
+    }
     const host = extractHost(imageUrl);
     const candidates = getImageFetchCandidates(imageUrl, referer, workerUrl);
-
+    const saveData = typeof navigator !== 'undefined' && navigator.connection?.saveData;
     for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i];
-      const next = candidates[i + 1];
-      let out = null;
-
-      if (c.route === 'worker' && next?.route === 'wsrv') {
-        out = await fetchWorkerAndWsrvHedged(c, next, host);
-        i++; // consumed next
-      } else {
-        out = await tryFetchImageCandidate(c, host);
-      }
-
-      if (out?.ok && out.blob) {
-        markImageHostRouteSuccess(host, out.route);
-        writeCachedImageBlob(imageUrl, out.blob);
-        return out.blob;
+      const first = candidates[i], next = candidates[i+1];
+      // For a slow direct request use the configured Worker, never a public
+      // proxy until the direct route has failed. Avoid parallelism on data saver.
+      const hedge = !saveData && next && (!first.isDirect || next.route === 'worker');
+      const out = await raceImageRoutes(first, hedge ? next : null, host, decode, first.isDirect ? 550 : 1350);
+      if (hedge) i++;
+      if (out?.ok) {
+        markImageHostRouteSuccess(host,out.route);
+        writeCachedImageBlob(imageUrl,out.blob);
+        return {blob:out.blob, decodedImage:out.decodedImage};
       }
     }
-
-    throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code: 'IMAGE_UNAVAILABLE' });
+    throw Object.assign(new Error('โหลดภาพต้นทางไม่สำเร็จ'), { code:'IMAGE_UNAVAILABLE' });
   })();
-
-  inFlightImageFetches.set(imageUrl, job);
-  try {
-    return await job;
-  } finally {
-    if (inFlightImageFetches.get(imageUrl) === job) {
-      inFlightImageFetches.delete(imageUrl);
-    }
+  inFlightImageFetches.set(key, job);
+  try { return await job; }
+  finally {
+    if (inFlightImageFetches.get(key) === job) inFlightImageFetches.delete(key);
   }
+}
+
+export async function fetchImageAsBlob(imageUrl, referer = '', workerUrl = '') {
+  return (await fetchReaderImage(imageUrl,referer,workerUrl)).blob;
 }

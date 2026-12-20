@@ -1235,7 +1235,13 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase, mode).catch(() => {});
   }
   const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
-  if ((resume?.version === version || resume?.version === 'github_cloud') && Array.isArray(resume.missing)) {
+  // Speaker examples and nearby dialogue can change as later pages finish.
+  // They must not invalidate the remaining boxes on this same image.
+  const samePageDraft = resume?.missing?.length && Array.isArray(resume.ready) && !resume.nextSlice
+    && resume.version !== 'gemini-regions-v1';
+  if ((resume?.version === version || resume?.version === 'github_cloud' || samePageDraft) && Array.isArray(resume.missing)) {
+    meta.force = true;
+    if (resume.missing.length) meta.mode = 'balanced';
     return finishThaiBubbles(resume.missing, resume.ready, {
       imgW,
       imgH,
@@ -1500,9 +1506,10 @@ const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(v
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, watermarks = [], onProgress }) {
   const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
   const cleanForOrig = (value, orig) => value !== '__WM_SKIP__' && isValidTranslatedBubble({original:orig, thai:value});
-  const usableSaved = saved.filter(b => !isEmptyOcrText(b.original));
+  const usableSaved = saved.filter(b => isValidTranslatedBubble(b) || !isEmptyOcrText(b.original));
   const ready = usableSaved.filter(isValidTranslatedBubble);
   input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
+  const unreadable = input.filter(b=>isEmptyOcrText(b.original) && b.xmax>b.xmin && b.ymax>b.ymin);
   input = input.filter((b) => !isEmptyOcrText(b.original));
   const scene = readingOrder([...input, ...ready], meta.rtl);
   const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
@@ -1511,7 +1518,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   if (phrases.length) onProgress?.(`แปลบทพูด ${phrases.length} ข้อความ...`);
   const checkpoint = meta.onCheckpoint && (async results => {
     const done = [...ready, ...input.filter(b => cleanForOrig(b.thai, b.original))];
-    const missing = [];
+    const missing = [...unreadable];
     outstanding.forEach((b,i) => {
       if (cleanForOrig(results[i], b.original)) done.push({ ...b, thai: results[i] });
       else missing.push(b);
@@ -1531,7 +1538,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     }
     byRegion.set(bubble, value);
   }
-  const missing = [];
+  const missing = [...unreadable];
   const skippedWatermarks = [];
   for (const bubble of input) {
     const rawThai = cleanForOrig(bubble.thai, bubble.original) ? bubble.thai : byRegion.get(bubble);

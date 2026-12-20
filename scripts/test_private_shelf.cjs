@@ -81,7 +81,7 @@ const assert = require('node:assert/strict');
     await p.evaluate(() => {
       const realFetch = window.fetch.bind(window);
       window.fetch = (url, init) => String(url).includes('/browse?')
-        ? Promise.resolve(new Response('<html><head><base href="https://comic.example/"></head><body><div class="ad-banner">ad</div><main>Chapter</main><script data-mangax-bridge="1">window.parent.postMessage({type:"mangax:pageinfo",title:"Test",url:"https://comic.example/chapter/1",isChapterPage:true,images:["https://comic.example/a.jpg","https://comic.example/ads/banner.jpg"]},"*");</script></body></html>', {headers:{'Content-Type':'text/html'}}))
+        ? Promise.resolve(new Response('<html><head><base href="https://comic.example/"></head><body><div class="ad-banner">ad</div><main>Chapter</main><script data-mangax-bridge="1">window.addEventListener("message",e=>{if(e.data.type==="mangax:collectForTranslate")parent.postMessage({type:"mangax:translatePayload",reqId:e.data.reqId,images:["https://comic.example/a.jpg","https://comic.example/b.jpg"],texts:[]},"*")});window.parent.postMessage({type:"mangax:pageinfo",title:"Test",url:"https://comic.example/chapter/1",isChapterPage:true,images:["https://comic.example/a.jpg","https://comic.example/ads/banner.jpg"]},"*");</script></body></html>', {headers:{'Content-Type':'text/html'}}))
         : realFetch(url, init);
     });
     await p.click('[data-tab="browser"]');
@@ -92,6 +92,40 @@ const assert = require('node:assert/strict');
     assert.equal(await frame.locator('.ad-banner').count(),0);
     assert.doesNotMatch(await p.locator('#browserWebView iframe:visible').getAttribute('sandbox'),/allow-same-origin|allow-popups/);
     await p.waitForFunction(()=>document.getElementById('browserChapterBannerText').textContent.includes('พบ 1 รูปภาพ'));
+    // Page one finishes. On page two one region fails twice, then the banner
+    // retry should request just that crop and update the existing archive.
+    await p.evaluate(async()=>{
+      const db = await import('./js/db.js');
+      db.saveSettings({translationMode:'balanced',engine:'gemini',geminiApiKey:'fixture'});
+      const image = await (await fetch('./assets/demo_page_1.jpg')).blob();
+      const realFetch = window.fetch;
+      window.visionRequests = 0;
+      window.fetch = async (url,init)=>{
+        if (String(url).startsWith('https://comic.example/')) return new Response(image);
+        if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url,init);
+        const n = ++window.visionRequests;
+        const box = {xmin:100,ymin:100,xmax:400,ymax:230,original:'Hello',thai:'สวัสดี'};
+        const failed = {...box,ymin:500,ymax:680,original:'Wait',thai:'Wait'};
+        const body = n===2 ? {bubbles:[box,failed]} :
+          n===3 ? {bubbles:[],unreadableText:true,unreadableRegions:[box]} :
+          n===4 ? {bubbles:[{...box,original:'Wait',thai:'รอก่อน'}]} : {bubbles:[box]};
+        return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(body)}]}}]}));
+      };
+    });
+    await p.click('#btnBrowserTranslatePage');
+    const banner = p.locator('#btnBrowserTranslateBanner');
+    await banner.filter({hasText:'แปลส่วนที่เหลือ'}).waitFor();
+    const readProgress = () => p.evaluate(async()=>{
+      const db = await import('./js/db.js');
+      const {chapter} = await db.findSavedChapter('https://comic.example/chapter/1');
+      const pages = await db.getPagesByChapter(chapter.id);
+      return [window.visionRequests,chapter.translatedCount,pages[1].bubbles.map(b=>b.thai),
+        pages[1].translationDraft?.missing.length || 0];
+    });
+    assert.deepEqual(await readProgress(),[3,1,['สวัสดี'],1]);
+    await banner.click();
+    await banner.filter({hasText:'ต้นฉบับ'}).waitFor();
+    assert.deepEqual(await readProgress(),[4,2,['สวัสดี','รอก่อน'],0]);
     assert.deepEqual(errors,[]);
     console.log('PASS public/private shelves, legacy records, reading history, glossary, backup and auto-exit');
   } finally { await browser.close(); }

@@ -586,8 +586,7 @@ export function createBrowserTabs({
     } else if (tab.inPagePending?.size && tab.inPageUrl === tab.url) {
       const pending = formatMissingPagesTh([...tab.inPagePending], 5);
       chapterBannerText.textContent = `⚠️ แปลแล้ว ${tab.inPageDoneImages}/${tab.inPageTotalImages} รูป • ${pending}`;
-      if (btnTranslateBanner) btnTranslateBanner.textContent = hasTx
-        ? (tab.inPageShowingTranslated ? '👁 ต้นฉบับ' : '✨ แปลไทย') : 'ลองอีกครั้ง';
+      if (btnTranslateBanner) btnTranslateBanner.textContent = 'แปลส่วนที่เหลือ (' + tab.inPagePending.size + ')';
       if (btnOpenReaderBanner) btnOpenReaderBanner.style.display = 'inline-flex';
     } else if (hasTx) {
       const parts = [];
@@ -1155,6 +1154,7 @@ export function createBrowserTabs({
       tab.inPageShowingTranslated = false;
       tab.inPageTotalImages = 0;
       tab.inPagePending = null;
+      tab.inPageRetry = null;
       tab.inPageDoneImages = 0;
       tab.inPageTranslatedBubbles = 0;
       tab.inPageTranslatedTexts = 0;
@@ -1699,7 +1699,7 @@ export function createBrowserTabs({
     return translateWebTextsDirectGtx(rawTexts, sl, signal);
   }
 
-  async function translateTabInPlace(tab = getActiveTab()) {
+  async function translateTabInPlace(tab = getActiveTab(), retryPending = false) {
     if (!tab || tab.mode !== 'web' || !tab.url || tab.blocked) {
       showToast('กรุณาเปิดหน้าเว็บหรือรูปที่ต้องการแปลก่อน');
       return;
@@ -1714,7 +1714,10 @@ export function createBrowserTabs({
       showToast('หยุดการแปลในหน้านี้แล้ว');
       return;
     }
-    if (isTabTranslatedForCurrentUrl(tab)) {
+    // Keep the toolbar toggle separate from the retry action on the chapter banner.
+    const retry = tab.inPageUrl === tab.url && tab.inPagePending?.size &&
+      (retryPending || !isTabTranslatedForCurrentUrl(tab)) ? tab.inPageRetry : null;
+    if (!retry && isTabTranslatedForCurrentUrl(tab)) {
       toggleInPageTranslateView(tab, !tab.inPageShowingTranslated);
       return;
     }
@@ -1756,7 +1759,8 @@ export function createBrowserTabs({
       frame.contentWindow.postMessage({ type: 'mangax:setTranslateView', showTranslated: true }, '*');
     } catch {}
 
-    const payload = await requestFrameTranslatePayload(tab, frame);
+    // Reuse the original URLs. Translated DOM images may already have blob URLs.
+    const payload = retry ? {images:retry.images, lang:retry.lang} : await requestFrameTranslatePayload(tab, frame);
     if (isStale()) return;
 
     if ((!payload || (!payload.images?.length && !payload.texts?.length)) &&
@@ -1781,7 +1785,12 @@ export function createBrowserTabs({
     const rawPageLang = String(payload.lang || tab.pageLang || '').trim();
     if (rawPageLang) tab.pageLang = rawPageLang.slice(0, 24);
     tab.inPageTotalImages = images.length;
-    tab.inPagePending = new Set(images.map((_, i) => i + 1));
+    const progress = retry || {images:[...images], lang:rawPageLang, drafts:new Map(), done:new Map(), texts:0};
+    tab.inPageRetry = progress;
+    tab.inPageTranslatedTexts = progress.texts;
+    tab.inPageTranslatedBubbles = [...progress.done.values()].reduce((a,b)=>a+b.length,0);
+    tab.inPageDoneImages = progress.done.size;
+    tab.inPagePending = new Set(images.map((_,i)=>i+1).filter(n=>!progress.done.has(n)));
 
     if (!images.length && !texts.length) {
       cancelInPageTranslation(tab, { reset: true });
@@ -1816,6 +1825,12 @@ export function createBrowserTabs({
 
       const saved = await dbMod.findSavedChapter(tab.url).catch(() => null);
       const profile = inShelf(saved?.series) ? saved.series : null;
+      const previous = new Map();
+      if (profile) {
+        for (const page of await dbMod.getPagesByChapter(saved.chapter.id)) {
+          if (page.translationDraft) previous.set(page.imageUrl, {id:page.id, updatedAt:page.updatedAt, draft:page.translationDraft});
+        }
+      }
       const glossary = await dbMod.getGlossary(profile?.id || globalScope).catch(() => []);
       let voices = [], memory = '';
       if (profile) {
@@ -1863,6 +1878,7 @@ export function createBrowserTabs({
               frame.contentWindow?.postMessage({ type: 'mangax:applyTexts', items: applyItems }, '*');
             } catch {}
             tab.inPageTranslatedTexts += applyItems.length;
+            progress.texts = tab.inPageTranslatedTexts;
             if (tab.id === state.activeTabId) syncChapterBanner(tab);
           }
         }
@@ -1892,7 +1908,7 @@ export function createBrowserTabs({
           }
           if (!pageIds.has(imgUrl)) throw Error('รูปไม่ตรงกับตอนที่บันทึกไว้');
           await dbMod.saveBrowserPage(pageIds.get(imgUrl), imgUrl, result,
-            useGemini && !result.usedFallback ? 'gemini' : 'smart_auto');
+            useGemini && !result.usedFallback ? 'gemini' : 'smart_auto', previous.get(imgUrl));
           onBrowserPageSaved(false);
         } catch (err) {
           archiveError = err.message || 'บันทึกลงคลังไม่สำเร็จ';
@@ -1908,15 +1924,21 @@ export function createBrowserTabs({
         const fontScale = (Number(settings.fontSize) || 16) / 16;
         const economy = settings.economy || navigator.connection?.saveData;
         const load = async url => {
-          const blob = await fetcherMod.fetchImageAsBlob(url, sourceUrl, workerBase);
-          if (isStale()) return null;
-          return { blob, decodedImage: await canvasMod.loadImageElement(blob) };
+          const image = await fetcherMod.fetchReaderImage(url, sourceUrl, workerBase, canvasMod.loadImageElement);
+          return isStale() ? null : image;
         };
         let ahead = null;
 
         for (let i = 0; i < images.length; i++) {
           if (isStale()) return;
           const imgUrl = images[i];
+          if (progress.done.has(i+1)) {
+            rollingContext.push(...progress.done.get(i+1));
+            if (rollingContext.length > 24) rollingContext.splice(0,rollingContext.length-24);
+            continue;
+          }
+          const draft = previous.get(imgUrl)?.draft || progress.drafts.get(i+1);
+          const next = images[i+1] && !progress.done.has(i+2) ? images[i+1] : null;
           tab.inPagePhase = `กำลังแปลรูปที่ ${i + 1}/${images.length}...`;
           if (tab.id === state.activeTabId) {
             syncNavButtons(tab);
@@ -1937,13 +1959,14 @@ export function createBrowserTabs({
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
               prevContext: rollingContext.slice(-8), workerUrl: workerBase,
+              resume: draft, force: Boolean(retry), allowFallbackOcr: Boolean(retry && !draft && !useGemini),
               ocrEngine: settings.ocrEngine || 'paddle',
               economy,
               nextImage: async () => {
-                if (isStale() || economy || !images[i+1]) return null;
-                ahead ??= load(images[i+1]).catch(() => null);
-                const next = await ahead;
-                return isStale() ? null : next?.decodedImage;
+                if (isStale() || economy || !next) return null;
+                ahead ??= load(next).catch(() => null);
+                const prepared = await ahead;
+                return isStale() ? null : prepared?.decodedImage;
               },
               signal: abortCtrl.signal, onProgress
             };
@@ -1956,13 +1979,15 @@ export function createBrowserTabs({
                 current ??= await load(imgUrl);
                 if (isStale()) return;
                 common.decodedImage = current.decodedImage;
-                if (!economy && !ahead && images[i+1]) ahead = load(images[i+1]).catch(() => null);
+                if (!economy && !ahead && next) ahead = load(next).catch(() => null);
                 res = await queueMod.translateWithReview({
                   src: current.blob, common, settings, useGemini, isCurrent: () => !isStale()
                 });
                 if (isStale()) return;
-                if (attempt || useGemini || !res.draft?.missing?.length) break;
+                if (attempt || !res.draft?.missing?.length) break;
                 common.resume = res.draft;
+                common.force = true;
+                common.allowFallbackOcr = Boolean(draft);
                 onProgress('ลองแปลกล่องที่เหลืออีกครั้ง');
               } catch (err) {
                 if (isStale()) return;
@@ -1977,6 +2002,7 @@ export function createBrowserTabs({
             const bubbles = Array.isArray(res?.bubbles) ? res.bubbles : [];
             const watermarks = Array.isArray(res?.watermarks) ? res.watermarks : [];
             for (const b of bubbles) b.thai = applySpeakerVoice(profile, b);
+            if (res.draft) progress.drafts.set(i+1,res.draft);
             await saveResult(imgUrl, blob, res);
             if (isStale()) return;
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
@@ -2006,6 +2032,8 @@ export function createBrowserTabs({
             if (rollingContext.length > 24) rollingContext.splice(0, rollingContext.length - 24);
 
             if (isCompleteImageTranslation(res)) {
+              progress.drafts.delete(i+1);
+              progress.done.set(i+1,bubbles.map(b=>b.original + ' → ' + b.thai));
               tab.inPagePending.delete(i + 1);
               tab.inPageDoneImages += 1;
             }
@@ -2027,6 +2055,7 @@ export function createBrowserTabs({
 
       if (tab.inPagePending.size || tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0) {
         tab.inPageState = tab.inPagePending.size ? 'stopped' : 'done';
+        if (!tab.inPagePending.size) tab.inPageRetry = null;
         tab.inPageAbort = null;
         tab.inPagePhase = '';
         tab.bannerDismissedUrl = '';
@@ -2037,7 +2066,7 @@ export function createBrowserTabs({
         else if (archive) parts.push('บันทึกเข้าคลังแล้ว');
         if (tab.inPagePending.size) {
           parts.unshift(formatMissingPagesTh([...tab.inPagePending], 5));
-          showToast(`แปลยังไม่ครบ • ${parts.join(' • ')} • เปิดตัวอ่านเพื่อแปลต่อ`);
+          showToast(`แปลยังไม่ครบ • ${parts.join(' • ')} • กดแปลส่วนที่เหลือเพื่อลองอีกครั้ง`);
         } else {
           showToast(`แปลทั้งหน้าเรียบร้อย (${parts.join(' • ')})`);
         }
@@ -2198,7 +2227,7 @@ export function createBrowserTabs({
       translateCurrentTab();
       return;
     }
-    translateTabInPlace(tab);
+    translateTabInPlace(tab, true);
   });
   btnBannerDismiss?.addEventListener('click', () => {
     const tab = getActiveTab();

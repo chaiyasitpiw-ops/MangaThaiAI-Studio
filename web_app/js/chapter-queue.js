@@ -36,6 +36,25 @@ export function mergeOcrReview(result, second, threshold = .72) {
   }
 }
 
+// A fresh detector can move boxes. Only consume an unambiguous match once;
+// an unrelated translation elsewhere on the page must not clear a missing line.
+export function recoverMissingRegions(result, second) {
+  const area = b => (b.xmax-b.xmin)*(b.ymax-b.ymin);
+  const candidates = second.bubbles.filter(b=>isValidTranslatedBubble(b) && b.confidence >= .72 &&
+    !result.bubbles.some(ready=>overlap(ready,b) > .5*Math.min(area(ready),area(b))));
+  const missing = result.draft.missing;
+  const matches = box=>candidates.filter(b=>overlap(box,b) >= .55*Math.max(area(box),area(b)) && area(b)>0);
+  const remaining = missing.filter(box=>{
+    const hits = matches(box);
+    if (hits.length!==1 || missing.some(other=>other!==box && matches(other).includes(hits[0]))) return true;
+    const {original,thai,confidence} = hits[0];
+    result.bubbles.push({...box,original,thai,confidence});
+    return false;
+  });
+  result.bubbles.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
+  result.draft = remaining.length ? {...result.draft,ready:result.bubbles,missing:remaining} : null;
+}
+
 export async function translateWithReview({ src, common, settings, useGemini, isCurrent }) {
   const mode = settings.translationMode || 'balanced';
   common = {...common, mode};
@@ -47,9 +66,23 @@ export async function translateWithReview({ src, common, settings, useGemini, is
       })
     : await translatePageOffline(src, common);
   if (!isCurrent()) return null;
+  const retryRegions = result.draft?.missing?.length && common.allowFallbackOcr && common.resume?.missing?.length;
+  if (retryRegions) {
+    common.onProgress?.('อ่านตำแหน่งที่ยังขาดด้วย OCR สำรอง');
+    try {
+      const second = await translatePageOffline(src,{...common,mode:'balanced',force:true,resume:null,
+        ocrEngine:useGemini || common.ocrEngine === 'tesseract' ? 'paddle' : 'tesseract',
+        allowFallbackOcr:false, onCheckpoint:undefined, nextImage:null});
+      if (!isCurrent()) return null;
+      recoverMissingRegions(result,second);
+    } catch (error) {
+      if (error.status === 429 || error.code === 'NETWORK_UNAVAILABLE') throw error;
+      // Keep the original partial result when the alternate engine is unavailable.
+    }
+  }
   const empty = !result.bubbles?.length;
   const uncertain = mode !== 'fast' && result.bubbles?.some((b) => b.confidence < (mode === 'quality' ? .85 : .72));
-  if (!result.draft && (empty || (uncertain && !common.economy))) {
+  if (!result.draft && !retryRegions && (empty || common.verifyCoverage || (uncertain && !common.economy && !common.resume))) {
     common.onProgress?.('ตรวจซ้ำด้วย OCR อีกระบบ');
     const usedTesseract = common.ocrEngine === 'tesseract' || common.allowFallbackOcr;
     const ocrEngine = useGemini || usedTesseract ? 'paddle' : 'tesseract';

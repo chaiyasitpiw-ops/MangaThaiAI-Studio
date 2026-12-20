@@ -50,7 +50,7 @@ import {
   formatMissingPagesTh
 } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
-import { fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
+import { fetchReaderImage, fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
 import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
@@ -948,7 +948,7 @@ export function createReaderEditor({
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'status-tile-retry';
-        retryBtn.textContent = item.translated ? 'แปลหน้านี้ใหม่' : '⚡ แปลหน้านี้';
+        retryBtn.textContent = state.pages[item.index].translationDraft?.missing?.length ? 'แปลกล่องที่เหลือ' : item.translated ? 'แปลหน้านี้ใหม่' : '⚡ แปลหน้านี้';
         retryBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           if (state.queueRunning || state.restarting || state.cloudController) return;
@@ -1005,8 +1005,7 @@ export function createReaderEditor({
       for (const page of state.pages) {
         if (generation !== state.readerGeneration) return;
         if (page.imageBlob?.size) continue;
-        const blob = page._runtimeBlob || await fetchImageAsBlob(page.imageUrl, page.referer, getSettings().workerUrl);
-        await loadImageElement(blob);
+        const blob = page._runtimeBlob || (await fetchReaderImage(page.imageUrl, page.referer, getSettings().workerUrl, loadImageElement)).blob;
         if (generation !== state.readerGeneration) return;
         await pinPageImage(page.id, blob);
         page.imageBlob = blob;
@@ -1631,12 +1630,26 @@ export function createReaderEditor({
     if (pending.has(page.id)) return pending.get(page.id);
 
     const load = (async () => {
-      let blob = page.imageBlob || page._runtimeBlob;
-      if (!blob && page.imageUrl) {
-        blob = await fetchImageAsBlob(page.imageUrl, page.referer, getSettings().workerUrl);
-        if (generation === state.readerGeneration) page._runtimeBlob = blob;
+      const blob = page.imageBlob || page._runtimeBlob;
+      let img;
+      if (blob) {
+        try { img = await loadImageElement(blob); }
+        catch (error) {
+          if (!page.imageUrl) throw error;
+          delete page._runtimeBlob;
+        }
       }
-      const img = await loadImageElement(blob || page.imageUrl);
+      if (!img) {
+        if (!page.imageUrl) throw Object.assign(new Error('ไม่มีภาพต้นฉบับ'), {code:'IMAGE_UNAVAILABLE'});
+        const remote = await fetchReaderImage(page.imageUrl, page.referer, getSettings().workerUrl, loadImageElement);
+        img = remote.decodedImage;
+        if (generation === state.readerGeneration) {
+          page._runtimeBlob = remote.blob;
+          if (page.imageBlob) {
+            await pinPageImage(page.id,remote.blob).then(()=>{ page.imageBlob=remote.blob; }).catch(()=>{});
+          }
+        }
+      }
       if (generation !== state.readerGeneration) return img;
       cache.set(page.id, img);
       while (cache.size > (economy() ? Math.min(3,MAX_IMAGE_CACHE) : MAX_IMAGE_CACHE)) {
@@ -2188,10 +2201,13 @@ export function createReaderEditor({
         speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
         workerUrl: settings.workerUrl,
         ocrEngine: settings.ocrEngine || 'paddle',
-        force: force || rescuingLegacyZero || page.reviewEmpty,
-        resume: force ? null : page.translationDraft,
+        force: force || rescuingLegacyZero || page.reviewEmpty || state.pageErrors.has(page.id) || Boolean(page.translationDraft),
+        // A partial page is a continuation, even from the manual retry control.
+        resume: page.translationDraft,
+        verifyCoverage: force && !page.translationDraft && Boolean(page.bubbles?.length),
         onProgress, voices, onCheckpoint, readingMode:modeSelect.value,
-        allowFallbackOcr, signal:attemptController.signal
+        allowFallbackOcr: allowFallbackOcr || Boolean(page.translationDraft?.missing?.length && nextIdx < 0 && !state.queueRunning),
+        signal:attemptController.signal
       };
       const result = await Promise.race([stalled, translateWithReview({src, common, settings, useGemini, isCurrent})]);
       if (!isCurrent()) return false;

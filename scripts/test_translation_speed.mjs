@@ -17,7 +17,7 @@ import {
   formatMissingPagesTh
 } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
-import { mergeOcrReview } from '../web_app/js/chapter-queue.js';
+import { mergeOcrReview, recoverMissingRegions } from '../web_app/js/chapter-queue.js';
 import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
@@ -54,6 +54,13 @@ import worker from '../cloudflare_worker/worker.js';
   assert.equal(primary.draft.version, 'primary');
   assert.equal(new Set([...primary.bubbles, ...primary.draft.missing].map(b => b.id)).size, 3);
   assert.equal(isCompleteImageTranslation(primary), false);
+  const retry = structuredClone(primary);
+  const lost = retry.draft.missing[0];
+  recoverMissingRegions(retry,{bubbles:[{...lost,thai:'หยุด',confidence:.3},extra]});
+  assert.equal(retry.draft.missing.length,1);
+  recoverMissingRegions(retry,{bubbles:[{...lost,thai:'หยุด',confidence:.94}]});
+  assert.equal(retry.draft,null);
+  assert.deepEqual(retry.bubbles.map(b=>b.thai),['ไปเลย','หยุด','รอก่อน']);
   assert.equal(isCompleteImageTranslation({bubbles: []}), false);
   assert.equal(isCompleteImageTranslation({bubbles: [extra, {...extra, thai:'Go!'}]}), false);
   assert.equal(isCompleteImageTranslation({bubbles: primary.bubbles}), true);

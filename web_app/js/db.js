@@ -333,7 +333,7 @@ function pageRecord(page) {
 
 // Commit the in-place result and both archive counters together. Re-read under
 // the write lock so a reader edit, shelf move or deletion wins over slow OCR.
-export async function saveBrowserPage(pageId, imageUrl, result, engineUsed) {
+export async function saveBrowserPage(pageId, imageUrl, result, engineUsed, previous) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tr = db.transaction(['pages', 'chapters', 'series'], 'readwrite');
@@ -351,7 +351,14 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed) {
         series.get(chapter.seriesId).onsuccess = event => {
           const owner = event.target.result;
           if (!inShelf(owner)) return tr.abort();
-          if (page.translated || page.bubbles?.length) return;
+          if (page.translated) return;
+          // A retry may advance an existing draft only if it has not been edited since it was read.
+          if (page.translationDraft || page.bubbles?.length) {
+            if (!page.translationDraft || previous?.id !== page.id || previous.updatedAt !== page.updatedAt ||
+                JSON.stringify(previous.draft) !== JSON.stringify(page.translationDraft)) return;
+            if (!result.bubbles?.length || (page.bubbles || []).some(b =>
+                !result.bubbles.some(next=>next.id === b.id && next.thai === b.thai))) return;
+          }
           const { bubbles, watermarks, width, height, draft } = result;
           const translated = isCompleteImageTranslation(result);
           const reviewEmpty = !bubbles?.length && !draft;

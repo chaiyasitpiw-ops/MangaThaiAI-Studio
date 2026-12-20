@@ -10,7 +10,7 @@
 import { languageGuide } from './language-review.js';
 import { roles, voiceNotes } from './scene-language.js';
 import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
-import { fetchJsonWithTimeout } from './translation-reliability.js';
+import { fetchJsonWithTimeout, isValidTranslatedBubble } from './translation-reliability.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -122,13 +122,16 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText, portraits
   if (!Array.isArray(uncertain) || uncertain.some(b => !validBox(b)) ||
       (parsed.unreadableText && !uncertain.length) ||
       (!parsed.bubbles.length && !uncertain.length && parsed.noReadableText !== true)) throw incomplete();
-  const missing = uncertain.map((b, i) => ({
+  // Keep every readable line even when one item lacks Thai or echoes the source.
+  if (parsed.bubbles.some(b=>!validBox(b))) throw incomplete();
+  const incompleteLines = parsed.bubbles.filter(b=>!isValidTranslatedBubble(b));
+  const missing = [...uncertain, ...incompleteLines.filter(b=>!uncertain.some(r=>iou(r,b)>.45))].map((b, i) => ({
     id: `uncertain_${Date.now().toString(36)}_${i}`, xmin: b.xmin, xmax: b.xmax, ymin: b.ymin, ymax: b.ymax,
     original: typeof b.original === 'string' ? b.original : '', thai: '', shape: 'transparent'
   }));
-  if (parsed.bubbles.some(b => !validBox(b) || typeof b.thai !== 'string' || !b.thai.trim())) throw incomplete();
+
   const watermarks = (Array.isArray(parsed.watermarks) ? parsed.watermarks : []).filter(validBox);
-  const bubbles = parsed.bubbles
+  const bubbles = parsed.bubbles.filter(isValidTranslatedBubble)
     .map((b, i) => ({
       id: `b_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`,
       ymin: clamp(Number(b.ymin), 0, 995),
@@ -200,13 +203,43 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, memory: options.memory, prevContext, voices: options.voices || [], isRegion: false });
 
   // Tall webtoon auto-slicer (ensures razor-sharp detection on long vertical strips!)
+  const priorDraft = options.resume;
+  if (priorDraft?.missing?.length && !priorDraft.nextSlice &&
+      (priorDraft.version === 'gemini-regions-v1' || !priorDraft.version) &&
+      priorDraft.missing.every(b=>b.xmax>b.xmin && b.ymax>b.ymin)) {
+    const ready = [...(priorDraft.ready || [])];
+    const pending = [...priorDraft.missing];
+    const watermarks = priorDraft.watermarks || [];
+    for (const [index,box] of priorDraft.missing.entries()) {
+      if (options.signal?.aborted) throw Object.assign(new Error('หยุดแปล'),{code:'TIMEOUT'});
+      onProgress?.('อ่านซ้ำเฉพาะกล่อง ' + (index+1) + '/' + priorDraft.missing.length);
+      let lines;
+      try {
+        lines = await retranslateRegionWithGemini(srcOrBlob,box,{...options,decodedImage:img,
+          prevContext:[...prevContext,...ready.slice(-3).map(b=>b.original+' → '+b.thai)]});
+      } catch (error) {
+        if (error.code === 'OCR_RETRYABLE') continue;
+        throw error;
+      }
+      if (!lines.length || !lines.every(isValidTranslatedBubble)) continue;
+      for (const line of lines) {
+        line.thai = glossary.find(g=>g.source===line.original)?.target || line.thai;
+        if (!ready.some(prev=>iou(prev,line)>.45)) ready.push(line);
+      }
+      pending.splice(pending.indexOf(box),1);
+      if (pending.length) await options.onCheckpoint?.({version:'gemini-regions-v1',ready:[...ready],missing:[...pending],watermarks});
+    }
+    ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
+    return {bubbles:ready,width:imgW,height:imgH,watermarks,
+      draft:pending.length ? {version:'gemini-regions-v1',ready,missing:pending,watermarks} : null};
+  }
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
   if (!isTallStrip) {
     onProgress?.('กำลังส่งภาพให้ Gemini AI แปล...');
     const b64 = canvasSliceToBase64(img, 0, imgH, options.mode === 'fast' ? 960 : options.mode === 'quality' ? 1600 : 1280);
     const result = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
     for (const b of result.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
-    return { ...result, draft: result.missing.length ? { ready: result.bubbles, missing: result.missing } : null, width: imgW, height: imgH };
+    return { ...result, draft: result.missing.length ? { version:'gemini-regions-v1', ready: result.bubbles, missing: result.missing, watermarks:result.watermarks } : null, width: imgW, height: imgH };
   }
 
   const sliceH = Math.min(1700, Math.round(imgW * 1.8));
@@ -249,7 +282,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   }
 
   const missing = unknown.filter(region => !allBubbles.some(b => iou(b, region) > 0.45));
-  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { ready: allBubbles, missing } : null, width: imgW, height: imgH };
+  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { version:'gemini-regions-v1', ready: allBubbles, missing, watermarks:allMarks } : null, width: imgW, height: imgH };
 }
 
 /**
@@ -259,22 +292,23 @@ export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) 
   const { apiKey, model = 'gemini-2.5-flash', sourceLang = 'auto', tone = 'natural', speakerGender = 'auto', glossary = [] } = options;
   if (!apiKey) throw new Error('ต้องใส่ Gemini API Key ก่อนใช้งานแปลเฉพาะจุด');
 
-  const img = await loadImageElement(srcOrBlob);
+  const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const sx = Math.max(0, Math.floor((normRect.xmin / 1000) * img.naturalWidth));
   const sy = Math.max(0, Math.floor((normRect.ymin / 1000) * img.naturalHeight));
   const sw = Math.max(16, Math.floor(((normRect.xmax - normRect.xmin) / 1000) * img.naturalWidth));
   const sh = Math.max(16, Math.floor(((normRect.ymax - normRect.ymin) / 1000) * img.naturalHeight));
 
   const canvas = document.createElement('canvas');
-  canvas.width = sw;
-  canvas.height = sh;
-  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  const zoom = Math.min(2, 1536/Math.max(sw,sh));
+  canvas.width = Math.max(1,Math.round(sw*zoom));
+  canvas.height = Math.max(1,Math.round(sh*zoom));
+  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const b64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
 
   const promptText = buildPrompt({ ...options, sourceLang, tone, speakerGender, glossary, isRegion: true });
   const { bubbles: localBubbles, missing } = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
 
-  if (missing.length) throw new Error('อ่านข้อความในกรอบไม่ครบ กรุณาตรวจต้นฉบับ');
+  if (missing.length) throw Object.assign(new Error('อ่านข้อความในกรอบไม่ครบ กรุณาตรวจต้นฉบับ'),{code:'OCR_RETRYABLE'});
   const rw = normRect.xmax - normRect.xmin;
   const rh = normRect.ymax - normRect.ymin;
 
