@@ -669,7 +669,7 @@ export const DEFAULT_SETTINGS = {
   fontFamily: 'mali',           // 'mali' | 'kanit' | 'chakrapetch' | 'sriracha' | 'itim'
   fontSize: 16,                 // 13 - 22
   readingMode: 'webtoon',       // 'webtoon' | 'manga_rtl' | 'manga_ltr'
-  theme: 'paper',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
+  theme: 'dark',                // 'dark' (Midnight) | 'oled' (OLED Black) | 'paper' (Light)
   brightness: 100,              // 50 - 115
   warmth: 0,                    // 0 - 45 (warm sepia overlay)
   translationMode: 'balanced',

@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="th" data-theme="paper">
+<html lang="th" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Hanru — อ่านและแปลเป็นภาษาไทย</title>
   <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทย ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
-  <meta name="theme-color" content="#0a0910">
+  <meta name="theme-color" content="#190545">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Hanru">
@@ -18,7 +18,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Itim&family=Kanit:wght@600;700&family=Mali:wght@600;700&family=Prompt:wght@400;500;600;700&family=Sriracha&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/app.css">
   <link rel="stylesheet" href="./css/reading-room.css">
-  <link rel="stylesheet" href="./css/genz.css">
 </head>
 <body>
   <div class="app-shell">
@@ -34,8 +33,9 @@
         </div>
       </div>
       <div class="top-actions"><button type="button" id="leavePrivate" class="quiet-action">กลับหน้าทั่วไป</button>
-        <button id="quotaChip" class="engine-chip" title="โควตา AI วันนี้ (แตะเพื่อดูรายละเอียด)">AI --%</button>
-        <button id="engineStatusChip" class="engine-chip" title="เปลี่ยนโหมดการแปล">
+        <button id="quotaChip" class="engine-chip" title="โควตา AI วันนี้ (แตะเพื่อดูรายละเอียด)">โควตา AI</button>
+        <button id="engineStatusChip" aria-label="ตั้งค่าการแปล" class="engine-chip" title="ตั้งค่าการแปล">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12m5 0h1M3 17h1m5 0h12M15 5h5v4h-5zM4 15h5v4H4z"/></svg>
           <span id="engineStatusLabel">ตั้งค่าการแปล</span>
         </button>
         <button id="btnInstallPwa" class="icon-btn" style="display:none;" title="ติดตั้งลงหน้าจอหลัก">
@@ -62,47 +62,22 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="room-mast gz-mast gz-google">
+      <section class="room-mast">
         <h1 id="roomTitle" hidden>ห้องอ่านของฉัน</h1>
-        <div class="gz-logo" aria-label="Hanru"><i>H</i><i>a</i><i>n</i><i>r</i><i>u</i></div>
-        <p class="gz-tag">ค้นหาได้ทุกเว็บ แล้วอ่านหรือแปลเป็นไทยได้ทันที</p>
-        <button type="button" id="btnMastPaste" hidden></button>
-        <button type="button" id="btnOpenDemo" hidden aria-hidden="true" tabindex="-1"></button>
+        <div class="wordmark">Hanru</div>
+        <p>ค้นหามังงะ อ่านและแปลเป็นภาษาไทย</p>
       </section>
-      <!-- Continue-Reading Hero (MangaX Style) -->
-      <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
-        <div id="heroAmbientBg" class="hero-ambient"></div>
-        <div class="hero-cover-stage">
-          <div class="hero-card-back" aria-hidden="true">
-            <span class="hero-back-letter">H</span>
-            <small>Hanru</small>
-          </div>
-          <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
-        </div>
-        <div class="hero-info-row">
-          <div class="hero-info-text">
-            <span class="hero-kicker">อ่านค้างไว้</span>
-            <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
-            <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
-          </div>
-          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ"><span>อ่านต่อ</span>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-          </button>
-        </div>
-      </section>
-
       <!-- MangaX Glowing Translate Action Card -->
       <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <h2 class="desk-heading" hidden>ค้นหา</h2>
-        <label class="home-input-label" for="homeUrlInput" hidden>ค้นหา</label>
         <div class="url-box-shell">
           <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="homeUrlInput" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
-          <button id="btnPasteUrl" class="paste-pill-btn" title="วางจากคลิปบอร์ด">วาง</button>
+          <input id="homeUrlInput" aria-label="ค้นหาชื่อเรื่องหรือวางลิงก์" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
+          <button id="btnPasteUrl" aria-label="วางจากคลิปบอร์ด" class="paste-pill-btn" title="วางจากคลิปบอร์ด"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z"/></svg><span>วาง</span></button>
+          <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">ค้นหา</button>
         </div>
 
         <div class="mangax-action-bar">
-          <details class="translation-options"><summary>ภาษาและสำนวน</summary><div class="mangax-pills-group">
+          <details class="translation-options"><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M9 3v3m3 0c-1 6-5 10-9 12M5 10l6 6m1 5 5-12 5 12m-8-4h6"/></svg>ภาษาและสำนวน</summary><div class="mangax-pills-group">
             <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
               <option value="auto">AUTO → TH</option>
               <option value="kr">KR → TH</option>
@@ -128,27 +103,47 @@
             </select>
           </div>
           </details>
-          <div class="mangax-cta-pair">
-            <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
-              เปิดในเบราว์เซอร์
-            </button>
-            <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">
-              ค้นหา
-            </button>
+          <div id="homeQuickLinks">
+            <details>
+              <summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>ทดลองอ่าน</summary>
+              <button id="btnOpenDemo" class="link-pill" type="button">อ่านตอนตัวอย่าง</button>
+              <button id="btnTryMangaDex" class="link-pill">MangaDex (19 หน้า)</button>
+            </details>
           </div>
+        </div>
+        <div class="mangax-cta-pair">
+          <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
+            เปิดในเบราว์เซอร์
+          </button>
         </div>
 
         <div class="home-engine-status" role="status"><span id="homeOcrStatus"></span><span id="homeTranslationStatus"></span></div>
-        <div id="homeQuickLinks"><details><summary>ตัวอย่างสำหรับทดลองอ่าน</summary>
-          <span class="quick-links-label">ทดสอบด่วน:</span>
-          <button id="btnTryMangaDex" class="link-pill">📖 ลองลิงก์ MangaDex จริง (19 หน้า)</button>
-          </details>
-        </div>
-
         <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
       </section>
 
       <p id="backgroundNotice" role="status" hidden></p>
+      <!-- Continue-Reading Hero (MangaX Style) -->
+      <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
+        <div id="heroAmbientBg" class="hero-ambient"></div>
+        <div class="hero-cover-stage">
+          <div class="hero-card-back" aria-hidden="true">
+            <span class="hero-back-letter">H</span>
+            <small>Hanru</small>
+          </div>
+          <img id="heroCoverImg" class="hero-cover-img" src="./assets/demo_page_1.jpg" alt="หน้าปกเรื่องล่าสุด">
+        </div>
+        <div class="hero-info-row">
+          <div class="hero-info-text">
+            <span class="hero-kicker">อ่านค้างไว้</span>
+            <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
+            <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
+          </div>
+          <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ"><span>อ่านต่อ</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          </button>
+        </div>
+      </section>
+
       <!-- Offline Library Shortcut Card -->
       <button id="offlineLibraryCard" class="offline-shortcut-card" style="display:none" type="button">
         <img id="offlineCardThumb" class="offline-shortcut-thumb" src="./assets/demo_page_1.jpg" alt="">
@@ -162,8 +157,8 @@
 
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
-        <h2 class="section-title">บนชั้นหนังสือ</h2>
-        <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด →</button>
+        <h2 class="section-title"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8 4v16M12 7v13m4-15 5 14"/></svg>บนชั้นหนังสือ</h2>
+        <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       <div id="recentCoverRail" class="cover-rail"></div>
     </main>
@@ -1160,13 +1155,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast"></div>
 
-  <script>
-  document.getElementById('btnMastPaste').addEventListener('click',function(){document.getElementById('btnPasteUrl').click();var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});});
-  document.querySelectorAll('.gz-tile').forEach(function(t){t.addEventListener('click',function(){
-    var g=t.dataset.go;
-    if(g==='paste'){var i=document.getElementById('homeUrlInput');i.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(function(){i.focus()},350);return;}
-    var n=document.querySelector('.nav-item[data-tab="'+g+'"]');if(n)n.click();});});
-  </script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

@@ -314,7 +314,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme || 'dark');
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'paper' ? '#f6f3ec' : theme === 'oled' ? '#000000' : '#0a0910');
+    metaTheme.setAttribute('content', theme === 'paper' ? '#fff8ed' : theme === 'oled' ? '#000000' : '#190545');
   }
 }
 
@@ -1318,7 +1318,7 @@ function syncHomeAction() {
   const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
   const btn = document.getElementById('btnFetchUrl');
   btn.disabled = chapterLoadPending || kind === 'empty';
-  btn.textContent = { empty: 'เปิดตอน', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
+  btn.textContent = { empty: 'ค้นหา', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
 
