@@ -811,6 +811,21 @@ const TRANSLATION_AI_MODELS = [
   { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', extra: { temperature: 0.32, max_tokens: 1400 } }
 ];
 
+// In contrastive dialogue, English simple past is sometimes rendered as a Thai
+// conjecture. Restrict the edit to an explicit past event + a present contrast.
+// Leave questions, modals, conditional clauses, names and quoted speech alone.
+function preservePastContrast(items, translations, sl) {
+  if (!/^en(?:-|$)/i.test(sl)) return translations;
+  const subject = '(?:I|you|he|she|it|we|they)';
+  const event = '(?:got away|escaped|survived|won|lost|failed|succeeded|ran away|fled|made it)';
+  const time = '(?:last time|yesterday|before|last night|last week)';
+  const past = new RegExp('^(?:'+subject+' '+event+' '+time+'|'+time+',? '+subject+' '+event+')[,!.…]*$', 'i');
+  return translations.map((text,i) => {
+    if (!past.test(items[i]) || !/^but (?:this time|now|today)\b/i.test(items[i+1] || '')) return text;
+    return text.replace(/^((?:คราวก่อน|ครั้งก่อน|คราวที่แล้ว|ครั้งที่แล้ว|เมื่อวาน|เมื่อคืน|สัปดาห์ก่อน|ก่อนหน้านี้)\s*(?:ข้า|เจ้า|ท่าน|นาย|เธอ|แก|เรา|ฉัน|เขา|คุณ|ผม|พวกเจ้า|พวกเขา)?\s*)อาจ(?:จะ)?(?=หนี|รอด|หลบ|ชนะ|แพ้|ทำสำเร็จ|ล้มเหลว|พลาด)/u, '$1');
+  });
+}
+
 async function handleTranslateItems(body, env) {
   const items = body.items.map((s) => String(s ?? '').trim());
   if (!items.length || items.every((s) => !s)) {
@@ -904,7 +919,7 @@ async function handleTranslateItems(body, env) {
         const parsed = parseJsonStringArray(rawText, items.length);
         if (validResult(parsed)) {
           return jsonResponse({
-            translations: parsed,
+            translations: preservePastContrast(items, parsed, sl),
             model: model.id,
             ...(body.debug && aiErrors.length ? { aiErrors } : {})
           });
@@ -1946,7 +1961,7 @@ export default {
         status: 'online',
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
-        localizationVersion: '8.14.1',
+        localizationVersion: '8.14.2',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

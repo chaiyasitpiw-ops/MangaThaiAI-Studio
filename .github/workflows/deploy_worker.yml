@@ -27,6 +27,7 @@ jobs:
       - name: Verify translation styles
         run: |
           node scripts/test_translation_profiles.mjs
+          node scripts/test_past_contrast.mjs
           node scripts/test_translation_speed.mjs
       - name: Build Worker
         run: |
