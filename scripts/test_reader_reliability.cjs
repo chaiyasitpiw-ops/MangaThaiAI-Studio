@@ -54,7 +54,37 @@ async function main() {
       window.openFixtureChapter = id => reader.openChapter(series, window.chapters[id]);
       await window.openFixtureChapter('A');
     });
-    const button = page.getByRole('button', { name: '☁️ แปลบนคลาวด์ฟรี', exact: true });
+    const more = page.locator('#readerMore summary');
+    // A configured cloud account must not squeeze the title out of a phone header.
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.ok(await page.locator('#readerTitle').evaluate(el => el.clientWidth >= 100));
+      assert.ok(await page.locator('.reader-top-main').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await more.click();
+    await page.locator('#btnReaderAddressToggle').click();
+    assert.equal(await page.locator('#readerAddressStrip').isVisible(), false);
+    await page.evaluate(() => window.openFixtureChapter('A'));
+    assert.equal(await page.locator('#readerAddressStrip').isVisible(), false);
+    await more.click();
+    await page.locator('#btnReaderAddressToggle').click();
+    assert.equal(await page.locator('#readerAddressStrip').isVisible(), true);
+    await more.click();
+    const autoHide = page.locator('#btnReaderAutoHide');
+    assert.equal(await autoHide.getAttribute('aria-checked'), 'false');
+    await autoHide.tap();
+    await page.waitForSelector('#readerOverlay.chrome-hidden', { timeout: 6000 });
+    assert.equal(await page.evaluate(() => window.toasts.shift()), 'แตะกลางภาพเพื่อแสดงแถบเครื่องมือ');
+    await page.locator('#readerCanvas_0').tap();
+    await more.click();
+    assert.equal(await autoHide.getAttribute('aria-checked'), 'true');
+    await autoHide.tap();
+    assert.equal(await page.evaluate(() => window.db.getSettings().autoHideReaderBars), false);
+    const translateOnCloud = async () => {
+      await more.click();
+      await page.getByRole('button', { name: 'แปลบนคลาวด์ฟรี', exact: true }).click();
+      assert.equal(await page.locator('#readerMore').evaluate(menu => menu.open), false);
+    };
     const bubble = { id: 'b', xmin: 50, ymin: 50, xmax: 250, ymax: 200, thai: 'เจอกันพรุ่งนี้' };
     const waitForRequest = async n => {
       for (let attempts = 0; attempts < 150; attempts++) {
@@ -65,7 +95,7 @@ async function main() {
       throw new Error('Cloud request missing: ' + n);
     };
 
-    await button.click();
+    await translateOnCloud();
     const old = await waitForRequest(0);
     await page.evaluate(() => window.openFixtureChapter('B'));
     await pendingReplies.get(old)([{ index: 0, ok: true, bubbles: [bubble] }]);
@@ -73,7 +103,7 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => window.toasts), []);
     await page.evaluate(() => window.openFixtureChapter('A'));
 
-    await button.click();
+    await translateOnCloud();
     const partial = await waitForRequest(1);
     const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
     await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
@@ -82,12 +112,23 @@ async function main() {
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);
 
-    await button.click();
+    // Go directly to incomplete pages, skipping page 1 and wrapping to page 2.
+    for (const n of [2, 3, 2]) {
+      await page.locator('#readerProgressStrip').click();
+      await page.locator('#btnStatusNextMissing').click();
+      await page.waitForFunction(pageNumber => document.querySelector('#readerSubtitle').textContent.startsWith('หน้า ' + pageNumber + '/3'), n);
+    }
+
+    await translateOnCloud();
     const retry = await waitForRequest(2);
     assert.deepEqual(JSON.parse(jobInputs[2].images).map(url => url.split('?')[1]), ['A1', 'A2']);
     await pendingReplies.get(retry)([{ index: 0, ok: true, bubbles: [bubble] }, { index: 1, ok: true, bubbles: [bubble] }]);
     await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลครบ 3 หน้า')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, true, true]);
+    await page.locator('#readerProgressStrip').click();
+    assert.equal(await page.locator('#btnStatusNextMissing').isVisible(), false);
+    await page.locator('#btnCloseReaderStatusSheet').click();
+    await page.locator('#btnReaderPrevPage').click();
     assert.deepEqual(errors, []);
     await page.locator('#btnReaderEditPage').click();
     await page.locator('#edOriginalText').fill('I almost won.');

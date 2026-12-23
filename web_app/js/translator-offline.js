@@ -12,6 +12,7 @@ import {
   LANG_PRESETS,
   applyGlossary,
   lookupSlang,
+  koreanEffect,
   polishThaiDialogue,
   normalizeEnglishComicText,
   normalizeKoreanOcrText
@@ -852,7 +853,8 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    return `ocr_v7_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
+    const cacheVersion = ['kr', 'ko', 'auto'].includes(langKey) ? 'v8' : 'v7';
+    return `ocr_${cacheVersion}_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
   } finally {
@@ -978,6 +980,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const preGlossary = applyGlossary(normalized, glossary);
     if (glossary.some(g => g.source === normalized) && /[ก-๙]/.test(preGlossary)) {
       results[i] = preGlossary;
+      continue;
+    }
+    const sfx = scene[position(i)]?.role === 'sfx' && koreanEffect(normalized);
+    if (sfx) {
+      results[i] = sfx;
       continue;
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);

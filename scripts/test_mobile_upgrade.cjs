@@ -126,11 +126,13 @@ async function main() {
       });
     });
     await upgradePage.close();
-    // The old shell can still have a controllerchange reload pending. Open a fresh client.
-    await page.close();
+    // Closing a client during its controllerchange reload can stall Chromium.
+    // Let the new shell load in a fresh tab before closing the previous one.
+    const previousClient = page;
     page = await ctx.newPage();
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('btnPinChapter'));
+    await previousClient.close();
     await page.locator('#btnHeroResume').click();
     await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('หน้า 2/2'));
     await page.evaluate(async () => {

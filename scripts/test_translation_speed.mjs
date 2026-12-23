@@ -16,11 +16,11 @@ import {
   summarizeChapterPages,
   formatMissingPagesTh
 } from '../web_app/js/translation-reliability.js';
-import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText } from '../web_app/js/translator-offline.js';
+import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText, translatePageOffline } from '../web_app/js/translator-offline.js';
 import { mergeOcrReview, recoverMissingRegions } from '../web_app/js/chapter-queue.js';
 import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
-import { TONE_PRESETS, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
+import { TONE_PRESETS, koreanEffect, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
 import {
   getImageFetchCandidates,
@@ -213,6 +213,36 @@ try {
 assert.equal(inferLangFromUrl('https://newxtoon5.com/comics/17973/chapters/1061258', 'auto', '인간실격 1화'), 'kr');
 for (const koChar of ['아', '아.', '응', '뭐?']) {
   assert.equal(cleanAndValidateOcrText(koChar), koChar, `should accept 1-char Hangul: ${koChar}`);
+}
+
+// Korean effects may be outlined, spaced out, or split into separate glyphs.
+{
+  const glyph = { x0:100, x1:180, y0:140, y1:230, text:'찰', conf:.92, inBubble:false, bgLum:8 };
+  const other = { ...glyph, x0:213, x1:297, text:'칵' };
+  const dialogue = { ...glyph, y0:245, y1:275, text:'왜?', inBubble:true };
+  const lines = filterOcrLines([other, glyph, dialogue], 720, 1200, 'kr');
+  const groups = groupOcrLinesIntoBubbles(lines, {imgW:720, imgH:1200});
+  const [sound, speech] = normalizePageGroups(groups, 720, 1200);
+  assert.equal(sound.role, 'sfx');
+  assert.equal(sound.eraseLines.length, 2);
+  const translateSound = glossary => translatePageOffline(null, {
+    sourceLang: 'kr', glossary, decodedImage: {naturalWidth:720, naturalHeight:1200},
+    resume: {ready:[], missing:[sound]}
+  });
+  assert.equal((await translateSound([])).bubbles[0].thai, 'แชะ');
+  assert.equal((await translateSound([{source:'찰칵',target:'คลิก'}])).bubbles[0].thai, 'คลิก');
+  assert.equal(speech.original, '왜?');
+  assert.equal(koreanEffect('찰 칵!'), 'แชะ');
+  assert.equal(koreanEffect('두근두근'), 'ตึกตัก ตึกตัก');
+  assert.equal(koreanEffect('심장이 두근거려'), undefined);
+  for (const text of ['찰 칵', '쿵', '와장창']) {
+    assert.equal(filterOcrLines([{...glyph, text}], 720, 1200, 'ko')[0]?.koreanSfx, true);
+  }
+  for (const bad of [{...other, y0:300,y1:390}, {...other,x0:400,x1:485}, {...other,conf:.3}, {...other,inBubble:true}]) {
+    assert.ok(!filterOcrLines([glyph,bad],720,1200,'kr').some(l => l.koreanSfx));
+  }
+  assert.ok(!filterOcrLines([{...glyph,text:'찰칵',inBubble:true}],720,1200,'kr')[0].koreanSfx);
+  assert.equal(filterOcrLines([{...glyph,text:'찰칵'}],720,1200,'jp').length,0);
 }
 
 // 4. ocr-paddle pure helpers: filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions

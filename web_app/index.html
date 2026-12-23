@@ -557,14 +557,27 @@
           <div id="readerSubtitle" class="reader-subtitle">แปลแล้ว 0/1 หน้า (0%) • หน้า 1/1</div>
         </div>
         <div class="reader-top-actions">
-          <button id="btnBackgroundJob" class="mini-btn">แปลเบื้องหลัง</button>
-          <button id="btnReaderTranslateAll" class="mini-btn accent">⚡ แปลทั้งตอน</button>
+          <button id="btnReaderTranslateAll" class="mini-btn accent">แปลทั้งตอน</button>
+          <details id="readerMore" class="reader-more">
+            <summary aria-label="ตัวเลือกเพิ่มเติม" title="ตัวเลือกเพิ่มเติม"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
+            <div class="reader-more-panel">
+              <strong id="readerMoreTitle"></strong>
+              <button id="btnBackgroundJob" type="button">แปลเบื้องหลัง</button>
+              <button id="btnReaderCloud" type="button" hidden>แปลบนคลาวด์ฟรี</button>
+              <button id="btnReaderAddressToggle" type="button" aria-controls="readerAddressStrip">ซ่อนแถบที่อยู่เว็บ</button>
+              <button id="btnReaderAutoHide" type="button" role="switch" aria-checked="false">
+                ซ่อนแถบอัตโนมัติ
+                <span aria-hidden="true"></span>
+                <small>ซ่อนหลัง 3 วินาที แตะกลางภาพเพื่อแสดง</small>
+              </button>
+            </div>
+          </details>
         </div>
       </div>
       <button id="readerProgressStrip" class="reader-progress-strip" type="button" aria-label="ดูสรุปสถานะการแปลทุกหน้า">
         <span id="readerProgressSummary" class="reader-progress-summary">📄 แปลเสร็จแล้ว 0/1 หน้า (0%)</span>
         <span id="readerEtaLine" class="reader-eta" style="display:none;"></span>
-        <span class="reader-progress-chevron">สรุป ›</span>
+        <span class="reader-progress-chevron">สรุป <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
       </button>
       <div id="readerQueueBar" class="reader-queue-bar" style="display:none;">
         <div id="readerQueueFill" class="reader-queue-fill"></div>
@@ -628,23 +641,24 @@
         <button id="btnReaderNextPage" class="mini-btn" style="display:none;">หน้าถัดไป ▶</button>
       </div>
 
-      <div class="reader-address-strip">
+      <div class="reader-address-strip" id="readerAddressStrip">
         <div id="readerHostPill" class="reader-host-pill" title="แตะเพื่อเปิดเว็บนี้ในเบราว์เซอร์">
-          <span class="host-lock">🔒</span>
+          <button type="button" id="btnReaderSource" title="เปิดเว็บต้นฉบับ"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3Q4 12 12 21 20 12 12 3"/></svg>
           <span id="readerDomainText" class="host-domain">Hanru</span>
-          <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" title="รีเช็คหน้าที่ยังไม่ได้แปล">↻</button>
+          </button>
+          <button id="btnReaderDomainRecheck" class="host-refresh-btn" type="button" aria-label="ตรวจหน้าที่ยังไม่ได้แปลอีกครั้ง" title="ตรวจหน้าที่ยังไม่ได้แปลอีกครั้ง"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg></button>
         </div>
-        <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์">🗂️ <span id="readerTabCount">1</span></button>
+        <button id="btnReaderTabs" class="mini-btn reader-tabs-btn" type="button" title="สลับแท็บเบราว์เซอร์"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5V3h13v13h-2M3 8h13v13H3z"/></svg><span id="readerTabCount">1</span></button>
         <button id="btnReaderStylePicker" class="mini-btn reader-style-btn" type="button" title="เลือกแนวคำแปลและตั้งค่าการแปล"><span id="readerStyleChipLabel">💬 ธรรมชาติ</span></button>
-        <button id="btnReaderEditPage" class="mini-btn reader-edit-btn" type="button" title="แก้บับเบิลหน้าปัจจุบัน">✏️</button>
+        <button id="btnReaderEditPage" class="mini-btn reader-edit-btn" type="button" title="แก้คำแปลหน้าปัจจุบัน" aria-label="แก้คำแปลหน้าปัจจุบัน"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 15 12-12 5 5-12 12-6 1zM13 6l5 5"/></svg></button>
       </div>
 
       <div class="reader-bottom-row">
-        <button id="btnReaderToggleOriginal" class="reader-dock-btn" type="button"><span class="rd-ico">👁</span><span class="rd-lbl">ต้นฉบับ</span></button>
-        <button id="btnReaderRealtimeScan" class="reader-dock-btn" type="button"><span class="rd-ico">✨</span><span class="rd-lbl">แปลเลื่อน</span></button>
-        <button id="btnReaderAutoScroll" class="reader-dock-btn" type="button"><span class="rd-ico">▶</span><span class="rd-lbl">เลื่อนหน้า</span></button>
-        <button id="btnReaderEffectsBtn" class="reader-dock-btn" type="button"><span class="rd-ico">🪄</span><span class="rd-lbl">เอฟเฟกต์</span></button>
-        <button id="btnReaderDrawerToggle" class="reader-dock-btn" type="button"><span class="rd-ico">⚙️</span><span class="rd-lbl">แสดงผล</span></button>
+        <button id="btnReaderToggleOriginal" class="reader-dock-btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span class="rd-lbl">ต้นฉบับ</span></button>
+        <button title="แปลตามการเลื่อน" id="btnReaderRealtimeScan" class="reader-dock-btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11M9 3v3m3 0c-1 6-5 10-9 12M5 10l6 6m1 5 5-12 5 12m-8-4h6"/></svg><span class="rd-lbl">เลื่อนแปล</span></button>
+        <button id="btnReaderAutoScroll" class="reader-dock-btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="play" d="M7 4v16l13-8Z"/><path class="pause" stroke-width="3" d="M8 5v14M16 5v14"/></svg><span class="rd-lbl">เลื่อนหน้า</span></button>
+        <button id="btnReaderEffectsBtn" class="reader-dock-btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18 14 7l3 3L6 21zM11 10l3 3M6 3v5M3.5 5.5h5M19 2v4M17 4h4M19 15v5m-2.5-2.5h5"/></svg><span class="rd-lbl">เอฟเฟกต์</span></button>
+        <button id="btnReaderDrawerToggle" class="reader-dock-btn" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8m5 0h3M4 17h3m5 0h8M12 5h5v4h-5zM7 15h5v4H7z"/></svg><span class="rd-lbl">แสดงผล</span></button>
       </div>
     </div>
 
@@ -786,6 +800,7 @@
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
           <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>
+          <button id="btnStatusNextMissing" class="btn btn-secondary btn-sm" type="button" hidden>ไปหน้าที่แปลไม่สำเร็จ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง/0 บับเบิล</button>
           <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>
         </div>

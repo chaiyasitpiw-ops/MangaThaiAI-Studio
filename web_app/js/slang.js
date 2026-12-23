@@ -171,6 +171,21 @@ export function normalizeKoreanOcrText(text) {
 }
 
 // Direct manga/manhwa slang & catchphrase dictionary
+// Exact matches only. A single Hangul syllable can also be dialogue.
+const KOREAN_EFFECTS = new Map(Object.entries({
+  '찰칵': 'แชะ', '찰칵찰칵': 'แชะ แชะ', '딸깍': 'คลิก', '철컥': 'แกร๊ก',
+  '찰칵찰칵찰칵': 'แชะ แชะ แชะ', '찰칵찰칵찰칵찰칵': 'แชะ แชะ แชะ แชะ',
+  '쿵': 'ตุ้บ', '쿵쿵': 'ตุ้บ ตุ้บ', '쾅': 'โครม', '쾅쾅': 'โครม โครม',
+  '두근': 'ตึกตัก', '두근두근': 'ตึกตัก ตึกตัก', '똑똑': 'ก๊อก ก๊อก',
+  '짝짝': 'แปะ แปะ', '뚜벅뚜벅': 'ตึก ตึก', '부스럭': 'สวบ', '스윽': 'ฟุ่บ',
+  '휙': 'ฟึ่บ', '와장창': 'เพล้ง', '띠링': 'ติ๊ง', '딩동': 'ติ๊งต่อง'
+}));
+
+export function koreanEffect(text) {
+  const key = String(text || '').normalize('NFC').replace(/[\s!！.…~·-]/gu, '');
+  return KOREAN_EFFECTS.get(key);
+}
+
 export const SLANG_MAP = {
   // Japanese
   'おい、待てよ': 'เฮ้ย! รอก่อนสิ!',

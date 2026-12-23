@@ -52,6 +52,7 @@ Coordinate & Grouping Rules:
 4. Choose "shape": "ellipse" for oval speech bubbles, "rounded" for narration/caption boxes, "rect" for square boxes, or "transparent" for floating text outside bubbles without solid background.
 5. Detect "bgColor" (hex like "#ffffff" or "#111111" or "auto") and "textColor" ("#111111" or "#ffffff").
 6. Read floating thoughts, captions and meaningful sound effects in their own tight boxes. Follow the panel order. Do not attach a free-standing line to nearby speech or invent a speaker.
+For Korean panels also check dark gutters and artwork for outlined or spaced Hangul SFX. Group adjacent syllables of a single sound, e.g. 찰 칵 → แชะ, 두근두근 → ตึกตัก ตึกตัก. Use role "sfx" and one tight box per effect. Do not add sounds that are not visible.
 7. Put website stamps, scan-site domains and logos in watermarks with tight xmin, ymin, xmax, ymax coordinates on the same 0..1000 scale. Exclude dialogue, signs within the story and creator signatures from this list.
 8. If a text region is illegible set unreadableText to true and list its tight coordinates and any legible original characters in unreadableRegions. Never guess the missing letters. Set noReadableText to true only if the image has no story text.
 

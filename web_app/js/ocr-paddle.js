@@ -1,3 +1,5 @@
+import { koreanEffect } from './slang.js';
+
 /**
  * MangaThai X 4.0 — On-Device Neural OCR Engine (MangaX Architecture)
  * Runs PaddleOCR Mobile ONNX (PP-OCRv4 Detector + PP-OCRv5/v4/v3 Recognizer)
@@ -524,6 +526,36 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
   return out;
 }
 
+// Spaced lettering such as 찰 칵 can arrive as separate detection boxes.
+// Join only adjacent, similarly sized glyphs on one baseline outside a balloon.
+function joinEffectGlyphs(lines) {
+  const candidates = lines.filter(l => !l.inBubble && /^[가-힣]$/u.test(l.text?.trim())
+    && Number(l.conf ?? 1) >= .75 && Math.abs(l.angle || 0) < .08)
+    .sort((a,b) => a.x0 - b.x0);
+  const joined = new Map();
+  const consumed = new Set();
+  for (let i = 0; i < candidates.length; i++) {
+    const a = candidates[i];
+    if (consumed.has(a)) continue;
+    const h = a.y1 - a.y0;
+    for (let j = i + 1; j < candidates.length; j++) {
+      const b = candidates[j];
+      if (b.x0 - a.x1 > h * .95) break;
+      if (consumed.has(b) || b.x0 < a.x1 - h * .15 ||
+          Math.abs(b.y0 - a.y0) > h * .35 || Math.abs(b.y1 - a.y1) > h * .35 ||
+          Math.abs(b.y1 - b.y0 - h) > h * .35) continue;
+      const text = a.text.trim() + b.text.trim();
+      if (koreanEffect(text)) {
+        joined.set(a, { x0:a.x0, x1:b.x1, y0:Math.min(a.y0,b.y0), y1:Math.max(a.y1,b.y1),
+          text, conf:Math.min(a.conf ?? 1,b.conf ?? 1), inBubble:false, glyphs:[a,b] });
+        consumed.add(b);
+      }
+      break;
+    }
+  }
+  return lines.filter(l => !consumed.has(l)).map(l => joined.get(l) || l);
+}
+
 /**
  * Filter detected OCR lines: remove site watermarks (+ paired logo labels),
  * wall-clock/stray numbers, pure punctuation, low-confidence background noise,
@@ -554,10 +586,10 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
   });
 
   const isCjkLang = ['kr', 'ko', 'jp', 'ja', 'cn', 'zh'].includes(langKey);
+  const korean = ['kr', 'ko', 'auto'].includes(langKey);
+  const clean = lines.filter((_, i) => !dropIdx.has(i));
   const kept = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (dropIdx.has(i)) continue;
-    const line = lines[i];
+  for (const line of korean ? joinEffectGlyphs(clean) : clean) {
     const text = String(line.text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
     if (!text) continue;
 
@@ -598,6 +630,15 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
     const isRpgStat = /\b(?:LV|HP|MP|SP|EXP)\b.*\d|\d.*\b(?:LV|HP|MP|SP|EXP)\b/i.test(text);
     const words = text.split(/\s+/).filter(Boolean);
     const cleanChars = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '').length;
+
+    // Keep legible Korean lettering larger than a normal speech line, but
+    // never relax the logo guard for unknown words or low-confidence noise.
+    const effect = korean && !inBubble && conf >= (cleanChars === 1 ? .85 : .72)
+      && lineH <= imgW * .22 && lineW <= imgW * .78 && koreanEffect(text);
+    if (effect) {
+      kept.push({ ...line, text, conf, inBubble, lineW, lineH, koreanSfx: true });
+      continue;
+    }
 
     // Oversized non-bubble graphic/logo guards (giant stylized letters / title splash art)
     if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
@@ -1229,6 +1270,15 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
   const results = [];
   const axisLines = [];
   for (const line of enriched) {
+    if (line.koreanSfx) {
+      const { x0, y0, x1, y1, text, conf } = line;
+      const dark = line.bgLum < 128;
+      results.push({ x0, y0, x1, y1, text, confidence: conf, role: 'sfx', shape: 'seamless',
+        bgColor: line._bd?.bgHex || (dark ? '#111111' : '#ffffff'),
+        textColor: dark ? '#ffffff' : '#111111', isDark: dark,
+        eraseLines: (line.glyphs || [line]).map(({x0,y0,x1,y1}) => ({x0,y0,x1,y1})) });
+      continue;
+    }
     if (Math.abs(line.angle || 0) >= 0.08 && line.obbW > 0 && line.obbH > 0) {
       const bd = line._bd || (imgData
         ? sampleBackdropAtBox(imgData, imgW, imgH, line.x0, line.y0, line.x1, line.y1)
@@ -2012,7 +2062,8 @@ export function normalizePageGroups(pageGroups, imgW, imgH) {
       ymax: Math.max(0, Math.min(1000, g.y1 * 1000 / imgH)),
       original: g.text,
       confidence: g.confidence,
-      kind: g.shape === 'rounded' ? 'narration' : g.shape === 'transparent' && g.text.length <= 8 ? 'sfx' : 'dialogue',
+      ...(g.role ? { role: g.role } : {}),
+      kind: g.role || (g.shape === 'rounded' ? 'narration' : g.shape === 'transparent' && g.text.length <= 8 ? 'sfx' : 'dialogue'),
       shape: g.shape,
       bgColor: g.bgColor,
       textColor: g.textColor,

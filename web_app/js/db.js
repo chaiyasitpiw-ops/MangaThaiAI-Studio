@@ -678,6 +678,8 @@ export const DEFAULT_SETTINGS = {
   watchFavorites: false,
   autoTranslateAhead: false,
   hidePageBars: true,           // Seamless MangaX webtoon mode
+  hideReaderAddress: false,
+  autoHideReaderBars: false,
   autoScrollMode: 'step',       // 'step' (page-by-page) | 'smooth' (continuous)
   autoScrollSpeed: 4,           // seconds per step (2..12) or speed level (1..5)
   tapToScroll: true,            // tap bottom/top of screen to scroll
