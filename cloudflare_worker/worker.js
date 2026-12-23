@@ -778,7 +778,7 @@ function parseJsonStringArray(rawText, expectedLen) {
 
 async function translateGtxSingle(text, sl, tl) {
   const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
-  const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error(`gtx ${res.status}`);
   const json = await res.json();
   const raw = Array.isArray(json?.[0])
@@ -810,6 +810,39 @@ const TRANSLATION_AI_MODELS = [
   { id: '@cf/zai-org/glm-4.7-flash', extra: { temperature: 0.32, max_completion_tokens: 1400, chat_template_kwargs: { enable_thinking: false } } },
   { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', extra: { temperature: 0.32, max_tokens: 1400 } }
 ];
+
+// The reader waits 35 seconds for a reply. Reserve time for networking and
+// the two basic translation passes. Never run multiple AI models speculatively.
+const AI_BUDGET_MS = 20000;
+const retryModelAfter = new Map();
+
+function orderedModels(models) {
+  const now = Date.now();
+  const delayed = model => (retryModelAfter.get(model.id) || 0) > now;
+  return [...models.filter(model=>!delayed(model)), ...models.filter(delayed)];
+}
+
+async function runTranslationModel(ai, model, input, size, remaining) {
+  const timeoutMs = Math.min(remaining, 10000, 4000 + size * 8);
+  const controller = new AbortController();
+  let timer;
+  try {
+    const deadline = new Promise((_,reject)=>{
+      timer = setTimeout(()=>{
+        // Deprioritize only the stalled model, not all AI. A short remaining
+        // budget is not evidence that the model itself was slow.
+        if (remaining >= 4000) retryModelAfter.set(model.id, Date.now() + 60000);
+        reject(new Error('Translation model timed out'));
+        controller.abort();
+      },timeoutMs);
+    });
+    const reply = await Promise.race([ai.run(model.id, input, {signal:controller.signal}),deadline]);
+    retryModelAfter.delete(model.id);
+    return reply;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // In contrastive dialogue, English simple past is sometimes rendered as a Thai
 // conjecture. Restrict the edit to an explicit past event + a present contrast.
@@ -905,16 +938,18 @@ async function handleTranslateItems(body, env) {
 
   const aiErrors = [];
   if (env.AI && isAiQuotaAvailable()) {
-    for (const model of TRANSLATION_AI_MODELS) {
-      if (quotaHit) break;
+    const deadline = Date.now() + AI_BUDGET_MS;
+    for (const model of orderedModels(TRANSLATION_AI_MODELS)) {
+      const remaining = deadline - Date.now();
+      if (quotaHit || remaining < 1000) break;
       try {
-        const out = await env.AI.run(model.id, {
+        const out = await runTranslationModel(env.AI, model, {
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: JSON.stringify(items) }
           ],
           ...model.extra
-        });
+        }, joinedForCtx.length, remaining);
         const rawText = extractAiText(out);
         const parsed = parseJsonStringArray(rawText, items.length);
         if (validResult(parsed)) {
@@ -999,10 +1034,12 @@ async function handleTranslate(request, env) {
   let quotaHit = !isAiQuotaAvailable();
 
   if (env.AI && isAiQuotaAvailable()) {
-    for (const model of TRANSLATION_AI_MODELS.slice(0, 2)) {
-      if (quotaHit) break;
+    const deadline = Date.now() + AI_BUDGET_MS;
+    for (const model of orderedModels(TRANSLATION_AI_MODELS.slice(0, 2))) {
+      const remaining = deadline - Date.now();
+      if (quotaHit || remaining < 1000) break;
       try {
-        const out = await env.AI.run(model.id, {
+        const out = await runTranslationModel(env.AI, model, {
           messages: [
             {
               role: 'system',
@@ -1011,7 +1048,7 @@ async function handleTranslate(request, env) {
             { role: 'user', content: q }
           ],
           ...model.extra
-        });
+        }, q.length, remaining);
         const translated = extractAiText(out);
         if (translated && !hasSourceScriptLeak(translated, sl) && (!needsThaiTranslation(q) || hasThai(translated))) {
           return jsonResponse({ translated, model: model.id });
@@ -1961,7 +1998,7 @@ export default {
         status: 'online',
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
-        localizationVersion: '8.14.2',
+        localizationVersion: '8.14.3',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
