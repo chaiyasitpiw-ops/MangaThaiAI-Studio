@@ -36,6 +36,9 @@ const assert = require('node:assert/strict');
       localStorage.setItem('mangathai_x_browser_history_v1',JSON.stringify([{kind:'url',value:'https://example.test/hidden',label:'ชื่อเรื่องส่วนตัว'}]));
       db.saveSettings({tone:'adult_18'});
     });
+    // Exercise the shelf switch with the offline shell installed, including on
+    // WebKit where reloading during installation can cancel the worker request.
+    await p.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
     await p.reload();
     await p.waitForFunction(()=>document.querySelector('#heroTitle').textContent==='หนังสือทั่วไป');
     assert.equal(await p.locator('option[value=adult_18]').count(),0);

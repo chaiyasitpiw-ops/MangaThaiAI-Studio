@@ -1499,9 +1499,9 @@ if ('serviceWorker' in navigator) {
         window.location.reload();
       });
     }
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
-      reg.update?.().catch(() => {});
-    }).catch(() => {});
+    // Controlled navigations already trigger a browser update check. Starting
+    // another fetch during a shelf switch can race WebKit's document teardown.
+    if (!hadController) navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
 
