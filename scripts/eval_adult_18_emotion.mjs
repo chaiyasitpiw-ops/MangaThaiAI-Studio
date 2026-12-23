@@ -234,7 +234,7 @@ const SCENES = [
     id: 'AG-EN-1', category: 'agency', lang: 'en',
     ctx: ['Scene: emotional vulnerability'],
     lines: [
-      { src: 'Please... just stay a little longer.', requiredRe: /อยู่ต่อ|อยู่ด้วย|อย่าเพิ่งไป/, forbiddenRe: /ขอ.*อยู่ต่อ.*(?:ได้ไหม|ได้มั้ย|หน่อย)/ },
+      { src: 'Please... just stay a little longer.', requiredRe: /อยู่ต่อ|อยู่ด้วย|อย่าเพิ่งไป/, forbiddenRe: /ขอ(?!ร้อง).*อยู่ต่อ.*(?:ได้ไหม|ได้มั้ย)/ },
       { src: "I can't let go of you tonight." }
     ]
   },

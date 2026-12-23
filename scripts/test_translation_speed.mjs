@@ -820,6 +820,27 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(called.length, 2, 'Should fail over when first model returns an AI refusal');
   assert.match(capturedPrompt, /ADULT_18 EMOTIONAL PRECISION/);
   assert.deepEqual(adultBody.translations, ['ฮ้า...', 'อย่าทำเป็นเล่นตัวกับฉันเลย']);
+
+  const polishItems = ['다시는 만지지 마.', '입으로는 싫다면서 몸은 솔직하네.', '손 놔! 싫다고 했잖아!'];
+  const rawPolishOut = ['อย่ามาแตะต้องตัวฉันอีก', 'ปากบอกว่าไม่ชอบ แต่ร่างกายกลับซื่อสัตย์จังนะ', 'ปล่อยมือนะ! บอกว่าไม่ชอบไง!'];
+  const adultPolish = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'adult_18' })
+  }), {
+    AI: { run: async () => ({ choices: [{ message: { content: JSON.stringify(rawPolishOut) } }] }) }
+  })).json();
+  assert.deepEqual(adultPolish.translations, [
+    'อย่ามาแตะตัวฉันอีก',
+    'ปากบอกว่าไม่ชอบ แต่ร่างกายมันฟ้องนะ',
+    'ปล่อยมือ! บอกว่าไม่เอาไง!'
+  ]);
+  const naturalPolish = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'natural' })
+  }), {
+    AI: { run: async () => ({ choices: [{ message: { content: JSON.stringify(rawPolishOut) } }] }) }
+  })).json();
+  assert.deepEqual(naturalPolish.translations, rawPolishOut);
 }
 
 // 12. Worker isolate AI quota cooldown (4006 trips 15m cooldown — must run after all Worker AI tests)

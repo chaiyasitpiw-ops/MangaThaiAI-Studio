@@ -705,7 +705,7 @@ function buildStyleDirective(rawTone, style) {
   const toneKey = Object.hasOwn(TONE_PRESETS,key) ? key : 'natural';
   let directive = ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + styleProfile(toneKey,style);
   if (toneKey === 'adult_18') {
-    directive += ' ADULT_18 EMOTIONAL PRECISION: Match real scene emotion and pacing. (a) Breaths/SFX: panting 하아/하앗/はぁ…はぁ… -> แฮ่ก.../ฮ้า... (NEVER laughing ฮ่า); stifled 흐읏/んっ… -> อื้อ.../อึก... (NOT casual อืม); 하으응 -> อ๊า.../อื้อ...; 화끈 -> ร้อนวูบ; 쪽/チュッ -> จุ๊บ. (b) Refusal vs teasing: in angry refusal, 싫다고/不要/やめて! -> ไม่เอา/หยุดนะ/ปล่อยนะ! (NEVER ไม่ชอบ, NEVER soften angry imperative with นะ); in playful teasing, 싫어? -> ไม่อยากเหรอ?/ไม่ชอบเหรอ? (NEVER เกลียดเหรอ?), 強気 -> ปากเก่ง/ทำเก่ง (NEVER แข็งกร้าว), 몸은 솔직하네 -> ร่างกายมันฟ้อง/ไม่โกหก (NEVER ร่างกายซื่อสัตย์). (c) Tender vs commanding: in tender/kiss scenes, 눈 감아 -> หลับตานะ/หลับตาสิ (NEVER harsh หลับตาซะ), やさしくして -> เบาๆ หน่อยนะ/อ่อนโยนหน่อยนะ; in possessive commands, 让我抱一会儿 -> ขอกอดหน่อย/ให้กอดหน่อย (NEVER timid ได้ไหม). (d) Natural Thai & exact direction: never flip who acts on whom (Please stay -> อยู่ต่ออีกหน่อยนะ NOT ขออยู่ต่อได้ไหม; ¿Te pongo nervioso? -> ฉันทำให้ประหม่าเหรอ? NOT ทำให้ฉันประหม่าเหรอ?); avoid calques (แตะตัว NOT แตะต้องตัว, หลบตาฉัน NOT หลบตาจากฉัน, อ๋อ เป็นแบบนี้เองเหรอ? NOT งั้นมันก็เป็นแบบนั้นเหรอ?). Never end a Thai line with a stray single ASCII period ".".';
+    directive += ' ADULT_18 EMOTIONAL PRECISION: Match real scene emotion and pacing. (a) Breaths/SFX: panting 하아/하앗/はぁ…はぁ… -> แฮ่ก.../ฮ้า... (NEVER laughing ฮ่า); stifled 흐읏/んっ… -> อื้อ.../อึก... (NOT casual อืม); 하으응 -> อ๊า.../อื้อ...; 화끈 -> ร้อนวูบ; 쪽/チュッ -> จุ๊บ. (b) Refusal vs teasing: in angry refusal, 싫다고/不要/やめて! -> ไม่เอา/หยุดนะ/ปล่อยนะ! (NEVER ไม่ชอบ, NEVER soften angry imperative with นะ — NEVER ปล่อยมือนะ, use ปล่อยมือ!/ปล่อย!); in playful teasing, 싫어? -> ไม่อยากเหรอ?/ไม่ชอบเหรอ? (NEVER เกลียดเหรอ?), 強気 -> ปากเก่ง/ทำเก่ง (NEVER แข็งกร้าว), 몸은 솔직하네 -> ร่างกายมันฟ้อง/ไม่โกหก (NEVER ร่างกายซื่อสัตย์). (c) Tender vs commanding: in tender/kiss scenes, 눈 감아 -> หลับตานะ/หลับตาสิ (NEVER harsh หลับตาซะ), やさしくして -> เบาๆ หน่อยนะ/อ่อนโยนหน่อยนะ; in possessive commands, 让我抱一会儿 -> ขอกอดหน่อย/ให้กอดหน่อย (NEVER timid ได้ไหม). (d) Natural Thai & exact direction: never flip who acts on whom (Please stay -> อยู่ต่ออีกหน่อยนะ NOT ขออยู่ต่อได้ไหม; ¿Te pongo nervioso? -> ฉันทำให้ประหม่าเหรอ? NOT ทำให้ฉันประหม่าเหรอ?); avoid calques (แตะตัว NOT แตะต้องตัวฉัน, หลบตาฉัน NOT หลบตาจากฉัน, อ๋อ เป็นแบบนี้เองเหรอ? NOT งั้นมันก็เป็นแบบนั้นเหรอ?). Never end a Thai line with a stray single ASCII period ".".';
   }
   return directive;
 }
@@ -803,6 +803,22 @@ function isAiRefusal(text) {
 
 function cleanThaiOutput(text) {
   return String(text || '').replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1').trim();
+}
+
+function polishAdult18Output(src, text) {
+  let out = String(text || '');
+  const s = String(src || '');
+  out = out.replace(/แตะต้องตัวฉัน/g, 'แตะตัวฉัน').replace(/หลบตาจากฉัน/g, 'หลบตาฉัน');
+  if (/몸.*솔직|体.*正直|body.*honest/i.test(s)) {
+    out = out.replace(/ร่างกาย(?:กลับ)?ซื่อสัตย์(?:จัง|มาก)?/g, 'ร่างกายมันฟ้อง');
+  }
+  if (/손\s*놔|放开|放開/u.test(s) && /[!！]/.test(s)) {
+    out = out.replace(/ปล่อยมือนะ/g, 'ปล่อยมือ');
+  }
+  if (/싫다고|说了不要|說了不要/u.test(s)) {
+    out = out.replace(/(บอก(?:แล้ว)?ว่า)ไม่ชอบ/g, '$1ไม่เอา');
+  }
+  return out;
 }
 
 function needsThaiTranslation(src) {
@@ -966,7 +982,11 @@ async function handleTranslateItems(body, env) {
         const rawText = extractAiText(out);
         const parsed = parseJsonStringArray(rawText, items.length);
         if (validResult(parsed)) {
-          const cleaned = preservePastContrast(items, parsed, sl).map(cleanThaiOutput);
+          const isAdult18 = String(body.tone || '').trim().toLowerCase() === 'adult_18';
+          const cleaned = preservePastContrast(items, parsed, sl).map((t, i) => {
+            const c = cleanThaiOutput(t);
+            return isAdult18 ? polishAdult18Output(items[i], c) : c;
+          });
           return jsonResponse({
             translations: cleaned,
             model: model.id,
@@ -1065,7 +1085,9 @@ async function handleTranslate(request, env) {
         }, q.length, remaining);
         const translated = extractAiText(out);
         if (translated && !isAiRefusal(translated) && !hasSourceScriptLeak(translated, sl) && (!needsThaiTranslation(q) || hasThai(translated))) {
-          return jsonResponse({ translated: cleanThaiOutput(translated), model: model.id });
+          const isAdult18 = String(body.tone || '').trim().toLowerCase() === 'adult_18';
+          const cleaned = cleanThaiOutput(translated);
+          return jsonResponse({ translated: isAdult18 ? polishAdult18Output(q, cleaned) : cleaned, model: model.id });
         }
       } catch (e) {
         if (isQuotaError(e)) {
@@ -1079,7 +1101,9 @@ async function handleTranslate(request, env) {
 
   // 2. Fallback to Google GTX
   try {
-    const translated = cleanThaiOutput(await translateGtxSingle(q, sl, tl));
+    const isAdult18 = String(body.tone || '').trim().toLowerCase() === 'adult_18';
+    const cleaned = cleanThaiOutput(await translateGtxSingle(q, sl, tl));
+    const translated = isAdult18 ? polishAdult18Output(q, cleaned) : cleaned;
     return jsonResponse({ translated, quotaFallback: quotaHit, model: 'gtx' });
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
@@ -2012,7 +2036,7 @@ export default {
         status: 'online',
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
-        localizationVersion: '8.14.4',
+        localizationVersion: '8.14.5',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });
