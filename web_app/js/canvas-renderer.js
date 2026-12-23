@@ -241,7 +241,7 @@ export function sampleBubbleColors(ctx, x, y, w, h, canvasW, canvasH) {
     }
     const stdDev = Math.sqrt(varSum / Math.max(1, count / 2));
     const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-    const isUniform = stdDev < 36 && chroma < 52;
+    const isUniform = stdDev < 28 && chroma < 34;
 
     if (luminance > 210) {
       return { bgColor: '#ffffff', textColor: '#111111', isUniform };
@@ -258,6 +258,22 @@ export function sampleBubbleColors(ctx, x, y, w, h, canvasW, canvasH) {
   } catch {
     return { bgColor: '#ffffff', textColor: '#111111', isUniform: true };
   }
+}
+
+function parseHexColorInfo(hex) {
+  const m = String(hex || '').trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const v = parseInt(m[1], 16);
+  const r = (v >> 16) & 255;
+  const g = (v >> 8) & 255;
+  const b = v & 255;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  return {
+    lum,
+    chroma,
+    isNeutralBubble: (lum >= 220 && chroma <= 26) || (lum <= 52 && chroma <= 34)
+  };
 }
 
 function medianChannel(arr) {
@@ -702,27 +718,38 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   let textColor = bubble.textColor;
   let isUniform = true;
 
+  const isManual = String(bubble.id || '').startsWith('manual_') || Boolean(bubble.manualBg);
   if (!bgColor || bgColor === 'auto') {
     const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
     bgColor = sampled.bgColor;
     isUniform = sampled.isUniform;
     if (!textColor || textColor === 'auto') textColor = sampled.textColor;
+  } else if (!isManual && !bubble.manualBg) {
+    const explicitInfo = parseHexColorInfo(bgColor);
+    if (!explicitInfo?.isNeutralBubble) {
+      const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
+      isUniform = sampled.isUniform;
+    }
   }
   if (!textColor || textColor === 'auto') {
     textColor = '#111111';
   }
 
   // Artwork protection guard: allow large confirmed shout bubbles while protecting colorful non-bubble scenes
-  const isManual = String(bubble.id || '').startsWith('manual_') || Boolean(bubble.manualBg);
   const normArea = ((bubble.xmax - bubble.xmin) / 1000) * ((bubble.ymax - bubble.ymin) / 1000);
-  const isConfirmedBubble = bubble.bgColor === '#ffffff' || bubble.bgColor === '#111111' || isUniform;
+  const viewportArea = (w * h) / Math.max(1, imgW * imgW);
+  const bgInfo = parseHexColorInfo(bgColor);
+  const isNeutralBg = bgColor === '#ffffff' || bgColor === '#111111' || Boolean(bgInfo?.isNeutralBubble);
+  const isConfirmedBubble = isNeutralBg && isUniform;
   const isSuspiciouslyGiant = !isManual && (
     isConfirmedBubble
-      ? ((w > imgW * 0.88 && h > imgW * 0.88) || normArea > 0.45)
-      : ((w > imgW * 0.68 && h > imgW * 0.68) || normArea > 0.28)
+      ? ((w > imgW * 0.86 && h > imgW * 0.78) || viewportArea > 0.62 || normArea > 0.45)
+      : ((w > imgW * 0.52 && h > imgW * 0.44) || viewportArea > 0.26 || normArea > 0.22)
   );
   if (isSuspiciouslyGiant) {
     shape = 'transparent';
+  } else if (!isManual && !bubble.manualBg && !isConfirmedBubble && (shape === 'rounded' || shape === 'ellipse') && !bubble.eraseLines?.length) {
+    shape = 'seamless';
   } else if (!isManual && (!bubble.bgColor || bubble.bgColor === 'auto') && !isUniform) {
     // Colorful artwork behind text -> seamless ink removal & outlined text!
     shape = 'seamless';

@@ -9,6 +9,7 @@ import {
   retryableTranslationError,
   isValidTranslatedBubble,
   isCompleteImageTranslation,
+  isCorruptedLegacyFallbackBubble,
   createCloudPagePlan,
   getChapterTranslationStatus,
   getSeriesTranslationSummary,
@@ -17,10 +18,10 @@ import {
   summarizeChapterPages,
   formatMissingPagesTh
 } from '../web_app/js/translation-reliability.js';
-import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText, translatePageOffline } from '../web_app/js/translator-offline.js';
+import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText, extractTesseractRegionHit, translatePageOffline } from '../web_app/js/translator-offline.js';
 import { mergeOcrReview, recoverMissingRegions } from '../web_app/js/chapter-queue.js';
 import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
-import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines } from '../web_app/js/canvas-renderer.js';
+import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines, drawBubbleOnCanvas } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, koreanEffect, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
 import {
@@ -1120,6 +1121,161 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   } finally {
     globalThis.fetch = prevFetch;
   }
+}
+
+// 17. Giant skin-colored/artwork overlay box guard & legacy sb_* cleanup regression tests
+{
+  // isCorruptedLegacyFallbackBubble
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', original: '소유 4', thai: 'แสดงความเป็นเจ้าของ 4' },
+      720, 5600
+    ),
+    true
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'sb_1', xmin: 50, xmax: 900, ymin: 100, ymax: 850, shape: 'ellipse', bgColor: '#ffffff', original: 'test', thai: 'ทดสอบ' },
+      720, 1000
+    ),
+    true
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', eraseLines: [{ xmin: 200, ymin: 250, xmax: 400, ymax: 270 }] },
+      720, 5600
+    ),
+    false
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'sb_2', xmin: 100, xmax: 420, ymin: 200, ymax: 240, shape: 'ellipse', bgColor: '#ffffff' },
+      720, 5600
+    ),
+    false
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'px_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5' },
+      720, 5600
+    ),
+    false
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'manual_1', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5' },
+      720, 5600
+    ),
+    false
+  );
+  assert.equal(
+    isCorruptedLegacyFallbackBubble(
+      { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', manual: true },
+      720, 5600
+    ),
+    false
+  );
+
+  // extractTesseractRegionHit
+  const giantSkinOpen = { x0: 50, fullY0: 200, x1: 660, fullY1: 1000, priority: 2, shape: 'rounded', bgColor: '#e4c4b5', textColor: '#111111' };
+  assert.equal(
+    extractTesseractRegionHit(giantSkinOpen, { confidence: 72, text: '소유 4' }, 720, 5600, 1, 16).hit,
+    null
+  );
+  assert.equal(
+    extractTesseractRegionHit(
+      giantSkinOpen,
+      { confidence: 88, text: '잠깐만', lines: [{ bbox: { x0: 100, y0: 100, x1: 170, y1: 130 }, confidence: 88, text: '잠깐만' }] },
+      720, 5600, 1, 16
+    ).hit,
+    null
+  );
+  const validOpen = { x0: 100, fullY0: 300, x1: 420, fullY1: 460, priority: 2, shape: 'seamless', bgColor: '#e4c4b5', textColor: '#111111' };
+  const tightened = extractTesseractRegionHit(
+    validOpen,
+    { confidence: 86, text: 'Hello there', lines: [{ bbox: { x0: 46, y0: 56, x1: 216, y1: 86 }, confidence: 86, text: 'Hello there' }] },
+    720, 2000, 1, 16
+  );
+  assert.ok(tightened.hit);
+  assert.equal(tightened.hit.reg.shape, 'seamless');
+  assert.equal(tightened.hit.reg.eraseLines.length, 1);
+  assert.ok(tightened.hit.reg.x1 - tightened.hit.reg.x0 < validOpen.x1 - validOpen.x0);
+  const wmExtracted = extractTesseractRegionHit(
+    { x0: 500, fullY0: 1900, x1: 710, fullY1: 1980, priority: 1, shape: 'ellipse', bgColor: '#ffffff' },
+    { confidence: 90, text: 'NEWTOKI' },
+    720, 2000, 1, 16
+  );
+  assert.equal(wmExtracted.hit, null);
+  assert.ok(wmExtracted.watermark);
+
+  // drawBubbleOnCanvas artwork protection
+  const makeMockCtx = (r, g, b) => {
+    let fillCalls = 0;
+    const strokeTexts = [];
+    const ctx = {
+      font: '',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      textAlign: '',
+      textBaseline: '',
+      lineJoin: '',
+      shadowColor: '',
+      shadowBlur: 0,
+      save() {},
+      restore() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      ellipse() {},
+      fill() { fillCalls++; },
+      fillRect() {},
+      putImageData() {},
+      getImageData(_x, _y, sw, sh) {
+        const data = new Uint8ClampedArray(Math.max(1, sw * sh * 4));
+        for (let i = 0; i < data.length; i += 4) {
+          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+        }
+        return { data };
+      },
+      measureText(str) { return { width: String(str).length * 8 }; },
+      strokeText(str) { strokeTexts.push(str); },
+      fillText() {},
+      get fillCalls() { return fillCalls; },
+      get strokeTexts() { return strokeTexts; }
+    };
+    return ctx;
+  };
+  const skinCtx = makeMockCtx(228, 196, 181);
+  drawBubbleOnCanvas(
+    skinCtx,
+    { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', textColor: '#111111', thai: 'แสดงความเป็นเจ้าของ 4' },
+    720, 5600
+  );
+  assert.equal(skinCtx.fillCalls, 0);
+  assert.ok(skinCtx.strokeTexts.length > 0);
+
+  const whiteCtx = makeMockCtx(255, 255, 255);
+  drawBubbleOnCanvas(
+    whiteCtx,
+    { id: 'sb_1', xmin: 100, xmax: 420, ymin: 200, ymax: 240, shape: 'ellipse', bgColor: '#ffffff', textColor: '#111111', thai: 'สวัสดี' },
+    720, 5600
+  );
+  assert.equal(whiteCtx.fillCalls, 1);
+
+  // PaddleOCR oversized single-line blob guard even when inBubble is true
+  const oversizedBlob = filterOcrLines([
+    { x0: 50, y0: 100, x1: 420, y1: 350, text: 'hello', conf: 0.95, inBubble: true },
+    { x0: 100, y0: 400, x1: 280, y1: 440, text: 'hello', conf: 0.95, inBubble: true }
+  ], 720, 1200, 'en');
+  assert.equal(oversizedBlob.length, 1);
+  assert.equal(oversizedBlob[0].y0, 400);
+
+  // Korean host inference additions
+  assert.equal(inferLangFromUrl('https://newtoki468.com/webtoon/123', 'auto', ''), 'kr');
+  assert.equal(inferLangFromUrl('https://bamtoki.example/ep/1', 'auto', ''), 'kr');
 }
 
 console.log('PASS: all v7.5.1 20 public styles, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');

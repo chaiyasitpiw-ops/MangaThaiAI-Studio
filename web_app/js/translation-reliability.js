@@ -47,6 +47,42 @@ export function isCompleteImageTranslation(result) {
     && result.bubbles.every(isValidTranslatedBubble);
 }
 
+/** Detect giant solid/artwork-covering legacy Tesseract fallback boxes (`sb_*`) saved without tight eraseLines. */
+export function isCorruptedLegacyFallbackBubble(bubble, pageW = 0, pageH = 0) {
+  if (!bubble || bubble.manual || bubble.manualBg) return false;
+  if (!String(bubble.id || '').startsWith('sb_')) return false;
+  if (Array.isArray(bubble.eraseLines) && bubble.eraseLines.length > 0) return false;
+
+  const normW = (Number(bubble.xmax) - Number(bubble.xmin)) / 1000;
+  const normH = (Number(bubble.ymax) - Number(bubble.ymin)) / 1000;
+  if (!(normW > 0 && normH > 0)) return false;
+
+  const aspect = (pageW > 0 && pageH > 0) ? (pageH / pageW) : 1;
+  const hInW = normH * aspect;
+  const viewportArea = normW * hInW;
+
+  const bg = String(bubble.bgColor || '').toLowerCase();
+  let isColoredBg = false;
+  const hexMatch = bg.match(/^#([0-9a-f]{6})$/);
+  if (hexMatch && bg !== '#ffffff' && bg !== '#111111') {
+    const v = parseInt(hexMatch[1], 16);
+    const r = (v >> 16) & 255;
+    const g = (v >> 8) & 255;
+    const b = v & 255;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    isColoredBg = chroma >= 26 || (lum > 55 && lum < 215);
+  }
+
+  if (bubble.shape === 'rounded' && isColoredBg && ((normW > 0.45 && hInW > 0.38) || viewportArea > 0.22)) {
+    return true;
+  }
+  if ((bubble.shape === 'rounded' || bubble.shape === 'ellipse') && ((normW > 0.72 && hInW > 0.65) || viewportArea > 0.50)) {
+    return true;
+  }
+  return false;
+}
+
 export function retryAfterSeconds(value) {
   if (!value) return 0;
   const seconds = Number(value);

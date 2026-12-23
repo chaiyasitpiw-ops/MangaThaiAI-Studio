@@ -126,6 +126,10 @@ def ocr_image(img, sparse=False):
             if not good(text):
                 uncertain |= any(ch.isalnum() for ch in text)
                 continue
+            bw = g['x1'] - g['x0']
+            bh = g['y1'] - g['y0']
+            if (bw > W * 0.72 and bh > W * 0.56) or (bw * bh > W * W * 0.28 and len(text) <= 24):
+                continue
             pad = 8
             out.append({'text': text, 'x0': max(0, g['x0'] - pad), 'x1': min(W, g['x1'] + pad),
                         'y0': y + max(0, g['y0'] - pad), 'y1': y + min(h, g['y1'] + pad)})
@@ -173,8 +177,9 @@ def translate_page(idx, previous=None):
                 if is_site_stamp(b['text']):
                     watermarks.append(box)
                     continue
+                shape = 'seamless' if (b['x1'] - b['x0']) > W * 0.55 and (b['y1'] - b['y0']) > W * 0.35 else 'rounded'
                 regions.append({'id': f'gh_{idx}_{i}', **box, 'original': b['text'],
-                                'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
+                                'shape': shape, 'bgColor': 'auto', 'textColor': '#111111'})
             if verified_blank:
                 return {'index': idx, 'ok': True, 'verifiedBlank': True,
                         'bubbles': [], 'missing': [], 'watermarks': watermarks}

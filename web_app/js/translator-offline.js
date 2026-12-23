@@ -83,7 +83,7 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   if (/[\u0400-\u04FF]/.test(hint)) return 'ru';
 
   const u = String(url || '').toLowerCase();
-  if (/newxtoon|manatoki|naver|kakao|toonkor|blacktoon|booktoki|\/ko\//.test(u)) return 'kr';
+  if (/newxtoon|newtoki|manatoki|bamtoki|agitoon|hoducomics|funbe|naver|kakao|toonkor|blacktoon|booktoki|\/ko\//.test(u)) return 'kr';
   if (/rawkuma|klmanga|nicovideo|pixiv|comic-walker|shonenjumpplus|\/ja\/|\/jp\//.test(u)) return 'jp';
   if (/manhuagui|ac\.qq|kuaikan|colamanga|\/zh/.test(u)) return 'cn';
   if (/mangalib|remanga|readmanga|\/ru\//.test(u)) return 'ru';
@@ -328,9 +328,9 @@ export function detectSpeechBubbles(sliceCanvas) {
 
     // Step B: Find enclosed interior regions (real speech bubbles!)
     const minW = Math.max(24, Math.round(gw * 0.085));
-    const maxW = Math.round(gw * 0.94);
+    const maxW = Math.round(gw * 0.86);
     const minH = Math.max(16, Math.round(gw * 0.05));
-    const maxH = Math.round(gw * 0.92);
+    const maxH = Math.round(gw * 0.82);
     const minArea = Math.round(gw * gw * 0.0045);
 
     for (let start = 0; start < total; start++) {
@@ -579,7 +579,7 @@ export function detectSpeechBubbles(sliceCanvas) {
         }
       }
     }
-    if (group.length < 6 || (right - left + 1) * (bottom - top + 1) > Math.max(18, cols * rows * 0.35)) continue;
+    if (group.length < 6 || (right - left + 1) * (bottom - top + 1) > Math.min(240, Math.max(18, cols * rows * 0.16))) continue;
 
     const gx0 = Math.max(0, left * tile - 5);
     const gy0 = Math.max(0, top * tile - 5);
@@ -587,22 +587,30 @@ export function detectSpeechBubbles(sliceCanvas) {
     const gy1 = Math.min(gh - 1, (bottom + 1) * tile + 4);
     const boxW = gx1 - gx0 + 1;
     const boxH = gy1 - gy0 + 1;
-    if (boxW < gw * 0.14 || boxH < gw * 0.06) continue;
+    if (boxW < gw * 0.14 || boxH < gw * 0.06 || boxW > gw * 0.72 || boxH > gw * 0.52 || boxW * boxH > gw * gw * 0.24) continue;
 
-    // Perimeter uniformity / clean-background check (rejects chaotic hair/armor/grid artwork)
-    let pCount = 0, pWhite = 0, pLumSum = 0, pLumSqSum = 0;
+    // Perimeter uniformity / clean-background check (rejects chaotic hair/armor/grid artwork and colored skin panels)
+    let pCount = 0, pWhite = 0, pDark = 0, pLumSum = 0, pLumSqSum = 0;
     let rSum = 0, gSum = 0, bSum = 0;
+    let rSqSum = 0, gSqSum = 0, bSqSum = 0;
     const samplePerimeter = (px, py) => {
       const idx = py * gw + px;
       const l = lum[idx];
       const chr = chromaArr[idx];
+      const r = data[idx * 4];
+      const g = data[idx * 4 + 1];
+      const b = data[idx * 4 + 2];
       pCount++;
       if (l >= 205 && chr <= 42) pWhite++;
+      if (l <= 58 && chr <= 42) pDark++;
       pLumSum += l;
       pLumSqSum += l * l;
-      rSum += data[idx * 4];
-      gSum += data[idx * 4 + 1];
-      bSum += data[idx * 4 + 2];
+      rSum += r;
+      gSum += g;
+      bSum += b;
+      rSqSum += r * r;
+      gSqSum += g * g;
+      bSqSum += b * b;
     };
     for (let x = gx0; x <= gx1; x += 2) {
       samplePerimeter(x, gy0);
@@ -614,15 +622,24 @@ export function detectSpeechBubbles(sliceCanvas) {
     }
     if (!pCount) continue;
     const whitePerimeterRatio = pWhite / pCount;
+    const darkPerimeterRatio = pDark / pCount;
     const avgLum = pLumSum / pCount;
     const lumVar = Math.max(0, pLumSqSum / pCount - avgLum * avgLum);
     const perimeterLumStdDev = Math.sqrt(lumVar);
-    if (whitePerimeterRatio < 0.50 && perimeterLumStdDev >= 34) continue;
 
     const avgR = Math.round(rSum / pCount);
     const avgG = Math.round(gSum / pCount);
     const avgB = Math.round(bSum / pCount);
+    const varR = Math.max(0, rSqSum / pCount - (rSum / pCount) ** 2);
+    const varG = Math.max(0, gSqSum / pCount - (gSum / pCount) ** 2);
+    const varB = Math.max(0, bSqSum / pCount - (bSum / pCount) ** 2);
+    const perimeterColorStdDev = Math.sqrt((varR + varG + varB) / 3);
     const avgChroma = Math.max(avgR, avgG, avgB) - Math.min(avgR, avgG, avgB);
+    const isWhiteOpen = whitePerimeterRatio >= 0.58 && perimeterLumStdDev < 38;
+    const isDarkOpen = darkPerimeterRatio >= 0.65 && avgChroma <= 34 && perimeterLumStdDev < 28;
+    const isFlatCaption = perimeterLumStdDev < 14 && perimeterColorStdDev < 12 && avgChroma <= 34 && boxW <= gw * 0.66 && boxH <= gw * 0.36;
+    if (!isWhiteOpen && !isDarkOpen && !isFlatCaption) continue;
+
     const bgColor = (avgLum > 210 && avgChroma <= 30)
       ? '#ffffff'
       : (avgLum < 50 && avgChroma <= 30)
@@ -640,7 +657,7 @@ export function detectSpeechBubbles(sliceCanvas) {
       avgLum,
       priority: 2,
       bgColor,
-      shape: 'rounded',
+      shape: (whitePerimeterRatio >= 0.72 || darkPerimeterRatio >= 0.75) ? 'rounded' : 'seamless',
       textColor: isDark ? '#ffffff' : '#111111'
     });
   }
@@ -656,7 +673,12 @@ export function detectSpeechBubbles(sliceCanvas) {
         const xOverlap = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
         const minW = Math.min(a.x1 - a.x0, b.x1 - b.x0);
         const yGap = Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
-        if (minW > 0 && xOverlap >= 0.35 * minW && yGap <= 36 && Math.abs(a.avgLum - b.avgLum) < 35) {
+        const mW = Math.max(a.x1, b.x1) - Math.min(a.x0, b.x0);
+        const mH = Math.max(a.y1, b.y1) - Math.min(a.y0, b.y0);
+        if (
+          minW > 0 && xOverlap >= 0.35 * minW && yGap <= 36 && Math.abs(a.avgLum - b.avgLum) < 35 &&
+          mW <= srcW * 0.74 && mH <= srcW * 0.56 && mW * mH <= srcW * srcW * 0.26
+        ) {
           openBoxes[i] = {
             ...a,
             x0: Math.min(a.x0, b.x0),
@@ -771,6 +793,7 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
     }
   }
   ctx.putImageData(imgData, 0, 0);
+  out._ocrCropMeta = { upscale, pad };
   return out;
 }
 
@@ -855,7 +878,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    const cacheVersion = ['kr', 'ko', 'auto'].includes(langKey) ? 'v8' : 'v7';
+    const cacheVersion = ['kr', 'ko', 'auto'].includes(langKey) ? 'v9' : 'v8';
     return `ocr_${cacheVersion}_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
@@ -863,6 +886,104 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
     c.width = 0;
     c.height = 0;
   }
+}
+
+function isSuspiciousKoreanNoise(text, conf = 0) {
+  const compact = String(text || '').replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '');
+  const hangul = (compact.match(/[\uAC00-\uD7AF]/g) || []).length;
+  const digits = (compact.match(/\d/g) || []).length;
+  return digits >= 1 && hangul >= 1 && hangul <= 3 && compact.length <= 6 && conf < 85;
+}
+
+/** Validate and tighten a Tesseract bubble-crop result against its source region and artwork bounds. */
+export function extractTesseractRegionHit(reg, data, imgW, imgH, upscale = 1, pad = 16) {
+  const isOpenBox = (reg.priority ?? 2) >= 2;
+  const regW = Math.max(1, reg.x1 - reg.x0);
+  const regH = Math.max(1, reg.fullY1 - reg.fullY0);
+  const regArea = regW * regH;
+  const conf = Number(data?.confidence ?? 0);
+  const minConf = isOpenBox ? 66 : (regArea > imgW * imgW * 0.18 ? 56 : 44);
+  if (conf < minConf) return { hit: null, watermark: null };
+
+  let cleaned = cleanAndValidateOcrText(data?.text || '');
+  if (!cleaned) return { hit: null, watermark: null };
+
+  const wmPos = { x0: reg.x0, y0: reg.fullY0, x1: reg.x1, y1: reg.fullY1, inBubble: !isOpenBox };
+  if (isWatermarkText(cleaned, wmPos, imgW, imgH)) {
+    return {
+      hit: null,
+      watermark: {
+        xmin: reg.x0 * 1000 / imgW,
+        xmax: reg.x1 * 1000 / imgW,
+        ymin: reg.fullY0 * 1000 / imgH,
+        ymax: reg.fullY1 * 1000 / imgH,
+        text: cleaned
+      }
+    };
+  }
+  if (isOpenBox && isSuspiciousKoreanNoise(cleaned, conf)) {
+    return { hit: null, watermark: null };
+  }
+
+  let outReg = reg;
+  const hasLines = Array.isArray(data?.lines) && data.lines.length > 0;
+  if (hasLines) {
+    const safeScale = upscale > 0 ? upscale : 1;
+    const minLineConf = isOpenBox ? 58 : 42;
+    const validLines = [];
+    for (const line of data.lines) {
+      if (!line?.bbox || Number(line.confidence ?? 0) < minLineConf) continue;
+      const lineText = cleanAndValidateOcrText(line.text || '');
+      if (!lineText || isWatermarkText(line.text || '', wmPos, imgW, imgH)) continue;
+      const lx0 = Math.max(reg.x0, Math.min(reg.x1 - 2, reg.x0 + (line.bbox.x0 - pad) / safeScale));
+      const ly0 = Math.max(reg.fullY0, Math.min(reg.fullY1 - 2, reg.fullY0 + (line.bbox.y0 - pad) / safeScale));
+      const lx1 = Math.max(lx0 + 2, Math.min(reg.x1, reg.x0 + (line.bbox.x1 - pad) / safeScale));
+      const ly1 = Math.max(ly0 + 2, Math.min(reg.fullY1, reg.fullY0 + (line.bbox.y1 - pad) / safeScale));
+      if ((lx1 - lx0) > imgW * 0.48 && (ly1 - ly0) > imgW * 0.26) continue;
+      validLines.push({ x0: lx0, y0: ly0, x1: lx1, y1: ly1, text: lineText });
+    }
+    if (isOpenBox && !validLines.length) return { hit: null, watermark: null };
+
+    if (validLines.length > 0) {
+      const uX0 = Math.min(...validLines.map((l) => l.x0));
+      const uY0 = Math.min(...validLines.map((l) => l.y0));
+      const uX1 = Math.max(...validLines.map((l) => l.x1));
+      const uY1 = Math.max(...validLines.map((l) => l.y1));
+      const textArea = Math.max(1, (uX1 - uX0) * (uY1 - uY0));
+      const avgLineH = validLines.reduce((s, l) => s + (l.y1 - l.y0), 0) / validLines.length;
+      const joinedText = cleanAndValidateOcrText(validLines.map((l) => l.text).join(' '));
+      if (!joinedText || isWatermarkText(joinedText, wmPos, imgW, imgH)) {
+        return { hit: null, watermark: null };
+      }
+      cleaned = joinedText;
+      if (isOpenBox && isSuspiciousKoreanNoise(cleaned, conf)) {
+        return { hit: null, watermark: null };
+      }
+      if (isOpenBox && regArea > imgW * imgW * 0.12 && (textArea / regArea < 0.06 || cleaned.replace(/\s+/g, '').length <= 3)) {
+        return { hit: null, watermark: null };
+      }
+      const eraseLines = validLines.map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 }));
+      if (isOpenBox || regArea > textArea * 4.2 || (regW > imgW * 0.62 && regH > imgW * 0.55 && regArea > textArea * 2.2)) {
+        const px = Math.max(12, Math.round(avgLineH * 0.35));
+        const py = Math.max(10, Math.round(avgLineH * 0.30));
+        outReg = {
+          ...reg,
+          x0: Math.max(reg.x0, Math.round(uX0 - px)),
+          fullY0: Math.max(reg.fullY0, Math.round(uY0 - py)),
+          x1: Math.min(reg.x1, Math.round(uX1 + px)),
+          fullY1: Math.min(reg.fullY1, Math.round(uY1 + py)),
+          ...(isOpenBox ? { shape: (reg.bgColor === '#ffffff' || reg.bgColor === '#111111') ? reg.shape : 'seamless' } : {}),
+          eraseLines
+        };
+      } else {
+        outReg = { ...reg, eraseLines };
+      }
+    }
+  } else if (isOpenBox && ((regW > imgW * 0.68 && regH > imgW * 0.48) || regArea > imgW * imgW * 0.28)) {
+    return { hit: null, watermark: null };
+  }
+
+  return { hit: { reg: outReg, confidence: conf / 100, text: cleaned, thai: '' }, watermark: null };
 }
 
 /**
@@ -1459,6 +1580,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
       const reg = detectedRegions[i];
       const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg, false);
+      const { upscale = 1, pad = 16 } = cropCanvas._ocrCropMeta || {};
       let data;
       try {
         ({ data } = await worker.recognize(cropCanvas));
@@ -1470,9 +1592,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         cropCanvas.width = 0;
         cropCanvas.height = 0;
       }
-      if ((data?.confidence ?? 0) < 42) continue;
-      const cleaned = cleanAndValidateOcrText(data?.text || '');
-      if (cleaned) hits[i] = { reg, confidence: data.confidence / 100, text: cleaned, thai: '' };
+      const extracted = extractTesseractRegionHit(reg, data, imgW, imgH, upscale, pad);
+      if (extracted.watermark) watermarks.push(extracted.watermark);
+      else if (extracted.hit) hits[i] = extracted.hit;
     }
     // Balloon crops exclude captions printed directly on artwork and many site stamps.
     for (let i = 0; i < slices.length; i++) {
@@ -1497,7 +1619,25 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
             cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
         const text = cleanAndValidateOcrText(line.text);
         if (!text && !isEmptyOcrText(line.text)) uncertainText = true;
-        if (text) hits.push({reg: {x0, x1, fullY0, fullY1, shape: 'transparent'}, confidence: line.confidence / 100, text, thai: ''});
+        if (!text) continue;
+        const lw = x1 - x0;
+        const lh = y1 - y0;
+        const compact = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '');
+        if ((lw > imgW * 0.48 && lh > imgW * 0.22) || (lh > imgW * 0.16 && compact.length <= 6)) continue;
+        if (compact.length <= 2 && line.confidence < 74) {
+          uncertainText = true;
+          continue;
+        }
+        if (isSuspiciousKoreanNoise(text, line.confidence)) continue;
+        hits.push({
+          reg: {
+            x0, x1, fullY0, fullY1, shape: 'transparent',
+            eraseLines: [{ x0, y0: fullY0, x1, y1: fullY1 }]
+          },
+          confidence: line.confidence / 100,
+          text,
+          thai: ''
+        });
       }
     }
   } finally {
@@ -1505,12 +1645,13 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   const ocrHits = hits.filter(Boolean);
+  const hasEnclosedBubble = detectedRegions.some((r) => r.priority === 1);
   if (!ocrHits.length) {
-    if (!watermarks.length && (paddleFailed || detectedRegions.length)) {
+    if (!watermarks.length && (paddleFailed || hasEnclosedBubble)) {
       throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
     }
     return { bubbles: [], watermarks, width: imgW, height: imgH,
-      noStoryText: !paddleFailed && !detectedRegions.length && !uncertainText };
+      noStoryText: !paddleFailed && !hasEnclosedBubble && !uncertainText };
   }
 
   const localized = ocrHits.map(({ reg, text, thai, confidence }, i) => ({
@@ -1524,7 +1665,15 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     thai,
     shape: reg.shape,
     bgColor: reg.bgColor,
-    textColor: reg.textColor
+    textColor: reg.textColor,
+    ...(Array.isArray(reg.eraseLines) && reg.eraseLines.length ? {
+      eraseLines: reg.eraseLines.map((el) => ({
+        xmin: Math.max(0, Math.min(998, Math.round(((el.x0 / imgW) * 1000) * 10) / 10)),
+        ymin: Math.max(0, Math.min(998, Math.round(((el.y0 / imgH) * 1000) * 10) / 10)),
+        xmax: Math.max(2, Math.min(1000, Math.round(((el.x1 / imgW) * 1000) * 10) / 10)),
+        ymax: Math.max(2, Math.min(1000, Math.round(((el.y1 / imgH) * 1000) * 10) / 10))
+      }))
+    } : {})
   }));
   if (ocrEngine === 'tesseract' && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks }).catch(() => {});
   return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress });

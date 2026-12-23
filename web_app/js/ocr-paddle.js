@@ -684,6 +684,9 @@ export function filterOcrLines(lines, imgW = 720, imgH = 2500, langKey = '') {
       continue;
     }
 
+    // Reject oversized single-line artwork blobs even if inside a large contour
+    if (lineW > imgW * 0.40 && lineH > imgW * 0.26) continue;
+
     // Oversized non-bubble graphic/logo guards (giant stylized letters / title splash art)
     if (!inBubble && !isOrientedUiTag && !isBracketedTag) {
       if (lineH > imgW * 0.145) continue;
@@ -1469,7 +1472,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
         bx1 = ray.x1;
         by1 = ray.y1;
         shape = 'ellipse';
-      } else if (c.area > tArea * 4.2) {
+      } else if (c.area > tArea * 4.2 || ((c.x1 - c.x0) > imgW * 0.72 && (c.y1 - c.y0) > imgW * 0.65 && c.area > tArea * 2.2)) {
         bx0 = Math.max(0, m.uX0 - Math.max(14, padX * 1.4));
         by0 = Math.max(0, m.uY0 - Math.max(12, padY * 1.4));
         bx1 = Math.min(imgW, m.uX1 + Math.max(14, padX * 1.4));

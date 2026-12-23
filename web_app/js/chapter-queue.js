@@ -4,7 +4,7 @@ import { translatePageOffline } from './translator-offline.js';
 import { translatePageWithGemini } from './translator-gemini.js';
 import { LANG_PRESETS } from './slang.js';
 import { applySpeakerVoice, assessLine, meaningChecks } from './scene-language.js';
-import { fetchJsonWithTimeout, isValidTranslatedBubble } from './translation-reliability.js';
+import { fetchJsonWithTimeout, isValidTranslatedBubble, isCorruptedLegacyFallbackBubble } from './translation-reliability.js';
 
 function overlap(a, b) {
   return Math.max(0, Math.min(a.xmax, b.xmax) - Math.max(a.xmin, b.xmin)) *
@@ -26,6 +26,7 @@ export function mergeOcrReview(result, second, threshold = .72) {
   for (const candidate of [...second.bubbles, ...(second.draft?.missing || [])]) {
     if (!(candidate.confidence >= 0.85) || !candidate.original?.trim() ||
         !(candidate.xmax > candidate.xmin && candidate.ymax > candidate.ymin) ||
+        isCorruptedLegacyFallbackBubble(candidate, second.width || result.width, second.height || result.height) ||
         occupied.some(b => overlap(b, candidate) > 0)) continue;
     const bubble = { ...candidate, id: 'review_' + occupied.length };
     occupied.push(bubble);

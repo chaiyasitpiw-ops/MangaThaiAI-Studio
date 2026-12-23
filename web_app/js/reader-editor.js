@@ -47,6 +47,7 @@ import {
   createCloudPagePlan,
   summarizeTranslation,
   isValidTranslatedBubble,
+  isCorruptedLegacyFallbackBubble,
   summarizeChapterPages,
   formatMissingPagesTh
 } from './translation-reliability.js';
@@ -1144,7 +1145,13 @@ export function createReaderEditor({
     if (generation !== state.readerGeneration) return;
     priorContext = historyLines;
     for (const page of pages) {
-      if (page.translated && (needsTranslation(page) || page.translationDraft?.missing?.length || (page.bubbles || []).some(b => !isValidTranslatedBubble(b)))) {
+      const hasCorruptedLegacy = (page.bubbles || []).some(b => isCorruptedLegacyFallbackBubble(b, page.width, page.height));
+      if (hasCorruptedLegacy) {
+        page.bubbles = (page.bubbles || []).filter(b => !isCorruptedLegacyFallbackBubble(b, page.width, page.height));
+        page.translated = false;
+        page.reviewEmpty = false;
+        await savePage(page);
+      } else if (page.translated && (needsTranslation(page) || page.translationDraft?.missing?.length || (page.bubbles || []).some(b => !isValidTranslatedBubble(b)))) {
         if (!page.bubbles?.length && !page.translationDraft) page.reviewEmpty = true;
         page.translated = false;
         await savePage(page);
@@ -2307,8 +2314,12 @@ export function createReaderEditor({
       const result = await Promise.race([stalled, reuse ? restylePage(page,common,settings,useGemini)
         : translateWithReview({src, common, settings, useGemini, isCurrent})]);
       if (!isCurrent()) return false;
+      const canClearLegacyFallback = force && !restyle && Boolean(page.bubbles?.length)
+        && !page.bubbles.some(b => b.manual)
+        && page.bubbles.every(b => String(b.id || '').startsWith('sb_'));
       const verifiedBlank = result.verifiedBlank === true && result.bubbles?.length === 0 && !result.draft
-        && !page.bubbles?.length && !page.translationDraft?.ready?.length && !page.translationDraft?.missing?.length;
+        && (!page.bubbles?.length || canClearLegacyFallback)
+        && !page.translationDraft?.ready?.length && !page.translationDraft?.missing?.length;
       if (!verifiedBlank && !result.bubbles?.length && !result.draft && !page.bubbles?.length && !page.translationDraft) {
         const pending={...page,translated:false,reviewEmpty:true};
         await savePage(pending);
@@ -2348,7 +2359,7 @@ export function createReaderEditor({
           || result.bubbles.some(b => !isValidTranslatedBubble(b))) {
         throw Object.assign(new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้'), { code: 'THAI_INCOMPLETE' });
       }
-      if (!result.bubbles.length && page.translated && page.bubbles?.length) {
+      if (!verifiedBlank && !result.bubbles.length && page.translated && page.bubbles?.length) {
         throw Object.assign(new Error('ไม่พบคำแปลภาษาไทยที่ยืนยันได้ คงคำแปลเดิมไว้'), { code: 'THAI_INCOMPLETE' });
       }
       preservePreviousReadings(result.bubbles, page.bubbles || []);

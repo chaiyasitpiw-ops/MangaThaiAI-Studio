@@ -572,6 +572,83 @@ async function main() {
       const saved=await db.getPage(page.id);
       return [saved.translated,saved.reviewEmpty,saved.engineUsed,(await db.getChapter(chapter.id)).translatedCount];
     }),[true,false,'verified_blank',1]);
+    const artworkGuard = await fullPage.evaluate(async () => {
+      const { detectSpeechBubbles } = await import('./js/translator-offline.js');
+      const skin = document.createElement('canvas');
+      skin.width = 720; skin.height = 1400;
+      const sctx = skin.getContext('2d');
+      sctx.fillStyle = '#e4c4b5';
+      sctx.fillRect(0, 0, 720, 1400);
+      // Dark hair/silhouette edge + stylized pink SFX strokes on skin artwork
+      sctx.fillStyle = '#181417';
+      sctx.fillRect(0, 0, 720, 180);
+      sctx.fillRect(0, 180, 90, 900);
+      sctx.strokeStyle = '#c46a8e';
+      sctx.lineWidth = 8;
+      for (let i = 0; i < 6; i++) {
+        sctx.beginPath();
+        sctx.moveTo(180 + i * 60, 260);
+        sctx.lineTo(210 + i * 60, 390);
+        sctx.lineTo(175 + i * 60, 520);
+        sctx.stroke();
+        sctx.beginPath();
+        sctx.moveTo(140, 320 + i * 95);
+        sctx.lineTo(620, 340 + i * 95);
+        sctx.stroke();
+      }
+      const skinOpen = detectSpeechBubbles(skin).filter(r => r.priority === 2);
+
+      const bubbleCanvas = document.createElement('canvas');
+      bubbleCanvas.width = 720; bubbleCanvas.height = 1200;
+      const bctx = bubbleCanvas.getContext('2d');
+      bctx.fillStyle = '#405060';
+      bctx.fillRect(0, 0, 720, 1200);
+      bctx.fillStyle = '#ffffff';
+      bctx.strokeStyle = '#111111';
+      bctx.lineWidth = 6;
+      bctx.beginPath();
+      bctx.ellipse(360, 420, 150, 95, 0, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.stroke();
+      bctx.fillStyle = '#111111';
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 7; col++) {
+          bctx.fillRect(265 + col * 26, 372 + row * 34, 14, 18);
+        }
+      }
+      const realBubbles = detectSpeechBubbles(bubbleCanvas);
+
+      const db = await import('./js/db.js');
+      const { createReaderEditor } = await import('./js/reader-editor.js');
+      const series = await db.getSeries('whole');
+      const ch = await db.saveChapter({ id: 'corrupted_legacy', seriesId: series.id, title: 'Legacy', pageCount: 1 });
+      const demo = (await db.getPagesByChapter('whole'))[0];
+      await db.savePage({
+        id: 'corrupted_p0', chapterId: ch.id, index: 0, imageBlob: demo.imageBlob,
+        width: 720, height: 5600, translated: true, ocrVersion: 3, engineUsed: 'smart_auto',
+        bubbles: [
+          { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', textColor: '#111111', original: '소유 4', thai: 'แสดงความเป็นเจ้าของ 4' },
+          { id: 'manual_1', xmin: 100, xmax: 350, ymin: 400, ymax: 440, shape: 'ellipse', bgColor: '#ffffff', textColor: '#111111', original: '야', thai: 'นี่!', manual: true }
+        ]
+      });
+      await createReaderEditor({ showToast: () => {} }).openChapter(series, ch);
+      const cleaned = await db.getPage('corrupted_p0');
+      return {
+        skinOpenCount: skinOpen.length,
+        realBubbleCount: realBubbles.length,
+        translated: cleaned.translated,
+        reviewEmpty: cleaned.reviewEmpty,
+        remainingIds: (cleaned.bubbles || []).map(b => b.id)
+      };
+    });
+    assert.deepEqual(artworkGuard, {
+      skinOpenCount: 0,
+      realBubbleCount: 1,
+      translated: false,
+      reviewEmpty: false,
+      remainingIds: ['manual_1']
+    });
+    console.log('PASS: skin-colored artwork yields 0 openBoxes, real bubble detected, corrupted legacy sb_0 auto-cleaned on open');
     console.log('PASS: detailed retry rescues an empty page, persistent OCR errors pause for manual review');
     console.log('PASS: a verified illustration stays complete after reopening and the next chapter completes');
     console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
