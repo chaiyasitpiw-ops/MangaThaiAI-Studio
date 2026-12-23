@@ -238,7 +238,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
   if (!isTallStrip) {
     onProgress?.('กำลังส่งภาพให้ Gemini AI แปล...');
-    const b64 = canvasSliceToBase64(img, 0, imgH, options.mode === 'fast' ? 960 : options.mode === 'quality' ? 1600 : 1280);
+    const b64 = canvasSliceToBase64(img, 0, imgH, options.detailedScan || options.mode === 'quality' ? 1600 : options.mode === 'fast' ? 960 : 1280);
     const result = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
     for (const b of result.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
     return { ...result, draft: result.missing.length ? { version:'gemini-regions-v1',profile, ready: result.bubbles, missing: result.missing, watermarks:result.watermarks } : null, width: imgW, height: imgH };
@@ -261,7 +261,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   for (let i = prior?.nextSlice || 0; i < slices.length; i++) {
     const { y, h } = slices[i];
     onProgress?.(`กำลังแปลช่วงที่ ${i + 1}/${slices.length}...`);
-    const b64 = canvasSliceToBase64(img, y, h, options.mode === 'fast' ? 900 : options.mode === 'quality' ? 1440 : 1150);
+    const b64 = canvasSliceToBase64(img, y, h, options.detailedScan || options.mode === 'quality' ? 1440 : options.mode === 'fast' ? 900 : 1150);
     const slicePrompt = i ? buildPrompt({ ...options, prevContext: [...prevContext, ...allBubbles.slice(-6).map(b => b.original + ' → ' + b.thai)] }) : promptText;
     const chunk = await callGeminiVision(b64, apiKey, model, slicePrompt, options.portraits);
 

@@ -426,7 +426,7 @@ async function main() {
         if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
         if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
         if(page>0 && page<=5 && attempt===1) throw Object.assign(new Error('HTTP 503'),{status:503});
-        if(window.emptyPage===page) return {bubbles:[]};
+        if(window.emptyPage===page && !(window.rescue && opts.detailedScan && opts.force)) return {bubbles:[]};
         if(window.unreadable===page) throw Object.assign(new Error('unreadable'),{code:'OCR_RETRYABLE'});
         return {bubbles:[bubble]};
       }
@@ -476,10 +476,16 @@ async function main() {
       return [db.getChapterQueue('whole').retryIds, pages[7].reviewEmpty, pages[8].translated];
     }),[['p6'],true,true]);
     await fullPage.evaluate(()=>{
-      window.unreadable=null; window.emptyPage=null;
+      window.unreadable=null; window.rescue=true;
       window.holdNext=true;
     });
     const queueButton=fullPage.locator('#btnReaderTranslateAll');
+    await fullPage.locator('#readerProgressStrip').click();
+    assert.match(await fullPage.locator('#btnStatusTranslateMissing').innerText(), /สแกนละเอียด.*2 หน้า/);
+    assert.match(await fullPage.locator('#readerStatusVerdictSub').innerText(), /ไม่พบข้อความ 1 หน้า/);
+    await fullPage.locator('.status-page-tile').nth(7).getByText('ลากกรอบแปล').click();
+    await fullPage.locator('#editorOverlay.open #btnEdRegionScan.accent').waitFor();
+    await fullPage.locator('#btnEditorCancel').click();
     await fullPage.locator('#readerProgressStrip').click();
     await fullPage.locator('#btnStatusTranslateMissing').click();
     await fullPage.waitForFunction(()=>Boolean(window.releasePage));
@@ -529,6 +535,23 @@ async function main() {
       const db=await import('./js/db.js');
       return [(await db.getPagesByChapter('empty'))[0].reviewEmpty, db.getChapterQueue('empty').remaining];
     }),[true,[]]);
+    await fullPage.reload();
+    await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const {createReaderEditor}=await import('./js/reader-editor.js');
+      const pages=await db.getPagesByChapter('whole');
+      await db.savePage({...pages[6],translated:false,bubbles:[]});
+      db.setChapterQueue('whole',{reason:'retry',until:Date.now(),retryRound:1,retryIds:['p6']});
+      window.unreadable=6;
+      window.testMessages=[];
+      const reader=createReaderEditor({showToast:m=>window.testMessages.push(m)});
+      await reader.openChapter(await db.getSeries('whole'),await db.getChapter('whole'));
+    });
+    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
+    assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'paused');
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
+    assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
+    console.log('PASS: detailed retry rescues an empty page, persistent OCR errors pause for manual review');
     console.log('PASS: blank chapter stays pending while the next chapter completes');
     console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
     console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');

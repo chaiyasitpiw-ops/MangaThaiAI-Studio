@@ -1302,7 +1302,10 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     try {
       if (reuse) onProgress?.('กำลังอ่านข้อความที่เตรียมไว้...');
       const scanned = reuse && await ahead.work.catch(() => null);
-      const paddleRes = scanned || await scanInOrder(img, { langKey, workerUrl: cloudBase, mode, onProgress });
+      const paddleRes = scanned || await scanInOrder(img, {
+        langKey, workerUrl: cloudBase, mode: options.detailedScan ? 'quality' : mode,
+        detailedScan: options.detailedScan, onProgress
+      });
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
       const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
       if (imageHashKey && (regions.length || watermarks.length)) {
@@ -1473,7 +1476,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     }
     // Balloon crops exclude captions printed directly on artwork and many site stamps.
     for (let i = 0; i < slices.length; i++) {
-      const {data} = await worker.recognize(sliceCanvases[i]);
+      const {data} = await worker.recognize(sliceCanvases[i],
+        options.detailedScan ? { tessedit_pageseg_mode: '11' } : {});
       for (const line of data.lines || []) {
         if (!line.bbox || line.confidence < 55) continue;
         const {x0, x1, y0, y1} = line.bbox;

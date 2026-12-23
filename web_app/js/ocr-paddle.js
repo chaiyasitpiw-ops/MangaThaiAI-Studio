@@ -1703,13 +1703,13 @@ export function resolveBubbleCollisions(bubbles, minW = 40, minH = 22) {
 const DET_MEAN = [0.485, 0.456, 0.406];
 const DET_STD = [0.229, 0.224, 0.225];
 
-async function detectTextLinesOnSlice(sliceCanvas, detSession) {
+async function detectTextLinesOnSlice(sliceCanvas, detSession, detailedScan = false) {
   const ort = globalThis.ort;
   const srcW = sliceCanvas.width;
   const srcH = sliceCanvas.height;
   const isIos = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
   const maxSide = isIos ? 960 : (Math.max(srcW, srcH) > 1050 ? 1280 : 960);
-  const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
+  const ratio = Math.min(detailedScan ? 2 : 1, maxSide / Math.max(srcW, srcH));
   const nw = Math.max(32, Math.round((srcW * ratio) / 32) * 32);
   const nh = Math.max(32, Math.round((srcH * ratio) / 32) * 32);
 
@@ -2026,10 +2026,12 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
   }
 }
 
-function buildSmartSlices(img) {
+function buildSmartSlices(img, detailedScan = false) {
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
-  if (imgH <= 1650) return [{ y: 0, h: imgH }];
+  // Shorter, overlapping strips keep small lettering legible within the mobile detector limit.
+  const sliceH = detailedScan ? 768 : 1350;
+  if (imgH <= (detailedScan ? sliceH : 1650)) return [{ y: 0, h: imgH }];
 
   // Probe low-res vertical profile to cut cleanly along blank gutters whenever possible
   const probeW = 160;
@@ -2069,7 +2071,6 @@ function buildSmartSlices(img) {
   };
 
   const slices = [];
-  const sliceH = 1350;
   let y = 0;
   while (y < imgH) {
     if (y + sliceH >= imgH) {
@@ -2143,7 +2144,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
   if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
   const [detSession, recBundle] = await Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
 
-  const slices = buildSmartSlices(img);
+  const slices = buildSmartSlices(img, options.detailedScan);
   const pageGroups = [];
   let retryBudget = options.mode === 'quality' ? 24 : options.mode === 'fast' ? 0 : 8;
   const pageWatermarks = [];
@@ -2167,7 +2168,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
       }
       sctx.drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
 
-      const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession);
+      const rawDetBoxes = await detectTextLinesOnSlice(sc, detSession, options.detailedScan);
       if (!rawDetBoxes.length) continue;
       detectedText = true;
       await yieldToMain();

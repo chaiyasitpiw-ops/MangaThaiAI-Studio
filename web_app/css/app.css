@@ -3862,6 +3862,7 @@ body.overlay-active .bottom-nav {
 }
 
 .status-tile-lbl {
+  overflow-wrap: anywhere;
   font-size: 10.5px;
   color: #cbd5e1;
   line-height: 1.25;
