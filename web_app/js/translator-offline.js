@@ -827,7 +827,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v14|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v15|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {

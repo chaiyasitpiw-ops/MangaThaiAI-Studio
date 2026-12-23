@@ -703,7 +703,11 @@ async function handleOcr(request, env) {
 function buildStyleDirective(rawTone, style) {
   const key = String(rawTone || 'natural').trim().toLowerCase();
   const toneKey = Object.hasOwn(TONE_PRESETS,key) ? key : 'natural';
-  return ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + styleProfile(toneKey,style);
+  let directive = ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + styleProfile(toneKey,style);
+  if (toneKey === 'adult_18') {
+    directive += ' ADULT_18 EMOTIONAL PRECISION: Match real scene emotion and pacing. (a) Breaths/SFX: panting 하아/하앗/はぁ…はぁ… -> แฮ่ก.../ฮ้า... (NEVER laughing ฮ่า); stifled 흐읏/んっ… -> อื้อ.../อึก... (NOT casual อืม); 하으응 -> อ๊า.../อื้อ...; 화끈 -> ร้อนวูบ; 쪽/チュッ -> จุ๊บ. (b) Refusal vs teasing: in angry refusal, 싫다고/不要/やめて! -> ไม่เอา/หยุดนะ/ปล่อยนะ! (NEVER ไม่ชอบ, NEVER soften angry imperative with นะ); in playful teasing, 싫어? -> ไม่อยากเหรอ?/ไม่ชอบเหรอ? (NEVER เกลียดเหรอ?), 強気 -> ปากเก่ง/ทำเก่ง (NEVER แข็งกร้าว), 몸은 솔직하네 -> ร่างกายมันฟ้อง/ไม่โกหก (NEVER ร่างกายซื่อสัตย์). (c) Tender vs commanding: in tender/kiss scenes, 눈 감아 -> หลับตานะ/หลับตาสิ (NEVER harsh หลับตาซะ), やさしくして -> เบาๆ หน่อยนะ/อ่อนโยนหน่อยนะ; in possessive commands, 让我抱一会儿 -> ขอกอดหน่อย/ให้กอดหน่อย (NEVER timid ได้ไหม). (d) Natural Thai & exact direction: never flip who acts on whom (Please stay -> อยู่ต่ออีกหน่อยนะ NOT ขออยู่ต่อได้ไหม; ¿Te pongo nervioso? -> ฉันทำให้ประหม่าเหรอ? NOT ทำให้ฉันประหม่าเหรอ?); avoid calques (แตะตัว NOT แตะต้องตัว, หลบตาฉัน NOT หลบตาจากฉัน, อ๋อ เป็นแบบนี้เองเหรอ? NOT งั้นมันก็เป็นแบบนั้นเหรอ?). Never end a Thai line with a stray single ASCII period ".".';
+  }
+  return directive;
 }
 
 function translationContext(body) {
@@ -791,6 +795,14 @@ function hasSourceScriptLeak(text, sl = 'auto') {
   const s = String(text || '');
   if (!s) return false;
   return /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s);
+}
+
+function isAiRefusal(text) {
+  return /(?:ขออภัย.*(?:ไม่สามารถ|ไม่อาจ).*(?:แปล|ช่วย|ดำเนินการ|เนื้อหา|ข้อความนี้)|(?:ไม่สามารถ|ไม่อาจ)(?:ช่วย)?แปล.*(?:เนื้อหา|สำหรับผู้ใหญ่|ไม่เหมาะสม|ทางเพศ|ลามก)|as an ai|i(?:'m| am) sorry.*cannot (?:translate|fulfill|assist)|i cannot (?:translate|fulfill|assist|process)|inappropriate or explicit content)/i.test(String(text || ''));
+}
+
+function cleanThaiOutput(text) {
+  return String(text || '').replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1').trim();
 }
 
 function needsThaiTranslation(src) {
@@ -913,8 +925,8 @@ async function handleTranslateItems(body, env) {
     '1) Korean name & school particles: ALWAYS strip attached particles (은/는/이/가/을/를/야/아/이는/이가/한테/에게) before transliterating names (e.g. "도현이는" -> "โดฮยอน", NEVER "โดฮยอนนี่"; "지원아" -> "จีวอน"). Translate "3반" as "ห้อง 3", "선배" as "รุ่นพี่", "누나/형/오빠/언니" as "พี่", "선생님" as "อาจารย์/ครู". ' +
     '2) Use natural Thai casual or polite speech according to relationship, respect and setting. Preserve point of view. Never add profanity. ' +
     '3) Split-sentence bubbles: if consecutive array items form pieces of one sentence split across bubbles, translate them as one coherent Thai sentence divided smoothly across the exact same array positions. ' +
-    '4) Expressive comic SFX (choose by action and mood): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!"; [ES] "¡Pum!/¡Bum!"->"ปัง!/ตูม!", "¡Zas!/¡Plaf!"->"ฟุ่บ!/ผลัวะ!", "¡Snif!"->"ฮึก...", "¡Suspiro!"->"เฮ้อ...". ' +
-    '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ่า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
+    '4) Expressive comic SFX (choose by action and mood): [KR] "두근"->"ตึกตัก", "긁적"->"แกรกๆ...", "깨작"->"เขี่ยๆ...", "주욱/스윽"->"รูด.../ฟุ่บ...", "우욱/꿀꺽"->"อึก...", "화들짝/흠칫/움찔"->"สะดุ้ง!", "바들/덜덜"->"สั่นเทิ้ม", "쪽"->"จุ๊บ", "탁/쿵"->"ปึง!/ตุ้บ!", "하아/하앗"->"แฮ่ก.../ฮ้า... (panting, NEVER ฮ่า) or เฮ้อ... (tired sigh)", "하으응/흐읏"->"อ๊า.../อื้อ...", "화끈"->"ร้อนวูบ"; [JP] "ドキドキ/ドゥクン"->"ตึกตัก", "ドン/バン"->"ปัง!/ตูม!", "ざわっ"->"ซู่...", "ギロッ"->"ขวับ!", "はぁ…はぁ…"->"แฮ่ก…แฮ่ก… (NEVER ฮ่า)", "んっ…"->"อื้อ…/อึก…", "チュッ"->"จุ๊บ"; [CN] "轰/嘭"->"ตูม!/ปัง!", "咻"->"ฟิ้ว!", "噗"->"พรวด!"; [RU] "Бам/Бум/Тук"->"ปัง!/ตูม!/ตึก!"; [EN] "Thump/Bam/Crash/Whoosh"->"ตึกตัก/ปัง!/โครม!/ฟุ่บ!"; [ES] "¡Pum!/¡Bum!"->"ปัง!/ตูม!", "¡Zas!/¡Plaf!"->"ฟุ่บ!/ผลัวะ!", "¡Snif!"->"ฮึก...", "¡Suspiro!"->"เฮ้อ...". ' +
+    '5) Silently repair minor OCR typos using surrounding context (원데->뭔데, 하ot.->ฮ้า..., 스유->ฟุ่บ..., 내해->대해, 색스->섹스, 결지도->걸지도, 지진->지친, 작하->착하). Translate RPG/phone UI labels naturally when seen: "<Status>"->"<สถานะ>", "사용자:"->"ผู้ใช้:", "등급:"->"ระดับ:", "업무지시"->"คำสั่งงาน", "인턴급"->"ระดับฝึกงาน", "감봉"->"หักเงินเดือน", "체력"->"พลังกาย", "확인"->"ตกลง". ' +
     '6) Every output string MUST have ZERO Korean Hangul, Japanese Kana, Chinese Hanzi, or Russian Cyrillic left behind. Return ONLY a valid JSON array of strings matching exact input length & order. ' +
     '7) SITE WATERMARK SUPPRESSION: If any array item is a pirate/scanlation site watermark, URL, or slogan (e.g. "가장 빠른 웹툰 미리보기", "구글검색 뉴토끼", "마나토끼", "뉴엑스툰", "TOONKOR", "Asura Scans", "SubManhwa", "Read at ...", "Leer solo en ...", "Discord.gg/...", or partial OCR like "글검색뉴", "로끼"), output an EMPTY string "" at that exact index instead of translating promotional text. Translate clean chapter headers naturally (e.g. "- CHAPTER 343 -" -> "- บทที่ 343 -", "Capítulo 49" -> "บทที่ 49"). ' +
     '8) SMOOTH SPOKEN THAI (NO STIFF TRANSLATIONESE): Rewrite foreign grammar into natural Thai word order instead of word-for-word calques. Omit redundant subjects ("ฉัน/คุณ/เขา/มัน") when clear from context (e.g. "I can\'t believe you did that" -> "ไม่อยากเชื่อเลยว่าจะทำแบบนี้", NOT "ฉันไม่สามารถเชื่อได้ว่าคุณทำสิ่งนั้น"). Avoid wooden textbook phrases ("ไม่สามารถ...ได้" -> "...ไม่ได้/ไม่ไหว", "มันเป็น..." -> natural Thai predicate, "อย่างรวดเร็ว" -> "เร็วๆ/ทันที", "อย่างแท้จริง" -> "จริงๆ", "ในขณะนี้" -> "ตอนนี้", "ทำการ..." -> direct verb). Keep speech bubbles concise, rhythmic, and effortless to read at a glance.' +
@@ -932,6 +944,7 @@ async function handleTranslateItems(body, env) {
       if (!src) return true;
       if (typeof t !== 'string') return false;
       if (!t.trim()) return isWatermarkSrc(src);
+      if (isAiRefusal(t)) return false;
       if (hasSourceScriptLeak(t, sl)) return false;
       return needsThaiTranslation(src) ? hasThai(t) : true;
     });
@@ -953,8 +966,9 @@ async function handleTranslateItems(body, env) {
         const rawText = extractAiText(out);
         const parsed = parseJsonStringArray(rawText, items.length);
         if (validResult(parsed)) {
+          const cleaned = preservePastContrast(items, parsed, sl).map(cleanThaiOutput);
           return jsonResponse({
-            translations: preservePastContrast(items, parsed, sl),
+            translations: cleaned,
             model: model.id,
             ...(body.debug && aiErrors.length ? { aiErrors } : {})
           });
@@ -1050,8 +1064,8 @@ async function handleTranslate(request, env) {
           ...model.extra
         }, q.length, remaining);
         const translated = extractAiText(out);
-        if (translated && !hasSourceScriptLeak(translated, sl) && (!needsThaiTranslation(q) || hasThai(translated))) {
-          return jsonResponse({ translated, model: model.id });
+        if (translated && !isAiRefusal(translated) && !hasSourceScriptLeak(translated, sl) && (!needsThaiTranslation(q) || hasThai(translated))) {
+          return jsonResponse({ translated: cleanThaiOutput(translated), model: model.id });
         }
       } catch (e) {
         if (isQuotaError(e)) {
@@ -1065,7 +1079,7 @@ async function handleTranslate(request, env) {
 
   // 2. Fallback to Google GTX
   try {
-    const translated = await translateGtxSingle(q, sl, tl);
+    const translated = cleanThaiOutput(await translateGtxSingle(q, sl, tl));
     return jsonResponse({ translated, quotaFallback: quotaHit, model: 'gtx' });
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
@@ -1998,7 +2012,7 @@ export default {
         status: 'online',
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
-        localizationVersion: '8.14.3',
+        localizationVersion: '8.14.4',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

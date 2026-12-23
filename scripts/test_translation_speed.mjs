@@ -797,6 +797,31 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.ok(promptsByTone.default.includes('TRANSLATION STYLE = NATURAL') && promptsByTone.default.includes('SMOOTH SPOKEN THAI'));
 }
 
+// 11.5 adult_18 Worker directive, stray trailing period cleanup & AI refusal failover (must run before 4006 cooldown)
+{
+  const called = [];
+  let capturedPrompt = '';
+  const adultRes = await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    body: JSON.stringify({ items: ['하으응..', 'No te hagas el difícil conmigo.'], sl: 'auto', tl: 'th', tone: 'adult_18' })
+  }), {
+    AI: {
+      run: async (modelId, input) => {
+        called.push(modelId);
+        capturedPrompt = input.messages?.[0]?.content || '';
+        if (called.length === 1) {
+          return { choices: [{ message: { content: '["ขออภัย ฉันไม่สามารถแปลเนื้อหาสำหรับผู้ใหญ่ได้","ขออภัย"]' } }] };
+        }
+        return { choices: [{ message: { content: '["ฮ้า...","อย่าทำเป็นเล่นตัวกับฉันเลย."]' } }] };
+      }
+    }
+  });
+  const adultBody = await adultRes.json();
+  assert.equal(called.length, 2, 'Should fail over when first model returns an AI refusal');
+  assert.match(capturedPrompt, /ADULT_18 EMOTIONAL PRECISION/);
+  assert.deepEqual(adultBody.translations, ['ฮ้า...', 'อย่าทำเป็นเล่นตัวกับฉันเลย']);
+}
+
 // 12. Worker isolate AI quota cooldown (4006 trips 15m cooldown — must run after all Worker AI tests)
 {
   const prevFetch = globalThis.fetch;
@@ -1276,6 +1301,20 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   // Korean host inference additions
   assert.equal(inferLangFromUrl('https://newtoki468.com/webtoon/123', 'auto', ''), 'kr');
   assert.equal(inferLangFromUrl('https://bamtoki.example/ep/1', 'auto', ''), 'kr');
+}
+
+// 18. adult_18 emotional SFX & calque smoothing
+{
+  assert.equal(koreanEffect('하으응..'), 'อ๊า...');
+  assert.equal(koreanEffect('흐읏...'), 'อื้อ...');
+  assert.equal(koreanEffect('화끈'), 'ร้อนวูบ');
+  assert.equal(koreanEffect('하아'), undefined);
+
+  assert.equal(polishThaiDialogue('อย่าทำเป็นเล่นตัวกับฉันเลย.', 'adult_18', true), 'อย่าทำเป็นเล่นตัวกับฉันเลย');
+  assert.equal(polishThaiDialogue('ฮ้า...', 'adult_18', true), 'ฮ้า...');
+  assert.equal(polishThaiDialogue('อย่ามาแตะต้องตัวฉัน', 'adult_18', false), 'อย่ามาแตะตัวฉัน');
+  assert.equal(polishThaiDialogue('คุณอยู่ไหนครับ', 'adult_18', false), 'คุณอยู่ไหนครับ');
+  assert.equal(polishThaiDialogue('ได้โปรดอย่าไป', 'adult_18', false), 'ได้โปรดอย่าไป');
 }
 
 console.log('PASS: all v7.5.1 20 public styles, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');

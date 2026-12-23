@@ -24,7 +24,7 @@ export const TONE_PRESETS = {
   daily: preset('🍵 ชีวิตประจำวัน','คุยกันสบาย ๆ ตามวัย','แวะกินอะไรก่อนไหม','Relaxed everyday exchanges. Match age and familiarity.'),
   historical: preset('🏮 ย้อนยุค','กลิ่นอายตามสมัยและถิ่นของเรื่อง','พรุ่งนี้ค่อยออกเดินทางกันเถอะ','Period diction appropriate to place and era. Avoid invented court or sect titles.'),
   polite: preset('✨ สุภาพ','ให้เกียรติคู่สนทนา ละคำลงท้ายเมื่อไม่รู้ผู้พูด','รอสักครู่นะครับ','Warm courteous Thai, ZERO profanity. Use gendered endings only for known speakers.'),
-  adult_18: preset('🔞 18+','รักษาเจตนาและความสัมพันธ์ตามต้นฉบับ','รอเดี๋ยวนะ','Preserve each character’s register, boundaries and intent. Never invent intimacy or gender.')
+  adult_18: preset('🔞 18+','ถ่ายทอดอารมณ์ จังหวะ และระดับความสนิทตรงตามฉากจริง','เดี๋ยวก่อน… อย่าเพิ่งไปนะ','Mature romance & drama dialogue. Match each line’s true emotional mood (shy/flustered, teasing/playful, tender/vulnerable, passionate/overwhelmed, jealous/possessive, or angry/firm refusal). Preserve stutter, hesitation, breathy pauses (…) and tone shifts in natural spoken Thai without textbook phrasing. Keep firm refusal sharp and unambiguous (never soften anger with นะ or translate refusal as ไม่ชอบ); keep tender lines warm (never harsh commands like ซะ). Preserve exact subject/object direction and register. Render breaths and intimate SFX naturally (하아/はぁ panting->แฮ่ก.../ฮ้า..., never laughing ฮ่า; 흐읏/んっ->อื้อ.../อึก...; 하으응->อ๊า.../อื้อ...; 쪽/チュッ->จุ๊บ; 화끈->ร้อนวูบ). Never invent intimacy, profanity or gender.')
 };
 
 export const STYLE_OPTIONS = {
