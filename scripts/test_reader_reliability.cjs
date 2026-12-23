@@ -572,7 +572,7 @@ async function main() {
       const saved=await db.getPage(page.id);
       return [saved.translated,saved.reviewEmpty,saved.engineUsed,(await db.getChapter(chapter.id)).translatedCount];
     }),[true,false,'verified_blank',1]);
-    const artworkGuard = await fullPage.evaluate(async () => {
+    const detectGuard = await page.evaluate(async () => {
       const { detectSpeechBubbles } = await import('./js/translator-offline.js');
       const skin = document.createElement('canvas');
       skin.width = 720; skin.height = 1400;
@@ -610,14 +610,22 @@ async function main() {
       bctx.ellipse(360, 420, 150, 95, 0, 0, Math.PI * 2);
       bctx.fill();
       bctx.stroke();
+      // Draw dense paired letter-like strokes so 10x10 active tiles see horizontal (>=3) and vertical (>=2) transitions
       bctx.fillStyle = '#111111';
       for (let row = 0; row < 3; row++) {
         for (let col = 0; col < 7; col++) {
-          bctx.fillRect(265 + col * 26, 372 + row * 34, 14, 18);
+          const bx = 266 + col * 28;
+          const by = 374 + row * 32;
+          bctx.fillRect(bx, by, 4, 6);
+          bctx.fillRect(bx + 8, by, 4, 6);
+          bctx.fillRect(bx, by + 10, 4, 6);
+          bctx.fillRect(bx + 8, by + 10, 4, 6);
         }
       }
       const realBubbles = detectSpeechBubbles(bubbleCanvas);
-
+      return { skinOpenCount: skinOpen.length, realBubbleCount: realBubbles.length };
+    });
+    const cleanupGuard = await fullPage.evaluate(async () => {
       const db = await import('./js/db.js');
       const { createReaderEditor } = await import('./js/reader-editor.js');
       const series = await db.getSeries('whole');
@@ -634,14 +642,12 @@ async function main() {
       await createReaderEditor({ showToast: () => {} }).openChapter(series, ch);
       const cleaned = await db.getPage('corrupted_p0');
       return {
-        skinOpenCount: skinOpen.length,
-        realBubbleCount: realBubbles.length,
         translated: cleaned.translated,
         reviewEmpty: cleaned.reviewEmpty,
         remainingIds: (cleaned.bubbles || []).map(b => b.id)
       };
     });
-    assert.deepEqual(artworkGuard, {
+    assert.deepEqual({ ...detectGuard, ...cleanupGuard }, {
       skinOpenCount: 0,
       realBubbleCount: 1,
       translated: false,
