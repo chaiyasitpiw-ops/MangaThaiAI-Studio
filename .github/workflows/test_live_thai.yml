@@ -1,0 +1,24 @@
+name: Test live Thai translation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/test_live_thai.mjs']
+permissions:
+  contents: read
+concurrency:
+  group: hanru-live-thai
+  cancel-in-progress: true
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check 11 languages and 20 styles
+        run: node scripts/test_live_thai.mjs
