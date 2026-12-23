@@ -17,7 +17,8 @@ import {
   normalizeEnglishComicText,
   normalizeKoreanOcrText
 } from './slang.js';
-import { languageGuide } from './language-review.js';
+import { styleProfile, styleOptions } from './translation-style.js';
+import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache } from './db.js';
 import { scanPage } from './ocr-dispatch.js';
@@ -77,6 +78,7 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   const hint = String(titleHint || '');
   if (/[\uAC00-\uD7AF]/.test(hint)) return 'kr';
   if (/[\u3040-\u30FF]/.test(hint)) return 'jp';
+  if (/第\s*\d+\s*話/.test(hint) && !/\/zh\b|manhuagui|kuaikan/i.test(url)) return 'jp';
   if (/[\u4E00-\u9FFF]/.test(hint)) return 'cn';
   if (/[\u0400-\u04FF]/.test(hint)) return 'ru';
 
@@ -90,7 +92,7 @@ export function inferLangFromUrl(url = '', userLang = 'auto', titleHint = '') {
   if (/português|capítulo .* em português|não\b|você/i.test(hint)) return 'pt';
   if (/bahasa indonesia|\bbab \d+/i.test(hint)) return 'id';
   if (/chương|truyện|tiếng việt/i.test(hint)) return 'vi';
-  if (/chapitre|français/i.test(hint)) return 'fr';
+  if (/chapitre|français|\ble dernier\b/i.test(hint)) return 'fr';
   if (/kapitel|deutsch/i.test(hint)) return 'de';
   if (/[¡¿ñÑ]|cap[ií]tulo|en\s+espa[nñ]ol|\bespa[nñ]ol\b|\bepisodio\s*\d+/i.test(hint)) return 'es';
   if (/submanhwa|olympus(?:v2|biblioteca|scanlation)|lectormanga|tumanga|zonatmo|tmohentai|manhwaweb|manhwaes|manhwaonline|mangatigre|inmanga|vermanhwa|leermanga|leercapitulo|lectorjpg|ikigaimangas|\/es\/|\/capitulo|\/serie\/[^/]+-(?:para|con|del|las|los|una|por|que|como|mi)-/.test(u)) {
@@ -802,7 +804,7 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v13|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v14|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -867,9 +869,9 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
  * Translate a single text string (fallback when batch split mismatches).
  */
 // Older Worker deployments accept context lines but do not have a dedicated memory field.
-function workerMemory(meta, sourceLang) {
+function workerMemory(meta, sourceLang, tone) {
   const guide = languageGuide(sourceLang, meta.speakerGender);
-  return [guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
+  return [styleProfile(tone, meta.style), guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
 }
 
 function workerContext(lines, memory) {
@@ -888,7 +890,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-8)]);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-8)]);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
     if (isValidTranslatedBubble({original: normalized, thai: cached})) return cached;
@@ -911,12 +913,12 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
           items: [preGlossary.slice(0, 800)],
           sl: gtxSl,
           tl: 'th',
-          tone,
+          tone, style:styleOptions(meta.style),
           speakerGender,
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
-          memory: workerMemory(meta, sourceLang),
+          memory: workerMemory(meta, sourceLang, tone),
           prevContext: workerContext(prevContext, meta.memory)
         })
       }, 35000);
@@ -925,7 +927,8 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       const isLlm = Boolean(json?.model && !json.model.startsWith('gtx'));
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
         const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm);
-        setTranslationCache(cacheKey, out);
+        if (isLlm) setTranslationCache(cacheKey, out);
+        else if (meta.fallback) meta.fallback.used = true;
         return out;
       }
     } catch (err) {
@@ -941,7 +944,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
       if (isValidTranslatedBubble({original: normalized, thai: translated})) {
         const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false);
-        setTranslationCache(cacheKey, out);
+        if (meta.fallback) meta.fallback.used = true;
         return out;
       }
     }
@@ -989,10 +992,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
     if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+      meta.fallback.used = true;
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [meta.seriesTitle, meta.memory, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       if (isValidTranslatedBubble({original: normalized, thai: cached})) {
@@ -1048,12 +1052,12 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             items: group.map((g) => g.text),
             sl: gtxSl,
             tl: 'th',
-            tone,
+            tone, style:styleOptions(meta.style),
             speakerGender,
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
-            memory: workerMemory(meta, sourceLang),
+            memory: workerMemory(meta, sourceLang, tone),
             prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory)
           })
         }, 35000);
@@ -1078,6 +1082,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
         if (isQuotaError(err)) markCloudQuotaExhausted();
       }
       if (parts) {
+        if (!isLlm) meta.fallback.used = true;
         group.forEach(({ index }, i) => {
           const rawPart = String(parts[i] || '').trim();
           if (!rawPart && isLlm) {
@@ -1086,7 +1091,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           }
           const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm);
           results[pendingIndices[index]] = polished;
-          if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
+          if (isLlm && isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
         });
         await meta.checkpoint?.(results);
       } else {
@@ -1100,6 +1105,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
 
   if (!remainingAfterAi.length) return results;
 
+  meta.fallback.used = true;
   // 2. Client-side Google GTX batch fallback -> per-item fallback
   const fallback = [];
   const remTexts = remainingAfterAi.map((g) => g.text);
@@ -1127,7 +1133,6 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     origItems.forEach(({ index }, i) => {
       const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false);
       results[pendingIndices[index]] = polished;
-      if (isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
     });
     await meta.checkpoint?.(results);
   });
@@ -1139,9 +1144,6 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       fallbackRequests.set(text, translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta));
     }
     results[pendingIndices[index]] = await fallbackRequests.get(text);
-    if (isValidTranslatedBubble({original:text, thai:results[pendingIndices[index]]})) {
-      setTranslationCache(pendingCacheKeys[index], results[pendingIndices[index]]);
-    }
     await meta.checkpoint?.(results);
   });
 
@@ -1223,7 +1225,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const mode = options.mode || 'balanced';
   const meta = {
-    mode,
+    mode, style: styleOptions(options.style), autoLang: !sourceLang || sourceLang === 'auto',
+    fallback: {used:false},
     memory: options.memory || '',
     economy: options.economy,
     force, onCheckpoint: options.onCheckpoint, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
@@ -1244,12 +1247,20 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   // Speaker examples and nearby dialogue can change as later pages finish.
   // They must not invalidate the remaining boxes on this same image.
-  const samePageDraft = resume?.missing?.length && Array.isArray(resume.ready) && !resume.nextSlice
+  let samePageDraft = resume?.missing?.length && Array.isArray(resume.ready) && !resume.nextSlice
     && resume.version !== 'gemini-regions-v1';
+  let prior = null;
+  try { prior = JSON.parse(resume?.version || 'null'); } catch {}
+  if (samePageDraft && Array.isArray(prior) && prior[0] !== langKey) samePageDraft = false;
+  const profile = JSON.stringify([langKey,tone,meta.style,meta.speakerGender]);
+  const changed = resume?.profile ? resume.profile !== profile :
+    Array.isArray(prior) ? prior[1] !== tone || prior[2] !== meta.speakerGender : Boolean(resume?.version && resume.version !== 'github_cloud');
+  meta.profile = profile;
   if ((resume?.version === version || resume?.version === 'github_cloud' || samePageDraft) && Array.isArray(resume.missing)) {
     meta.force = true;
     if (resume.missing.length) meta.mode = 'balanced';
-    return finishThaiBubbles(resume.missing, resume.ready, {
+    const redo = changed && !options.reuseText ? resume.ready.filter(b=>!b.manual && !(b.manual == null && b.previousThai) && b.original) : [];
+    return finishThaiBubbles([...resume.missing,...redo.map(b=>({...b,thai:''}))], resume.ready.filter(b=>!redo.includes(b)), {
       imgW,
       imgH,
       langKey,
@@ -1306,6 +1317,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress }
       );
     } catch (err) {
+      if (err.status || ['NETWORK_UNAVAILABLE','TIMEOUT'].includes(err.code)) throw err;
       paddleFailed = true;
       console.warn('PaddleOCR error:', err?.message || err);
       if (!options.allowFallbackOcr && (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine))) {
@@ -1511,7 +1523,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 const hasThai = (value) => typeof value === 'string' && /[\u0E00-\u0E7F]/.test(value);
 
 async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext = [], meta = {}, version, watermarks = [], onProgress }) {
-  const cleanThai = (value) => hasThai(value) && !hasSourceScriptLeak(value, langKey);
+  if (meta.autoLang) langKey = dialogueLanguage([...saved,...input].map(b=>b.original).join(' '),langKey);
   const cleanForOrig = (value, orig) => value !== '__WM_SKIP__' && isValidTranslatedBubble({original:orig, thai:value});
   const usableSaved = saved.filter(b => isValidTranslatedBubble(b) || !isEmptyOcrText(b.original));
   const ready = usableSaved.filter(isValidTranslatedBubble);
@@ -1530,7 +1542,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       if (cleanForOrig(results[i], b.original)) done.push({ ...b, thai: results[i] });
       else missing.push(b);
     });
-    await meta.onCheckpoint({version, ready: done, missing, watermarks});
+    await meta.onCheckpoint({version, profile:meta.profile, ready: done, missing, watermarks});
   });
   const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext,
     { ...meta, scene, positions, checkpoint });
@@ -1578,7 +1590,8 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     watermarks: safeWatermarks,
     width: imgW,
     height: imgH,
-    draft: missing.length ? { version, missing, ready, watermarks: safeWatermarks } : null
+    translationFallback: meta.fallback.used,
+    draft: missing.length ? { version, profile:meta.profile, missing, ready, watermarks: safeWatermarks } : null
   };
 }
 
@@ -1672,7 +1685,7 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
 
   if (!cleaned) return [];
 
-  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, options.prevContext || [], { speakerGender, memory:options.memory });
+  const thai = await translateSingleClient(cleaned, langKey, tone, glossary, cloudBase, options.prevContext || [], { speakerGender, memory:options.memory, style:options.style });
   if (!thai || !hasThai(thai)) return [];
 
   return [

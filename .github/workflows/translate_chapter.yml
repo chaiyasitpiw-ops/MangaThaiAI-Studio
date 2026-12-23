@@ -6,6 +6,7 @@ on:
       push_box: { description: 'Encrypted notification envelope', required: false, default: '' }
       images: { description: 'JSON array of image URLs', required: true }
       referer: { description: 'referer', required: false, default: '' }
+      profile: { description: 'Thai style options (JSON)', required: false, default: '{}' }
       lang: { description: 'source language', required: false, default: 'en' }
 permissions:
   contents: write
@@ -43,6 +44,7 @@ jobs:
           JOB_ID: ${{ github.event.inputs.job_id }}
           IMAGES: ${{ github.event.inputs.images }}
           REFERER: ${{ github.event.inputs.referer }}
+          TRANSLATION_PROFILE: ${{ inputs.profile }}
           LANG_KEY: ${{ github.event.inputs.lang }}
         run: timeout 80m python scripts/translate_chapter.py
       - name: Publish translation result

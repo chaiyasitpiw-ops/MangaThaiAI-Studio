@@ -9,14 +9,14 @@
 
 import { languageGuide } from './language-review.js';
 import { roles, voiceNotes } from './scene-language.js';
-import { TONE_PRESETS, LANG_PRESETS } from './slang.js';
+import { styleProfile, styleOptions } from './translation-style.js';
+import { LANG_PRESETS } from './slang.js';
 import { fetchJsonWithTimeout, isValidTranslatedBubble } from './translation-reliability.js';
 import { loadImageElement } from './canvas-renderer.js';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glossary = [], memory = '', prevContext = [], voices = [], corrected = '', isRegion = false }) {
-  const toneInfo = TONE_PRESETS[tone] || TONE_PRESETS.natural;
+function buildPrompt({ sourceLang, style, tone = 'natural', speakerGender = 'auto', glossary = [], memory = '', prevContext = [], voices = [], corrected = '', isRegion = false }) {
   const langLabel = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).label;
   const genderRule = languageGuide(sourceLang, speakerGender);
   let glossaryText = '';
@@ -35,7 +35,7 @@ function buildPrompt({ sourceLang, tone = 'natural', speakerGender = 'auto', glo
 Task: Detect EVERY speech bubble, narration box, and important dialogue text in this ${isRegion ? 'cropped manga region' : 'manga/webtoon image'} (source language hint: ${langLabel}), and translate each complete speech bubble into effortless, natural spoken Thai.
 
 Style & Tone rule:
-${toneInfo.promptRule}
+${styleProfile(tone, style)}
 ${genderRule}
 Smooth Spoken Thai rules: Rewrite foreign grammar into natural Thai word order; omit redundant subjects ("ฉัน/คุณ/มัน") when clear from context; NEVER use wooden textbook phrasing ("ไม่สามารถ...ได้", "มันเป็น...", "อย่างแท้จริง", "อย่างรวดเร็ว", "ในขณะนี้"). Keep dialogue concise and rhythmic.
 ${glossaryText}
@@ -201,10 +201,11 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
-  const promptText = buildPrompt({ sourceLang, tone, speakerGender, glossary, memory: options.memory, prevContext, voices: options.voices || [], isRegion: false });
+  const promptText = buildPrompt({ sourceLang, tone, style:options.style, speakerGender, glossary, memory: options.memory, prevContext, voices: options.voices || [], isRegion: false });
 
   // Tall webtoon auto-slicer (ensures razor-sharp detection on long vertical strips!)
-  const priorDraft = options.resume;
+  const profile = JSON.stringify([sourceLang,tone,styleOptions(options.style),speakerGender]);
+  const priorDraft = options.resume?.profile && options.resume.profile !== profile ? null : options.resume;
   if (priorDraft?.missing?.length && !priorDraft.nextSlice &&
       (priorDraft.version === 'gemini-regions-v1' || !priorDraft.version) &&
       priorDraft.missing.every(b=>b.xmax>b.xmin && b.ymax>b.ymin)) {
@@ -228,11 +229,11 @@ export async function translatePageWithGemini(srcOrBlob, options) {
         if (!ready.some(prev=>iou(prev,line)>.45)) ready.push(line);
       }
       pending.splice(pending.indexOf(box),1);
-      if (pending.length) await options.onCheckpoint?.({version:'gemini-regions-v1',ready:[...ready],missing:[...pending],watermarks});
+      if (pending.length) await options.onCheckpoint?.({version:'gemini-regions-v1',profile,ready:[...ready],missing:[...pending],watermarks});
     }
     ready.sort((a,b)=>a.ymin-b.ymin || a.xmin-b.xmin);
     return {bubbles:ready,width:imgW,height:imgH,watermarks,
-      draft:pending.length ? {version:'gemini-regions-v1',ready,missing:pending,watermarks} : null};
+      draft:pending.length ? {version:'gemini-regions-v1',profile,ready,missing:pending,watermarks} : null};
   }
   const isTallStrip = imgH > 1900 && imgH / imgW > 2.2;
   if (!isTallStrip) {
@@ -240,7 +241,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     const b64 = canvasSliceToBase64(img, 0, imgH, options.mode === 'fast' ? 960 : options.mode === 'quality' ? 1600 : 1280);
     const result = await callGeminiVision(b64, apiKey, model, promptText, options.portraits);
     for (const b of result.bubbles) b.thai = glossary.find(g => g.source === b.original)?.target || b.thai;
-    return { ...result, draft: result.missing.length ? { version:'gemini-regions-v1', ready: result.bubbles, missing: result.missing, watermarks:result.watermarks } : null, width: imgW, height: imgH };
+    return { ...result, draft: result.missing.length ? { version:'gemini-regions-v1',profile, ready: result.bubbles, missing: result.missing, watermarks:result.watermarks } : null, width: imgW, height: imgH };
   }
 
   const sliceH = Math.min(1700, Math.round(imgW * 1.8));
@@ -252,7 +253,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
     if (y + h >= imgH) break;
   }
 
-  const version = JSON.stringify(['gemini-strip-v2', options.memory, options.voices, imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
+  const version = JSON.stringify(['gemini-strip-v2', options.style, options.memory, options.voices, imgW, imgH, model, sourceLang, tone, speakerGender, glossary, prevContext]);
   const prior = options.resume?.version === version ? options.resume : null;
   const allBubbles = [...(prior?.ready || [])];
   const allMarks = [...(prior?.watermarks || [])];
@@ -283,7 +284,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   }
 
   const missing = unknown.filter(region => !allBubbles.some(b => iou(b, region) > 0.45));
-  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { version:'gemini-regions-v1', ready: allBubbles, missing, watermarks:allMarks } : null, width: imgW, height: imgH };
+  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { version:'gemini-regions-v1',profile, ready: allBubbles, missing, watermarks:allMarks } : null, width: imgW, height: imgH };
 }
 
 /**

@@ -1955,7 +1955,7 @@ export function createBrowserTabs({
 
             const common = {
               sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
-              seriesTitle: profile?.title || rawTitle || '', tone: profile?.tone || settings.tone || 'natural',
+              seriesTitle: profile?.title || rawTitle || '', style: profile?.style, tone: profile?.tone || settings.tone || 'natural',
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
               prevContext: rollingContext.slice(-8), workerUrl: workerBase,

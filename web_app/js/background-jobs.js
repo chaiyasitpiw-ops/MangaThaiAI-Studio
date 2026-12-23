@@ -95,7 +95,7 @@ async function advance(ticket, token, devicePromise, status) {
   ticket.sentAt = Date.now();
   saveTicket(ticket);
   await dispatch('translate_chapter.yml', {
-    job_id:ticket.id, images:JSON.stringify(ticket.images),lang:ticket.lang,
+    job_id:ticket.id, images:JSON.stringify(ticket.images),lang:ticket.lang,profile:ticket.profile || '{}',
     referer:ticket.referer,push_box:ticket.box || ''
   },token);
   ticket.phase = 'submitted';
@@ -106,7 +106,7 @@ async function advance(ticket, token, devicePromise, status) {
   status('ส่งงานแล้ว · ปิดแอปได้' + (ticket.notice ? ' · '+ticket.notice : ''));
 }
 
-async function submitBackground(chapter, lang, notify, devicePromise, status) {
+async function submitBackground(chapter, lang, notify, devicePromise, status, profile) {
   const token = getSettings().ghToken;
   if (!token) throw Error('เพิ่ม GitHub Token ที่ตั้งค่าเพื่อใช้การแปลเบื้องหลัง');
   if (pendingJob(chapter.id)) throw Error('ตอนนี้มีงานเบื้องหลังอยู่แล้ว');
@@ -114,7 +114,7 @@ async function submitBackground(chapter, lang, notify, devicePromise, status) {
   if (!todo.length) throw Error('ตอนนี้แปลครบแล้ว');
   if (todo.some(p=>!p.imageUrl)) throw Error('แปลเบื้องหลังได้เฉพาะตอนที่มีลิงก์ภาพ');
   const ticket = {id:'j'+crypto.randomUUID(),chapterId:chapter.id,created:Date.now(),
-    phase:'new',notify,lang,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
+    phase:'new',notify,lang,profile,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
     pages:todo.map(p=>({id:p.id,index:p.index,updatedAt:p.updatedAt}))};
   saveTicket(ticket);
   try { await advance(ticket,token,devicePromise,status); }
@@ -151,7 +151,7 @@ async function mergeResult(ticket,result) {
           if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
         }
         const draft = missing.length ? {version:'github_cloud',ready:bubbles,missing,watermarks:partial?.watermarks || entry.watermarks || []} : null;
-        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',updatedAt:Date.now()});
+        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',translatedStyle:ticket.profile || '',updatedAt:Date.now()});
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);
@@ -200,10 +200,10 @@ export async function collectBackground() {
   } finally { polling=false; }
 }
 
-export function startBackground(chapter, pages, lang, notify, status) {
+export function startBackground(chapter, pages, lang, notify, status, profile = '{}') {
   // Request OS permission during the tap, before the cross-tab lock callback.
   const device = notify ? devicePush(true) : Promise.resolve(null);
   device.catch(() => {});
-  const submit = () => submitBackground(chapter, lang, notify, device, status);
+  const submit = () => submitBackground(chapter, lang, notify, device, status, profile);
   return chapterLock(chapter.id, submit);
 }

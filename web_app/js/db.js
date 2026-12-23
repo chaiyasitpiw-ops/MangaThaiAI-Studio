@@ -91,7 +91,8 @@ function seriesRecord(series) {
     title: series.title || 'มังงะไม่มีชื่อ',
     coverDataUrl: series.coverDataUrl || '',
     sourceLang: series.sourceLang || 'auto',
-    tone: series.tone || 'shonen',
+    tone: series.tone || getSettings().tone || 'natural',
+    style: series.style || {},
     speakerGender: series.speakerGender || getSettings().speakerGender || 'auto',
     portraits: Array.isArray(series.portraits) ? series.portraits : [],
     speakerVoices: Array.isArray(series.speakerVoices) ? series.speakerVoices : [],
@@ -325,6 +326,7 @@ function pageRecord(page) {
     reviewUnavailable: Boolean(page.reviewUnavailable),
     translated: Boolean(page.translated),
     ocrVersion: Number(page.ocrVersion || 0),
+    translatedStyle: page.translatedStyle || '',
     engineUsed: page.engineUsed || '',
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()

@@ -363,7 +363,7 @@ assert.equal(retryableTranslationError({ code: 'OCR_RETRYABLE' }), true);
 
 // 8. v6.0 polishThaiDialogue isLlmOutput, classifyOmniboxInput, /search, /browse & SSRF guard
 assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', true), 'ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย ห้อง 3');
-assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', false), 'ไม่รู้สิว่าคุณจะทำยังไงกับนาย ห้อง 3');
+assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย 3반', 'shonen', false), 'ฉันไม่รู้ว่าคุณจะทำยังไงกับนาย ห้อง 3');
 
 assert.deepEqual(classifyOmniboxInput('newxtoon solo leveling'), { kind: 'search', query: 'newxtoon solo leveling' });
 assert.deepEqual(classifyOmniboxInput('newxtoon5.com'), { kind: 'browse', url: 'https://newxtoon5.com/' });
@@ -1013,7 +1013,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
 // 15. v7.5.1 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
 {
-  const expectedTones = ['natural', 'shonen', 'fantasy', 'shojo', 'comedy', 'seinen', 'polite', 'adult_18'];
+  const expectedTones = ['natural', 'shonen', 'fantasy', 'wuxia', 'xianxia', 'isekai', 'game', 'hunter', 'court', 'school', 'shojo', 'drama', 'comedy', 'seinen', 'horror', 'mystery', 'scifi', 'daily', 'historical', 'polite', 'adult_18'];
   assert.deepEqual(Object.keys(TONE_PRESETS), expectedTones);
   for (const key of expectedTones) {
     const preset = TONE_PRESETS[key];
@@ -1026,12 +1026,12 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.ok(naturalSmooth.includes('ตอนนี้'));
 
   const fantasyLine = polishThaiDialogue('คุณหมายความว่าอย่างไร', 'fantasy', false);
-  assert.ok(fantasyLine.includes('เจ้า') && fantasyLine.includes('เช่นไร'), `Unexpected fantasy line: ${fantasyLine}`);
+  assert.ok(fantasyLine === 'หมายความว่าเช่นไร', `Unexpected fantasy line: ${fantasyLine}`);
   assert.equal(polishThaiDialogue('ฉันขอโทษนะ', 'fantasy', false), 'ขออภัยด้วย');
 
   const politeThanks = polishThaiDialogue('ขอบคุณมากครับ', 'polite', false);
   assert.ok(politeThanks.includes('ครับ'), `Polite tone must preserve polite ending: ${politeThanks}`);
-  assert.equal(polishThaiDialogue('ข้าพเจ้าไม่รู้', 'polite', false).includes('ฉัน'), true);
+  assert.equal(polishThaiDialogue('ข้าพเจ้าไม่รู้', 'polite', false), 'ข้าพเจ้าไม่รู้');
   assert.equal(polishThaiDialogue('ฉันไม่สามารถเชื่อได้เลย', 'polite', false), 'ไม่อยากจะเชื่อเลย!');
 
   const comedyLine = polishThaiDialogue('อะไรกัน จริงเหรอ', 'comedy', false);
@@ -1115,7 +1115,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-console.log('PASS: all v7.5.1 8-style picker, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
+console.log('PASS: all v7.5.1 20 public styles, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
 
 
 

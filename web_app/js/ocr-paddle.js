@@ -157,7 +157,7 @@ function loadOrtRuntime() {
   return ortScriptPromise;
 }
 
-async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null, workerUrl = '') {
+export async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null, workerUrl = '', idleMs = 9000) {
   let cache = null;
   if (typeof caches !== 'undefined') {
     try { cache = await caches.open(MODEL_CACHE_NAME); } catch {}
@@ -192,19 +192,52 @@ async function fetchWithModelCache(urls, kind = 'arrayBuffer', onProgress = null
 
   let lastErr = null;
   for (const { cacheKey, fetchUrl } of fetchPlan) {
+    const controller = new AbortController();
+    let timer;
+    const heartbeat = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), idleMs);
+    };
     try {
-      onProgress?.(`กำลังดาวน์โหลดโมเดล OCR (${cacheKey.split('/').slice(-2).join('/')})...`);
-      const res = await fetch(fetchUrl, { mode: 'cors' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const clone = res.clone();
-      const val = kind === 'text' ? await res.text() : await res.arrayBuffer();
+      const label = kind === 'text' ? 'พจนานุกรม' : urls === DET_MODEL_URLS ? 'ตรวจจับข้อความ' : 'อ่านภาษา';
+      const start = performance.now();
+      let last = start, loaded = 0;
+      const update = text => onProgress?.('โหลด OCR · ' + label + ' ' + text + ' · ' + Math.round((performance.now()-start)/1000) + ' วิ');
+      update(lastErr ? 'เปลี่ยนแหล่งดาวน์โหลด' : '…');
+      heartbeat();
+      const res = await fetch(fetchUrl, { mode: 'cors', signal:controller.signal });
+      if (!res.ok || res.headers.get('content-type')?.includes('text/html')) throw Error('HTTP '+res.status);
+      const total = Number(res.headers.get('content-length'));
+      const reader = res.body?.getReader();
+      if (!reader) throw Error('ไม่มีข้อมูลโมเดล');
+      const parts = [];
+      for (;;) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        parts.push(value);
+        loaded += value.byteLength;
+        heartbeat();
+        if (performance.now()-last >= 300) {
+          last = performance.now();
+          update(total ? Math.min(99, Math.floor(loaded*100/total))+'%' : (loaded/1048576).toFixed(1)+' MB');
+        }
+      }
+      clearTimeout(timer);
+      if (!loaded) throw Error('ไฟล์ว่าง');
+      const blob = new Blob(parts);
+      const val = kind === 'text' ? await blob.text() : await blob.arrayBuffer();
+      if (kind === 'text' && !val.trim()) throw Error('พจนานุกรมไม่ถูกต้อง');
       if (cache) {
-        try { await cache.put(cacheKey, clone); } catch {}
+        try { await cache.put(cacheKey, new Response(blob)); } catch {}
       }
       if (kind === 'text') memoryModelCache.set(cacheKey, val);
+      update('100%');
       return val;
     } catch (err) {
+      controller.abort();
       lastErr = err;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastErr || new Error('ดาวน์โหลดโมเดล OCR ไม่สำเร็จ');
@@ -220,8 +253,7 @@ function disposeTensorMap(map) {
 async function getDetSession(onProgress, workerUrl = '') {
   if (detSessionPromise) return detSessionPromise;
   detSessionPromise = (async () => {
-    const ort = await loadOrtRuntime();
-    const buf = await fetchWithModelCache(DET_MODEL_URLS, 'arrayBuffer', onProgress, workerUrl);
+    const [ort, buf] = await Promise.all([loadOrtRuntime(),fetchWithModelCache(DET_MODEL_URLS, 'arrayBuffer', onProgress, workerUrl)]);
     onProgress?.('เตรียมตัวตรวจจับข้อความ (PaddleOCR)...');
     return ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'] });
   })().catch((err) => {
@@ -231,7 +263,21 @@ async function getDetSession(onProgress, workerUrl = '') {
   return detSessionPromise;
 }
 
-async function getRecSession(langKey, onProgress, workerUrl = '') {
+async function recognitionFiles(entry, onProgress, workerUrl) {
+  // The class index maps to the dictionary of this exact recognizer version.
+  let lastError;
+  for (let i=0; i<entry.recUrls.length; i++) {
+    try {
+      return await Promise.all([
+        fetchWithModelCache([entry.recUrls[i]], 'arrayBuffer', onProgress, workerUrl),
+        fetchWithModelCache([entry.dictUrls[i]], 'text', onProgress, workerUrl)
+      ]);
+    } catch (error) { lastError = error; }
+  }
+  throw lastError;
+}
+
+async function getRecSession(langKey, onProgress, workerUrl = '', detector) {
   const key = ['pt','id','vi','fr','de'].includes(langKey) ? 'es' : OCR_MODEL_REGISTRY[langKey] ? langKey : 'en';
   if (currentRecLang === key && currentRecSession && currentRecMeta) {
     return { session: currentRecSession, meta: currentRecMeta };
@@ -247,10 +293,8 @@ async function getRecSession(langKey, onProgress, workerUrl = '') {
       currentRecSession = null;
       currentRecMeta = null;
     }
-    const [recBuf, dictText] = await Promise.all([
-      fetchWithModelCache(entry.recUrls, 'arrayBuffer', onProgress, workerUrl),
-      fetchWithModelCache(entry.dictUrls, 'text', onProgress, workerUrl)
-    ]);
+    // Overlap file transfers but serialize ONNX initialization on the same WASM runtime.
+    const [[recBuf, dictText]] = await Promise.all([recognitionFiles(entry, onProgress, workerUrl), detector]);
     onProgress?.(`เตรียมโมเดลอ่านภาษา (${entry.label})...`);
     const sess = await ort.InferenceSession.create(new Uint8Array(recBuf), { executionProviders: ['wasm'] });
 
@@ -2095,8 +2139,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
 
-  const detSession = await getDetSession(onProgress, workerUrl);
-  const recBundle = await getRecSession(langKey, onProgress, workerUrl);
+  const detector = getDetSession(onProgress, workerUrl);
+  if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
+  const [detSession, recBundle] = await Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
 
   const slices = buildSmartSlices(img);
   const pageGroups = [];
@@ -2295,8 +2340,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
  */
 export async function recognizeRegionWithPaddle(sliceCanvas, options = {}) {
   const { langKey = 'en', workerUrl = '', onProgress = null } = options;
-  const detSession = await getDetSession(onProgress, workerUrl);
-  const recBundle = await getRecSession(langKey, onProgress, workerUrl);
+  const detector = getDetSession(onProgress, workerUrl);
+  if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
+  const [detSession, recBundle] = await Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
 
   const cw = sliceCanvas.width;
   const ch = sliceCanvas.height;

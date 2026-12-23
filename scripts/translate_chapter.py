@@ -1,5 +1,6 @@
 """GitHub Actions backend: OCR + Thai translation for a chapter. Outputs only bubble text/coords (no images stored)."""
-import io, json, os, re
+import io, json, os, re, subprocess
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from PIL import Image
@@ -15,6 +16,22 @@ urls = json.loads(os.environ['IMAGES'])
 tess = TESS.get(lang, 'eng')
 SL = 'zh-CN' if lang == 'zh' else lang if lang in TESS else 'auto'
 
+# Resolve the same enumerated choices as the browser. Never interpolate input into code.
+def load_profile():
+    output = subprocess.check_output(['node', '--input-type=module', '-e', '''
+      import {cloudStyle,styleProfile} from './web_app/js/translation-style.js';
+      import {languageGuide} from './web_app/js/language-review.js';
+      const input = JSON.parse(process.env.TRANSLATION_PROFILE || '{}');
+      const style = JSON.parse(cloudStyle({style:input}, input.tone));
+      const language = languageGuide(process.env.LANG_KEY || 'en');
+      console.log(JSON.stringify({tone:style.tone,style,memory:styleProfile(style.tone,style)+'\\n'+language}));
+    '''], cwd=Path(__file__).resolve().parents[1], text=True, timeout=15)
+    return json.loads(output)
+
+
+profile = load_profile()
+
+
 def good(t):
     t = t.strip()
     if len(t) < 2: return bool(re.fullmatch(r'[가-힣ぁ-ヿ一-龯]', t))
@@ -23,7 +40,8 @@ def good(t):
 
 def fix(t):
     t = re.sub(r'\s+', ' ', t).strip()
-    if t.isupper() and lang == 'en': t = t.capitalize()
+    if lang == 'en':
+        t = re.sub(r'(?<!\S)\|(?=\s+[a-zA-Z])', 'I', t)
     return t
 
 def is_site_stamp(text):
@@ -34,29 +52,53 @@ def is_site_stamp(text):
         text.strip(), re.IGNORECASE))
 
 
-def translate(t):
-    def thai(value):
-        return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯А-я]', value)
+def valid_thai(value):
+    return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯А-я]', value)
 
+
+def fallback(t):
     try:
         response = requests.get('https://translate.googleapis.com/translate_a/single',
             params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
         response.raise_for_status()
         value = ''.join(p[0] for p in response.json()[0] if p[0])
-        if thai(value):
+        if valid_thai(value):
             return value
     except (requests.RequestException, ValueError, TypeError, IndexError):
         pass
-    try:
-        response = requests.post('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',
-            json={'items': [t], 'sl': SL, 'tl': 'th', 'tone': 'natural'}, timeout=25)
-        response.raise_for_status()
-        value = response.json()['translations'][0]
-        if thai(value):
-            return value
-    except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
-        pass
     return ''
+
+
+def translate_regions(regions, history):
+    # Send contiguous dialogue together. Only retry invalid entries with the basic translator.
+    while regions:
+        size = min(20, len(regions))
+        while size > 1 and sum(len(r['original']) for r in regions[:size]) > 3200:
+            size -= 1
+        group, regions = regions[:size], regions[size:]
+        items = [r['original'] for r in group]
+        values = [''] * size
+        basic = False
+        try:
+            response = requests.post('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',
+                json={**profile, 'items': items, 'sl': SL, 'tl': 'th', 'prevContext': history[-8:]}, timeout=35)
+            response.raise_for_status()
+            result = response.json()
+            candidate = result.get('translations') if isinstance(result, dict) else None
+            if isinstance(candidate, list) and len(candidate) == size:
+                values = candidate
+                basic = str(result.get('model', '')).startswith('gtx') or bool(result.get('quotaFallback'))
+        except (requests.RequestException, ValueError, TypeError):
+            pass
+        retry = [i for i, value in enumerate(values) if not valid_thai(value)]
+        if retry:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for i, value in zip(retry, pool.map(fallback, [items[i] for i in retry])):
+                    values[i] = value
+        for i, (region, thai) in enumerate(zip(group, values)):
+            if thai:
+                history.append(region['original'][:65] + ' → ' + thai[:70])
+            yield dict(region, thai=thai, fallback=basic or i in retry)
 
 
 def ocr_image(img, sparse=False):
@@ -120,10 +162,12 @@ def translate_page(idx, previous=None):
                     continue
                 regions.append({'id': f'gh_{idx}_{i}', **box, 'original': b['text'],
                                 'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
-        # Independent speech bubbles can run concurrently; page order stays strict.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for region, thai in zip(regions, pool.map(translate, (r['original'] for r in regions))):
-                (bubbles if thai else missing).append(dict(region, thai=thai))
+        history = [b['original'][:65] + ' → ' + b['thai'][:70]
+                   for p in pages[max(0, idx-3):idx] for b in p['bubbles']]
+        history.extend(b['original'][:65] + ' → ' + b['thai'][:70] for b in bubbles)
+        for region in translate_regions(regions, history):
+            (bubbles if region['thai'] else missing).append(region)
+        bubbles.sort(key=lambda b: (b['ymin'], b['xmin']))
         return {'index': idx, 'ok': bool(bubbles) and not missing,
                 'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks}
     except Exception as exc:

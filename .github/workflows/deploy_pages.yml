@@ -7,6 +7,7 @@ on:
       - "web_app/**"
       - "scripts/test_studio.cjs"
       - "scripts/test_translation_speed.mjs"
+      - "scripts/test_translation_profiles.mjs"
       - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
@@ -47,6 +48,7 @@ jobs:
           MANGATHAI_WORKER_URL: ${{ vars.MANGATHAI_WORKER_URL }}
         run: |
           node scripts/test_translation_speed.mjs
+          node scripts/test_translation_profiles.mjs
           if [ -n "$MANGATHAI_WORKER_URL" ]; then
             node scripts/eval_5lang_localization.mjs --split=val
           fi

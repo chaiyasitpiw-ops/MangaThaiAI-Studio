@@ -51,9 +51,10 @@ export function mismatchedNumbers(source, thai) {
   return a.join('|') !== numbers(words.replace(written, t => ' '+numericThai(t)+' ')).join('|');
 }
 
+// Advisory only. Use explicit subjects and objects, including colloquial and period Thai.
 const agency = [
-  [/\bI (?:helped|saved|called|hit) you\b|私があなたを助け|我帮了你|내가 널 도왔|te ayudé|я помог(?:ла)? тебе/iu, /(?:คุณ|เธอ|นาย|แก)(?:เป็นคน)?(?:ช่วย|โทรหา|ตี)(?:ฉัน|ผม)/],
-  [/\byou (?:helped|saved|called|hit) me\b|あなたが私を助け|你帮了我|네가 날 도왔|me ayudaste|ты помог(?:ла)? мне/iu, /(?:ฉัน|ผม)(?:เป็นคน)?(?:ช่วย|โทรหา|ตี)(?:คุณ|เธอ|นาย|แก)/],
+  [/\bI (?:helped|saved|called|hit) you\b|私があなたを助け|我帮了你|我幫了你|내가 널 도왔|te ayudé|я помог(?:ла)? тебе|eu te ajudei|je t[’']ai aidé|ich habe dir geholfen|aku membantumu|tôi đã giúp bạn/iu, /(?:คุณ|เธอ|นาย|แก|เจ้า|ท่าน)(?:เป็นคน)?(?:ช่วย|โทรหา|ตี)(?:ฉัน|ผม|ข้า|เรา)/],
+  [/\byou (?:helped|saved|called|hit) me\b|あなたが私を助け|你帮了我|你幫了我|네가 날 도왔|me ayudaste|ты помог(?:ла)? мне|você me ajudou|tu m[’']as aidé|du hast mir geholfen|kamu membantuku|bạn đã giúp tôi/iu, /(?:ฉัน|ผม|ข้า|เรา)(?:เป็นคน)?(?:ช่วย|โทรหา|ตี)(?:คุณ|เธอ|นาย|แก|เจ้า|ท่าน)/],
   [/(?:彼|彼女)が私を助け|[他她]帮了我|그가 나를 도왔|(?:he|she) helped me|me ayudó|он помог мне/iu, /(?:ฉัน|ผม|เรา)ช่วย(?:เขา|เธอ)/],
   [/私が(?:彼|彼女)を助け|我帮了[他她]|I helped (?:him|her)/iu, /(?:เขา|เธอ)ช่วย(?:ฉัน|ผม|เรา)/]
 ];
@@ -92,4 +93,27 @@ export function alternatives(b, glossary = []) {
   const exact = glossary.find(g => g.source === original);
   if (exact) options.push(exact.target);
   return [...new Set(options)].filter(t => t && t !== thai);
+}
+
+// Require multiple cues for Latin scripts. A name, borrowed word or isolated sound is weak evidence.
+export function dialogueLanguage(text, fallback) {
+  const sample = text.normalize('NFC').toLowerCase();
+  const count = pattern => (sample.match(pattern) || []).length;
+  if (count(/[가-힣]/gu) >= 3) return 'kr';
+  if (count(/[ぁ-ゖァ-ヺ]/gu) >= 2) return 'jp';
+  if (count(/[а-яё]/gu) >= 4) return 'ru';
+  if (count(/[一-龯]/gu) >= 5 && !/[ぁ-ヿ]/u.test(sample) && fallback !== 'jp') return 'cn';
+  const clues = {
+    en:'you your the this that have what she they with are can will not was',
+    es:'qué cómo estás usted eres tienes pero los las para estoy una porque quiero',
+    pt:'não você vocês também uma está isso que então meu minha muito tenho',
+    fr:'vous suis êtes pas les des une nous est dans mon pourquoi dernier pour avec',
+    de:'ich du der die das ist nicht wir sie habe dich und jetzt noch',
+    id:'aku kamu saya tidak bisa yang ini kita sudah belum harus untuk akan',
+    vi:'tôi bạn không anh chị đang em một này phải được chúng đã chưa'
+  };
+  const words = new Set(sample.match(/\p{L}+/gu));
+  const scores = Object.entries(clues).map(([lang,list]) =>
+    [lang,list.split(' ').filter(w=>words.has(w)).length]).sort((a,b)=>b[1]-a[1]);
+  return scores[0][1] >= 2 && scores[0][1] > scores[1][1] ? scores[0][0] : fallback;
 }

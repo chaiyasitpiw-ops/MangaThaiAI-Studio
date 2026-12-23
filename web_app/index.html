@@ -93,14 +93,27 @@
               <option value="ru">RU → TH</option>
             </select>
             <select id="homeToneSelect" class="pill-select" aria-label="แนวคำแปล">
-              <option value="natural">💬 ธรรมชาติ</option>
-              <option value="shonen">⚔️ โชเน็น</option>
-              <option value="fantasy">🗡️ แฟนตาซี</option>
-              <option value="shojo">🌸 โรแมนซ์</option>
-              <option value="comedy">😂 ตลก</option>
-              <option value="seinen">🕵️ ดาร์ก</option>
-              <option value="polite">✨ สุภาพ</option>
-            </select>
+                  <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
+                  <option value="shonen">⚔️ แอ็กชัน</option>
+                  <option value="fantasy">🪄 จอมเวทตะวันตก</option>
+                  <option value="wuxia">🗡️ กำลังภายใน</option>
+                  <option value="xianxia">☁️ เทพเซียน</option>
+                  <option value="isekai">🌀 ต่างโลก</option>
+                  <option value="game">🎮 เกม / ระบบ</option>
+                  <option value="hunter">🏹 ฮันเตอร์</option>
+                  <option value="court">👑 ราชสำนัก</option>
+                  <option value="school">🎓 โรงเรียน</option>
+                  <option value="shojo">🌸 โรแมนซ์</option>
+                  <option value="drama">🎭 ดราม่า</option>
+                  <option value="comedy">😂 ตลก</option>
+                  <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
+                  <option value="horror">🕯️ สยองขวัญ</option>
+                  <option value="mystery">🔎 สืบสวน</option>
+                  <option value="scifi">🚀 ไซไฟ</option>
+                  <option value="daily">🍵 ชีวิตประจำวัน</option>
+                  <option value="historical">🏮 ย้อนยุค</option>
+                  <option value="polite">✨ สุภาพ</option>
+                </select>
           </div>
           </details>
           <div id="homeQuickLinks">
@@ -872,16 +885,41 @@
                 <div class="mx-group-text">
                   <strong>แนวคำแปล (สไตล์ภาษาไทย)</strong>
                   <select id="modalToneSelect" class="mx-sub-select" aria-label="แนวคำแปล">
-                    <option value="natural">💬 ธรรมชาติ / เว็บตูน (แนะนำ)</option>
-                    <option value="shonen">⚔️ แอ็กชัน / โชเน็น</option>
-                    <option value="fantasy">🗡️ แฟนตาซี / กำลังภายใน</option>
-                    <option value="shojo">🌸 โรแมนซ์ / ละมุน</option>
-                    <option value="comedy">😂 ตลก / กวนๆ</option>
-                    <option value="seinen">🕵️ จริงจัง / ดาร์ก</option>
-                    <option value="polite">✨ สุภาพ / อ่านสบาย</option>
-                  </select>
+                  <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
+                  <option value="shonen">⚔️ แอ็กชัน</option>
+                  <option value="fantasy">🪄 จอมเวทตะวันตก</option>
+                  <option value="wuxia">🗡️ กำลังภายใน</option>
+                  <option value="xianxia">☁️ เทพเซียน</option>
+                  <option value="isekai">🌀 ต่างโลก</option>
+                  <option value="game">🎮 เกม / ระบบ</option>
+                  <option value="hunter">🏹 ฮันเตอร์</option>
+                  <option value="court">👑 ราชสำนัก</option>
+                  <option value="school">🎓 โรงเรียน</option>
+                  <option value="shojo">🌸 โรแมนซ์</option>
+                  <option value="drama">🎭 ดราม่า</option>
+                  <option value="comedy">😂 ตลก</option>
+                  <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
+                  <option value="horror">🕯️ สยองขวัญ</option>
+                  <option value="mystery">🔎 สืบสวน</option>
+                  <option value="scifi">🚀 ไซไฟ</option>
+                  <option value="daily">🍵 ชีวิตประจำวัน</option>
+                  <option value="historical">🏮 ย้อนยุค</option>
+                  <option value="polite">✨ สุภาพ</option>
+                </select>
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
+                  <details class="style-controls">
+                    <summary>ปรับสำนวนและความสัมพันธ์</summary>
+                    <div id="styleOptions"></div>
+                  </details>
+                  <button type="button" class="btn btn-sm btn-block" id="previewStyle">ลองแปลจากหน้านี้</button>
+                  <label class="style-scope">ใช้กับ
+                    <select id="styleScope" class="select-input">
+                      <option value="page">หน้าที่กำลังอ่าน</option>
+                      <option value="remaining">หน้าที่ยังไม่แปล</option>
+                      <option value="chapter">ทั้งตอน</option>
+                    </select>
+                  </label>
                   <button id="btnModalRetranslatePage" class="btn btn-primary btn-sm btn-block" type="button" style="margin-top:8px;">🔄 แปลหน้านี้ใหม่ด้วยแนวนี้</button>
                 </div>
               </div>

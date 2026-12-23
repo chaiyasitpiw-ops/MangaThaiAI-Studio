@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v8.13.3
-const CACHE_NAME = 'hanru-v8.13.3';
+// Hanru — Offline-First Service Worker v8.14.0
+const CACHE_NAME = 'hanru-v8.14.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -23,6 +23,7 @@ const CORE_ASSETS = [
   './js/background-jobs.js',
   './js/library-backup.js',
   './js/slang.js',
+  './js/translation-style.js',
   './js/scene-language.js',
   './js/language-review.js',
   './js/canvas-renderer.js',

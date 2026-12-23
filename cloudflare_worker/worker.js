@@ -1,3 +1,4 @@
+import { TONE_PRESETS, styleProfile } from '../web_app/js/translation-style.js';
 /**
  * MangaThai X — Free 24/7 Cloudflare Edge Worker (Zero-Sleep Proxy)
  * Deploy free on Cloudflare Workers (100,000 requests/day free tier, 0ms cold start).
@@ -699,34 +700,13 @@ async function handleOcr(request, env) {
   }
 }
 
-const STYLE_DIRECTIVES = {
-  natural:
-    'Natural modern Thai webtoon style (Line/Kakao Webtoon Thailand official quality). Write effortless everyday spoken Thai, drop redundant subjects (ฉัน/คุณ/มัน) whenever clear, and use organic particles (นะ/สิ/ล่ะ/เหรอ/เนี่ย/จัง). Voice anchor: "ยังไม่ตื่นอีกเหรอ? รีบไปกันเถอะ เดี๋ยวสายนะ!".',
-  shonen:
-    'Fierce, energetic Thai shonen/action manga style. Bold punchy rhythm with fiery banter/battle voice (เฮ้ย, แก, ฉัน/ข้า, หนอยแน่, ลุยเลย!, เว้ย, บ้าเอ๊ย!). Avoid stiff polite filler ("ครับ/ค่ะ") in casual or combat lines. Voice anchor: "เฮ้ย! มัวแต่นอนอยู่นั่นแหละ รีบลุกได้แล้วเว้ย เดี๋ยวก็สายหรอก!".',
-  fantasy:
-    'Classical Thai fantasy / wuxia / royal period style. ACTIVELY adapt vocabulary, pronouns, and sentence endings into atmospheric period Thai (ข้า, เจ้า, ท่าน, ข้าน้อย, อันใด, เช่นไร, เถิด, รึ, มิอาจ, จง, บังอาจ, ขอรับ) EVEN when the source text is modern English/Korean/Japanese. Strictly avoid modern slang and modern "ครับ/ค่ะ". Voice anchor: "เจ้านี่ยังหลับใหลอยู่อีกหรือ?! จงรีบเร่งเถิด เดี๋ยวจะช้าเกินกาล!".',
-  shojo:
-    'Warm, tender, soft Thai romance/shojo style. Gentle affectionate pronouns & soft endings (นาย, เธอ, ฉัน, นะ, จัง, ล่ะ, บ้าจริง..., สิ). Keep emotional beats warm and soft. Voice anchor: "นายนี่ยังหลับอยู่ได้นะ... รีบหน่อยสิ เดี๋ยวก็สายกันพอดี".',
-  comedy:
-    'Witty, snappy Thai comedy/banter style with lively contemporary Thai slang & punchy comedic rhythm (เอาจริงดิ, โคตร, เรอะ?!, อะไรวะเนี่ย, บ้าไปแล้ว, ปัดโธ่เอ๊ย). Prioritize sharp comedic timing. Voice anchor: "เอาจริงดิ ยังนอนอืดอยู่อีกเรอะ?! รีบพุ่งเลย เดี๋ยวสายยับ!".',
-  seinen:
-    'Grounded, cool, mature Thai seinen/thriller/noir style. Concise, composed adult dialogue with restrained emotion (นาย, ฉัน, เธอ, งั้นเหรอ, ให้ตายสิ, ซะ). Avoid cutesy particles or exaggerated slang. Voice anchor: "ยังไม่ตื่นอีกงั้นเหรอ... รีบจัดการซะ เดี๋ยวจะสายเอา".',
-  polite:
-    'Clean, warm, polite Thai style suitable for all ages. Use courteous gentle spoken Thai (คุณ, ผม/ฉัน, soft polite endings "นะครับ/ครับ" on identified male lines, "นะคะ/ค่ะ" ONLY if speaker is unmistakably female, or gentle "นะ/เถอะนะ"). ZERO profanity and ZERO rough pronouns/particles (NEVER แก/กู/มึง/วะ/โว้ย/แม่ง/เชี่ย). Voice anchor: "คุณยังไม่ตื่นอีกเหรอครับ รีบเตรียมตัวกันเถอะนะครับ เดี๋ยวจะสายเอา".',
-  adult_18:
-    'Intimate, emotionally vivid adult romance/manhwa Thai style. Close-up affectionate pronouns (เธอ, ฉัน, พี่, นาย), soft breathy cadence, and natural emotional sighs (อ๊ะ..., อื้อ..., ฮ้า..., อย่านะ..., จังเลยนะ...). Never clinical or stiff. Voice anchor: "เธอนี่ยังนอนขี้เซาอยู่อีกเหรอ... รีบตื่นได้แล้วนะ เดี๋ยวสายหรอก".'
-};
-
-function buildStyleDirective(rawTone) {
+function buildStyleDirective(rawTone, style) {
   const key = String(rawTone || 'natural').trim().toLowerCase();
-  const toneKey = STYLE_DIRECTIVES[key] ? key : 'natural';
-  return ` ACTIVE TRANSLATION STYLE (HIGHEST PRIORITY — MUST CLEARLY SHAPE WORD CHOICE, PRONOUNS & ENDINGS) = ${toneKey.toUpperCase()}: ${STYLE_DIRECTIVES[toneKey]}`;
+  const toneKey = Object.hasOwn(TONE_PRESETS,key) ? key : 'natural';
+  return ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + styleProfile(toneKey,style);
 }
 
 function translationContext(body) {
-  const rawTone = String(body.tone || 'natural').trim().toLowerCase();
-  const toneKey = STYLE_DIRECTIVES[rawTone] ? rawTone : 'natural';
   const terms = (Array.isArray(body.glossary) ? body.glossary : [])
     .filter(term => typeof term?.source === 'string' && typeof term.target === 'string')
     .filter(term => term.source && term.target && (!body.q || body.q.includes(term.source) || body.q.includes(term.target)))
@@ -735,7 +715,6 @@ function translationContext(body) {
   const genderRule = ' Resolve each line independently. Omit ambiguous pronouns and gendered endings. ' +
     (['male','female'].includes(gender) ? 'Only the identified protagonist is ' + gender + '. ' : '');
   let ctx = genderRule +
-    ' TRANSLATION STYLE = ' + toneKey.toUpperCase() + ': ' + STYLE_DIRECTIVES[toneKey] +
     ' Maintain consistent speaker pronouns and relationships. Use these source/Thai glossary pairs verbatim: ' + JSON.stringify(terms).slice(0, 6000) + '.';
   if (body.seriesTitle || body.chapterTitle) {
     ctx += ' Series/Chapter metadata: ' + JSON.stringify({
@@ -869,7 +848,7 @@ async function handleTranslateItems(body, env) {
   const joinedForCtx = items.join('\n');
   const systemPrompt =
     'You are an expert Thai manga/manhwa/manhua/comic localization team (Line Webtoon & Kakao Webtoon Thailand quality). ' +
-    buildStyleDirective(body.tone) + ' ' +
+    buildStyleDirective(body.tone, body.style) + ' ' +
     'Given a JSON array of dialogue lines and SFX in reading order from one comic page, translate EVERY item into effortless, crystal-clear spoken Thai matching that ACTIVE TRANSLATION STYLE across Korean (KR), Japanese (JP), Chinese (CN), Russian (RU), English (EN), Spanish, Portuguese, Indonesian, Vietnamese, French and German comics (rewrite stiff/literal structures rather than translating word-for-word). ' +
     'CRITICAL RULES: ' +
     '0) Match voice to each pair, situation and emotion. Do not infer speaker gender from whom they address. Respect Japanese keigo, Korean seniority, Chinese titles, Russian case and subject agreement, English sarcasm, Spanish vos/tú/usted, Portuguese você, Indonesian address, Vietnamese kinship, French tu/vous and German du/Sie. Preserve agency, time, double negatives, conditionals, numbers, idioms and jokes. ' +
@@ -1002,7 +981,7 @@ async function handleTranslate(request, env) {
           messages: [
             {
               role: 'system',
-              content: 'You are an expert Thai manga/webtoon/manhwa/manhua/comic localization team (Line/Kakao Webtoon quality) handling multilingual comics.' + buildStyleDirective(body.tone) + ' Identify each speaker independently. Translate into effortless, crystal-clear spoken Thai matching the ACTIVE TRANSLATION STYLE: rewrite wooden grammar into natural Thai flow, omit redundant subjects ("ฉัน/คุณ/มัน") when clear, avoid stiff textbook phrases ("ไม่สามารถ...ได้"->"...ไม่ได้", "มันเป็น...", "อย่างแท้จริง"->"จริงๆ", "ในขณะนี้"->"ตอนนี้"), strip Korean name particles (은/는/이/가/야/아/이는 -> 도현이는->โดฮยอน), translate 3반->ห้อง 3, use casual Thai with ZERO "ครับ/ค่ะ" for casual dialogue (EXCEPT polite style -> "ครับ/นะครับ"; fantasy style -> "เถิด/รึ/ขอรับ"), translate SFX by meaning (두근/ドキドキ->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ..., 轰/Бам->ตูม!/ปัง!), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi/Cyrillic.' + translationContext({ ...body, q })
+              content: 'You are an expert Thai manga/webtoon/manhwa/manhua/comic localization team (Line/Kakao Webtoon quality) handling multilingual comics.' + buildStyleDirective(body.tone, body.style) + ' Identify each speaker independently. Translate into effortless, crystal-clear spoken Thai matching the ACTIVE TRANSLATION STYLE: rewrite wooden grammar into natural Thai flow, omit redundant subjects ("ฉัน/คุณ/มัน") when clear, avoid stiff textbook phrases ("ไม่สามารถ...ได้"->"...ไม่ได้", "มันเป็น...", "อย่างแท้จริง"->"จริงๆ", "ในขณะนี้"->"ตอนนี้"), strip Korean name particles (은/는/이/가/야/아/이는 -> 도현이는->โดฮยอน), translate 3반->ห้อง 3, choose register by speaker and listener, translate SFX by meaning (두근/ドキドキ->ตึกตัก, 긁적->แกรกๆ..., 깨작->เขี่ยๆ..., 轰/Бам->ตูม!/ปัง!), keep any [[[B]]] separator lines intact and in exact count, and output ONLY pure Thai with ZERO Hangul/Kana/Hanzi/Cyrillic.' + translationContext({ ...body, q })
             },
             { role: 'user', content: q }
           ],

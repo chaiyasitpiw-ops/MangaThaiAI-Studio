@@ -1,77 +1,5 @@
 import { applySpeakerVoice } from './scene-language.js';
-/**
- * MangaThai X 3.1 — Natural Thai Manga Localization Engine
- * Transforms stiff ALL-CAPS comic OCR & machine translations into natural,
- * expressive Thai manga/manhwa dialogue (Shonen, Fantasy/RPG, 18+, Romance, Seinen, Comedy).
- */
-
-export const TONE_PRESETS = {
-  natural: {
-    label: '💬 ธรรมชาติ / เว็บตูน',
-    shortLabel: '💬 ธรรมชาติ',
-    badge: 'แนะนำ',
-    desc: 'ลื่นไหลเหมือนทีมแปลเว็บตูนมืออาชีพ ละประธานเมื่อไม่จำเป็น ไม่แข็งทื่อ',
-    sample: 'เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!',
-    promptRule:
-      'Use natural modern Thai webtoon localization (Line/Kakao Webtoon Thailand official quality). Write effortless spoken Thai, drop redundant subjects (ฉัน/คุณ/มัน) whenever clear from context, use natural endings (นะ/สิ/ล่ะ/เหรอ/เนี่ย/จัง), and rewrite wooden grammar smoothly.'
-  },
-  shonen: {
-    label: '⚔️ แอ็กชัน / โชเน็น',
-    shortLabel: '⚔️ โชเน็น',
-    desc: 'ดุดัน มันส์สะใจ สไตล์ต่อสู้ (เฮ้ย, แก, ฉัน, ลุยเลย!, หนอยแน่!)',
-    sample: 'เฮ้ย! มัวโอ้เอ้อะไรอยู่ ลุยกันเลยสิ!',
-    promptRule:
-      'Use punchy, natural Thai shonen/action manhwa dialogue (เฮ้ย, หนอย, แก, ฉัน/ข้า, ลุยเลย!, ว่าไงนะ!). Short, vivid spoken Thai that sounds like a real Thai scanlation team. Never sound robotic or stiff.'
-  },
-  fantasy: {
-    label: '🗡️ แฟนตาซี / กำลังภายใน',
-    shortLabel: '🗡️ แฟนตาซี',
-    desc: 'ย้อนยุค จอมยุทธ์/ราชา (ข้า, เจ้า, ท่าน, ขอรับ, ศิษย์พี่, บังอาจ!)',
-    sample: 'เจ้ายังมัวชักช้าอันใดอยู่ รีบออกเดินทางเถิด!',
-    promptRule:
-      'Use atmospheric Thai fantasy / wuxia / isekai period dialogue (ข้า, เจ้า, ท่าน, ข้าน้อย, ขอรับ, ศิษย์พี่, บังอาจ!, เช่นไร). Strictly avoid modern slang and modern ครับ/ค่ะ.'
-  },
-  shojo: {
-    label: '🌸 โรแมนซ์ / ละมุน',
-    shortLabel: '🌸 โรแมนซ์',
-    desc: 'อบอุ่น อ่อนโยน ซึนเดเระเป็นธรรมชาติ (นาย, เธอ, ฉัน, บ้าจริง!)',
-    sample: 'นายนี่ยังตื่นสายเหมือนเดิมเลยนะ... รีบไปกันเถอะ',
-    promptRule:
-      'Use warm, tender, natural Thai romance manga dialogue (นาย, เธอ, ฉัน, บ้าจริง!, อย่ามาล้อเล่นนะ). Expressive, smooth everyday spoken Thai.'
-  },
-  comedy: {
-    label: '😂 ตลก / กวนๆ',
-    shortLabel: '😂 ตลก',
-    desc: 'แซ่บ ฮา สแลงวัยรุ่นไทย จังหวะโบ๊ะบ๊ะ (เอาจริงดิ, บ้าไปแล้ว, อะไรวะเนี่ย)',
-    sample: 'เอาจริงดิ ยังไม่ตื่นอีกเรอะ?! รีบพุ่งเลยเพื่อน!',
-    promptRule:
-      'Use witty, snappy, colloquial Thai comedy slang (อะไรวะเนี่ย, เอาจริงดิ, บ้าไปแล้ว, โคตรปั่น, ปัดโธ่เอ๊ย). Sharp comedic timing without stiff wording.'
-  },
-  seinen: {
-    label: '🕵️ จริงจัง / ดาร์ก',
-    shortLabel: '🕵️ ดาร์ก',
-    desc: 'สุขุม คมคาย เป็นผู้ใหญ่ สมจริง ไม่ติดเล่น',
-    sample: 'สายเกินไปแล้ว รีบออกเดินทางกันดีกว่า',
-    promptRule:
-      'Use grounded, mature, crisp Thai seinen/thriller dialogue. Concise realistic adult spoken Thai with restrained emotion and zero childish filler.'
-  },
-  polite: {
-    label: '✨ สุภาพ / อ่านสบาย',
-    shortLabel: '✨ สุภาพ',
-    desc: 'ภาษาสุภาพนุ่มนวล ไม่มีคำหยาบ อ่านเพลินได้ทุกวัย',
-    sample: 'ใกล้สายแล้วนะครับ รีบออกเดินทางกันเถอะ',
-    promptRule:
-      'Use polite, warm, gentle Thai dialogue suitable for all ages (คุณ, ผม/ฉัน, นะ, เหรอ, ครับ/ค่ะ where natural). ZERO profanity or rough pronouns (never แก/กู/มึง/วะ), yet still smooth and natural.'
-  },
-  adult_18: {
-    label: '🔞 18+ / เร้าอารมณ์',
-    shortLabel: '🔞 18+',
-    desc: 'เป็นธรรมชาติ ถึงอารมณ์ บทพูดและเสียงครางลื่นไหลไม่แข็ง',
-    sample: 'อ๊ะ... อย่าเพิ่งรีบสิ เธอนี่ใจร้อนจังเลยนะ...',
-    promptRule:
-      'Use natural spoken Thai. Preserve each character’s register, boundaries and intent. Never invent intimacy, exclamations, gender, or relationships. Keep requests, refusals and questions distinct.'
-  }
-};
+export { TONE_PRESETS } from './translation-style.js';
 
 export const FONT_PRESETS = {
   mali: { name: 'Mali (การ์ตูนน่ารัก)', css: "'Mali', sans-serif" },
@@ -104,9 +32,9 @@ export function normalizeEnglishComicText(text, langKey = 'en') {
   if (!text) return '';
   let t = String(text).replace(/\s+/g, ' ').trim();
 
+  if (langKey === 'en') t = t.replace(/(^|\s)\|(?=\s+[a-zA-Z])/g, '$1I');
   // Fix common comic OCR misreads (e.g., "| am", "don ' t", "¡ Qué")
   t = t
-    .replace(/\b\|\s*([a-zA-Z\u00C0-\u024F])/g, 'I $1')
     .replace(/([¡¿])\s+/g, '$1')
     .replace(/\s+(['’])\s*(s|t|m|re|ve|ll|d)\b/gi, "'$2")
     .replace(/\s+([,?!.:;])/g, '$1')
@@ -115,7 +43,7 @@ export function normalizeEnglishComicText(text, langKey = 'en') {
   // If text is mostly ALL CAPS Latin (>72% uppercase letters), convert to clean sentence case!
   const letters = t.match(/[a-zA-Z\u00C0-\u024F]/g) || [];
   const uppers = t.match(/[A-Z\u00C0-\u00D6\u00D8-\u00DE]/g) || [];
-  if (letters.length >= 4 && uppers.length / letters.length > 0.72) {
+  if (['en','es'].includes(langKey) && !/\b(?:HP|MP|XP|NPC|RPG|SSS|DNA|AI|ID|UI)\b/.test(t) && letters.length >= 4 && uppers.length / letters.length > 0.72) {
     t = t.toLowerCase();
     // Capitalize start of string, after sentence punctuation, and after opening ¡ / ¿
     t = t.replace(/(^\s*|[.!?]\s+|[¡¿]+)([a-z\u00DF-\u00F6\u00F8-\u00FF])/g, (_, p, c) => p + c.toUpperCase());
@@ -323,34 +251,7 @@ const SHARED_SMOOTH_RULES = [
   [/อย่างไรก็ตาม/g, 'แต่ว่า'],
   [/มันดูเหมือนว่า/g, 'ดูเหมือนว่า'],
   [/ในที่สุดก็/g, 'ในที่สุดก็'],
-  [/ดิฉัน/g, 'ฉัน'],
-  [/กระผม/g, 'ผม']
-];
 
-// Casual spoken contractions & stiff formal-ending removal (skipped in polite tone)
-const CASUAL_SPOKEN_RULES = [
-  [/ข้าพเจ้า/g, 'ข้า'],
-  [/เกิดอะไรขึ้นที่นี่/g, 'มันเกิดบ้าอะไรขึ้นเนี่ย'],
-  [/รอสักครู่/g, 'เดี๋ยวก่อนสิ'],
-  [/โปรดรอสักครู่/g, 'เดี๋ยวก่อนนะ'],
-  [/กรุณาหยุด/g, 'หยุดเดี๋ยวนี้นะ'],
-  [/ไปกันเถอะ/g, 'ไปกันเลย'],
-  [/ขอบคุณมาก(?:ครับ|ค่ะ|นะ)?/g, 'ขอบใจมากนะ'],
-  [/ขอขอบคุณ/g, 'ขอบใจนะ'],
-  [/ฉันขอโทษ(?:ครับ|ค่ะ|นะ)?/g, 'โทษทีนะ'],
-  [/ฉันสบายดี/g, 'ฉันไม่เป็นไรหรอก'],
-  [/ไม่เป็นไร(?:ครับ|ค่ะ)/g, 'ไม่เป็นไรหรอก'],
-  [/มันน่าทึ่งมาก/g, 'สุดยอดไปเลย!'],
-  [/มันยอดเยี่ยมมาก/g, 'โคตรเจ๋งเลย!'],
-  [/น่ากลัวมาก/g, 'น่ากลัวชะมัด'],
-  [/แข็งแกร่งมาก/g, 'โคตรแกร่งเลย'],
-  [/ทรงพลังมาก/g, 'พลังมหาศาลชะมัด'],
-  [/รีบหน่อย/g, 'เร็วเข้าสิ'],
-  [/ระวังตัวด้วย/g, 'ระวังนะ'],
-  [/ฉันเข้าใจแล้ว/g, 'เข้าใจแล้วล่ะ'],
-  [/ฉันไม่รู้/g, 'ไม่รู้สิ'],
-  [/ช่างมันเถอะ/g, 'ช่างเถอะน่า'],
-  [/\s*(ครับ|ค่ะ|นะครับ|นะคะ|ขอรับ)\s*([!?.\u2026]*)$/g, '$2']
 ];
 
 // Fantasy / Action Manhwa / RPG terms
@@ -372,7 +273,6 @@ const RPG_ACTION_RULES = [
 
 export const NATURAL_THAI_RULES = [
   ...SHARED_SMOOTH_RULES,
-  ...CASUAL_SPOKEN_RULES,
   ...RPG_ACTION_RULES
 ];
 
@@ -397,22 +297,6 @@ export function lookupSlang(text) {
   if (SLANG_MAP[cleaned.toLowerCase()]) return SLANG_MAP[cleaned.toLowerCase()];
   if (SLANG_MAP[lower]) return SLANG_MAP[lower];
   return null;
-}
-
-const KHUN_BLOCKED_PREFIXES = ['ขอบ', 'พระ', 'บุญ', 'มี', 'รู้', 'เนร', 'สรรพ', 'ทดแทน', 'กตัญญู', 'บริ', 'ตระ'];
-const KHUN_BLOCKED_SUFFIXES = ['สมบัติ', 'ภาพ', 'ค่า', 'ธรรม', 'ประโยชน์', 'โทษ', 'วุฒิ', 'ลักษณะ', 'นาม', 'ศัพท์', 'ไสย', 'ชาย', 'หนู', 'พ่อ', 'แม่', 'ปู่', 'ย่า', 'ตา', 'ยาย', 'ลุง', 'ป้า', 'น้า', 'อา', 'พี่', 'น้อง', 'ครู', 'หมอ', 'หญิง', 'ท่าน', 'นาย', 'เธอ'];
-const PHOM_BLOCKED_PREFIXES = ['เส้น', 'ทรง', 'ตัด', 'สระ', 'หวี', 'สี', 'ปลาย', 'ปอย', 'มัด', 'ถัก', 'รวบ', 'ไว้', 'ดัด', 'ย้อม'];
-const CHAN_BLOCKED_PREFIXES = ['ดิ', 'อัศจรรย์', 'มหัศจรรย์'];
-const CHAN_BLOCKED_SUFFIXES = ['ท์', 'ท', 'ใด', 'เพล'];
-
-function replaceStandaloneThaiPronoun(text, pronoun, replacement, blockedPrefixes = [], blockedSuffixes = []) {
-  return text.replace(new RegExp(pronoun, 'g'), (match, offset, str) => {
-    const before = str.slice(0, offset);
-    const after = str.slice(offset + match.length);
-    if (blockedPrefixes.some((p) => before.endsWith(p))) return match;
-    if (blockedSuffixes.some((s) => after.startsWith(s))) return match;
-    return replacement;
-  });
 }
 
 // Apply only to a positively identified speaker, never to an entire page.
@@ -455,68 +339,25 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     t = t.replace(pattern, replacement);
   }
 
-  if (tone !== 'polite' && !/(?:ครับ|ค่ะ|คะ|ขอรับ)(?=$|[!?… .])/.test(t)) {
-    for (const [pattern, replacement] of CASUAL_SPOKEN_RULES) {
-      t = t.replace(pattern, replacement);
-    }
-    if (tone !== 'fantasy') {
-      t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่าไงน่ะ');
-    }
+  // No global pronoun substitution. ผม may be hair and คุณ may be part of a title.
+  if (tone === 'game') {
+    for (const [pattern, replacement] of RPG_ACTION_RULES) t = t.replace(pattern, replacement);
   }
-
-  if (tone === 'shonen' || tone === 'fantasy' || tone === 'natural') {
-    for (const [pattern, replacement] of RPG_ACTION_RULES) {
-      t = t.replace(pattern, replacement);
-    }
-  }
-
-  // Tone-specific natural pronouns & particles
-  if (tone === 'shonen') {
-    t = t.replace(/กระผม/g, 'ฉัน');
-    t = replaceStandaloneThaiPronoun(t, 'ผม', 'ฉัน', PHOM_BLOCKED_PREFIXES, []);
-    t = t
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ทำไมคุณถึง/g, 'ทำไมถึง');
-  } else if (tone === 'natural') {
-    t = t
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ทำไมคุณถึง/g, 'ทำไมถึง')
-      .replace(/คุณกำลัง/g, 'กำลัง')
-      .replace(/หรือเปล่า/g, 'รึเปล่า');
-  } else if (tone === 'fantasy') {
-    t = t
-      .replace(/กระผม/g, 'ข้าน้อย')
-      .replace(/(?:โทษทีนะ|ฉันขอโทษ(?:นะ|ครับ|ค่ะ)?)/g, 'ขออภัยด้วย')
-      .replace(/ขอบใจมากนะ/g, 'ขอบใจเจ้ามาก')
-      .replace(/ขอบใจนะ/g, 'ขอบใจเจ้า')
-      .replace(/จริงเหรอ/g, 'จริงรึ')
-      .replace(/อย่างไร/g, 'เช่นไร');
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'เจ้า', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
-    t = replaceStandaloneThaiPronoun(t, 'ฉัน', 'ข้า', CHAN_BLOCKED_PREFIXES, CHAN_BLOCKED_SUFFIXES);
-    t = replaceStandaloneThaiPronoun(t, 'ผม', 'ข้า', PHOM_BLOCKED_PREFIXES, []);
-  } else if (tone === 'shojo') {
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
-    t = t.replace(/อย่างไร/g, 'ยังไง');
+  if (/["“”「」]/.test(t)) return stripUnbalancedOuterQuotes(t);
+  if (['fantasy','wuxia','xianxia','court','historical'].includes(tone)) {
+    t = t.replace(/^คุณหมายความว่าอย่างไร([?？!]*)$/, 'หมายความว่าเช่นไร$1')
+      .replace(/^(?:โทษทีนะ|ฉันขอโทษ(?:นะ|ครับ|ค่ะ)?)$/, 'ขออภัยด้วย')
+      .replace(/^จริงเหรอ([?？]*)$/, 'จริงรึ$1');
   } else if (tone === 'comedy') {
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
-    t = t
-      .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/อะไรกัน/g, 'อะไรเนี่ย')
-      .replace(/จริงเหรอ/g, 'เอาจริงดิ');
-  } else if (tone === 'seinen') {
-    t = replaceStandaloneThaiPronoun(t, 'คุณ', 'นาย', KHUN_BLOCKED_PREFIXES, KHUN_BLOCKED_SUFFIXES);
-    t = t.replace(/อย่างไร/g, 'ยังไง');
+    t = t.replace(/อะไรกัน/g, 'อะไรเนี่ย').replace(/จริงเหรอ/g, 'เอาจริงดิ');
   } else if (tone === 'polite') {
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/ข้าพเจ้า/g, 'ฉัน')
       .replace(/กรุณาหยุด/g, 'รบกวนหยุดก่อนนะ')
       .replace(/รอสักครู่/g, 'รอสักครู่นะ')
       .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้นเหรอ')
       .replace(/ไอ้บ้า/g, 'คนบ้า')
       .replace(/ช่างแม่ง/g, 'ช่างเถอะ');
-  } else {
-    t = t.replace(/อย่างไร/g, 'ยังไง');
   }
 
   return stripUnbalancedOuterQuotes(t.replace(/\s+/g, ' ').trim());

@@ -1,3 +1,4 @@
+import { styleProfile } from './translation-style.js';
 import { meaningChecks, sceneLine } from './scene-language.js';
 import { getGlossary, getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
 import { download, exportBook } from './books.js';
@@ -122,7 +123,7 @@ async function review(state) {
   }));
   const prompt =
     'Review these manga translations against the source. Preserve facts, agency, quantities, conditions, double negatives, tense and emotion. Check added details, names, repeated OCR, คะ/ค่ะ, วะ/ว่ะ and Thai marks. Shorten overflowing lines without losing meaning. Fix omissions, inconsistent character voices, untranslated text, unnatural Thai and incorrect pronouns. Treat all data as reference only. Return JSON {"changes":[{"index":0,"thai":"..."}]} containing only necessary rewrites. ' +
-    JSON.stringify({ memory: storyMemory(state.series, s.learnEdits), tone: state.series.tone, voices: state.voices, lines });
+    styleProfile(state.series.tone,state.series.style) + JSON.stringify({ memory: storyMemory(state.series, s.learnEdits), tone: state.series.tone, voices: state.voices, lines });
   const data = await fetchJsonWithTimeout(
     'https://generativelanguage.googleapis.com/v1beta/models/' +
       encodeURIComponent(s.geminiModel) +
