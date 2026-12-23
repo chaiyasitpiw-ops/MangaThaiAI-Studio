@@ -896,7 +896,9 @@ export function createReaderEditor({
           : (formatMissingPagesTh(info.missingPageNumbers, 6) || 'กำลังดำเนินการ...');
       } else if (info.isComplete) {
         statusVerdictText.textContent = '✅ แปลเสร็จครบทุกหน้าแล้ว!';
-        statusVerdictSub.textContent = `แปลครบ ${info.total}/${info.total} หน้า (100%)`;
+        const blankCount = info.items.filter(item => item.isEmptyChecked).length;
+        statusVerdictSub.textContent = `แปลครบ ${info.total}/${info.total} หน้า (100%)` +
+          (blankCount ? ` · รวมหน้าที่ไม่มีบทพูด ${blankCount} หน้า` : '');
       } else if (info.translatedCount > 0) {
         statusVerdictText.textContent = `⚠️ ยังแปลไม่ครบ (เสร็จ ${info.translatedCount}/${info.total} หน้า • ${info.pct}%)`;
         statusVerdictSub.textContent = `${formatMissingPagesTh(info.missingPageNumbers, 6)} — กดปุ่มด้านล่างเพื่อแปลเฉพาะหน้าที่เหลือ`;
@@ -971,7 +973,7 @@ export function createReaderEditor({
       const lbl = document.createElement('div');
       lbl.className = 'status-tile-lbl';
       if (item.status === 'translating') lbl.textContent = '⏳ กำลังแปล';
-      else if (candidate.reviewEmpty && !candidate.translationDraft) lbl.textContent = 'ไม่พบข้อความ';
+      else if (!item.translated && candidate.reviewEmpty && !candidate.translationDraft) lbl.textContent = 'ไม่พบข้อความ';
       else if (item.translated && state.pages[item.index].bubbles.some(b=>b.confidence<.72)) lbl.textContent='⚠ OCR ไม่ชัด';
       else if (item.status === 'done') lbl.textContent = item.isEmptyChecked ? '✅ ไม่มีบทพูด' : `✅ ${item.bubbleCount} บับเบิล`;
       else if (item.status === 'draft') lbl.textContent = `⚠️ เหลือ ${item.draftMissing} กล่อง`;
@@ -1033,7 +1035,7 @@ export function createReaderEditor({
         };
         tile.append(edit);
       }
-      if (candidate.reviewEmpty && !candidate.translationDraft && !candidate.bubbles?.length && !isBusy) {
+      if (!item.translated && candidate.reviewEmpty && !candidate.translationDraft && !candidate.bubbles?.length && !isBusy) {
         const verify = document.createElement('button');
         verify.className='status-tile-retry';
         verify.textContent='ยืนยันไม่มีบทพูด';
@@ -1959,6 +1961,7 @@ export function createReaderEditor({
   }
 
   function translatedLabel(page) {
+    if (!page.bubbles?.length) return '✅ ตรวจแล้ว (ไม่มีบทพูด)';
     if (page.engineUsed === 'gtx_fallback' || page.bubbles?.some(b=>b.fallback)) return '⚠️ แปลสำรอง · สำนวนอาจต่างจากที่เลือก';
     return '✅ แปลแล้ว (' + (page.bubbles?.length || 0) + ' บับเบิล)';
   }
@@ -2278,7 +2281,7 @@ export function createReaderEditor({
         const img = await ensurePageImage(next);
         return active() ? img : null;
       };
-      const detailedScan = Boolean(rescuingLegacyZero || page.reviewEmpty || state.pageErrors.has(page.id)
+      const detailedScan = Boolean(rescuingLegacyZero || page.engineUsed === 'verified_blank' || page.reviewEmpty || state.pageErrors.has(page.id)
         || page.translationDraft || queueTicket?.retryIds?.includes(page.id));
       if (detailedScan && !page.translationDraft) onProgress('กำลังสแกนข้อความแบบละเอียด...');
       const common = {
@@ -2304,7 +2307,9 @@ export function createReaderEditor({
       const result = await Promise.race([stalled, reuse ? restylePage(page,common,settings,useGemini)
         : translateWithReview({src, common, settings, useGemini, isCurrent})]);
       if (!isCurrent()) return false;
-      if (!result.bubbles?.length && !result.draft && !page.bubbles?.length && !page.translationDraft) {
+      const verifiedBlank = result.verifiedBlank === true && result.bubbles?.length === 0 && !result.draft
+        && !page.bubbles?.length && !page.translationDraft?.ready?.length && !page.translationDraft?.missing?.length;
+      if (!verifiedBlank && !result.bubbles?.length && !result.draft && !page.bubbles?.length && !page.translationDraft) {
         const pending={...page,translated:false,reviewEmpty:true};
         await savePage(pending);
         if (!isCurrent()) return false;
@@ -2313,7 +2318,7 @@ export function createReaderEditor({
         onLibraryChanged?.();
         throw Error('ไม่พบข้อความ กรุณาตรวจสอบในสถานะตอน');
       }
-      if (!result.bubbles?.length && !result.draft) throw Error('ไม่พบข้อความ คงคำแปลเดิมไว้');
+      if (!verifiedBlank && !result.bubbles?.length && !result.draft) throw Error('ไม่พบข้อความ คงคำแปลเดิมไว้');
       if (settings.learnEdits) for(const bubble of result.bubbles || []) {
         if (bubble.manual) continue;
         const learned=matchingCorrection(series, bubble, voices, common.tone);
@@ -2351,7 +2356,7 @@ export function createReaderEditor({
       const updated = { ...page, translatedStyle:requestedStyle, reviewEmpty:false, reviewUnavailable:Boolean(result.reviewUnavailable), updatedAt: Date.now(), bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
         ocrVersion: CURRENT_OCR_VERSION,
         width: result.width || page.width, height: result.height || page.height,
-        engineUsed: result.translationFallback ? 'gtx_fallback' : useGemini && !result.usedFallback ? 'gemini' : 'smart_auto' };
+        engineUsed: verifiedBlank ? 'verified_blank' : result.translationFallback ? 'gtx_fallback' : useGemini && !result.usedFallback ? 'gemini' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
       await rememberSpokenExamples(series.id, result.bubbles);
       if (!isCurrent()) return false;
@@ -3794,7 +3799,8 @@ export function createReaderEditor({
     if (state.editingBubbles.some(b=>b._overflow)) issues.push('ข้อความอาจล้นกรอบ');
     if (issues.length && !confirm(issues.join(' · ') + '\nบันทึกต่อหรือไม่?')) return;
     const oldBubbles = page.bubbles;
-    page.reviewEmpty = !state.editingBubbles.length;
+    const keepBlank = page.translated && !oldBubbles.length && !page.translationDraft && !state.editingBubbles.length;
+    page.reviewEmpty = !keepBlank && !state.editingBubbles.length;
     const draft = page.translationDraft;
     preservePreviousReadings(state.editingBubbles, page.bubbles || []);
     for (const b of state.editingBubbles) {
@@ -3807,7 +3813,7 @@ export function createReaderEditor({
       page.translationDraft = missing.length ? { ...draft, missing, ready: page.bubbles } : null;
     }
     page.updatedAt = Date.now();
-    page.translated = !page.translationDraft?.missing?.length && page.bubbles.length > 0 && page.bubbles.every(isValidTranslatedBubble);
+    page.translated = keepBlank || (!page.translationDraft?.missing?.length && page.bubbles.length > 0 && page.bubbles.every(isValidTranslatedBubble));
     if (page.translationDraft) page.translationDraft.ready = page.bubbles.filter(isValidTranslatedBubble);
     await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
     await rememberSpokenExamples(state.series.id, page.bubbles);

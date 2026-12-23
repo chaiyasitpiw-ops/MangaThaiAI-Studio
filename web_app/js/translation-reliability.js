@@ -11,10 +11,8 @@ export function createCloudPagePlan(requestPages, reply) {
   }
   return requestPages.map((page, index) => {
     const result = byIndex.get(index);
-    const valid = result?.ok === true && Array.isArray(result.bubbles)
-      && !result.missing?.length
-      && (result.bubbles.length > 0 || result.verifiedBlank === true)
-      && result.bubbles.every(isValidTranslatedBubble);
+    const valid = result?.ok === true && isCompleteImageTranslation(result)
+      && (result.bubbles.length || (!page.bubbles?.length && !page.translationDraft));
     return {
       page,
       bubbles: valid ? result.bubbles : null,
@@ -44,8 +42,9 @@ export function isValidTranslatedBubble(bubble) {
 
 // A successful OCR call can still be empty or contain only a partial draft.
 export function isCompleteImageTranslation(result) {
-  return Array.isArray(result?.bubbles) && result.bubbles.length > 0
-    && !result.draft && result.bubbles.every(isValidTranslatedBubble);
+  return Array.isArray(result?.bubbles) && !result.draft && !result.missing?.length
+    && (result.bubbles.length > 0 || result.verifiedBlank === true)
+    && result.bubbles.every(isValidTranslatedBubble);
 }
 
 export function retryAfterSeconds(value) {

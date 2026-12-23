@@ -363,8 +363,9 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed, prev
           }
           const { bubbles, watermarks, width, height, draft } = result;
           const translated = isCompleteImageTranslation(result);
-          const reviewEmpty = !bubbles?.length && !draft;
-          pages.put(pageRecord({ ...page, bubbles, watermarks, width, height, engineUsed,
+          const reviewEmpty = !translated && !bubbles?.length && !draft;
+          pages.put(pageRecord({ ...page, bubbles, watermarks, width, height,
+            engineUsed: translated && !bubbles.length ? 'verified_blank' : engineUsed,
             translated, reviewEmpty, reviewUnavailable:result.reviewUnavailable, translationDraft: draft, ocrVersion: CURRENT_OCR_VERSION }));
           if (translated) chapter.translatedCount = (chapter.translatedCount || 0) + 1;
           chapters.put(chapterRecord(chapter));

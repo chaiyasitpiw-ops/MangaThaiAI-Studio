@@ -9,6 +9,7 @@ import {
   retryableTranslationError,
   isValidTranslatedBubble,
   isCompleteImageTranslation,
+  createCloudPagePlan,
   getChapterTranslationStatus,
   getSeriesTranslationSummary,
   buildLibraryArchiveSnapshot,
@@ -61,7 +62,13 @@ import worker from '../cloudflare_worker/worker.js';
   recoverMissingRegions(retry,{bubbles:[{...lost,thai:'หยุด',confidence:.94}]});
   assert.equal(retry.draft,null);
   assert.deepEqual(retry.bubbles.map(b=>b.thai),['ไปเลย','หยุด','รอก่อน']);
+  const blankReply = {pages: [0,1,2].map(index => ({index, ok:true, verifiedBlank:true, bubbles:[]}))};
+  const blankPlan = createCloudPagePlan([{}, {bubbles:[extra]}, {translationDraft:{missing:[extra]}}], blankReply);
+  assert.deepEqual(blankPlan.map(p=>p.bubbles), [[],null,null]);
   assert.equal(isCompleteImageTranslation({bubbles: []}), false);
+  assert.equal(isCompleteImageTranslation({bubbles: [], verifiedBlank:true}), true);
+  assert.equal(isCompleteImageTranslation({bubbles: [], verifiedBlank:true, missing:[extra]}), false);
+  assert.equal(isCompleteImageTranslation({bubbles: [], verifiedBlank:true, draft:{missing:[extra]}}), false);
   assert.equal(isCompleteImageTranslation({bubbles: [extra, {...extra, thai:'Go!'}]}), false);
   assert.equal(isCompleteImageTranslation({bubbles: primary.bubbles}), true);
 }

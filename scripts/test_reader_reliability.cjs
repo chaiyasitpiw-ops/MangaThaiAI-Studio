@@ -426,7 +426,9 @@ async function main() {
         if(page===0 && attempt>1) window.resumedDraft=opts.resume?.missing[0].id==='pending';
         if(page===0 && attempt<3) return {bubbles:[bubble],draft:{version:'fixture',ready:[bubble],missing:[{id:'pending',original:'Hello'}]}};
         if(page>0 && page<=5 && attempt===1) throw Object.assign(new Error('HTTP 503'),{status:503});
-        if(window.emptyPage===page && !(window.rescue && opts.detailedScan && opts.force)) return {bubbles:[]};
+        if(window.emptyPage===page && !(window.rescue && opts.detailedScan && opts.force)) {
+          return {bubbles:[],noStoryText:window.noStoryText || opts.ocrEngine==='paddle'};
+        }
         if(window.unreadable===page) throw Object.assign(new Error('unreadable'),{code:'OCR_RETRYABLE'});
         return {bubbles:[bubble]};
       }
@@ -526,15 +528,25 @@ async function main() {
         await db.savePage({id,chapterId:id,index:0,imageBlob:pages[idx].imageBlob});
       }
       window.emptyPage=7;
-      window.done=false;
-      await createReaderEditor({showToast:m=>{if(m.includes('แปลครบทั้งหมด 1 หน้า')) window.done=true;}}).openChapter(series,chapter,{autoTranslateMissing:true,remaining:['after']});
+      window.noStoryText=true;
+      window.done=0;
+      window.reader=createReaderEditor({showToast:m=>{if(m.includes('แปลครบทั้งหมด 1 หน้า')) window.done++;}});
+      await window.reader.openChapter(series,chapter,{autoTranslateMissing:true,remaining:['after']});
     });
-    await fullPage.waitForFunction(()=>window.done);
+    await fullPage.waitForFunction(()=>window.done===2);
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[7,7,8]);
     assert.deepEqual(await fullPage.evaluate(async()=>{
       const db=await import('./js/db.js');
-      return [(await db.getPagesByChapter('empty'))[0].reviewEmpty, db.getChapterQueue('empty').remaining];
-    }),[true,[]]);
+      const chapter=await db.getChapter('empty');
+      await window.reader.openChapter(await db.getSeries('whole'),chapter);
+      const [page]=await db.getPagesByChapter('empty');
+      return [page.reviewEmpty,page.translated,chapter.translatedCount,db.getChapterQueue('empty')];
+    }),[false,true,1,null]);
+    await fullPage.locator('#readerProgressStrip').click();
+    assert.match(await fullPage.locator('#readerStatusVerdictSub').innerText(), /100%.*ไม่มีบทพูด 1 หน้า/);
+    assert.equal(await fullPage.locator('#btnStatusTranslateMissing').isVisible(),false);
+    await fullPage.locator('#btnStatusRecheckZero').click();
+    assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[7,7,8]);
     await fullPage.reload();
     await fullPage.evaluate(async()=>{
       const db=await import('./js/db.js');
@@ -551,8 +563,17 @@ async function main() {
     assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'paused');
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);
+    assert.deepEqual(await fullPage.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const chapter=await db.saveChapter({id:'illustration',seriesId:'whole',pageCount:1});
+      const imageUrl='assets/demo_page_1.jpg';
+      const page=await db.savePage({id:'art',chapterId:chapter.id,index:0,imageUrl,reviewEmpty:true});
+      for (let i=0;i<2;i++) await db.saveBrowserPage(page.id,imageUrl,{bubbles:[],verifiedBlank:true},'smart_auto');
+      const saved=await db.getPage(page.id);
+      return [saved.translated,saved.reviewEmpty,saved.engineUsed,(await db.getChapter(chapter.id)).translatedCount];
+    }),[true,false,'verified_blank',1]);
     console.log('PASS: detailed retry rescues an empty page, persistent OCR errors pause for manual review');
-    console.log('PASS: blank chapter stays pending while the next chapter completes');
+    console.log('PASS: a verified illustration stays complete after reopening and the next chapter completes');
     console.log('PASS: a pending retry survives three reloads and finishes only the remaining page without a tap');
     console.log('PASS: rapid pause and resume finishes without a spurious second-tab lock');
     console.log('PASS: one click recovers partial drafts and five transient failures; unreadable and empty pages do not block later pages');

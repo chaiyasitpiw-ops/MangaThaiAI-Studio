@@ -104,6 +104,7 @@ def translate_regions(regions, history):
 def ocr_image(img, sparse=False):
     W, H = img.size
     out, step = [], 1600
+    uncertain = False
     y = 0
     while y < H:
         h = min(step, H - y)
@@ -111,7 +112,10 @@ def ocr_image(img, sparse=False):
         d = pytesseract.image_to_data(crop, lang=tess, config='--psm 11' if sparse else '', timeout=90, output_type=pytesseract.Output.DICT)
         groups = {}
         for i, txt in enumerate(d['text']):
-            if not txt.strip() or float(d['conf'][i]) < 50: continue
+            if not txt.strip(): continue
+            if float(d['conf'][i]) < 50:
+                uncertain |= any(ch.isalnum() for ch in txt)
+                continue
             k = (d['block_num'][i], d['par_num'][i])
             g = groups.setdefault(k, {'w': [], 'x0': 10**9, 'y0': 10**9, 'x1': 0, 'y1': 0})
             g['w'].append(txt)
@@ -119,12 +123,14 @@ def ocr_image(img, sparse=False):
             g['x1'] = max(g['x1'], d['left'][i] + d['width'][i]); g['y1'] = max(g['y1'], d['top'][i] + d['height'][i])
         for g in groups.values():
             text = fix(' '.join(g['w']))
-            if not good(text): continue
+            if not good(text):
+                uncertain |= any(ch.isalnum() for ch in text)
+                continue
             pad = 8
             out.append({'text': text, 'x0': max(0, g['x0'] - pad), 'x1': min(W, g['x1'] + pad),
                         'y0': y + max(0, g['y0'] - pad), 'y1': y + min(h, g['y1'] + pad)})
         y += step
-    return out
+    return out, uncertain
 
 os.makedirs('results', exist_ok=True)
 output = f'results/{job}.json'
@@ -154,7 +160,14 @@ def translate_page(idx, previous=None):
             W, H = img.size
             if min(W, H) >= 64 and all(lo == hi for lo, hi in img.getextrema()):
                 return {'index': idx, 'ok': True, 'verifiedBlank': True, 'bubbles': [], 'missing': [], 'watermarks': []}
-            for i, b in enumerate(ocr_image(img, sparse=previous is not None)):
+            scan, uncertain = ocr_image(img, sparse=previous is not None)
+            # Check the same image in sparse mode before accepting an illustration or a stamp-only page.
+            verified_blank = False
+            if previous is None and min(W, H) >= 64 and not uncertain and all(is_site_stamp(b['text']) for b in scan):
+                second, uncertain = ocr_image(img, sparse=True)
+                verified_blank = not uncertain and all(is_site_stamp(b['text']) for b in second)
+                scan = second or scan
+            for i, b in enumerate(scan):
                 box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
                        'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
                 if is_site_stamp(b['text']):
@@ -162,6 +175,9 @@ def translate_page(idx, previous=None):
                     continue
                 regions.append({'id': f'gh_{idx}_{i}', **box, 'original': b['text'],
                                 'shape': 'rounded', 'bgColor': 'auto', 'textColor': '#111111'})
+            if verified_blank:
+                return {'index': idx, 'ok': True, 'verifiedBlank': True,
+                        'bubbles': [], 'missing': [], 'watermarks': watermarks}
         history = [b['original'][:65] + ' → ' + b['thai'][:70]
                    for p in pages[max(0, idx-3):idx] for b in p['bubbles']]
         history.extend(b['original'][:65] + ' → ' + b['thai'][:70] for b in bubbles)

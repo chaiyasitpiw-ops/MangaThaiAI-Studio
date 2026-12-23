@@ -149,7 +149,7 @@ async function callGeminiVision(base64Jpeg, apiKey, model, promptText, portraits
       bgColor: b.bgColor || 'auto',
       textColor: b.textColor || 'auto'
     }));
-  return { bubbles, watermarks, missing };
+  return { bubbles, watermarks, missing, noStoryText: parsed.noReadableText === true && !bubbles.length && !missing.length };
 }
 
 function clamp(v, min, max) {
@@ -284,7 +284,7 @@ export async function translatePageWithGemini(srcOrBlob, options) {
   }
 
   const missing = unknown.filter(region => !allBubbles.some(b => iou(b, region) > 0.45));
-  return { bubbles: allBubbles, watermarks: allMarks, draft: missing.length ? { version:'gemini-regions-v1',profile, ready: allBubbles, missing, watermarks:allMarks } : null, width: imgW, height: imgH };
+  return { bubbles: allBubbles, watermarks: allMarks, noStoryText: !allBubbles.length && !unknown.length, draft: missing.length ? { version:'gemini-regions-v1',profile, ready: allBubbles, missing, watermarks:allMarks } : null, width: imgW, height: imgH };
 }
 
 /**

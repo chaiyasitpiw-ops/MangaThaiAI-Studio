@@ -1284,10 +1284,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     const cachedOcr = await getOcrCache(imageHashKey);
     const cachedRegions = Array.isArray(cachedOcr) ? cachedOcr : cachedOcr?.regions;
     const cachedWatermarks = Array.isArray(cachedOcr?.watermarks) ? cachedOcr.watermarks : [];
-    if (Array.isArray(cachedRegions) && (cachedRegions.length || cachedWatermarks.length)) {
-      if (!cachedRegions.length) {
-        return { bubbles: [], watermarks: cachedWatermarks, width: imgW, height: imgH };
-      }
+    // Old watermark-only entries do not tell us if story text was unreadable.
+    if (Array.isArray(cachedRegions) && cachedRegions.length) {
       return finishThaiBubbles(
         cachedRegions.map((r, i) => ({ ...r, id: r.id || `px_${i}`, thai: '' })),
         [],
@@ -1297,8 +1295,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   }
 
   // Primary Engine: On-Device Neural OCR (PaddleOCR ONNX, zero Cloudflare vision quota!)
-  let paddleFailed = Boolean(options.allowFallbackOcr && ocrEngine !== 'tesseract');
-  if (ocrEngine !== 'tesseract' && !paddleFailed) {
+  let paddleFailed = false;
+  if (ocrEngine !== 'tesseract' && !options.allowFallbackOcr) {
     try {
       if (reuse) onProgress?.('กำลังอ่านข้อความที่เตรียมไว้...');
       const scanned = reuse && await ahead.work.catch(() => null);
@@ -1312,7 +1310,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         setOcrCache(imageHashKey, { regions, watermarks }).catch(() => {});
       }
       if (!regions.length) {
-        return { bubbles: [], watermarks, width: imgW, height: imgH };
+        return { bubbles: [], watermarks, width: imgW, height: imgH,
+          noStoryText: paddleRes?.regions?.length === 0 };
       }
       return finishThaiBubbles(
         regions.map((r) => ({ ...r, thai: '' })),
@@ -1452,6 +1451,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
   const watermarks = [];
   const hits = new Array(detectedRegions.length);
+  let uncertainText = false;
 
   try {
     const worker = await getWorker(tessLang, onProgress);
@@ -1478,8 +1478,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     for (let i = 0; i < slices.length; i++) {
       const {data} = await worker.recognize(sliceCanvases[i],
         options.detailedScan ? { tessedit_pageseg_mode: '11' } : {});
+      if (!Array.isArray(data.lines) || (!data.lines.length && data.text?.trim())) uncertainText = true;
       for (const line of data.lines || []) {
-        if (!line.bbox || line.confidence < 55) continue;
+        if (!line.bbox || line.confidence < 55) {
+          if (/[\p{L}\p{N}]/u.test(line.text || '')) uncertainText = true;
+          continue;
+        }
         const {x0, x1, y0, y1} = line.bbox;
         const fullY0 = y0 + slices[i].y;
         const fullY1 = y1 + slices[i].y;
@@ -1492,6 +1496,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
         if (hits.some(hit => hit && cx >= hit.reg.x0 && cx <= hit.reg.x1 &&
             cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
         const text = cleanAndValidateOcrText(line.text);
+        if (!text && !isEmptyOcrText(line.text)) uncertainText = true;
         if (text) hits.push({reg: {x0, x1, fullY0, fullY1, shape: 'transparent'}, confidence: line.confidence / 100, text, thai: ''});
       }
     }
@@ -1504,7 +1509,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     if (!watermarks.length && (paddleFailed || detectedRegions.length)) {
       throw Object.assign(new Error('ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
     }
-    return { bubbles: [], watermarks, width: imgW, height: imgH };
+    return { bubbles: [], watermarks, width: imgW, height: imgH,
+      noStoryText: !paddleFailed && !detectedRegions.length && !uncertainText };
   }
 
   const localized = ocrHits.map(({ reg, text, thai, confidence }, i) => ({
@@ -1520,7 +1526,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     bgColor: reg.bgColor,
     textColor: reg.textColor
   }));
-  if (!paddleFailed && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks }).catch(() => {});
+  if (ocrEngine === 'tesseract' && imageHashKey && localized.length) setOcrCache(imageHashKey, { regions: localized, watermarks }).catch(() => {});
   return finishThaiBubbles(localized, [], { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress });
 }
 

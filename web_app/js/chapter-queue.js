@@ -92,8 +92,13 @@ export async function translateWithReview({ src, common, settings, useGemini, is
     try {
       const second = await translatePageOffline(src, { ...common, allowFallbackOcr: false, onCheckpoint: empty ? common.onCheckpoint : undefined, ocrEngine, force: true, resume: null });
       if (empty) {
-        result = second;
-        result.usedFallback = true;
+        // Two successful full-page reads must agree. Never infer a blank from a failed scan or draft.
+        const verifiedBlank = result.noStoryText === true && second.noStoryText === true
+          && Array.isArray(result.bubbles) && second.bubbles?.length === 0 && !second.draft
+          && !common.resume?.missing?.length && !common.resume?.ready?.length
+          && !result.missing?.length && !second.missing?.length;
+        const watermarks = verifiedBlank && !second.watermarks?.length ? result.watermarks : second.watermarks;
+        result = { ...second, watermarks, usedFallback: true, verifiedBlank };
       } else {
         mergeOcrReview(result, second, mode === 'quality' ? .85 : .72);
       }

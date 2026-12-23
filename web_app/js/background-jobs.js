@@ -151,7 +151,7 @@ async function mergeResult(ticket,result) {
           if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
         }
         const draft = missing.length ? {version:'github_cloud',ready:bubbles,missing,watermarks:partial?.watermarks || entry.watermarks || []} : null;
-        Object.assign(p,{translated:!draft,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',translatedStyle:ticket.profile || '',updatedAt:Date.now()});
+        Object.assign(p,{translated:!draft,reviewEmpty:false,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',translatedStyle:ticket.profile || '',updatedAt:Date.now()});
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);

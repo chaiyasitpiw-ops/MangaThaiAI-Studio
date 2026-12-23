@@ -2053,7 +2053,7 @@ export function createBrowserTabs({
       await Promise.all([translateDomTexts(), translateAllImages()]);
       if (isStale()) return;
 
-      if (tab.inPagePending.size || tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0) {
+      if (tab.inPagePending.size || tab.inPageDoneImages > 0 || tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0) {
         tab.inPageState = tab.inPagePending.size ? 'stopped' : 'done';
         if (!tab.inPagePending.size) tab.inPageRetry = null;
         tab.inPageAbort = null;
