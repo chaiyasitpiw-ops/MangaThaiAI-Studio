@@ -34,7 +34,6 @@
         </div>
       </div>
       <div class="top-actions"><button type="button" id="leavePrivate" class="quiet-action">กลับหน้าทั่วไป</button>
-        <button id="quotaChip" class="engine-chip" title="โควตา AI วันนี้ (แตะเพื่อดูรายละเอียด)">โควตา AI</button>
         <button id="engineStatusChip" aria-label="ตั้งค่าการแปล" class="engine-chip" title="ตั้งค่าการแปล">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12m5 0h1M3 17h1m5 0h12M15 5h5v4h-5zM4 15h5v4H4z"/></svg>
           <span id="engineStatusLabel">ตั้งค่าการแปล</span>
@@ -351,16 +350,12 @@
           <button id="changePin" class="mini-btn">บันทึก PIN</button>
         </details></div>
       </details>
-      <details class="panel" id="costPanel"><summary>งบ Gemini · สถิติและการทำงานอัตโนมัติ</summary>
+      <details class="panel" id="costPanel"><summary>สถิติและการทำงานอัตโนมัติ</summary>
         <div class="care">
           <p id="usageStats"></p>
-          <p>ประมาณจากราคาต่อคำขอที่กรอกเอง รวมการลองซ้ำ ใช้เฉพาะ Gemini บนเครื่องนี้ รีเซ็ตตาม UTC ยอดจริงขึ้นกับผู้ให้บริการ ใส่ 0 เพื่อไม่จำกัดงบ</p>
-          <label>บาทต่อคำขอ<input class="text-input" id="requestPrice" type="number" min="0" step="0.001"></label>
-          <label>งบต่อวัน (บาท)<input class="text-input" id="dailyLimit" type="number" min="0" step="0.01"></label>
-          <label>งบต่อเดือน (บาท)<input class="text-input" id="monthlyLimit" type="number" min="0" step="0.01"></label>
-          <label><input id="smartModel" type="checkbox"> ใช้ Flash Lite อ่านหน้า แล้วใช้โมเดลที่เลือกตรวจจุดเสี่ยง</label>
-          <label><input id="autoFallback" type="checkbox"> ใช้ Hanru Auto เมื่อ Gemini ไม่ตอบหรือเต็มโควตา (ส่งข้อความไป Worker หรือ Google Translate)</label>
-          <label><input id="autoSummary" type="checkbox"> ส่งบทพูดและบริบทให้ Gemini สรุปอัตโนมัติเมื่อแปลทั้งตอนเสร็จ (ชั้นทั่วไป)</label>
+          <label><input id="autoSummary" type="checkbox"> สรุปบทพูดบนเครื่องเมื่อแปลเสร็จ (ชั้นทั่วไป)</label>
+          <label><input id="wifiOnly" type="checkbox"> ดาวน์โหลดล่วงหน้าเฉพาะ Wi-Fi (หยุดเมื่อระบุเครือข่ายไม่ได้)</label>
+          <label><input id="newAlerts" type="checkbox"> แจ้งเตือนตอนใหม่เมื่อตรวจเรื่องโปรดในแอป</label>
           <label><input id="pasteStart" type="checkbox"> วางลิงก์ตอนที่หน้าหลักแล้วเริ่มแปลทันทีด้วยตัวแปลที่เลือก</label>
           <label><input id="autoDownload"  type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
           <button id="saveAutomation" class="btn btn-secondary btn-sm">บันทึกการทำงานอัตโนมัติ</button>
@@ -475,25 +470,24 @@
         </div>
       </div>
 
+      <div class="panel studio-tools" id="backgroundSettings">
+        <strong>แปลต่อเมื่อปิดแอป · ฟรี</strong>
+        <p>สำหรับตอนจากลิงก์เว็บเท่านั้น รอข้อความ “ปิดแอปได้” ก่อนออก หากต้องการแจ้งเตือนให้เปิดสิทธิ์ด้านล่าง บน iPhone ให้เปิดจากหน้าจอโฮม</p>
+        <label><input type="checkbox" id="autoBackground"> ใช้การแปลเบื้องหลังเมื่อกดแปลทั้งตอนในชั้นนี้</label><br>
+        <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
+        <p>ส่งลิงก์ภาพไป GitHub Actions และข้อความไป Google Translate ผลแปลจะอยู่ในสาขา results สาธารณะ ห้ามส่งข้อมูลส่วนตัวหรือลิงก์ลับ</p>
+        <label for="setGhToken" class="field-label">GitHub Token สำหรับ <span id="backgroundRepo"></span> (สิทธิ์ Actions write และ Contents read)</label>
+        <input id="setGhToken" autocomplete="off" type="password" class="text-input" placeholder="github_pat_...">
+      </div>
+
       <details class="panel advanced-settings">
-        <summary class="advanced-settings-summary">⚙️ ตั้งค่าขั้นสูง (Gemini AI / OCR / คลาวด์ / Worker / บุ๊กมาร์ก Safari)</summary>
+        <summary class="advanced-settings-summary">⚙️ ตั้งค่าขั้นสูง (OCR / Worker / บุ๊กมาร์ก Safari)</summary>
         <div class="advanced-settings-body">
           <div class="studio-tools">
             <label><input type="checkbox" id="economy"> ประหยัดแบตเตอรี่และอินเทอร์เน็ต</label>
             <p>จำกัดการโหลดและแปลล่วงหน้า เหลือครั้งละหน้าเดียว</p>
-            <label><input type="checkbox" id="learnEdits"> จำคำแก้แยกตามเรื่องและคู่สนทนา ส่งตัวอย่างให้ AI เมื่อแปลครั้งถัดไป</label>
+            <label><input type="checkbox" id="learnEdits"> จำคำแก้แยกตามเรื่องและคู่สนทนา</label>
           </div>
-          <div class="setting-row">
-            <div class="setting-info">
-              <strong>โหมดแปลภาษา</strong>
-              <span>อ่านภาพที่เก็บไว้ออฟไลน์ได้ การแปลใหม่ต้องใช้อินเทอร์เน็ต Hanru Auto ส่งข้อความไปแปล ส่วน Gemini ส่งภาพ</span>
-            </div>
-            <div class="segmented" id="engineSegmented">
-              <button data-engine="offline" class="active">⚡ Hanru Auto</button>
-              <button data-engine="gemini">✨ Gemini AI</button>
-            </div>
-          </div>
-
           <div class="setting-row">
             <div class="setting-info">
               <strong>ตัวอ่านข้อความบนเครื่อง (OCR)</strong>
@@ -505,36 +499,8 @@
             </div>
           </div>
 
-          <div id="geminiConfigBox" style="padding-top:12px; display:none;">
-            <label for="setGeminiKey" class="field-label">Gemini API Key (เก็บไว้เฉพาะในมือถือคุณ ไม่ส่งไปเซิร์ฟเวอร์อื่น)</label>
-            <div class="input-row">
-              <input id="setGeminiKey" type="password" class="text-input" placeholder="วางคีย์ AIza... ที่นี่">
-              <button id="btnTestGemini" class="btn btn-secondary btn-sm">ทดสอบ</button>
-            </div>
-
-            <div style="margin-top:10px;">
-              <label for="setGeminiModel" class="field-label">โมเดล Gemini</label>
-              <select id="setGeminiModel" class="select-input">
-                <option value="gemini-2.5-flash">gemini-2.5-flash (แนะนำ — เร็วและแม่นที่สุด)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash (ประหยัดโควต้าเร็วมาก)</option>
-              </select>
-            </div>
-
-            <div class="help-box">
-              ขอคีย์ฟรีใน 30 วินาที: เข้า <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> → กด <b>Create API Key</b> → คัดลอกมาวางด้านบน
-            </div>
-          </div>
-
           <div style="margin-top:14px;">
-            <label><input type="checkbox" id="autoBackground"> ใช้การแปลเบื้องหลังเมื่อกดแปลทั้งตอนในชั้นนี้</label><br>
-            <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
-            <p>งานเบื้องหลังส่งลิงก์ภาพไปยัง GitHub Actions และบันทึกผลแปลในสาขา results ของโปรเจกต์สาธารณะ บน iPhone ให้เปิด Hanru จากหน้าจอโฮมเพื่อรับการแจ้งเตือน</p>
-            <label for="setGhToken" class="field-label">GitHub Token สำหรับแปลเบื้องหลัง (สิทธิ์ Actions write และ Contents read)</label>
-            <input id="setGhToken" type="password" class="text-input" placeholder="github_pat_...">
-          </div>
-
-          <div style="margin-top:14px;">
-            <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ฟรี 100,000 ครั้ง/วัน)</label>
+            <label for="setWorkerUrl" class="field-label">Cloudflare Worker URL (ใช้แผน Free เท่านั้น)</label>
             <input id="setWorkerUrl" type="url" class="text-input" placeholder="https://mangathai-worker.yourname.workers.dev">
             <div id="workerHealthStatus" class="health-status-pill">⏳ กำลังตรวจสอบ Edge Worker v8.0.0...</div>
           </div>
@@ -597,7 +563,7 @@
         <summary>ตั้งค่าเรื่องและความจำตัวละคร</summary>
         <label><input type="checkbox" id="favorite"> ★ เพิ่มในเรื่องโปรด</label>
         <input class="text-input" placeholder="หมวดหมู่ เช่น แฟนตาซี" id="category" maxlength="50">
-        <label>ตัวละครและเนื้อเรื่องที่ส่งให้ AI ทุกตอน
+        <label>บันทึกตัวละครและเนื้อเรื่อง
           <textarea id="memory" class="text-input" rows="4" maxlength="1600" placeholder="เช่น จินอู ชาย 21 ปี พูดสั้น แทนตัวว่าผมกับแม่ เรียกจินอาว่าน้อง"></textarea>
         </label>
         <div class="studio-row">
@@ -664,8 +630,8 @@
             <div class="ease-pair"><button id="easeBackChapter">ตอนก่อนหน้า</button><button id="easeNextChapter">ตอนถัดไป</button></div>
           </details>
           <details><summary>คุณภาพและความจำคำแปล</summary>
-            <label><input type="checkbox" data-pref="scene"> วิเคราะห์ฉากและตรวจข้อความตกหล่น</label>
-            <p>เพิ่มการตรวจ OCR อีกครั้ง เมื่อเลือก Gemini จะส่งภาพให้วิเคราะห์ก่อนแปลและใช้รูปอ้างอิงที่ตั้งไว้ ควรยืนยันผู้พูดในแท็บสองภาษา</p>
+            <label><input type="checkbox" data-pref="scene"> ตรวจข้อความตกหล่น</label>
+            <p>เพิ่มการตรวจ OCR อีกครั้ง ควรยืนยันผู้พูดในแท็บสองภาษา</p>
             <label><input type="checkbox" data-pref="restoreArt"> เกลี่ยพื้นหลังเฉพาะรอยตัวอักษรในกรอบ</label>
             <label><input type="checkbox" data-pref="autoGenre"> เลือกแนวอัตโนมัติจากชื่อและลิงก์เมื่อเพิ่มเรื่องใหม่</label>
             <div id="personalStyle">
@@ -730,7 +696,6 @@
               <strong id="readerMoreTitle"></strong>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
               <button id="btnBackgroundJob" type="button">แปลเบื้องหลัง</button>
-              <button id="btnReaderCloud" type="button" hidden>แปลบนคลาวด์ฟรี</button>
               <button id="btnReaderAddressToggle" type="button" aria-controls="readerAddressStrip">ซ่อนแถบที่อยู่เว็บ</button>
               <button id="btnReaderAutoHide" type="button" role="switch" aria-checked="false">
                 ซ่อนแถบอัตโนมัติ
@@ -966,7 +931,6 @@
         <div class="status-sheet-actions">
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
-          <button id="btnStatusRetryFallback" class="btn btn-secondary btn-sm" type="button" hidden>✨ แปลหน้าสำรองด้วย AI</button>
           <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>
           <button id="btnStatusNextMissing" class="btn btn-secondary btn-sm" type="button" hidden>ไปหน้าที่แปลไม่สำเร็จ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง</button>
@@ -979,7 +943,7 @@
             <p>ระบบจะใช้สรุปที่บันทึกไว้สูงสุด 3–5 ตอนก่อนหน้าและบันทึกเรื่องอัตโนมัติเป็นบริบทแปลตอนถัดไป</p>
             <textarea class="text-input" id="storySummary" aria-label="สรุปตอน" maxlength="800" rows="4"></textarea>
             <p id="storyReport" role="status"></p>
-            <div class="studio-row"><button id="makeSummary" class="mini-btn">ตรวจทั้งตอนด้วย Gemini</button>
+            <div class="studio-row"><button id="makeSummary" class="mini-btn">ตรวจคำซ้ำและสรุปบนเครื่อง</button>
             <button id="saveSummary" class="mini-btn">บันทึกสรุป</button></div>
           </div>
         </details>
@@ -1038,7 +1002,6 @@
                   <select id="modalEngineSelect" class="mx-sub-select" aria-label="เอนจินการแปล">
                     <option value="paddle">Hanru Neural ONNX + Context</option>
                     <option value="tesseract">Classic Local Tesseract</option>
-                    <option value="gemini">Gemini AI Pro (ต้องใส่คีย์)</option>
                   </select>
                 </div>
                 <span class="mx-chev">›</span>
@@ -1285,7 +1248,6 @@
     <div class="editor-toolbar">
       <button id="undoEdit" class="mini-btn">↶ ย้อนกลับ</button>
       <button id="redoEdit" class="mini-btn">↷ ทำซ้ำ</button>
-      <button id="reviewAI" class="mini-btn">ตรวจคำแปลด้วย Gemini</button>
       <button id="btnEdAddBubble" class="mini-btn">+ เพิ่มบับเบิล</button>
       <button id="btnEdRegionScan" class="mini-btn">🎯 ลากกรอบแปลเฉพาะจุด</button>
       <button id="btnEdRetranslatePage" class="mini-btn">⚡ แปลหน้านี้ใหม่</button>

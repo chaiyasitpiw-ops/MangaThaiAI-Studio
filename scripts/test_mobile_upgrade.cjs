@@ -24,16 +24,15 @@ async function main() {
       console.error('Service worker:', new URL(req.url, 'http://localhost').searchParams.get('message'));
       return res.writeHead(204).end();
     }
-    if (pathname.startsWith('/api/test-gemini/')) {
+    if (pathname === '/api/translate') {
       if (issue === 'quota') {
         retryAt = Date.now() + 2000;
-        issue = 'key';
+        issue = 'retry';
         return res.writeHead(429, {'Retry-After': '2'}).end(JSON.stringify({error:{message:'Quota'}}));
       }
-      if (issue === 'key') {
+      if (issue === 'retry') {
         assert.ok(Date.now() >= retryAt - 50, 'Retried before server deadline');
         issue = '';
-        return res.writeHead(400).end(JSON.stringify({error:{message:'API key not valid',details:[{reason:'API_KEY_INVALID'}]}}));
       }
       if (successes === 8 && issue !== 'restored') {
         disconnected = true;
@@ -42,7 +41,7 @@ async function main() {
       }
       successes++;
       const bubble = {xmin:30,ymin:30,xmax:200,ymax:150,thai:'แปลหน้า '+successes};
-      const translated = {candidates:[{content:{parts:[{text:JSON.stringify({bubbles:[bubble]})}]}}]};
+      const translated = {bubbles:[bubble]};
       return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(translated));
     }
     if (pathname === '/upgrade-check.html') return res.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html><title>Upgrade</title>');
@@ -50,6 +49,11 @@ async function main() {
     if (file.startsWith('fixture/')) file = 'assets/demo_page_1.jpg';
     try {
       let body = await readFile(path.join(root, file));
+      if (file === 'js/translator-offline.js' && root === path.resolve('web_app')) {
+        // Keep queue and cache behavior real, substituting a deterministic OCR/translation service.
+        body = Buffer.from(body.toString().replace('export function translatePageOffline(',
+          "export async function translatePageOffline(){return fetchJsonWithTimeout('/api/translate')} function unusedPage("));
+      }
       if (file === 'sw.js') {
         // Worker installation errors otherwise surface only as a redundant worker.
         const report = `const waitUntil = ExtendableEvent.prototype.waitUntil;
@@ -77,18 +81,6 @@ async function main() {
     isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 }
   });
   try {
-    // WebKit's service worker may bypass Playwright request interception.
-    // Redirect only the provider address in the test page to our HTTP fixture.
-    await ctx.addInitScript(() => {
-      const fetchFromBrowser = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input, location.href);
-        if (url.origin === 'https://generativelanguage.googleapis.com') {
-          return fetchFromBrowser('/api/test-gemini' + url.pathname + url.search, init);
-        }
-        return fetchFromBrowser(input, init);
-      };
-    });
     // Keep browser HTTP and service-worker caches enabled throughout the test.
     let page = await ctx.newPage();
     await page.goto(origin);
@@ -156,13 +148,8 @@ async function main() {
     assert.doesNotMatch(await page.locator('#offlineImageStatus').innerText(),/ฉบับแปลออฟไลน์ได้/);
     await page.locator('#btnCloseReaderStatusSheet').click();
     await page.locator('#btnReaderTranslateAll').click();
-    await page.waitForFunction(() => document.querySelector('#btnReaderTranslateAll').textContent.includes('API Key'));
-    await page.locator('#btnReaderTranslateAll').click();
-    await page.locator('#setGeminiKey').fill('replacement-test-key');
-    await page.locator('#setGeminiKey').dispatchEvent('change');
-    await page.locator('[data-tab="home"]').click();
-    await page.locator('#btnHeroResume').click();
-    await page.locator('#btnReaderTranslateAll').click();
+    assert.equal(await page.locator('#setGeminiKey').count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('mangathai_x_settings_v2').includes('test-key')),false);
     try {
       await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
     } catch (err) {
@@ -212,7 +199,7 @@ async function main() {
         return notifications.some(n=>n.title==='Hanru แปลเสร็จแล้ว' && n.data.chapter==='queue');
       });
     }
-    console.log('PASS upgrade, library, glossary, position, 429 deadline, key settings, 8+12 queue recovery, offline images and translations');
+    console.log('PASS upgrade, library, glossary, position, 429 deadline, free settings migration, 8+12 queue recovery, offline images and translations');
   } finally { await ctx.close(); server.close(); }
 }
 main().catch(err=>{console.error(err);process.exit(1);});

@@ -574,7 +574,8 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
   assert.equal(health.version, '8.6.0');
-  assert.equal(Array.isArray(health.models) && health.models.length >= 4, true);
+  assert.deepEqual(health.models, []);
+  assert.equal(health.aiQuotaAvailable, false);
 
   const rawLines = [
     { x0: 480, y0: 40, x1: 590, y1: 70, text: 'TOON' },

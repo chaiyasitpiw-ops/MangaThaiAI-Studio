@@ -22,6 +22,7 @@ async function main() {
         jobInputs.push(route.request().postDataJSON().inputs);
         return route.fulfill({ status: 204, headers });
       }
+      if (!route.request().url().includes('/contents/')) return route.fulfill({headers,json:{visibility:'public'}});
       const id = new URL(route.request().url()).pathname.match(/results\/(.+)\.json$/)[1];
       return new Promise(resolve => {
         pendingReplies.set(id, async pages => {
@@ -82,7 +83,10 @@ async function main() {
     assert.equal(await page.evaluate(() => window.db.getSettings().autoHideReaderBars), false);
     const translateOnCloud = async () => {
       await more.click();
-      await page.getByRole('button', { name: 'แปลบนคลาวด์ฟรี', exact: true }).click();
+      page.once('dialog', dialog=>dialog.accept());
+      await page.locator('#btnBackgroundJob').click();
+      await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent.includes('ปิดแอปได้'));
+      await page.evaluate(async()=>{ (await import('./js/background-jobs.js')).collectBackground(); });
       assert.equal(await page.locator('#readerMore').evaluate(menu => menu.open), false);
     };
     const bubble = { id: 'b', xmin: 50, ymin: 50, xmax: 250, ymax: 200, thai: 'เจอกันพรุ่งนี้' };
@@ -98,16 +102,17 @@ async function main() {
     await translateOnCloud();
     const old = await waitForRequest(0);
     await page.evaluate(() => window.openFixtureChapter('B'));
-    await pendingReplies.get(old)([{ index: 0, ok: true, bubbles: [bubble] }]);
+    await pendingReplies.get(old)([{index:0,ok:false}]);
+    await page.waitForFunction(()=>!localStorage.getItem('hanru.background.A'));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('B')).map(p => p.translated)), [false, false]);
-    assert.deepEqual(await page.evaluate(() => window.toasts), []);
+    assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p=>p.translated)), [false,false,false]);
     await page.evaluate(() => window.openFixtureChapter('A'));
 
     await translateOnCloud();
     const partial = await waitForRequest(1);
     const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
     await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
-    await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลได้ 1/3')));
+    await page.waitForFunction(() => document.getElementById('readerSubtitle').textContent.includes('1/3'));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, false, false]);
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);
@@ -123,7 +128,7 @@ async function main() {
     const retry = await waitForRequest(2);
     assert.deepEqual(JSON.parse(jobInputs[2].images).map(url => url.split('?')[1]), ['A1', 'A2']);
     await pendingReplies.get(retry)([{ index: 0, ok: true, bubbles: [bubble] }, { index: 1, ok: true, bubbles: [bubble] }]);
-    await page.waitForFunction(() => window.toasts.some(m => m.includes('แปลครบ 3 หน้า')));
+    await page.waitForFunction(() => document.getElementById('readerSubtitle').textContent.includes('3/3') && !localStorage.getItem('hanru.background.A'));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, true, true]);
     await page.locator('#readerProgressStrip').click();
     assert.equal(await page.locator('#btnStatusNextMissing').isVisible(), false);
@@ -351,7 +356,7 @@ async function main() {
     await importPage.locator('.status-tile-retry').first().click();
     await importPage.waitForFunction(() => document.querySelector('.status-tile-retry')?.textContent === 'แปลหน้านี้ใหม่');
     const vision = await importPage.evaluate(async () => {
-      const { translatePageWithGemini } = await import('./js/translator-gemini.js');
+      const { createCloudPagePlan } = await import('./js/translation-reliability.js');
       const { eraseWatermarksOnCanvas } = await import('./js/canvas-renderer.js');
       const { polishThaiDialogue } = await import('./js/slang.js');
       const canvas = document.createElement('canvas');
@@ -363,48 +368,26 @@ async function main() {
       ctx.fillStyle = 'black';
       ctx.fillRect(36, 44, 48, 12);
       ctx.fillRect(36, 85, 48, 12);
-      const image = await new Promise(resolve => canvas.toBlob(resolve));
       const watermark = { xmin: 100, ymin: 100, xmax: 300, ymax: 150 };
       const caption = { xmin: 100, ymin: 200, xmax: 300, ymax: 250, shape: 'transparent',
         original: 'That night', thai: 'คืนนั้น' };
-      const complete = JSON.stringify({ bubbles: [caption], watermarks: [watermark] });
-      const replies = [
-        ['STOP', complete], ['MAX_TOKENS', complete], ['STOP', '{'],
-        ['STOP', '{"bubbles":[]}'], ['STOP', '{"bubbles":[],"noReadableText":true}'],
-        ['STOP', JSON.stringify({bubbles:[caption], unreadableText:true, unreadableRegions:[{...watermark, original:'Wai'}]})]
-      ];
-      const realFetch = window.fetch;
-      window.fetch = (url, options) => {
-        if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url, options);
-        const [finishReason, text] = replies.shift();
-        return Promise.resolve(Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] }));
-      };
-      try {
-        const translate = () => translatePageWithGemini(image, { apiKey: 'fixture' });
-        const result = await translate();
-        const erased = eraseWatermarksOnCanvas(ctx, result.watermarks, canvas.width, canvas.height);
-        const errors = [];
-        for (let i = 0; i < 3; i++) {
-          try { await translate(); } catch (error) { errors.push(error.code); }
-        }
-        const blank = (await translate()).bubbles.length;
-        const partial = (await translate()).draft;
-        return { shape: result.bubbles[0].shape, thai: result.bubbles[0].thai, erased,
-          stampPixel: ctx.getImageData(60, 50, 1, 1).data[0],
-          captionPixel: ctx.getImageData(60, 90, 1, 1).data[0], errors,
-          blank, uncertain: partial.missing[0].original, ready: partial.ready.length,
-          polite: polishThaiDialogue('ขอบคุณมากครับ', 'natural', false) };
-      } finally { window.fetch = realFetch; }
+      const [result,invalid,blank] = createCloudPagePlan([{}, {}, {}], {pages:[
+        {index:0,ok:true,bubbles:[caption],watermarks:[watermark]},
+        {index:1,ok:true,bubbles:[]},
+        {index:2,ok:true,bubbles:[],verifiedBlank:true}
+      ]});
+      const erased = eraseWatermarksOnCanvas(ctx,result.watermarks,canvas.width,canvas.height);
+      return {shape:result.bubbles[0].shape,thai:result.bubbles[0].thai,erased,
+        stampPixel:ctx.getImageData(60,50,1,1).data[0], captionPixel:ctx.getImageData(60,90,1,1).data[0],
+        invalid:invalid.bubbles,blank:blank.bubbles,polite:polishThaiDialogue('ขอบคุณมากครับ','natural',false)};
     });
     assert.equal(vision.shape, 'transparent');
     assert.equal(vision.thai, 'คืนนั้น');
     assert.equal(vision.erased, 1);
     assert.ok(vision.stampPixel > 128);
     assert.equal(vision.captionPixel, 0);
-    assert.deepEqual(vision.errors, Array(3).fill('OCR_RETRYABLE'));
-    assert.equal(vision.blank, 0);
-    assert.equal(vision.uncertain, 'Wai');
-    assert.equal(vision.ready, 1);
+    assert.equal(vision.invalid,null);
+    assert.deepEqual(vision.blank,[]);
     assert.equal(vision.polite, 'ขอบคุณมากครับ');
     const fullPage = await browser.newPage({
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'

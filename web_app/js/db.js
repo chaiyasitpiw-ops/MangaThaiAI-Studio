@@ -253,7 +253,10 @@ export async function importChapter(data, seriesDefaults, preferredId) {
 const QUEUE_PREFIX = 'hanru.queue.';
 
 export function getChapterQueue(id) {
-  try { return JSON.parse(localStorage.getItem(QUEUE_PREFIX + id)); }
+  try {
+    const queue = JSON.parse(localStorage.getItem(QUEUE_PREFIX + id));
+    return queue?.reason === 'key' ? {reason:'paused'} : queue;
+  }
   catch { return null; }
 }
 
@@ -648,12 +651,12 @@ export async function deleteGlossaryEntry(id) {
 const SETTINGS_KEY = 'mangathai_x_settings_v2';
 
 export const DEFAULT_SETTINGS = {
-  engine: 'offline',            // 'offline' (Smart Neural Auto - Zero Setup) | 'gemini' (Optional Pro AI)
+  engine: 'offline',
   ocrEngine: 'paddle',          // 'paddle' (On-device PP-OCR ONNX) | 'tesseract' (Classic)
-  geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  autoBackground: false,
+  backgroundNotify: false,
   ghToken: '',
-  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free 24/7 Cloudflare Worker (contextual AI + web crawling)
+  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free Worker for web crawling and basic translation
   sourceLang: 'auto',           // LANG_PRESETS key
   tone: 'natural',              // 'natural' | 'shonen' | 'fantasy' | 'shojo' | 'comedy' | 'seinen' | 'polite' | 'adult_18'
   speakerGender: 'auto',        // 'auto' | 'male' | 'female'
@@ -678,10 +681,21 @@ export const DEFAULT_SETTINGS = {
   searchHistory: []
 };
 
+function freeSettings(settings) {
+  delete settings.geminiApiKey;
+  delete settings.geminiModel;
+  settings.engine = 'offline';
+  return settings;
+}
+
 export function getSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw || '{}') };
+    const stored = JSON.parse(raw || '{}');
+    if ('geminiApiKey' in stored || 'geminiModel' in stored || stored.engine === 'gemini') {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(stored)));
+    }
+    const merged = { ...DEFAULT_SETTINGS, ...freeSettings(stored) };
     if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
     if (privateSpace) {
       merged.tone = merged.privateTone || 'adult_18';
@@ -698,7 +712,7 @@ export function saveSettings(patch) {
     if ('tone' in patch) { next.privateTone = patch.tone; next.tone = old.tone || 'natural'; }
     if ('searchHistory' in patch) { next.privateHistory = patch.searchHistory; next.searchHistory = old.searchHistory || []; }
   }
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(next)));
   return getSettings();
 }
 

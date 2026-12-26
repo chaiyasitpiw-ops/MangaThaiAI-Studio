@@ -1039,7 +1039,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: [preGlossary.slice(0, 800)],
-          sl: gtxSl,
+          webPageText: true, sl: gtxSl,
           tl: 'th',
           tone, style:styleOptions(meta.style),
           speakerGender,
@@ -1182,7 +1182,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             items: group.map((g) => g.text),
-            sl: gtxSl,
+            webPageText: true, sl: gtxSl,
             tl: 'th',
             tone, style:styleOptions(meta.style),
             speakerGender,
@@ -1777,7 +1777,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
 }
 
 /**
- * Re-translate a single user-selected region without Gemini API Key (On-device PaddleOCR -> Tesseract fallback).
+ * Re-translate a single user-selected region using local OCR (On-device PaddleOCR -> Tesseract fallback).
  */
 export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}) {
   const {

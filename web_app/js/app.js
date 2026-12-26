@@ -27,9 +27,9 @@ import {
   clearAllData
 } from './db.js';
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
-import { testGeminiApiKey } from './translator-gemini.js';
+import { GH_REPO } from './cloud-actions.js';
 import { parseChapterTitles, fetchMangaFromUrl, fetchImageAsBlob, clearImageCache } from './url-fetcher.js';
-import { collectBackground } from './background-jobs.js';
+import { collectBackground, devicePush } from './background-jobs.js';
 import { createReaderEditor } from './reader-editor.js';
 import { classifyOmniboxInput, createBrowserTabs } from './browser-tabs.js';
 import { loadedTesseractLanguage } from './translator-offline.js';
@@ -139,10 +139,6 @@ const readerEditor = createReaderEditor({
   },
   onSettingsChanged: () => {
     syncGlobalControlsFromSettings();
-  },
-  onFixTranslationKey: () => {
-    document.getElementById('engineStatusChip').click();
-    document.getElementById('setGeminiKey').focus();
   },
   onOpenGlossary: () => {
     switchTab('glossary');
@@ -376,11 +372,6 @@ function syncGlobalControlsFromSettings() {
   if (modeEl) modeEl.value = s.readingMode;
   const aheadEl = document.getElementById('setAutoAhead');
   if (aheadEl) aheadEl.checked = Boolean(s.autoTranslateAhead);
-  const geminiBox = document.getElementById('geminiConfigBox');
-  if (geminiBox) geminiBox.style.display = s.engine === 'gemini' ? 'block' : 'none';
-  document.querySelectorAll('#engineSegmented button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.engine === s.engine);
-  });
   document.querySelectorAll('#ocrEngineSegmented button').forEach((b) => {
     b.classList.toggle('active', b.dataset.ocr === (s.ocrEngine || 'paddle'));
   });
@@ -389,23 +380,15 @@ function syncGlobalControlsFromSettings() {
 
 function syncHeaderEngineStatus() {
   const s = getSettings();
-  const gemini = s.engine === 'gemini';
   const classic = s.ocrEngine === 'tesseract';
   const loaded = classic ? loadedTesseractLanguage() : (workerLanguage() || loadedPaddleLanguage());
   const ocrName = classic ? 'Tesseract' : 'PaddleOCR';
   const ocr = document.getElementById('homeOcrStatus');
   const translation = document.getElementById('homeTranslationStatus');
-  if (gemini && s.geminiApiKey) {
-    ocr.textContent = 'อ่านข้อความจากภาพด้วย Gemini';
-    translation.textContent = 'แปลด้วย Gemini ออนไลน์ · ตั้งค่า API Key แล้ว';
-  } else {
-    ocr.textContent = loaded
-      ? `อ่านข้อความบนเครื่องได้แล้ว (${ocrName} · ${loaded})`
-      : `อ่านข้อความบนเครื่องด้วย ${ocrName} · เตรียมโมเดลเมื่อใช้ครั้งแรก`;
-    translation.textContent = gemini
-      ? 'ยังไม่มี API Key ของ Gemini · ใช้โหมดแปลอัตโนมัติแทน'
-      : 'แปลไทยออนไลน์อัตโนมัติ · ไม่ต้องใส่ API Key';
-  }
+  ocr.textContent = loaded
+    ? `อ่านข้อความบนเครื่องได้แล้ว (${ocrName} · ${loaded})`
+    : `อ่านข้อความบนเครื่องด้วย ${ocrName} · เตรียมโมเดลเมื่อใช้ครั้งแรก`;
+  translation.textContent = 'Google Translate ออนไลน์ · ไม่ต้องใช้คีย์แปลภาษา';
 }
 
 // ─── HOME & LIBRARY RENDERING ────────────────────────────────────────────────
@@ -826,7 +809,7 @@ async function refreshGlossary() {
     listEl.innerHTML = `
       <div class="empty-state">
         <h3>ยังไม่มีคำศัพท์ในคลังคำแปล</h3>
-        <p>ตั้งชื่อตัวละครหรือคำเฉพาะไว้ที่นี่ เพื่อให้ AI แปลชื่อตรงกันทุกตอน</p>
+        <p>ตั้งชื่อตัวละครหรือคำเฉพาะไว้ที่นี่ เพื่อแปลชื่อตรงกันทุกตอน</p>
       </div>`;
     return;
   }
@@ -988,32 +971,11 @@ function initSettingsUI() {
   if (setGenderEl) setGenderEl.value = s.speakerGender || 'auto';
   renderSettingsTonePicker(safeTone);
 
-  document.getElementById('setGeminiKey').value = s.geminiApiKey;
-  document.getElementById('setGeminiModel').value = s.geminiModel;
   document.getElementById('setWorkerUrl').value = s.workerUrl;
   document.getElementById('setFontSelect').value = s.fontFamily;
   document.getElementById('setReadingMode').value = s.readingMode;
   document.getElementById('setAutoAhead').checked = s.autoTranslateAhead;
   document.getElementById('bookmarkletCodeBox').value = buildSafariBookmarkletCode();
-
-  const updateEngineSeg = (engine) => {
-    document.querySelectorAll('#engineSegmented button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.engine === engine);
-    });
-    const geminiBox = document.getElementById('geminiConfigBox');
-    if (geminiBox) geminiBox.style.display = engine === 'gemini' ? 'block' : 'none';
-    syncHeaderEngineStatus();
-  };
-  updateEngineSeg(s.engine);
-
-  document.querySelectorAll('#engineSegmented button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const eng = btn.dataset.engine;
-      saveSettings({ engine: eng });
-      updateEngineSeg(eng);
-      showToast(eng === 'gemini' ? 'เปลี่ยนเป็นโหมด Gemini AI' : 'เปลี่ยนเป็นโหมด Hanru Auto');
-    });
-  });
 
   const updateOcrSeg = (ocr) => {
     document.querySelectorAll('#ocrEngineSegmented button').forEach((b) => {
@@ -1040,45 +1002,18 @@ function initSettingsUI() {
     showToast('ล้างแคชโมเดล OCR แล้ว (จะโหลดใหม่เมื่อแปลครั้งถัดไป)');
   });
 
-  document.getElementById('setGeminiKey').addEventListener('change', (e) => {
-    { const k = e.target.value.trim(); saveSettings({ geminiApiKey: k, engine: k ? 'gemini' : 'offline' }); }
-    updateEngineSeg(getSettings().engine);
-    showToast('บันทึก Gemini API Key ลงเครื่องแล้ว');
-  });
-
-  document.getElementById('setGeminiModel').addEventListener('change', (e) => {
-    saveSettings({ geminiModel: e.target.value });
-  });
-
-  document.getElementById('btnTestGemini').addEventListener('click', async () => {
-    const key = document.getElementById('setGeminiKey').value.trim();
-    const model = document.getElementById('setGeminiModel').value;
-    if (!key) {
-      showToast('กรุณาวาง Gemini API Key ก่อนทดสอบครับ');
-      return;
-    }
-    saveSettings({ geminiApiKey: key, geminiModel: model, engine: key ? 'gemini' : 'offline' });
-    updateEngineSeg('gemini');
-    showToast('กำลังทดสอบการเชื่อมต่อ Gemini...');
-    try {
-      await testGeminiApiKey(key, model);
-      showToast('✅ เชื่อมต่อ Gemini API สำเร็จ! พร้อมแปลไม่จำกัดหน้า');
-    } catch (err) {
-      showToast(`❌ คีย์ใช้งานไม่ได้: ${err.message}`, 4000);
-    }
-  });
-
   const translationMode = document.getElementById('translationMode');
   translationMode.value = s.translationMode || 'balanced';
   const explainMode = () => {
     document.getElementById('modeNotice').textContent = ({
-      fast: 'ลดการตรวจซ้ำและย่อภาพที่ส่งให้ Gemini ยังตรวจซ้ำหน้าว่าง',
+      fast: 'ลดการตรวจซ้ำ ยังตรวจซ้ำหน้าว่าง',
       balanced: 'ตรวจภาพซ้ำเมื่ออ่านไม่ชัดหรือไม่พบข้อความ',
-      quality: 'ตรวจ OCR เพิ่ม ส่งจุดเสี่ยงพร้อมบริบทให้บริการแปลที่เลือกตรวจอีกครั้ง ใช้โควตาเพิ่ม ดูคำแนะนำในตัวแก้ไข'
+      quality: 'ตรวจ OCR เพิ่มเมื่ออ่านไม่ชัด'
     })[translationMode.value];
   };
   explainMode();
   translationMode.onchange = () => { saveSettings({translationMode:translationMode.value}); explainMode(); };
+  document.getElementById('backgroundRepo').textContent = GH_REPO;
   const autoBackground = document.getElementById('autoBackground');
   const modeKey = privateSpace ? 'privateAutoBackground' : 'autoBackground';
   autoBackground.checked = Boolean(s[modeKey]);
@@ -1089,13 +1024,15 @@ function initSettingsUI() {
     saveSettings({backgroundNotify:false});
     if (!notify.checked) return;
     notify.checked = false;
-    if (!('Notification' in window)) return showToast('อุปกรณ์นี้ยังรับการแจ้งเตือนไม่ได้ บน iPhone ให้เพิ่มแอปไปที่หน้าจอโฮม');
+    notify.disabled = true;
     try {
-      if (await Notification.requestPermission() === 'granted') {
-        notify.checked = true;
-        saveSettings({backgroundNotify:true});
-      } else showToast('เปิดสิทธิ์แจ้งเตือนในตั้งค่าของอุปกรณ์เพื่อรับผลเมื่อปิดแอป');
-    } catch { showToast('เปิดสิทธิ์แจ้งเตือนไม่สำเร็จ'); }
+      await devicePush(true);
+      notify.checked = true;
+      saveSettings({backgroundNotify:true});
+      showToast('พร้อมรับแจ้งเตือนเมื่อแปลเสร็จ');
+    } catch (err) {
+      showToast(err.message || 'เปิดสิทธิ์แจ้งเตือนไม่สำเร็จ');
+    } finally { notify.disabled = false; }
   };
   document.getElementById('setGhToken').value = s.ghToken || '';
   document.getElementById('setGhToken').addEventListener('change', (e) => {
@@ -1180,61 +1117,6 @@ async function refreshStorageInfo() {
   el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.remainingMB} MB)${est.usageMB>=est.quotaMB*.85?" · ใกล้เต็ม ควรสำรองข้อมูล":""}` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
-let lastQuota = null;
-async function fetchQuota(base) {
-  try {
-    const r = await fetch(`${base}/quota`);
-    if (!r.ok) return null;
-    lastQuota = await r.json();
-    return lastQuota;
-  } catch { return null; }
-}
-
-function quotaDetailText(q) {
-  const mins = Math.max(1, Math.round((new Date(q.resetAt) - Date.now()) / 60000));
-  const models = (q.byModel || []).map((m) => `• ${String(m.model).split('/').pop()}: ${m.neurons.toLocaleString()}`).join('\n');
-  return `ใช้ไป ${q.used.toLocaleString()} / ${q.limit.toLocaleString()} neurons (${q.percentUsed}%)\nเหลือ ${q.remaining.toLocaleString()} (${(100 - q.percentUsed).toFixed(1)}%)\n\n${models}\n\nรีเซ็ตอีก ${Math.floor(mins / 60)} ชม. ${mins % 60} นาที (07:00 น.)`;
-}
-
-function showQuotaDialog(q) {
-  document.getElementById('quotaDialog')?.remove();
-  const wrap = document.createElement('div');
-  wrap.id = 'quotaDialog';
-  wrap.className = 'modal-backdrop open';
-  const body = q?.available ? quotaDetailText(q) : 'ยังอ่านโควตาไม่ได้ (ตรวจ Worker URL ในตั้งค่า)';
-  wrap.innerHTML = `<div class="effects-sheet" role="dialog" aria-label="โควตา AI" style="padding:18px;max-width:420px;margin:auto;"><h3 style="margin:0 0 10px;">โควตา Cloudflare AI วันนี้</h3><pre style="white-space:pre-wrap;font:inherit;margin:0 0 14px;"></pre><button type="button" class="btn btn-primary" data-close>ปิด</button></div>`;
-  wrap.querySelector('pre').textContent = body;
-  wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.dataset.close !== undefined) wrap.remove(); });
-  document.body.appendChild(wrap);
-}
-
-async function refreshQuotaChip() {
-  const chip = document.getElementById('quotaChip');
-  if (!chip) return;
-  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
-  if (!base) { chip.textContent = 'AI ?'; return; }
-  const q = await fetchQuota(base);
-  if (q?.available) {
-    chip.textContent = q.exhaustedByWorker || q.percentUsed >= 100 ? 'AI หมด' : `AI เหลือ ${(100 - q.percentUsed).toFixed(0)}%`;
-    const day = new Date().toISOString().slice(0, 10);
-    const warnKey = `hanru_quota_warn_${day}`;
-    if (q.percentUsed >= 80 && !localStorage.getItem(warnKey)) {
-      localStorage.setItem(warnKey, '1');
-      showToast(`⚠️ โควตา AI ใช้ไป ${q.percentUsed}% แล้ว เหลือ ${q.remaining.toLocaleString()} neurons — หมดแล้วจะใช้ Google Translate แทน (คุณภาพต่ำกว่า)`, 6000);
-    }
-  } else {
-    chip.textContent = q?.exhaustedByWorker ? 'AI หมด' : 'AI ?';
-  }
-}
-document.getElementById('quotaChip')?.addEventListener('click', async () => {
-  const base = (getSettings().workerUrl || '').trim().replace(/\/+$/, '');
-  const q = base ? await fetchQuota(base) : null;
-  await refreshQuotaChip();
-  showQuotaDialog(q);
-});
-setTimeout(refreshQuotaChip, 1500);
-setInterval(refreshQuotaChip, 5 * 60 * 1000);
-
 async function refreshWorkerHealth() {
   const el = document.getElementById('workerHealthStatus');
   if (!el) return;
@@ -1253,28 +1135,8 @@ async function refreshWorkerHealth() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const ver = data?.version ? `v${data.version}` : 'Online';
-    const quotaOk = data?.aiQuotaAvailable !== false;
-    el.className = quotaOk ? 'health-status-pill ok' : 'health-status-pill warn';
-    const now = new Date();
-    const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-    const mins = Math.max(1, Math.round((reset - now) / 60000));
-    const left = `${Math.floor(mins / 60)} ชม. ${mins % 60} นาที`;
-    const resetTxt = `รีเซ็ต 00:00 UTC (07:00 น. เวลาไทย) อีก ${left}`;
-    const est = await getStorageEstimate().catch(() => null);
-    const q = await fetchQuota(workerBase);
-    const pctLine = q?.available
-      ? `  ใช้ไป ${q.used.toLocaleString('th-TH')} / ${q.limit.toLocaleString('th-TH')} neurons (${q.percentUsed}%) • เหลือ ${q.remaining.toLocaleString('th-TH')} (${(100 - q.percentUsed).toFixed(1)}%)\n  ${'█'.repeat(Math.round(q.percentUsed / 10))}${'░'.repeat(10 - Math.round(q.percentUsed / 10))}`
-      : '  (ยังไม่เชื่อมสถิติ Cloudflare จึงไม่ทราบเปอร์เซ็นต์ — ต้องตั้ง CF_API_TOKEN ใน Worker)';
-    el.style.whiteSpace = 'pre-line';
-    el.textContent = [
-      `${quotaOk ? '🟢' : '🟡'} Edge Worker ${ver} ออนไลน์`,
-      `• Cloudflare AI (${(data?.models || []).length || 4} โมเดล): โควตาฟรี 10,000 neurons/วัน — ${quotaOk ? 'ยังใช้ได้ (Cloudflare ไม่เปิดเผยจำนวนที่เหลือ)' : 'หมดแล้ววันนี้ ❌'}`,
-      pctLine,
-      `  ${resetTxt}`,
-      `• Google Translate สำรอง: ไม่มีโควตากำหนด (ไม่ควบคุมเพศ/น้ำเสียง)${quotaOk ? '' : ' ← กำลังใช้อยู่'}`,
-      '• OCR ในเครื่อง (PaddleOCR): ไม่จำกัด',
-      est ? `• พื้นที่เก็บในเบราว์เซอร์: ใช้ ${est.usageMB} / ~${est.quotaMB} MB` : null
-    ].filter(Boolean).join('\n');
+    el.className = 'health-status-pill ok';
+    el.textContent = `🟢 Edge Worker ${ver} ออนไลน์ · Google Translate · OCR บนเครื่อง`;
   } catch (err) {
     el.className = 'health-status-pill err';
     el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
@@ -1477,7 +1339,7 @@ document.getElementById('btnDeleteSeries').addEventListener('click', async () =>
 });
 
 document.getElementById('btnClearStorage').addEventListener('click', async () => {
-  if (!confirm('ล้างทุกชั้น รวมชั้นส่วนตัว ถังขยะ และสำเนาในเครื่องแบบถาวรใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
+  if (!confirm('ล้างทุกชั้น รวมชั้นส่วนตัว ถังขยะ และสำเนาในเครื่องแบบถาวรใช่ไหม? (การตั้งค่าจะยังคงอยู่)')) return;
   await clearAllData();
   document.getElementById('dialogResults').replaceChildren();
   document.getElementById('updateResults').replaceChildren();
@@ -1592,6 +1454,7 @@ async function openNotificationChapter(id) {
 const pollJobs = () => collectBackground().catch(() => {});
 pollJobs();
 setInterval(pollJobs,20000);
+window.addEventListener('hanru-job-message', e => showToast(e.detail.message,6000));
 window.addEventListener('online',pollJobs);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollJobs(); });
 window.addEventListener('hanru-job-ended', async e => {

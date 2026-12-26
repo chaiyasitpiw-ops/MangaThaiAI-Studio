@@ -43,6 +43,7 @@ try {
     for (const tone of tones) {
       const result = await translatePageOffline(null,{...common,tone,sourceLang,resume:{ready:[],missing:[fixture(original)]}});
       const body = calls.at(-1);
+      assert.equal(body.webPageText,true);
       assert.equal(body.sl,LANG_PRESETS[sourceLang].apiCode);
       assert.equal(body.tone,tone);
       assert.equal(body.style.relation,'mentor');
@@ -58,7 +59,7 @@ try {
     ready:[prior,fixed],missing:[fixture('I saved you.',150)]}});
   assert.equal(calls.at(-1).items.length,2);
   assert.deepEqual(resumed.bubbles.map(b=>b.thai),['ฉันช่วยคุณ','ฉันช่วยคุณ','ขอบใจนะ']);
-  const changed = await restylePage({bubbles:[prior,fixed]},common,{},false);
+  const changed = await restylePage({bubbles:[prior,fixed]},common);
   assert.deepEqual(changed.bubbles.map(b=>b.thai),['ฉันช่วยคุณ','ขอบใจนะ']);
   const mirrors = [];
   globalThis.fetch = (url,{signal})=>{

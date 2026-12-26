@@ -43,18 +43,6 @@ async function main() {
       }`
       })
     );
-    await page.route('https://generativelanguage.googleapis.com/**', (r) =>
-      r.fulfill({
-        headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
-        json: {
-          candidates: [
-            {
-              content: { parts: [{ text: JSON.stringify({ changes: [{ index: 0, thai: 'ยินดีที่ได้พบ' }] }) }] }
-            }
-          ]
-        }
-      })
-    );
     await page.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
     await page.evaluate(async () => {
       const db = (window.db = await import('./js/db.js'));
@@ -133,10 +121,8 @@ async function main() {
     await page.click('#closeCompare');
     await page.click('#btnCloseReaderStatusSheet');
     await page.locator('#btnReaderEditPage').evaluate((b) => b.click());
-    await page.click('#reviewAI');
-    await page.waitForFunction(() => document.getElementById('edBubbleText').value === 'ยินดีที่ได้พบ');
-    await page.click('#undoEdit');
-    assert.equal(await page.inputValue('#edBubbleText'), 'สวัสดี');
+    assert.equal(await page.locator('#reviewAI, #setGeminiKey').count(),0);
+    assert.equal(await page.evaluate(async()=> (await import('./js/db.js')).getSettings().geminiApiKey), undefined);
     await page.fill('#edBubbleText', 'หวัดดี');
     await page.click('#undoEdit');
     assert.equal(await page.inputValue('#edBubbleText'), 'สวัสดี');
@@ -208,7 +194,7 @@ async function main() {
     await page.locator('#updateResults button').waitFor();
     console.log('PASS worker OCR, profile memory, opt-out and favorite alerts');
     assert.deepEqual(errors, []);
-    console.log('PASS mocked Gemini review and progress sync');
+    console.log('PASS free-only settings and progress sync');
     console.log(
       'PASS chapter queue, cross-chapter context, blank review, search, compare, undo/redo and learning'
     );

@@ -96,7 +96,7 @@ const apple = process.env.TEST_BROWSER === 'webkit';
       window.fetch = normalFetch;
       const { readingPace, aheadLimit, suggestGenre } = await import('./js/reading-flow.js');
       const { restoreInk, trimCanvas } = await import('./js/reading-art.js');
-      const { translatePageWithGemini } = await import('./js/translator-gemini.js');
+
       const c = document.createElement('canvas');
       c.width = 360;
       c.height = 910;
@@ -123,8 +123,7 @@ const apple = process.env.TEST_BROWSER === 'webkit';
       trimCanvas(c, false);
       if (c.style.width) throw Error('reset trim');
       const image = await new Promise((resolve) => c.toBlob(resolve));
-      await translatePageWithGemini(image, { apiKey: 'test', scenePass: true });
-      if (calls.length !== 2 || !calls[1].includes('Ryo')) throw Error('scene guide');
+      if (calls.length) throw Error('unexpected paid service');
       await db.saveSeries({
         id: 'series',
         title: 'ทดลอง',

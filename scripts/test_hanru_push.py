@@ -2,6 +2,9 @@
 import base64
 import json
 import os
+import sys
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import http_ece
@@ -30,6 +33,7 @@ def test_delivery():
     secret = {'d': url_encoded(vapid.private_numbers().private_value.to_bytes(32, 'big')), 'chapterId': 'chapter',
               'subscription': {'endpoint': endpoint, 'keys': {'p256dh': url_encoded(receiver), 'auth': url_encoded(auth)}}}
     receipt = {}
+    messages = []
 
     def register_channel(name, channel):
         public = serialization.load_der_public_key(base64.b64decode(channel['key']))
@@ -39,6 +43,7 @@ def test_delivery():
                        'data': encoded(AESGCM(key).encrypt(iv, json.dumps(secret).encode(), None))})
 
     def capture_message(session, request, **kwargs):
+        messages.append(request.url)
         assert request.url == endpoint
         assert request.headers['authorization'].lower().startswith('vapid')
         payload = http_ece.decrypt(request.body, private_key=device, auth_secret=auth, version='aes128gcm')
@@ -53,6 +58,39 @@ def test_delivery():
     with patch.object(hanru_job, 'publish', register_channel), patch.object(hanru_job, 'api', read_receipt), \
             patch.object(requests.Session, 'send', capture_message):
         hanru_job.send('test')
+
+    # Run the new translation-first protocol across separate workflow invocations.
+    files = {}
+    def publish(name, data):
+        files[name] = data
+        if name.startswith('channels/'):
+            register_channel(name, data)
+
+    def read_subscription(method, name):
+        assert 'results/test.json' in files
+        assert name == 'subscriptions/test.json'
+        return {'content': encoded(json.dumps(files[name]).encode())}
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            'JOB_ID':'test', 'NOTIFY':'true', 'RUNNER_TEMP':folder, 'PUSH_BOX':''}), \
+            patch.object(hanru_job, 'publish', publish), patch.object(hanru_job, 'api', read_subscription), \
+            patch.object(requests.Session, 'send', capture_message), patch.object(sys, 'argv', ['job','prepare']):
+        from contextlib import chdir
+        with chdir(folder):
+            hanru_job.main()
+            assert Path('test.pem').exists()
+            sys.argv[1] = 'notify'
+            with patch.dict(os.environ, {'PUSH_BOX':json.dumps(receipt['box'])}):
+                hanru_job.main()
+            assert list(files) == ['channels/test.json','subscriptions/test.json']
+            assert endpoint not in json.dumps(files)
+            Path('results').mkdir()
+            Path('results/test.json').write_text(json.dumps({'job':'test','total':3,'pages':[
+                {'ok':True,'verifiedBlank':True}, {'ok':False}, {'ok':True,'bubbles':[{'thai':'คำแปล'}]}]}))
+            sys.argv[1] = 'publish'
+            hanru_job.main()
+            assert not Path('test.pem').exists()
+    assert messages == [endpoint,endpoint]
 
 
 if __name__ == '__main__':

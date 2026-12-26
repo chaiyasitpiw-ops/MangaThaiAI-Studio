@@ -45,6 +45,7 @@ hf_token.txt
 cloudflared.exe
 test_*.png
 test_*.py
+!scripts/test_free_chapter.py
 debug_*.py
 IPHONE_QR.png
 IPHONE_URL.txt

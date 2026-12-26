@@ -351,35 +351,20 @@ export function installCare({ notify, refresh }) {
       ? 'เบราว์เซอร์อนุญาตให้เก็บข้อมูลถาวร'
       : 'เบราว์เซอร์ยังไม่อนุญาต ควรสำรองแยก'
   );
-  const prices = ['requestPrice', 'dailyLimit', 'monthlyLimit'];
-  const flags = ['autoFallback', 'autoSummary', 'smartModel', 'autoDownload', 'pasteStart'];
+  const flags = ['autoSummary','autoDownload','pasteStart','wifiOnly','newAlerts'];
   const settings = getSettings();
   for (const id of flags) el(id).checked = !!settings[id];
-  for (const id of prices) el(id).value = settings[id] || 0;
-  run('saveAutomation', () => {
-    const patch = {};
-    for (const id of flags) patch[id] = el(id).checked;
-    for (const id of prices) {
-      if (!el(id).checkValidity()) throw Error('ตรวจจำนวนเงินอีกครั้ง');
-      patch[id] = Number(el(id).value);
+  run('saveAutomation', async () => {
+    const patch = Object.fromEntries(flags.map(id=>[id,el(id).checked]));
+    if (patch.newAlerts && (!window.Notification || await Notification.requestPermission() !== 'granted')) {
+      patch.newAlerts = el('newAlerts').checked = false;
+      notify('เปิดสิทธิ์แจ้งเตือนก่อน');
     }
-    if ((patch.dailyLimit || patch.monthlyLimit) && !patch.requestPrice)
-      throw Error('กรอกราคาต่อคำขอก่อนจำกัดงบ');
     saveSettings(patch);
     return 'บันทึกแล้ว';
   });
   el('costPanel').ontoggle = () => {
-    const u = usage();
-    el('usageStats').textContent =
-      'เดือนนี้ Gemini ' +
-      u.calls +
-      ' คำขอ · ใช้คำแปลจากแคช ' +
-      u.hits +
-      ' บรรทัด\nประมาณวันนี้ ' +
-      u.day.toFixed(2) +
-      ' บาท · เดือนนี้ ' +
-      u.month.toFixed(2) +
-      ' บาท';
+    el('usageStats').textContent = 'เดือนนี้ใช้คำแปลจากแคช ' + usage().hits + ' บรรทัด';
   };
   run('exportLog', () =>
     download(

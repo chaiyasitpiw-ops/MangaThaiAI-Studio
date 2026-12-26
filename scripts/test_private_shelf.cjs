@@ -7,19 +7,6 @@ const assert = require('node:assert/strict');
     const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
-    // Keep quota polling independent of the external Worker across reloads.
-    // WebKit's service worker can bypass Playwright's network routes.
-    await p.addInitScript(() => {
-      const realFetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input, location.href);
-        if (url.pathname === '/quota') {
-          window.quotaChecked = true;
-          return Promise.resolve(new Response('{}',{status:503}));
-        }
-        return realFetch(input, init);
-      };
-    });
     await p.route(/^https:\/\/fonts\./, route => route.abort());
     await p.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
     await p.evaluate(async () => {
@@ -58,7 +45,7 @@ const assert = require('node:assert/strict');
     await p.locator('[data-tab=settings]').click();
     await p.locator('#translationMode').selectOption('quality');
     assert.equal(await p.evaluate(async()=> (await import('./js/db.js')).getSettings().translationMode),'quality');
-    await p.waitForFunction(()=>window.quotaChecked && document.getElementById('quotaChip')?.textContent === 'AI ?');
+    assert.equal(await p.locator('#quotaChip, #setGeminiKey').count(),0);
     await p.locator('#privateEntry > summary').click();
     await p.locator('#enterPrivate').click();
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
@@ -100,20 +87,27 @@ const assert = require('node:assert/strict');
     // retry should request just that crop and update the existing archive.
     await p.evaluate(async()=>{
       const db = await import('./js/db.js');
-      db.saveSettings({translationMode:'balanced',engine:'gemini',geminiApiKey:'fixture'});
+      db.saveSettings({translationMode:'fast',economy:true});
       const image = await (await fetch('./assets/demo_page_1.jpg')).blob();
       const realFetch = window.fetch;
       window.visionRequests = 0;
+      window.Worker = class {
+        postMessage({bitmap}) {
+          bitmap.close();
+          const box = {xmin:100,ymin:100,xmax:400,ymax:230,original:'Hello',confidence:.99};
+          this.onmessage({data:{result:{regions:[box,{...box,ymin:500,ymax:680,original:'Wait'}]}}});
+        }
+        terminate(){}
+      };
       window.fetch = async (url,init)=>{
         if (String(url).startsWith('https://comic.example/')) return new Response(image);
-        if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return realFetch(url,init);
+        if (String(url).startsWith('https://translate.googleapis.com/')) return new Response('[]');
+        if (!String(url).endsWith('/translate')) return realFetch(url,init);
         const n = ++window.visionRequests;
-        const box = {xmin:100,ymin:100,xmax:400,ymax:230,original:'Hello',thai:'สวัสดี'};
-        const failed = {...box,ymin:500,ymax:680,original:'Wait',thai:'Wait'};
-        const body = n===2 ? {bubbles:[box,failed]} :
-          n===3 ? {bubbles:[],unreadableText:true,unreadableRegions:[box]} :
-          n===4 ? {bubbles:[{...box,original:'Wait',thai:'รอก่อน'}]} : {bubbles:[box]};
-        return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(body)}]}}]}));
+        const {items,webPageText} = JSON.parse(init.body);
+        if (!webPageText) throw Error('Expected basic translation only');
+        const translations = items.map(text => /wait/i.test(text) ? n===1 || n>=4 ? 'รอก่อน' : '' : 'สวัสดี');
+        return new Response(JSON.stringify({model:n===1?'gtx-web':'fixture',translations}));
       };
     });
     await p.click('#btnBrowserTranslatePage');

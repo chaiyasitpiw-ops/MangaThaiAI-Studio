@@ -18,7 +18,7 @@ async function main() {
       const io = await import('./js/library-backup.js');
       const vault = await import('./js/vault.js');
       const portable = await import('./js/portable.js');
-      const { reserveGemini } = await import('./js/usage.js');
+
       const story = await import('./js/story.js');
       const verify = (test, message) => {
         if (!test) throw Error(message);
@@ -103,8 +103,8 @@ async function main() {
       db.saveSettings({ geminiApiKey: 'mock', requestPrice: 1, dailyLimit: 1, monthlyLimit: 5 });
       const recap = await story.analyzeChapter(owner, chapter, [first]);
       await story.storeRecap(owner, chapter, recap.summary, []);
-      verify(story.earlierRecaps(owner, { id: 'c2', createdAt: Date.now() }).includes('พบเพื่อน'), 'story');
-      await rejects(reserveGemini, 'budget');
+      verify(story.earlierRecaps(owner, { id: 'c2', createdAt: Date.now() }).includes('สวัสดี'), 'story');
+      verify(!db.getSettings().geminiApiKey,'disabled metered key');
       window.fetch = realFetch;
       const large = { series: [owner], chapters: [], pages: [], glossary: [] };
       for (let i = 0; i < 100; i++) {

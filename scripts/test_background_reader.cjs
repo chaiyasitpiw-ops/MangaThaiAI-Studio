@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
   const origin = process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
   const errors = [];
   ctx.on('page', p=>p.on('pageerror',e=>errors.push(e.message)));
-  let job, channelJob, channelAvailable = false, resultAvailable = false;
+  let visibility = 'private', job, envelope, channelJob, channelAvailable = false, resultAvailable = false;
   const dispatches = [];
   const rsa = crypto.generateKeyPairSync('rsa', {modulusLength:2048});
   const channelKey = rsa.publicKey.export({format:'der',type:'spki'}).toString('base64');
@@ -18,10 +18,11 @@ const { chromium } = require('playwright');
     if (route.request().method()==='POST') {
       const inputs = route.request().postDataJSON().inputs;
       dispatches.push(inputs.job_id);
-      if (route.request().url().includes('hanru_notify.yml')) channelJob = inputs.job_id;
+      if (route.request().url().includes('hanru_notify.yml')) {channelJob = inputs.job_id; envelope=inputs.push_box;}
       else job = inputs;
       return route.fulfill({status:204,headers});
     }
+    if (!route.request().url().includes('/contents/')) return route.fulfill({headers,json:{visibility}});
     if (route.request().url().includes('/channels/')) return route.fulfill(channelAvailable ? {headers,json:{key:channelKey}} : {headers,status:404});
     if (!resultAvailable || !job) return route.fulfill({headers,status:404});
     return route.fulfill({headers,json:{job:job.job_id,pages:[{index:0,ok:true,bubbles:[{id:'new',xmin:5,ymin:5,xmax:300,ymax:300,thai:'คำแปลใหม่'}]}]}});
@@ -68,11 +69,23 @@ const { chromium } = require('playwright');
       const registration = {pushManager:{getSubscription:async()=>null,subscribe:async()=>({toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/example',keys:{auth:'test',p256dh:'test'}})})}};
       Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration),addEventListener(){},register:async()=>registration}});
     };
+    const blocked = await page.evaluate(async()=>{
+      const {startBackground,pendingJob}=await import('./js/background-jobs.js');
+      try { await startBackground({id:'long'},[],'en',false,()=>{}); }
+      catch(e) { return !pendingJob('long') && e.message.includes('สาธารณะ'); }
+    });
+    assert.equal(blocked,true);
+    assert.equal(dispatches.length,0);
+    visibility = 'public';
     await page.evaluate(mockPush);
     await ctx.addInitScript(mockPush);
+    page.once('dialog',dialog=>dialog.accept());
     await page.locator('#btnReaderTranslateAll').click();
-    await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent==='กำลังเตรียมส่งงาน');
+    await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent.includes('เปิดแอปไว้'));
     assert.equal(dispatches.length,1);
+    assert.equal(job.notify,'true');
+    assert.equal(channelJob,undefined);
+    assert.equal(job.push_box,undefined);
     await page.close();
     channelAvailable=true;
     page=await ctx.newPage(); await page.goto(origin);
@@ -80,11 +93,11 @@ const { chromium } = require('playwright');
     await page.close();
     page=await ctx.newPage(); await page.goto(origin);
     await page.locator('#btnHeroResume').click();
-    await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent==='กำลังแปลเบื้องหลัง');
+    await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent.includes('พร้อมแจ้งเตือน'));
     assert.deepEqual(dispatches,[channelJob,channelJob]);
     assert.equal(JSON.parse(job.images).length,1);
     assert.equal(channelJob,job.job_id);
-    const boxData=JSON.parse(job.push_box);
+    const boxData=JSON.parse(envelope);
     const aes=crypto.privateDecrypt({key:rsa.privateKey,oaepHash:'sha256'},Buffer.from(boxData.key,'base64'));
     const cipher=crypto.createDecipheriv('aes-256-gcm',aes,Buffer.from(boxData.iv,'base64'));
     const data=Buffer.from(boxData.data,'base64');

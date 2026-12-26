@@ -49,15 +49,10 @@ jobs:
           node-version: 22
       - name: Check OCR, typesetting and translation
         if: matrix.browser == 'chromium'
-        env:
-          MANGATHAI_WORKER_URL: ${{ vars.MANGATHAI_WORKER_URL }}
         run: |
           node scripts/test_genre_localization.mjs
           node scripts/test_translation_speed.mjs
           node scripts/test_translation_profiles.mjs
-          if [ -n "$MANGATHAI_WORKER_URL" ]; then
-            node scripts/eval_5lang_localization.mjs --split=val
-          fi
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7

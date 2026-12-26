@@ -2083,8 +2083,8 @@ export default {
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
         localizationVersion: '9.1.1',
-        aiQuotaAvailable: isAiQuotaAvailable(),
-        models: TRANSLATION_AI_MODELS.map((m) => m.id)
+        aiQuotaAvailable: Boolean(env.AI) && isAiQuotaAvailable(),
+        models: env.AI ? TRANSLATION_AI_MODELS.map((m) => m.id) : []
       });
     }
 

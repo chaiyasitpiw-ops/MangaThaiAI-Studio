@@ -1813,7 +1813,6 @@ export function createBrowserTabs({
     try {
       const settings = getSettings();
       const workerBase = getWorkerBase();
-      const useGemini = Boolean(settings.geminiApiKey) && settings.engine !== 'offline';
       const [fetcherMod, offlineMod, canvasMod, dbMod, queueMod] = await Promise.all([
         import('./url-fetcher.js'),
         import('./translator-offline.js'),
@@ -1908,7 +1907,7 @@ export function createBrowserTabs({
           }
           if (!pageIds.has(imgUrl)) throw Error('รูปไม่ตรงกับตอนที่บันทึกไว้');
           await dbMod.saveBrowserPage(pageIds.get(imgUrl), imgUrl, result,
-            useGemini && !result.usedFallback ? 'gemini' : 'smart_auto', previous.get(imgUrl));
+            'smart_auto', previous.get(imgUrl));
           onBrowserPageSaved(false);
         } catch (err) {
           archiveError = err.message || 'บันทึกลงคลังไม่สำเร็จ';
@@ -1961,7 +1960,7 @@ export function createBrowserTabs({
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
               prevContext: rollingContext.slice(-contextSize(activeTone, profile?.style?.blend)), workerUrl: workerBase,
-              resume: draft, force: Boolean(retry), allowFallbackOcr: Boolean(retry && !draft && !useGemini),
+              resume: draft, force: Boolean(retry), allowFallbackOcr: Boolean(retry && !draft),
               ocrEngine: settings.ocrEngine || 'paddle',
               economy,
               nextImage: async () => {
@@ -1983,7 +1982,7 @@ export function createBrowserTabs({
                 common.decodedImage = current.decodedImage;
                 if (!economy && !ahead && next) ahead = load(next).catch(() => null);
                 res = await queueMod.translateWithReview({
-                  src: current.blob, common, settings, useGemini, isCurrent: () => !isStale()
+                  src: current.blob, common, settings, isCurrent: () => !isStale()
                 });
                 if (isStale()) return;
                 if (attempt || !res.draft?.missing?.length) break;

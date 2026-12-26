@@ -90,14 +90,14 @@ export function retryAfterSeconds(value) {
   return Math.max(0, (Date.parse(value) - Date.now()) / 1000) || 0;
 }
 
-import {reserveGemini, logIssue} from './usage.js';
+import {logIssue} from './usage.js';
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
   const upstream = init.signal;
   const checkCancelled = () => {
     if (upstream?.aborted) throw new DOMException('หยุดแปลแล้ว', 'AbortError');
   };
   checkCancelled();
-  if(String(url).startsWith('https://generativelanguage.googleapis.com/') && String(url).includes(':generateContent')) await reserveGemini();
+
   checkCancelled();
   const controller = new AbortController();
   const cancel = () => controller.abort();

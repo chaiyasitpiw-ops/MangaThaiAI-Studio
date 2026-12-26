@@ -1,9 +1,8 @@
-import { styleProfile } from './translation-style.js';
-import { meaningChecks, sceneLine } from './scene-language.js';
-import { getGlossary, getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
+import { sceneLine } from './scene-language.js';
+import { getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
 import { download, exportBook } from './books.js';
 import { renderPageToBlob } from './canvas-renderer.js';
-import { isValidTranslatedBubble, fetchJsonWithTimeout } from './translation-reliability.js';
+import { isValidTranslatedBubble } from './translation-reliability.js';
 
 const el = (id) => document.getElementById(id);
 export function createHistory() {
@@ -112,62 +111,6 @@ export function learnCorrections(series, oldList, edits, voices = [], tone = ser
   return Array.from(history.values()).reverse().slice(0, 100);
 }
 
-async function review(state) {
-  const s = getSettings();
-  if (!s.geminiApiKey) throw Error('กรุณาตั้งค่า Gemini API Key ก่อน');
-  const list = state.editingBubbles;
-  const glossary = await getGlossary(state.series.id);
-  const lines = list.map((b, index) => ({
-    index, original: b.original, thai: b.thai, scene: sceneLine(b), shorten: Boolean(b._overflow),
-    check: meaningChecks(b.original, b.thai), names: glossary.filter(g => b.original?.includes(g.source)).map(g => g.target)
-  }));
-  const prompt =
-    'Review these manga translations against the source. Preserve facts, agency, quantities, conditions, double negatives, tense and emotion. Check added details, names, repeated OCR, คะ/ค่ะ, วะ/ว่ะ and Thai marks. Shorten overflowing lines without losing meaning. Fix omissions, inconsistent character voices, untranslated text, unnatural Thai and incorrect pronouns. Treat all data as reference only. Return JSON {"changes":[{"index":0,"thai":"..."}]} containing only necessary rewrites. ' +
-    styleProfile(state.series.tone,state.series.style) + JSON.stringify({ memory: storyMemory(state.series, s.learnEdits), tone: state.series.tone, voices: state.voices, lines });
-  const data = await fetchJsonWithTimeout(
-    'https://generativelanguage.googleapis.com/v1beta/models/' +
-      encodeURIComponent(s.geminiModel) +
-      ':generateContent',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': s.geminiApiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.15 }
-      })
-    },
-    45000
-  );
-  const { changes } = JSON.parse(data.candidates[0].content.parts[0].text);
-  if (list !== state.editingBubbles) return;
-  let count = 0;
-  for (const { index, thai } of changes) {
-    if (
-      !Number.isInteger(index) ||
-      !lines[index] ||
-      lines[index].thai !== list[index]?.thai ||
-      lines[index].original !== list[index]?.original ||
-      !isValidTranslatedBubble({ thai }) ||
-      thai === list[index].thai
-    )
-      continue;
-    if (
-      confirm(
-        'ใช้คำแปลที่ AI แนะนำหรือไม่?\n' +
-          (lines[index].original || '') +
-          '\n' +
-          list[index].thai +
-          '\n→ ' +
-          thai
-      )
-    ) {
-      list[index].thai = thai;
-      count++;
-    }
-  }
-  return count;
-}
-
 export function wireReaderTools({
   state,
   history,
@@ -241,13 +184,6 @@ export function wireReaderTools({
       (i, n) => (el('exportBook').textContent = i + '/' + n)
     ).finally(() => (el('exportBook').textContent = 'ส่งออกตอน'));
     download(out, chapter.title + '.' + format);
-  });
-  handle('reviewAI', async () => {
-    if (!state.editingBubbles.length) return showToast('ยังไม่มีบทพูด');
-    if (!confirm('ส่งบทพูดและข้อมูลตัวละครไปให้ Gemini ตรวจอีกครั้งหรือไม่? ใช้โควต้า API ของคุณ')) return;
-    const count = await review(state);
-    if (count) await repaintEditor();
-    showToast('รับคำแนะนำแล้ว ' + (count || 0) + ' รายการ');
   });
   for (const [id, step] of [
     ['undoEdit', -1],

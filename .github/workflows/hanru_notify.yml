@@ -2,18 +2,22 @@ name: Hanru completion notification
 on:
   workflow_dispatch:
     inputs:
+      push_box: {description: 'Encrypted subscription', required: false, default: ''}
       job_id: {description: 'Hanru job', required: true}
 permissions:
   contents: write
 jobs:
   notify:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
       - run: pip install pywebpush==2.0.3
+        if: inputs.push_box == ''
       - name: Prepare secure channel and deliver notification
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
+          PUSH_BOX: ${{ inputs.push_box }}
         run: python scripts/hanru_job.py notify

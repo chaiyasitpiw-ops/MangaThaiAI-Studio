@@ -46,27 +46,42 @@ def publish(name, obj):
             time.sleep(attempt + 1)
 
 
-def send(job):
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from pywebpush import webpush
+def create_channel(job):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     publish('channels/' + job + '.json', {'key': base64.b64encode(public).decode()})
-    deadline = time.monotonic() + 105 * 60
+    return private
+
+
+def wait_for_file(path, seconds):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        row = api('GET', 'results/' + job + '.json')
+        row = api('GET', path)
         if row:
-            break
-        time.sleep(12)
-    else:
-        return
-    # Large results are served raw by the Contents API. Read the small delivery file instead.
-    receipt = api('GET', 'delivery/' + job + '.json')
-    if not receipt:
-        return
-    info = json.loads(b64(receipt['content'].replace('\n', '')))
+            return row
+        time.sleep(8)
+
+
+def send(job):
+    # Support clients from before the translation-first protocol.
+    private = create_channel(job)
+    if wait_for_file('results/' + job + '.json', 105 * 60):
+        receipt = api('GET', 'delivery/' + job + '.json')
+        if receipt:
+            deliver(job, private, unpack(receipt))
+
+
+def unpack(row):
+    return json.loads(b64(row['content'].replace('\n', '')))
+
+
+def deliver(job, private, info):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from pywebpush import webpush
     box = info['box']
     key = private.decrypt(b64(box['key']), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
     secret = json.loads(AESGCM(key).decrypt(b64(box['iv']), b64(box['data']), None))
@@ -91,6 +106,16 @@ def main():
     job = os.environ['JOB_ID']
     if not re.fullmatch('[a-zA-Z0-9_-]{1,76}', job):
         raise ValueError('Invalid job ID')
+    keyfile = Path(os.getenv('RUNNER_TEMP', '.'), job + '.pem')
+    if sys.argv[1] == 'prepare':
+        from cryptography.hazmat.primitives import serialization
+        private = create_channel(job)
+        keyfile.write_bytes(private.private_bytes(serialization.Encoding.PEM,
+                            serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        return
+    if sys.argv[1] == 'notify' and os.getenv('PUSH_BOX'):
+        publish('subscriptions/' + job + '.json', json.loads(os.environ['PUSH_BOX']))
+        return
     if sys.argv[1] == 'notify':
         try:
             send(job)
@@ -99,11 +124,24 @@ def main():
         return
     file = Path('results', job + '.json')
     result = json.loads(file.read_text()) if file.exists() else {'job': job, 'pages': [], 'total': len(json.loads(os.environ['IMAGES']))}
-    envelope = os.getenv('PUSH_BOX')
-    if envelope:
-        pages = result['pages']
-        publish('delivery/' + job + '.json', {'box': json.loads(envelope), 'done': sum(bool(p.get('ok') and (p.get('bubbles') or p.get('verifiedBlank'))) for p in pages), 'total': result.get('total', len(pages))})
+    pages = result['pages']
+    counts = {'done': sum(bool(p.get('ok') and (p.get('bubbles') or p.get('verifiedBlank'))) for p in pages),
+              'total': result.get('total', len(pages))}
+    if os.getenv('PUSH_BOX'):
+        publish('delivery/' + job + '.json', {'box': json.loads(os.environ['PUSH_BOX']), **counts})
     publish('results/' + job + '.json', result)
+    if os.getenv('NOTIFY') == 'true' and keyfile.exists():
+        # Keep the private key only on this runner. Even a failed Push leaves a readable result.
+        try:
+            from cryptography.hazmat.primitives.serialization import load_pem_private_key
+            subscription = wait_for_file('subscriptions/' + job + '.json', 300)
+            if subscription:
+                deliver(job, load_pem_private_key(keyfile.read_bytes(), None),
+                        {'box': unpack(subscription), **counts})
+        except Exception:
+            raise SystemExit('Notification delivery failed') from None
+        finally:
+            keyfile.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

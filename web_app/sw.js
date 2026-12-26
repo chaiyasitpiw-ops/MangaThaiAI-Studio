@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v10.0.0
-const CACHE_NAME = 'hanru-v10.0.0';
+// Hanru — Offline-First Service Worker v10.1.0
+const CACHE_NAME = 'hanru-v10.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -40,7 +40,6 @@ const CORE_ASSETS = [
   './js/scene-language.js',
   './js/language-review.js',
   './js/canvas-renderer.js',
-  './js/translator-gemini.js',
   './js/cloud-actions.js',
   './js/translation-reliability.js',
   './js/ocr-paddle.js',
@@ -157,7 +156,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isApi =
-    url.hostname.includes('generativelanguage.googleapis.com') ||
+    url.hostname === 'api.github.com' ||
     url.hostname.includes('translate.googleapis.com') ||
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
@@ -214,7 +213,7 @@ self.addEventListener('push', event => {
   try { d = event.data.json(); } catch {}
   const done = Number(d.done) || 0, total = Number(d.total) || 0;
   const complete = total > 0 && done === total;
-  event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : 'Hanru ได้ผลแปลเบื้องหลังแล้ว', {
+  event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : done ? 'Hanru แปลได้บางหน้า' : 'Hanru ยังแปลไม่สำเร็จ', {
     body: `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
     tag: 'hanru-'+d.job, data: {chapter: String(d.chapter || '')}
   }));

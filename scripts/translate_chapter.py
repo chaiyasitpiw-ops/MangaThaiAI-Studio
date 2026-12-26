@@ -1,6 +1,5 @@
 """GitHub Actions backend: OCR + Thai translation for a chapter. Outputs only bubble text/coords (no images stored)."""
-import io, json, os, re, subprocess
-from pathlib import Path
+import io, json, os, re
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from PIL import Image
@@ -15,24 +14,6 @@ if not re.fullmatch(r'[a-zA-Z0-9_-]{1,76}', job):
 urls = json.loads(os.environ['IMAGES'])
 tess = TESS.get(lang, 'eng')
 SL = 'zh-CN' if lang == 'zh' else lang if lang in TESS else 'auto'
-
-# Resolve the same enumerated choices as the browser. Never interpolate input into code.
-def load_profile():
-    output = subprocess.check_output(['node', '--input-type=module', '-e', '''
-      import {cloudStyle,styleProfile} from './web_app/js/translation-style.js';
-      import {languageGuide} from './web_app/js/language-review.js';
-      import {contextSize} from './web_app/js/genre-guides.js';
-      const input = JSON.parse(process.env.TRANSLATION_PROFILE || '{}');
-      const style = JSON.parse(cloudStyle({style:input}, input.tone));
-      const language = languageGuide(process.env.LANG_KEY || 'en', 'auto', style);
-      console.log(JSON.stringify({tone:style.tone,style,contextLimit:contextSize(style.tone,style.blend),memory:styleProfile(style.tone,style)+'\\n'+language}));
-    '''], cwd=Path(__file__).resolve().parents[1], text=True, timeout=15)
-    return json.loads(output)
-
-
-profile = load_profile()
-ctx_limit = int(profile.pop('contextLimit', 8))
-
 
 def good(t):
     t = t.strip()
@@ -58,7 +39,7 @@ def valid_thai(value):
     return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯А-я]', value)
 
 
-def fallback(t):
+def translate_text(t):
     try:
         response = requests.get('https://translate.googleapis.com/translate_a/single',
             params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
@@ -71,36 +52,11 @@ def fallback(t):
     return ''
 
 
-def translate_regions(regions, history):
-    # Send contiguous dialogue together. Only retry invalid entries with the basic translator.
-    while regions:
-        size = min(20, len(regions))
-        while size > 1 and sum(len(r['original']) for r in regions[:size]) > 3200:
-            size -= 1
-        group, regions = regions[:size], regions[size:]
-        items = [r['original'] for r in group]
-        values = [''] * size
-        basic = False
-        try:
-            response = requests.post('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',
-                json={**profile, 'items': items, 'sl': SL, 'tl': 'th', 'prevContext': history[-ctx_limit:]}, timeout=35)
-            response.raise_for_status()
-            result = response.json()
-            candidate = result.get('translations') if isinstance(result, dict) else None
-            if isinstance(candidate, list) and len(candidate) == size:
-                values = candidate
-                basic = str(result.get('model', '')).startswith('gtx') or bool(result.get('quotaFallback'))
-        except (requests.RequestException, ValueError, TypeError):
-            pass
-        retry = [i for i, value in enumerate(values) if not valid_thai(value)]
-        if retry:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                for i, value in zip(retry, pool.map(fallback, [items[i] for i in retry])):
-                    values[i] = value
-        for i, (region, thai) in enumerate(zip(group, values)):
-            if thai:
-                history.append(region['original'][:65] + ' → ' + thai[:70])
-            yield dict(region, thai=thai, fallback=basic or i in retry)
+def translate_regions(regions):
+    # No API key, metered AI worker or paid fallback.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for region, thai in zip(regions, pool.map(translate_text, [r['original'] for r in regions])):
+            yield dict(region, thai=thai, fallback=True)
 
 
 def ocr_image(img, sparse=False):
@@ -185,10 +141,7 @@ def translate_page(idx, previous=None):
             if verified_blank:
                 return {'index': idx, 'ok': True, 'verifiedBlank': True,
                         'bubbles': [], 'missing': [], 'watermarks': watermarks}
-        history = [b['original'][:65] + ' → ' + b['thai'][:70]
-                   for p in pages[max(0, idx-3):idx] for b in p['bubbles']]
-        history.extend(b['original'][:65] + ' → ' + b['thai'][:70] for b in bubbles)
-        for region in translate_regions(regions, history):
+        for region in translate_regions(regions):
             (bubbles if region['thai'] else missing).append(region)
         bubbles.sort(key=lambda b: (b['ymin'], b['xmin']))
         return {'index': idx, 'ok': bool(bubbles) and not missing,
@@ -199,19 +152,18 @@ def translate_page(idx, previous=None):
         return {'index': idx, 'ok': False, 'error': type(exc).__name__, 'bubbles': []}
 
 
-# Commit each attempt before advancing. Publish the exact blocked page if its retries run out.
+# Finish a first pass before retrying failures so one bad URL cannot block the chapter.
 pages = []
 checkpoint()
-for idx in range(len(urls)):
-    page = translate_page(idx)
-    pages.append(page)
-    checkpoint()
-    for _ in range(2):
-        if page['ok']:
-            break
-        page = translate_page(idx, page)
-        pages[idx] = page
+for attempt in range(3):
+    for idx in range(len(urls)):
+        previous = pages[idx] if attempt else None
+        if previous and previous['ok']:
+            continue
+        page = translate_page(idx, previous)
+        if attempt:
+            pages[idx] = page
+        else:
+            pages.append(page)
         checkpoint()
-    print(f"page {idx+1}/{len(urls)}: {len(page['bubbles'])} bubbles", flush=True)
-    if not page['ok']:
-        break
+        print(f"page {idx+1}/{len(urls)}: {len(page['bubbles'])} bubbles", flush=True)
