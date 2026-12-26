@@ -132,7 +132,9 @@ jobs:
           base = os.environ['PAGE_URL'].rstrip('/') + '/'
           for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js', 'js/reader-editor.js', 'js/db.js',
                        'css/comfort.css', 'js/comfort.js', 'js/reading-flow.js', 'js/reading-study.js', 'js/reading-art.js',
-                       'js/translation-reliability.js', 'js/translator-gemini.js', 'js/canvas-renderer.js']:
+                       'js/translation-reliability.js', 'js/translator-offline.js', 'js/canvas-renderer.js',
+                       'js/background-jobs.js', 'js/cloud-actions.js', 'js/reading-library.js', 'js/library-tools.js',
+                       'js/genre-guides.js', 'js/chapter-queue.js', 'js/story.js', 'js/reader-tools.js']:
               expected = (pathlib.Path('web_app') / name).read_bytes()
               for attempt in range(8):
                   try:
