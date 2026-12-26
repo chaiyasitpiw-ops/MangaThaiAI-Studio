@@ -1,4 +1,6 @@
 import { applySpeakerVoice } from './scene-language.js';
+import { termSources, simplifyHan } from './glossary-match.js';
+import { genrePolish } from './genre-guides.js';
 export { TONE_PRESETS } from './translation-style.js';
 
 export const FONT_PRESETS = {
@@ -289,13 +291,41 @@ export const NATURAL_THAI_RULES = [
 
 export function applyGlossary(text, glossaryList = []) {
   if (!text || !glossaryList.length) return text;
-  let out = text;
+  let out = String(text);
   for (const g of glossaryList) {
-    if (!g.source || !g.target) continue;
-    const escaped = g.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const left = /^[a-z0-9]/i.test(g.source) ? '(?<![a-z0-9])' : '';
-    const right = /[a-z0-9]$/i.test(g.source) ? '(?![a-z0-9])' : '';
-    out = out.replace(new RegExp(left + escaped + right, 'gi'), () => g.target);
+    if (!g?.source || !g?.target) continue;
+    const target = String(g.target);
+    for (const alias of termSources(g)) {
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const left = /^[a-z0-9\u00c0-\u024f]/i.test(alias) ? '(?<![a-z0-9\\u00c0-\\u024f])' : '';
+      const right = /[a-z0-9\u00c0-\u024f]$/i.test(alias) ? '(?![a-z0-9\\u00c0-\\u024f])' : '';
+      const re = new RegExp(left + escaped + right, 'gi');
+      if (/[가-힣]/u.test(alias) && !/(?:님|은|는|이|가|을|를|야|아|이는|이가|한테|에게)$/u.test(alias)) {
+        out = out.replace(new RegExp(escaped + '(?:님(?=[^가-힣]|$)|이는|이가|이도|은|는|이|가|을|를|야|아)?', 'gu'), (m) =>
+          m.endsWith('님') && alias.length >= 2 ? 'คุณ' + target : target);
+      } else {
+        out = out.replace(re, () => target);
+      }
+      if (/[一-龯]/u.test(alias)) {
+        const simpAlias = simplifyHan(alias);
+        const chars = [...out];
+        const simpOut = simplifyHan(out);
+        if (simpAlias !== out && simpOut.includes(simpAlias) && chars.length === [...simpOut].length) {
+          let rebuilt = '';
+          let idx = 0;
+          while (idx < simpOut.length) {
+            const hit = simpOut.indexOf(simpAlias, idx);
+            if (hit === -1) {
+              rebuilt += chars.slice(idx).join('');
+              break;
+            }
+            rebuilt += chars.slice(idx, hit).join('') + target;
+            idx = hit + simpAlias.length;
+          }
+          out = rebuilt;
+        }
+      }
+    }
   }
   return out;
 }
@@ -316,8 +346,10 @@ export function maleizeThai(text, speakerGender = 'auto') {
   return applySpeakerVoice({speakerVoices:[{name:'identified',voice:'male'}]}, {speaker:'identified',thai:String(text)});
 }
 
-export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto') {
-  return maleizeThai(polishThaiDialogueInner(text, tone, isLlmOutput), speakerGender);
+export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto', source = '', style = {}) {
+  const polished = polishThaiDialogueInner(text, tone, isLlmOutput);
+  const genreFixed = source ? genrePolish(tone, style, source, polished) : polished;
+  return maleizeThai(genreFixed, speakerGender);
 }
 
 function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {

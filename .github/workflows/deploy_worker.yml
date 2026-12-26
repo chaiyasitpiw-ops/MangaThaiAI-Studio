@@ -5,6 +5,11 @@ on:
     paths:
       - cloudflare_worker/**
       - web_app/js/translation-style.js
+      - web_app/js/genre-guides.js
+      - web_app/js/glossary-match.js
+      - web_app/js/source-languages.js
+      - web_app/js/slang.js
+      - scripts/test_genre_localization.mjs
       - .github/workflows/deploy_worker.yml
   workflow_dispatch:
 permissions:
@@ -26,6 +31,7 @@ jobs:
           node-version: 22
       - name: Verify translation styles
         run: |
+          node scripts/test_genre_localization.mjs
           node scripts/test_translation_profiles.mjs
           node scripts/test_past_contrast.mjs
           node scripts/test_model_timeout.mjs

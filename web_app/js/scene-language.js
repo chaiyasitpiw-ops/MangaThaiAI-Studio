@@ -1,4 +1,6 @@
 import { languageWarnings } from './language-review.js';
+import { termInText, targetInThai, termSources } from './glossary-match.js';
+import { genreChecks, contextSize } from './genre-guides.js';
 // Notes are advisory. A fluent translation can express these meanings implicitly.
 const meanings = [
   ['เกือบ / แทบจะ', /\b(?:almost|nearly|почти)\b|почти|差点|差點|险些|もう少しで|뻔했/iu, /เกือบ|แทบ|อีกนิด/],
@@ -12,6 +14,20 @@ const meanings = [
 ];
 
 export const roles = { auto: 'ดูตามบริบท', speech: 'บทพูด', thought: 'ความคิด', narration: 'คำบรรยาย', sfx: 'เสียงประกอบ', sign: 'ป้ายหรือข้อความในฉาก' };
+
+export function detectSceneCue(text = '', role = 'auto') {
+  const s = String(text || '');
+  if (!s) return '';
+  if (/^\s*[[【『<《].*(?:LV|HP|MP|EXP|XP|QUEST|STATUS|SYSTEM|레벨|퀘스트|스킬|상태창|ステータス|クエスト|系统|ระบบ|ภารกิจ|สถานะ)/iu.test(s) ||
+      /^\s*【[^】]+】\s*$/u.test(s)) {
+    return '[ข้อความระบบ]';
+  }
+  if (/ㅋㅋㅋ|ㅎㅎㅎ|ｗｗｗ|\bwww+\b/iu.test(s)) return '[จังหวะตลก]';
+  if (/^\s*(?:\d+\s*(?:years?|months?|days?)\s+ago|\d+년\s*전|\d+年前|回想|회상|flashback|ย้อนอดีต)/iu.test(s) || role === 'narration' && /years?\s+ago|년\s*전|年前/iu.test(s)) {
+    return '[ย้อนอดีต]';
+  }
+  return '';
+}
 
 export function meaningChecks(source = '', thai = '') {
   if (!source || !thai) return [];
@@ -53,16 +69,21 @@ export function applySpeakerVoice(series, b) {
 export function assessLine(b, series, glossary = []) {
   const notes = meaningChecks(b.original, b.thai);
   if (!b.thai?.trim()) notes.push('ยังไม่มีคำแปล');
+  if (b.fallback) notes.push('แปลสำรอง (รอแปลใหม่ด้วย AI)');
   if (b.confidence != null && b.confidence < 0.72) notes.push('OCR ไม่ชัด');
   if (b._overflow) notes.push('ข้อความแน่นหรือล้นกรอบ');
   if (b.thai && applySpeakerVoice(series,b) !== b.thai) notes.push('คำลงท้ายไม่ตรงกับผู้พูด');
   if (/(?:ครับ.*(?:ค่ะ|(?<!โย|รา|อุท)คะ)|(?:ค่ะ|(?<!โย|รา|อุท)คะ).*ครับ)(?=$|[\s!?….,])/u.test(b.thai || '')) notes.push('คำลงท้ายต่างกันในกล่องเดียว');
   if (b.original?.length >= 36 && b.thai?.trim().length < 5) notes.push('อาจแปลตกหล่น');
   for (const g of glossary) {
-    if (g.source && b.original?.includes(g.source) && !b.thai?.includes(g.target)) notes.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
+    if (g.source && g.target && termInText(g, b.original) && !targetInThai(g, b.thai)) {
+      notes.push('ตรวจชื่อหรือศัพท์ “' + g.target + '”');
+    }
   }
-  const level = notes.length ? 'ต่ำ' : !b.original || !Number.isFinite(b.confidence) || b.confidence < .88 ? 'ปานกลาง' : 'สูง';
-  return {notes,level};
+  notes.push(...genreChecks(series?.tone || 'natural', series?.style, b.original, b.thai, glossary));
+  const uniqueNotes = [...new Set(notes)];
+  const level = uniqueNotes.length ? 'ต่ำ' : !b.original || !Number.isFinite(b.confidence) || b.confidence < .88 ? 'ปานกลาง' : 'สูง';
+  return {notes: uniqueNotes, level};
 }
 
 export function chapterReport(pages, series) {
@@ -79,18 +100,25 @@ export function voiceNotes(pairs) {
 }
 
 export function sceneLine(b) {
-  return [b.role && b.role !== 'auto' ? roles[b.role] : b.shape === 'transparent' ? 'ข้อความนอกกรอบ' : '',
+  const cue = detectSceneCue(b.original, b.role);
+  return [cue, b.role && b.role !== 'auto' ? roles[b.role] : b.shape === 'transparent' ? 'ข้อความนอกกรอบ' : '',
     b.speaker ? b.speaker + (b.listener ? ' → ' + b.listener : '') : '', b.mood, b.original].filter(Boolean).join(' · ');
 }
 
-export function nearbyContext(lines, start, end, history, voices) {
+export function nearbyContext(lines, start, end, history, voices, limit = 8) {
+  const maxLines = Number.isFinite(limit) && limit > 0 ? Math.min(16, Math.max(8, limit)) : contextSize();
   const relevant = lines.slice(Math.max(0, start - 1), end + 3);
   const named = voices.filter(p => relevant.some(b => b.speaker === p.speaker && b.listener === p.listener));
   const mentioned = voices.filter(p => !named.includes(p) && relevant.some(b => b.original?.includes(p.speaker) || b.original?.includes(p.listener)));
   const pairs = [...named, ...mentioned, ...voices.filter(p => !named.includes(p) && !mentioned.includes(p))].slice(0, 3);
-  return [...history.slice(-2), ...lines.slice(Math.max(0, start - 1), start).map(b => 'Before: ' + sceneLine(b)),
-    ...lines.slice(end + 1, end + 3).map(b => 'After: ' + sceneLine(b)), ...voiceNotes(pairs),
-    'Read the whole exchange. Omit unclear pronouns. Preserve who did what, negation, timing and numbers. Render captions and sounds by function.'].slice(-8);
+  const around = [
+    ...lines.slice(Math.max(0, start - 1), start).map(b => 'Before: ' + sceneLine(b)),
+    ...lines.slice(end + 1, end + 3).map(b => 'After: ' + sceneLine(b)),
+    ...voiceNotes(pairs)
+  ];
+  const histKeep = Math.max(2, maxLines - around.length - 1);
+  return [...history.slice(-histKeep), ...around,
+    'Read the whole exchange. Omit unclear pronouns. Preserve who did what, negation, timing and numbers. Render captions and sounds by function.'].slice(-maxLines);
 }
 
 export function readingOrder(bubbles, rtl) {
@@ -119,12 +147,15 @@ export function preservePreviousReadings(next, previous) {
 }
 
 export function applySavedName(b, source, target) {
-  if (!b.original || !b.thai || !b.original.includes(source)) return false;
+  if (!b.original || !b.thai) return false;
   let text = b.thai;
-  if (b.original.trim() === source) text = target;
-  else if (/[a-z]/i.test(source)) {
-    const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    text = text.replace(new RegExp('(?<![A-Za-z0-9])' + escaped + '(?![A-Za-z0-9])', 'g'), () => target);
+  for (const alias of termSources({ source })) {
+    if (!b.original.includes(alias) && !b.original.toLowerCase().includes(alias.toLowerCase())) continue;
+    if (b.original.trim().toLowerCase() === alias.toLowerCase()) text = target;
+    else if (/[a-z]/i.test(alias)) {
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      text = text.replace(new RegExp('(?<![A-Za-z0-9])' + escaped + '(?![A-Za-z0-9])', 'gi'), () => target);
+    }
   }
   if (text === b.thai) return false;
   b.previousThai = b.thai;

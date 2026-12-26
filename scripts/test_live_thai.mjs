@@ -23,6 +23,15 @@ const scenes = [
   ['horror','en',['Did you hear that?','We are not alone.'], 'Someone whispers in the darkness.'],
   ['scifi','en',['Engine failure.','Oxygen remaining: 12 minutes.'], 'A spacecraft warning.'],
   ['historical','en',['We leave at dawn.','Prepare the horses.'], 'A commander addresses his men.'],
+  ['regression','kr',['회귀한 지 3년.','이번 생에는 놓치지 않는다.'], 'A regressor reflects on his past life.'],
+  ['villainess','jp',['婚約を破棄させていただきます。','原作の悪役令嬢とは違うわ。'], 'A noble lady responds to a prince.'],
+  ['sports','kr',['전반전 종료 2분 전!','지금이야, 슛!'], 'A teammate shouts during a match.'],
+  ['office','kr',['부장님, 오늘도 야근입니까?','보고서 준비됐습니다.'], 'An employee speaks to a manager.'],
+  ['cooking','jp',['この出汁、深みがある…！','火加減が完璧だ。'], 'A chef tastes a broth.'],
+  ['military','en',['Roger that.','Second platoon is in position. Over.'], 'Radio call during an operation.'],
+  ['medical','en',['Blood pressure is dropping!','Prepare 1mg of epinephrine.'], 'Emergency room team.'],
+  ['bl','kr',['형, 나 좋아해?','솔직하게 말해 줘.'], 'A younger man speaks to an older man he likes.'],
+  ['gl','jp',['先輩のこと、ずっと見てました。','好きです。'], 'A younger woman confesses to a female senior.'],
   ['isekai','en',['Where am I?','This is not my world.'], 'A modern teenager wakes up in a strange land.'],
   ['xianxia','cn',['师父，我还没突破。','再给我三天。'], 'A disciple discusses cultivation with a teacher.']
 ];

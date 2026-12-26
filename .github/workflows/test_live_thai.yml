@@ -20,5 +20,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check 11 languages and 20 styles
+      - name: Check 11 languages and 29 styles
         run: node scripts/test_live_thai.mjs

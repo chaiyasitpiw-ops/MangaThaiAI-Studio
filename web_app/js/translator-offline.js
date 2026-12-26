@@ -18,6 +18,8 @@ import {
   normalizeKoreanOcrText
 } from './slang.js';
 import { styleProfile, styleOptions } from './translation-style.js';
+import { exactTerm } from './glossary-match.js';
+import { contextSize, genreTerms, preApplyTerms, genrePolish } from './genre-guides.js';
 import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import {cacheHit} from './usage.js';
@@ -799,7 +801,7 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
 }
 
 let cloudQuotaExhaustedUntil = 0;
-function isCloudQuotaAvailable() { return Date.now() >= cloudQuotaExhaustedUntil; }
+export function isCloudQuotaAvailable() { return Date.now() >= cloudQuotaExhaustedUntil; }
 function markCloudQuotaExhausted() { cloudQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000; }
 function isQuotaError(err) {
   return err?.status === 429 || err?.apiCode === 4006
@@ -992,15 +994,18 @@ export function extractTesseractRegionHit(reg, data, imgW, imgH, upscale = 1, pa
  */
 // Older Worker deployments accept context lines but do not have a dedicated memory field.
 function workerMemory(meta, sourceLang, tone) {
-  const guide = languageGuide(sourceLang, meta.speakerGender);
-  return [styleProfile(tone, meta.style), guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
+  const guide = languageGuide(sourceLang, meta.speakerGender, meta.style);
+  const fullProfile = styleProfile(tone, meta.style);
+  const baseProfile = fullProfile.split('\n').slice(0, 3).join('\n');
+  return [baseProfile, guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
 }
 
-function workerContext(lines, memory) {
-  const recent = Array.isArray(lines) ? lines.slice(-8) : [];
+function workerContext(lines, memory, limit = 8) {
+  const maxLines = Math.min(16, Math.max(8, limit));
+  const recent = Array.isArray(lines) ? lines.slice(-maxLines) : [];
   if (!memory) return recent;
   const notes = memory.slice(0, 240).match(/[\s\S]{1,120}/gu) || [];
-  return [...notes.map(note => 'Story reference: ' + note), ...recent.slice(notes.length - 8)];
+  return [...notes.map(note => 'Story reference: ' + note), ...recent.slice(Math.max(0, recent.length - Math.max(1, maxLines - notes.length)))];
 }
 
 export async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
@@ -1012,7 +1017,8 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-8)]);
+  const ctxLimit = contextSize(tone, meta.style?.blend);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-ctxLimit)]);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
     if (isValidTranslatedBubble({original: normalized, thai: cached})) {cacheHit();return cached;}
@@ -1041,14 +1047,14 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
           chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
           memory: workerMemory(meta, sourceLang, tone),
-          prevContext: workerContext(prevContext, meta.memory)
+          prevContext: workerContext(prevContext, meta.memory, ctxLimit)
         })
       }, 35000);
       if (json?.quotaFallback) markCloudQuotaExhausted();
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
-      const isLlm = Boolean(json?.model && !json.model.startsWith('gtx'));
+      const isLlm = Boolean(json?.model && !json.model.startsWith('gtx') && !json?.fallback);
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
-        const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm);
+        const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm, 'auto', normalized, meta.style);
         if (isLlm) setTranslationCache(cacheKey, out);
         else if (meta.fallback) meta.fallback.used = true;
         return out;
@@ -1060,12 +1066,13 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   }
 
   try {
-    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(preGlossary.slice(0, 800))}`;
+    const gtxInput = preApplyTerms(preGlossary.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
+    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
     const json = await fetchJsonWithTimeout(gtxUrl);
     if (Array.isArray(json?.[0])) {
       const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
       if (isValidTranslatedBubble({original: normalized, thai: translated})) {
-        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false);
+        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false, 'auto', normalized, meta.style);
         if (meta.fallback) meta.fallback.used = true;
         return out;
       }
@@ -1088,6 +1095,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const pendingCacheKeys = [];
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
+  const ctxLimit = contextSize(tone, meta.style?.blend);
 
   meta.prepareNext?.();
   const scene = meta.scene || texts.map(original => ({ original }));
@@ -1095,16 +1103,17 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   const lookups = [];
   const contextFor = (first, last) => {
     const start = position(first), end = position(last);
-    const context = nearbyContext(scene, start, end, prevContext, meta.voices || []);
+    const context = nearbyContext(scene, start, end, prevContext, meta.voices || [], ctxLimit);
     const cues = scene.slice(start, end + 1).filter(b => b.speaker || b.role && b.role !== 'auto' || b.shape === 'transparent');
     if (cues.length) context.push('Scene cues: ' + cues.map(sceneLine).join(' / ').slice(0, 125));
-    return context.slice(-8);
+    return context.slice(-ctxLimit);
   };
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeSourceForLang(texts[i], sourceLang);
     const preGlossary = applyGlossary(normalized, glossary);
-    if (glossary.some(g => g.source === normalized) && /[ก-๙]/.test(preGlossary)) {
-      results[i] = preGlossary;
+    const exact = exactTerm(glossary, normalized);
+    if (exact && /[ก-๙]/.test(exact.target)) {
+      results[i] = exact.target;
       continue;
     }
     const sfx = scene[position(i)]?.role === 'sfx' && koreanEffect(normalized);
@@ -1115,6 +1124,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
     if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
       meta.fallback.used = true;
+      meta.fallbackSet?.add(i);
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
@@ -1180,11 +1190,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
             chapterTitle: (meta?.chapterTitle || '').slice(0, 140),
             memory: workerMemory(meta, sourceLang, tone),
-            prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory)
+            prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory, ctxLimit)
           })
         }, 35000);
         if (result?.quotaFallback) markCloudQuotaExhausted();
-        isLlm = Boolean(result?.model && !result.model.startsWith('gtx'));
+        isLlm = Boolean(result?.model && !result.model.startsWith('gtx') && !result?.fallback);
         if (
           Array.isArray(result?.translations) &&
           result.translations.length === group.length &&
@@ -1206,14 +1216,16 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       if (parts) {
         if (!isLlm) meta.fallback.used = true;
         group.forEach(({ index }, i) => {
+          const origIdx = pendingIndices[index];
           const rawPart = String(parts[i] || '').trim();
           if (!rawPart && isLlm) {
-            results[pendingIndices[index]] = '__WM_SKIP__';
+            results[origIdx] = '__WM_SKIP__';
             return;
           }
-          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm);
-          results[pendingIndices[index]] = polished;
-          if (isLlm && isValidTranslatedBubble({original: texts[pendingIndices[index]], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
+          if (!isLlm) meta.fallbackSet?.add(origIdx);
+          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm, 'auto', texts[origIdx], meta.style);
+          results[origIdx] = polished;
+          if (isLlm && isValidTranslatedBubble({original: texts[origIdx], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
         });
         await meta.checkpoint?.(results);
       } else {
@@ -1237,7 +1249,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       return;
     }
     const origItems = group.map((g) => remainingAfterAi[g.index]);
-    const joined = origItems.map((item) => item.text).join(SEP);
+    const joined = origItems.map((item) => preApplyTerms(item.text, genreTerms(tone, meta.style, texts[pendingIndices[item.index]], glossary))).join(SEP);
     let parts = null;
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
@@ -1253,8 +1265,10 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       return;
     }
     origItems.forEach(({ index }, i) => {
-      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false);
-      results[pendingIndices[index]] = polished;
+      const origIdx = pendingIndices[index];
+      meta.fallbackSet?.add(origIdx);
+      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false, 'auto', texts[origIdx], meta.style);
+      results[origIdx] = polished;
     });
     await meta.checkpoint?.(results);
   });
@@ -1262,10 +1276,12 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   // The final GTX fallback uses the same context for all lines in this batch.
   const fallbackRequests = new Map();
   await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
+    const origIdx = pendingIndices[index];
+    meta.fallbackSet?.add(origIdx);
     if (!fallbackRequests.has(text)) {
       fallbackRequests.set(text, translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta));
     }
-    results[pendingIndices[index]] = await fallbackRequests.get(text);
+    results[origIdx] = await fallbackRequests.get(text);
     await meta.checkpoint?.(results);
   });
 
@@ -1704,16 +1720,20 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     });
     await meta.onCheckpoint({version, profile:meta.profile, ready: done, missing, watermarks});
   });
+  const fallbackSet = new Set();
   const translated = await translateBatchClient(phrases, langKey, tone, glossary, cloudBase, prevContext,
-    { ...meta, scene, positions, checkpoint });
+    { ...meta, scene, positions, checkpoint, fallbackSet });
   const byRegion = new Map();
+  const fallbackBubbles = new Set();
   for (const [i, bubble] of outstanding.entries()) {
     let value = translated[i];
+    if (fallbackSet.has(i)) fallbackBubbles.add(bubble);
     if (!(value === '__WM_SKIP__' && isWatermarkText(bubble.original)) && !cleanForOrig(value, bubble.original)) {
       if (meta.mode === 'fast') continue; // Leave failed lines in the resumable draft.
       value = await translateSingleClient(bubble.original, langKey, tone, glossary, '',
         nearbyContext(scene, positions[i], positions[i], prevContext, meta.voices || []), meta);
       if (!cleanForOrig(value, bubble.original)) continue;
+      fallbackBubbles.add(bubble);
     }
     byRegion.set(bubble, value);
   }
@@ -1734,7 +1754,8 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       continue;
     }
     if (cleanForOrig(rawThai, bubble.original)) {
-      ready.push({ ...bubble, thai: String(rawThai).trim() });
+      const isFallback = byRegion.has(bubble) ? fallbackBubbles.has(bubble) : Boolean(bubble.fallback);
+      ready.push({ ...bubble, thai: String(rawThai).trim(), fallback: isFallback });
     } else {
       missing.push({ ...bubble, thai: '' });
     }

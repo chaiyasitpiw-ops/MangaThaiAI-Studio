@@ -8,6 +8,7 @@ on:
       - "scripts/test_studio.cjs"
       - "scripts/test_translation_speed.mjs"
       - "scripts/test_translation_profiles.mjs"
+      - "scripts/test_genre_localization.mjs"
       - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
@@ -50,6 +51,7 @@ jobs:
         env:
           MANGATHAI_WORKER_URL: ${{ vars.MANGATHAI_WORKER_URL }}
         run: |
+          node scripts/test_genre_localization.mjs
           node scripts/test_translation_speed.mjs
           node scripts/test_translation_profiles.mjs
           if [ -n "$MANGATHAI_WORKER_URL" ]; then

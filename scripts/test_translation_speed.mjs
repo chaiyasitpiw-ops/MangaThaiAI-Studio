@@ -1067,7 +1067,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
 
 // 15. v7.5.1 Translation Style Picker (8 styles), Smooth Natural Thai & Decluttered UI
 {
-  const expectedTones = ['natural', 'shonen', 'fantasy', 'wuxia', 'xianxia', 'isekai', 'game', 'hunter', 'court', 'school', 'shojo', 'drama', 'comedy', 'seinen', 'horror', 'mystery', 'scifi', 'daily', 'historical', 'polite', 'adult_18'];
+  const expectedTones = ['natural', 'shonen', 'fantasy', 'wuxia', 'xianxia', 'isekai', 'game', 'hunter', 'court', 'school', 'shojo', 'drama', 'comedy', 'seinen', 'horror', 'mystery', 'scifi', 'daily', 'historical', 'regression', 'villainess', 'sports', 'office', 'cooking', 'military', 'medical', 'bl', 'gl', 'polite', 'adult_18'];
   assert.deepEqual(Object.keys(TONE_PRESETS), expectedTones);
   for (const key of expectedTones) {
     const preset = TONE_PRESETS[key];

@@ -1,4 +1,7 @@
 // Advisory only. Keep the original wording available for comparison.
+import { EXTRA_SOUND_CHOICES, resolveLangKey } from './source-languages.js';
+import { exactTerm } from './glossary-match.js';
+
 const guides = {
   jp: 'Japanese: resolve omitted subjects, honorifics, senpai, dialect and keigo by relationship. お前 addresses the listener.',
   kr: 'Korean: distinguish kinship from address, age and speech levels. Keep name stems, interpret 오빠/누나/형/언니 in context.',
@@ -12,8 +15,22 @@ const guides = {
   fr: 'French: preserve tu/vous, register, idioms and negation even with omitted ne.',
   de: 'German: distinguish du/ihr/Sie, use case to resolve roles, rejoin separable verbs and preserve modal nuance.'
 };
-export function languageGuide(lang, protagonist = 'auto') {
-  return [guides[lang] || 'Infer the source language from the dialogue.',
+export function languageGuide(lang, protagonist = 'auto', style = {}, sampleText = '') {
+  const key = resolveLangKey(lang, sampleText);
+  const prefs = [];
+  if (key === 'jp' || lang === 'auto') {
+    if (style?.jpHonorific === 'keep') prefs.push('Keep Japanese honorifics (-ซัง/-คุง/-จัง/-ซามะ/-เซนไป).');
+    if (style?.jpNameOrder === 'givenFirst') prefs.push('Use Given-Name Family-Name order.');
+    else if (style?.jpNameOrder === 'familyFirst') prefs.push('Use Family-Name Given-Name order.');
+  }
+  if ((key === 'cn' || lang === 'auto') && style?.cnRomanize === 'teochew') {
+    prefs.push('Use classic Teochew/Hokkien wuxia romanization for martial names and sects.');
+  }
+  if ((key === 'kr' || lang === 'auto') && style?.krRomanize === 'royal') {
+    prefs.push('Use Royal Society Thai transcription for Korean names.');
+  }
+  return [guides[lang] || guides[key] || 'Infer the source language from the dialogue.',
+    ...prefs,
     protagonist === 'auto' ? '' : 'Only the identified protagonist is ' + protagonist + '.',
     'Resolve each speaker separately. Never infer gender from genre, partner, addressee or turn order. Do not copy a previous speaker’s endings. Omit uncertain pronouns/endings. Never add ครับ/ค่ะ/คะ to ambiguous lines. Preserve relationships, mood, catchphrases and changes of register.',
     'Keep agency, double negatives, conditions, probability, time and quantities intact. Add no facts or profanity. Fit concise Thai to each bubble.'
@@ -75,7 +92,8 @@ const soundChoices = {
   'はぁ': ['แฮ่ก...', 'ฮ้า...', 'เฮ้อ...'], 'んっ': ['อื้อ...', 'อึก...'],
   '화끈': ['ร้อนวูบ', 'ร้อนผ่าว'], '쪽': ['จุ๊บ', 'จูบ'],
   'ㅋㅋㅋ': ['ฮ่าๆ', 'ฮ่าๆๆ'], '두근': ['ตึกตัก', 'ตึก...'],
-  '轰': ['ตูม!', 'ครืน!'], 'thump': ['ตุ้บ!', 'ตึกตัก'], 'бам': ['ปัง!', 'โครม!'], 'pum': ['ปัง!', 'ตูม!']
+  '轰': ['ตูม!', 'ครืน!'], 'thump': ['ตุ้บ!', 'ตึกตัก'], 'бам': ['ปัง!', 'โครม!'], 'pum': ['ปัง!', 'ตูม!'],
+  ...EXTRA_SOUND_CHOICES
 };
 export function alternatives(b, glossary = []) {
   const original = b.original?.trim() || '', thai = b.thai || '';
@@ -93,7 +111,7 @@ export function alternatives(b, glossary = []) {
     .replace(/คุณไม่จำเป็นต้องกังวลเกี่ยวกับฉัน/g,'ไม่ต้องห่วงฉันหรอก').replace(/คุณกำลังทำอะไรอยู่ที่นี่/g,'มาทำอะไรที่นี่')
     .replace(/ฉันมีความรู้สึกไม่ดีเกี่ยวกับเรื่องนี้/g,'สังหรณ์ใจไม่ดีเลย');
   if (short.length < thai.length) options.push(short);
-  const exact = glossary.find(g => g.source === original);
+  const exact = exactTerm(glossary, original);
   if (exact) options.push(exact.target);
   return [...new Set(options)].filter(t => t && t !== thai);
 }

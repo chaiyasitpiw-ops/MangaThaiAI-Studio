@@ -109,6 +109,8 @@ function seriesRecord(series) {
     category: series.category || '',
     favorite: Boolean(series.favorite),
     memory: series.memory || '',
+    autoNotes: series.autoNotes || '',
+    genreSuggested: Boolean(series.genreSuggested),
     recaps: series.recaps || [],
     corrections: series.corrections || [],
     privateShelf: privateSeries(series),

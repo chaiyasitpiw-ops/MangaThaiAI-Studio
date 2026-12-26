@@ -11,7 +11,7 @@ const sources = {
   es:'Te ayudé.',pt:'Eu te ajudei.',fr:'Je t’ai aidé.',de:'Ich habe dir geholfen.',id:'Aku membantumu.',vi:'Tôi đã giúp bạn.'
 };
 const tones = Object.keys(TONE_PRESETS).filter(k=>k!=='adult_18');
-assert.equal(tones.length,20);
+assert.equal(tones.length,29);
 assert.equal(dialogueLanguage('Vous ne savez pas pourquoi ?', 'en'),'fr');
 assert.equal(dialogueLanguage('Você não pode fazer isso.', 'es'),'pt');
 assert.equal(normalizeEnglishComicText('SIE HABEN MICH GESEHEN.', 'de'), 'SIE HABEN MICH GESEHEN.');
@@ -51,7 +51,7 @@ try {
       assert.equal(result.bubbles.length,1);
     }
   }
-  assert.equal(calls.length,220);
+  assert.equal(calls.length,319);
   const prior = {...fixture('I helped you.'),thai:'สำนวนเดิม'};
   const fixed = {...fixture('Thank you.',300),manual:true,thai:'ขอบใจนะ'};
   const resumed = await translatePageOffline(null,{...common,resume:{version:'["en","natural","auto"]',
@@ -68,7 +68,7 @@ try {
   };
   assert.equal(await fetchWithModelCache(['stalled','mirror'],'text',null,'',10),'dict\n');
   assert.deepEqual(mirrors,['stalled','mirror']);
-  console.log('PASS 220 mock routes, 11 role checks, prior drafts, manual edits, stalled OCR mirror');
+  console.log('PASS 319 mock routes, 11 role checks, prior drafts, manual edits, stalled OCR mirror');
 } finally {
   globalThis.fetch = savedFetch;
   if (savedNavigator) Object.defineProperty(globalThis,'navigator',savedNavigator);

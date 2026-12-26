@@ -112,6 +112,15 @@
                   <option value="scifi">🚀 ไซไฟ</option>
                   <option value="daily">🍵 ชีวิตประจำวัน</option>
                   <option value="historical">🏮 ย้อนยุค</option>
+                  <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
+                  <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
+                  <option value="sports">⚽ กีฬา</option>
+                  <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
+                  <option value="cooking">🍳 ทำอาหาร</option>
+                  <option value="military">🪖 ทหาร / สงคราม</option>
+                  <option value="medical">🩺 การแพทย์</option>
+                  <option value="bl">💙 BL (ชายรักชาย)</option>
+                  <option value="gl">💗 GL (หญิงรักหญิง)</option>
                   <option value="polite">✨ สุภาพ</option>
                 </select>
           </div>
@@ -304,7 +313,7 @@
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
           <div>
             <label for="gloSourceInput" class="field-label">คำต้นฉบับ (เช่น ชื่อตัวละคร)</label>
-            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น 도현 หรือ Grid">
+            <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น 도현|김도현 หรือ Grid">
           </div>
           <div>
             <label for="gloTargetInput" class="field-label">คำแปลภาษาไทยที่ต้องการ</label>
@@ -866,6 +875,7 @@
         <div class="status-sheet-actions">
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
+          <button id="btnStatusRetryFallback" class="btn btn-secondary btn-sm" type="button" hidden>✨ แปลหน้าสำรองด้วย AI</button>
           <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>
           <button id="btnStatusNextMissing" class="btn btn-secondary btn-sm" type="button" hidden>ไปหน้าที่แปลไม่สำเร็จ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง</button>
@@ -875,7 +885,7 @@
         <p id="qualityReport" class="status-verdict-sub" aria-live="polite"></p>
         <details class="studio-tools"><summary>สรุปตอนและตรวจความสม่ำเสมอ</summary>
           <div class="care">
-            <p>ระบบจะใช้สรุปที่บันทึกไว้สูงสุด 3 ตอนก่อนหน้าเป็นบริบทแปลตอนถัดไปตามลำดับที่เพิ่ม</p>
+            <p>ระบบจะใช้สรุปที่บันทึกไว้สูงสุด 3–5 ตอนก่อนหน้าและบันทึกเรื่องอัตโนมัติเป็นบริบทแปลตอนถัดไป</p>
             <textarea class="text-input" id="storySummary" aria-label="สรุปตอน" maxlength="800" rows="4"></textarea>
             <p id="storyReport" role="status"></p>
             <div class="studio-row"><button id="makeSummary" class="mini-btn">ตรวจทั้งตอนด้วย Gemini</button>
@@ -967,10 +977,24 @@
                   <option value="scifi">🚀 ไซไฟ</option>
                   <option value="daily">🍵 ชีวิตประจำวัน</option>
                   <option value="historical">🏮 ย้อนยุค</option>
+                  <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
+                  <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
+                  <option value="sports">⚽ กีฬา</option>
+                  <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
+                  <option value="cooking">🍳 ทำอาหาร</option>
+                  <option value="military">🪖 ทหาร / สงคราม</option>
+                  <option value="medical">🩺 การแพทย์</option>
+                  <option value="bl">💙 BL (ชายรักชาย)</option>
+                  <option value="gl">💗 GL (หญิงรักหญิง)</option>
                   <option value="polite">✨ สุภาพ</option>
                 </select>
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
+                  <div id="genreSuggestionBar" class="status-verdict-sub" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(168,85,247,0.14);align-items:center;gap:8px;flex-wrap:wrap;" role="status" aria-live="polite">
+                    <span id="genreSuggestionText" style="flex:1;min-width:160px;"></span>
+                    <button type="button" id="btnAcceptGenreSuggestion" class="mini-btn">ใช้แนวนี้</button>
+                    <button type="button" id="btnDismissGenreSuggestion" class="mini-btn">ปิด</button>
+                  </div>
                   <details class="style-controls">
                     <summary>ปรับสำนวนและความสัมพันธ์</summary>
                     <div id="styleOptions"></div>

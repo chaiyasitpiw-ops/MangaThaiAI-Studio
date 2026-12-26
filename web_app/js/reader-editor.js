@@ -1,6 +1,8 @@
-import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap} from './story.js';
+import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
 import {estimate,logIssue} from './usage.js';
 import { STYLE_OPTIONS, styleOptions, cloudStyle } from './translation-style.js';
+import { guideFor, suggestGenres } from './genre-guides.js';
+import { termInText, targetInThai } from './glossary-match.js';
 import { translateWithReview, restylePage } from './chapter-queue.js';
 import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
 /**
@@ -527,7 +529,18 @@ export function createReaderEditor({
 
   const styleControls = document.getElementById('styleOptions');
   const scope = document.getElementById('styleScope');
-  const styleNames = {strength:'ความเข้มของแนว',era:'ยุคภาษา',register:'คำแรง',relation:'คู่สนทนา'};
+  const styleNames = {
+    strength:'ความเข้มของแนว',
+    blend:'แนวรอง (ผสมแนว)',
+    scene:'การปรับตามฉาก',
+    era:'ยุคภาษา',
+    register:'คำแรง',
+    relation:'คู่สนทนา',
+    jpHonorific:'คำต่อท้ายชื่อญี่ปุ่น',
+    jpNameOrder:'ลำดับชื่อญี่ปุ่น',
+    cnRomanize:'การถอดชื่อจีน',
+    krRomanize:'การถอดชื่อเกาหลี'
+  };
   const styleKey = () => cloudStyle(state.series, getActiveTone());
   const styleLocked = () => submitting || state.cloudController || pendingJob(state.chapter?.id) || state.restarting;
   for (const [key, values] of Object.entries(STYLE_OPTIONS)) {
@@ -597,6 +610,40 @@ export function createReaderEditor({
     const label = TONE_PRESETS[safe]?.label || safe;
     showToast(`เปลี่ยนแนวคำแปลเป็น ${label} แล้ว (กดแปลหน้านี้ใหม่เพื่อดูผลทันที)`);
   }
+
+  const genreSuggestionBar = document.getElementById('genreSuggestionBar');
+  const genreSuggestionText = document.getElementById('genreSuggestionText');
+  const btnAcceptGenreSuggestion = document.getElementById('btnAcceptGenreSuggestion');
+  const btnDismissGenreSuggestion = document.getElementById('btnDismissGenreSuggestion');
+  let pendingGenreSuggestion = null;
+  function showGenreSuggestion(picks) {
+    if (!genreSuggestionBar || !genreSuggestionText || !picks?.length) return;
+    const primary = picks[0];
+    const secondary = picks[1] && STYLE_OPTIONS.blend?.[picks[1].tone] ? picks[1] : null;
+    if (!TONE_PRESETS[primary.tone] || !allowedTone(primary.tone)) return;
+    pendingGenreSuggestion = { tone: primary.tone, blend: secondary?.tone || 'auto' };
+    const pLabel = TONE_PRESETS[primary.tone].shortLabel || TONE_PRESETS[primary.tone].label;
+    const sLabel = secondary && TONE_PRESETS[secondary.tone] ? ' + แนวรอง ' + (TONE_PRESETS[secondary.tone].shortLabel || secondary.tone) : '';
+    genreSuggestionText.textContent = `พบศัพท์แนว ${pLabel}${sLabel} — ใช้แนวนี้ไหม?`;
+    genreSuggestionBar.style.display = 'flex';
+  }
+  btnAcceptGenreSuggestion?.addEventListener('click', async () => {
+    if (!pendingGenreSuggestion || !state.series) return;
+    const { tone, blend } = pendingGenreSuggestion;
+    pendingGenreSuggestion = null;
+    genreSuggestionBar.style.display = 'none';
+    const nextStyle = { ...styleOptions(state.series.style), blend };
+    state.series = { ...state.series, genreSuggested: true };
+    await applyReaderTone(tone, nextStyle);
+  });
+  btnDismissGenreSuggestion?.addEventListener('click', async () => {
+    pendingGenreSuggestion = null;
+    genreSuggestionBar.style.display = 'none';
+    if (state.series) {
+      const saved = await saveSeries({ ...state.series, genreSuggested: true });
+      state.series = saved;
+    }
+  });
 
   function syncSeamlessClass() {
     if (!pagesEl) return;
@@ -954,11 +1001,25 @@ export function createReaderEditor({
     pinButton.disabled = pinningGeneration === state.readerGeneration;
     pinButton.textContent = pinButton.disabled ? 'กำลังบันทึกภาพ…' : `เก็บภาพที่เหลือ ${missing} หน้า`;
     if (!statusPageGrid) return;
+    const btnStatusRetryFallback = document.getElementById('btnStatusRetryFallback');
+    const fallbackPages = state.pages.filter(p => p.translated && (p.engineUsed === 'gtx_fallback' || p.bubbles?.some(b => b.fallback)));
+    if (btnStatusRetryFallback) {
+      btnStatusRetryFallback.hidden = !fallbackPages.length || state.queueRunning || state.restarting;
+      if (fallbackPages.length) {
+        const s = getSettings();
+        const quotaReady = queueTicket?.reason !== 'quota' || Date.now() >= (queueTicket?.until || 0);
+        const aiReady = navigator.onLine && (s.engine === 'gemini' && Boolean(s.geminiApiKey) || (s.workerUrl && quotaReady));
+        btnStatusRetryFallback.textContent = aiReady
+          ? `✨ แปลหน้าสำรองด้วย AI (${fallbackPages.length} หน้า)`
+          : `⏳ รอโควต้า AI (${fallbackPages.length} หน้าสำรอง)`;
+      }
+    }
     const report = chapterReport(state.pages,state.series);
     const unavailable = state.pages.filter(p=>p.reviewUnavailable).length;
     const affected = report.numbers.slice(0,8).join(', ') + (report.numbers.length>8 ? '…' : '');
     document.getElementById('qualityReport').textContent =
       'รายงานการแปล · ค้าง ' + report.pending + ' หน้า · ' +
+      (fallbackPages.length ? 'แปลสำรอง ' + fallbackPages.length + ' หน้า · ' : '') +
       (report.count ? 'ควรตรวจ ' + report.count + ' กล่อง ในหน้า ' + affected : 'ยังไม่พบจุดเสี่ยงในคำแปล') +
       ' · ประเมินจาก OCR และกฎภาษา · ' + qualityCounts(state.pages) +
       (unavailable ? ' · ตรวจซ้ำไม่ครบ ' + unavailable + ' หน้า เก็บคำแปลรอบแรกไว้แล้ว' : '');
@@ -2352,7 +2413,7 @@ export function createReaderEditor({
       if (settings.learnEdits) for(const bubble of result.bubbles || []) {
         if (bubble.manual) continue;
         const learned=matchingCorrection(series, bubble, voices, common.tone);
-        if (learned && !glossary.some(g => bubble.original.includes(g.source) && !learned.target.includes(g.target))
+        if (learned && !glossary.some(g => termInText(g, bubble.original) && !targetInThai(g, learned.target))
           && !meaningChecks(bubble.original, learned.target).length) bubble.thai = learned.target;
       }
       for (const bubble of result.bubbles || []) {
@@ -2392,6 +2453,26 @@ export function createReaderEditor({
       if (!isCurrent()) return false;
       state.pageErrors.delete(page.id);
       Object.assign(page, updated, { imageBlob: page.imageBlob || updated.imageBlob });
+      try {
+        const auto = extractAutoStoryNotes(state.pages, state.series || series, glossary);
+        if (guideFor(common.tone).lockTerms && auto.locked.length) {
+          for (const term of auto.locked) {
+            if (!glossary.some(g => termInText(g, term.source))) {
+              await saveGlossaryEntry({ seriesId: series.id, source: term.source, target: term.target, note: 'ล็อกชื่อท่า/สกิลอัตโนมัติ' });
+              glossary.push(term);
+            }
+          }
+        }
+        if (auto.notes && auto.notes !== state.series?.autoNotes && state.series?.id === series.id) {
+          const savedSeries = await saveSeries({ ...state.series, autoNotes: auto.notes });
+          if (state.series?.id === series.id) state.series = savedSeries;
+        }
+        if (isCurrent() && !state.series?.genreSuggested && getActiveTone() === 'natural') {
+          const texts = state.pages.flatMap(p => (p.bubbles || []).map(b => b.original).filter(Boolean));
+          const picks = suggestGenres(texts, ['natural', 'adult_18']);
+          if (picks.length) showGenreSuggestion(picks);
+        }
+      } catch {}
 
       const canvas = document.getElementById(`readerCanvas_${idx}`);
       if (canvas) {
@@ -3094,6 +3175,44 @@ export function createReaderEditor({
   btnStatusRecheckZero?.addEventListener('click', () => {
     closeStatusSheet();
     runRecheckMissing();
+  });
+  document.getElementById('btnStatusRetryFallback')?.addEventListener('click', async () => {
+    const s = getSettings();
+    const useGemini = s.engine === 'gemini' && Boolean(s.geminiApiKey);
+    const quotaReady = (await import('./translator-offline.js')).isCloudQuotaAvailable?.() ?? true;
+    const aiReady = navigator.onLine && (useGemini || (s.workerUrl && quotaReady));
+    if (!aiReady) return showToast('ยังไม่สามารถเชื่อมต่อ AI หรือโควต้ายังไม่พร้อม ลองใหม่ภายหลัง');
+    if (state.queueRunning || state.restarting || state.translatingSet.size) return showToast('รอให้งานแปลปัจจุบันเสร็จก่อน');
+    const targets = state.pages
+      .map((p, idx) => ({ p, idx }))
+      .filter(({ p }) => p.translated && (p.engineUsed === 'gtx_fallback' || p.bubbles?.some(b => b.fallback)));
+    if (!targets.length) return showToast('ไม่มีหน้าแปลสำรองที่ค้างอยู่');
+    closeStatusSheet();
+    const generation = state.readerGeneration;
+    let updated = 0;
+    let stillFallback = 0;
+    state.restarting = true;
+    try {
+      for (const { idx } of targets) {
+        if (generation !== state.readerGeneration || state.cancelQueue) break;
+        try {
+          if (await translateSinglePage(idx, true, false, -1, true)) {
+            if (state.pages[idx].engineUsed === 'gtx_fallback' || state.pages[idx].bubbles?.some(b => b.fallback)) stillFallback++;
+            else updated++;
+          }
+        } catch {}
+      }
+      if (generation === state.readerGeneration) {
+        showToast(stillFallback
+          ? `อัปเกรดด้วย AI แล้ว ${updated} หน้า · ยังเหลือสำรอง ${stillFallback} หน้า`
+          : `✨ แปลหน้าสำรองด้วย AI ครบ ${updated} หน้าแล้ว`, 4000);
+      }
+    } finally {
+      if (generation === state.readerGeneration) {
+        state.restarting = false;
+        updateSubtitle();
+      }
+    }
   });
   btnStatusOpenLibrary?.addEventListener('click', () => {
     closeStatusSheet();
