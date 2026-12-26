@@ -1145,9 +1145,16 @@ export function createReaderEditor({
     if (generation !== state.readerGeneration) return;
     priorContext = historyLines;
     for (const page of pages) {
-      const hasCorruptedLegacy = (page.bubbles || []).some(b => isCorruptedLegacyFallbackBubble(b, page.width, page.height));
-      if (hasCorruptedLegacy) {
-        page.bubbles = (page.bubbles || []).filter(b => !isCorruptedLegacyFallbackBubble(b, page.width, page.height));
+      const corrupted = b => isCorruptedLegacyFallbackBubble(b, page.width, page.height);
+      const draft = page.translationDraft;
+      if (page.bubbles?.some(corrupted) || draft?.ready?.some(corrupted) || draft?.missing?.some(corrupted)) {
+        page.bubbles = (page.bubbles || []).filter(b => !corrupted(b));
+        // A resumed draft must not restore a discarded artwork crop.
+        if (draft) {
+          draft.ready = (draft.ready || []).filter(b => !corrupted(b));
+          draft.missing = (draft.missing || []).filter(b => !corrupted(b));
+          if (!draft.missing.length && !draft.nextSlice) page.translationDraft = null;
+        }
         page.translated = false;
         page.reviewEmpty = false;
         await savePage(page);

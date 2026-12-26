@@ -625,6 +625,41 @@ async function main() {
       const realBubbles = detectSpeechBubbles(bubbleCanvas);
       return { skinOpenCount: skinOpen.length, realBubbleCount: realBubbles.length };
     });
+    // Real canvas regression: a 65%-wide box on a tall strip used to
+    // replace the artwork even if the stored background was simply wrong.
+    const canvasGuard = await page.evaluate(async () => {
+      const { drawBubbleOnCanvas } = await import('./js/canvas-renderer.js');
+      const canvas = document.createElement('canvas');
+      canvas.width = 600;
+      canvas.height = 4000;
+      const ctx = canvas.getContext('2d', {willReadFrequently:true});
+      const box = {xmin:350, xmax:995, ymin:100, ymax:228, shape:'rounded',
+        bgColor:'#ffffff', textColor:'#111111', thai:'ทดสอบ'};
+      const changed = b => {
+        for (let y=360; y<960; y+=10) {
+          ctx.fillStyle = y%20 ? '#e4c4b5' : '#405060';
+          ctx.fillRect(0,y,600,10);
+        }
+        const pixels = () => ctx.getImageData(200,380,400,560).data;
+        const before = pixels();
+        drawBubbleOnCanvas(ctx,b,canvas.width,canvas.height);
+        const after = pixels();
+        let count = 0;
+        for (let i=0; i<after.length; i+=4) if (before[i]!==after[i]) count++;
+        return count;
+      };
+      return {
+        legacy: changed({...box,id:'sb_0',bgColor:'#e4c4b5',original:'소유 4'}),
+        white: changed({...box,id:'px_1'}),
+        badLine: changed({...box,id:'px_2',eraseLines:[box]}),
+        manual: changed({...box,manualBg:true})
+      };
+    });
+    assert.equal(canvasGuard.legacy,0);
+    assert.ok(canvasGuard.white > 0 && canvasGuard.white < 10000);
+    assert.equal(canvasGuard.badLine,canvasGuard.white);
+    assert.ok(canvasGuard.manual > 150000);
+    console.log('PASS: oversized auto boxes preserve artwork and outlined text, manual fills remain available');
     const cleanupGuard = await fullPage.evaluate(async () => {
       const db = await import('./js/db.js');
       const { createReaderEditor } = await import('./js/reader-editor.js');
@@ -634,6 +669,10 @@ async function main() {
       await db.savePage({
         id: 'corrupted_p0', chapterId: ch.id, index: 0, imageBlob: demo.imageBlob,
         width: 720, height: 5600, translated: true, ocrVersion: 3, engineUsed: 'smart_auto',
+        translationDraft: {
+          ready: [{id:'sb_0',xmin:70,xmax:920,ymin:200,ymax:340,shape:'rounded',bgColor:'#e4c4b5'}],
+          missing: [{id:'pending',xmin:30,xmax:160,ymin:500,ymax:520,original:'Hello'}]
+        },
         bubbles: [
           { id: 'sb_0', xmin: 70, xmax: 920, ymin: 200, ymax: 340, shape: 'rounded', bgColor: '#e4c4b5', textColor: '#111111', original: '소유 4', thai: 'แสดงความเป็นเจ้าของ 4' },
           { id: 'manual_1', xmin: 100, xmax: 350, ymin: 400, ymax: 440, shape: 'ellipse', bgColor: '#ffffff', textColor: '#111111', original: '야', thai: 'นี่!', manual: true }
@@ -644,6 +683,7 @@ async function main() {
       return {
         translated: cleaned.translated,
         reviewEmpty: cleaned.reviewEmpty,
+        draftIds: [...cleaned.translationDraft.ready,...cleaned.translationDraft.missing].map(b=>b.id),
         remainingIds: (cleaned.bubbles || []).map(b => b.id)
       };
     });
@@ -652,6 +692,7 @@ async function main() {
       realBubbleCount: 1,
       translated: false,
       reviewEmpty: false,
+      draftIds: ['pending'],
       remainingIds: ['manual_1']
     });
     console.log('PASS: skin-colored artwork yields 0 openBoxes, real bubble detected, corrupted legacy sb_0 auto-cleaned on open');

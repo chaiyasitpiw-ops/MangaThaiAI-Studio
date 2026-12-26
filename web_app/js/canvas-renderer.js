@@ -3,6 +3,7 @@
  * Uses native Intl.Segmenter('th') for authentic Thai word wrapping (zero Python server needed!)
  */
 
+import { isCorruptedLegacyFallbackBubble } from './translation-reliability.js';
 import { FONT_PRESETS } from './slang.js';
 
 const thaiSegmenter =
@@ -567,6 +568,13 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
   }
 }
 
+// A long strip spans many screens. A single automatic fill must stay
+// small relative to the page width even if the model reported a white box.
+function oversizedFill(w, h, pageWidth) {
+  return w * h > .13 * pageWidth * pageWidth ||
+    (h > .48 * pageWidth && w > .16 * pageWidth);
+}
+
 /**
  * Cleanly erase individual OCR line boxes inside a confirmed bubble without overflowing
  * across pinched waists, outer ink strokes, or surrounding black gutters.
@@ -584,7 +592,7 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
         return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
       })
       .filter((b) => b.w >= 4 && b.h >= 4);
-    if (!pxBoxes.length) return null;
+    if (!pxBoxes.length || pxBoxes.some(b => oversizedFill(b.w, b.h, imgW))) return null;
 
     let minX = imgW, minY = imgH, maxX = 0, maxY = 0;
     for (const b of pxBoxes) {
@@ -716,44 +724,31 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   let shape = bubble.shape || 'ellipse';
   let bgColor = bubble.bgColor;
   let textColor = bubble.textColor;
-  let isUniform = true;
-
   const isManual = String(bubble.id || '').startsWith('manual_') || Boolean(bubble.manualBg);
-  if (!bgColor || bgColor === 'auto') {
-    const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
-    bgColor = sampled.bgColor;
-    isUniform = sampled.isUniform;
-    if (!textColor || textColor === 'auto') textColor = sampled.textColor;
-  } else if (!isManual && !bubble.manualBg) {
-    const explicitInfo = parseHexColorInfo(bgColor);
-    if (!explicitInfo?.isNeutralBubble) {
-      const sampled = sampleBubbleColors(ctx, x, y, w, h, imgW, imgH);
-      isUniform = sampled.isUniform;
+  // Also protect direct exports and browser previews that bypass openChapter.
+  if (isCorruptedLegacyFallbackBubble(bubble, imgW, imgH) &&
+      (bubble.confidence < .75 || /\d/.test(bubble.original || ''))) return;
+  const protectArt = !isManual && (oversizedFill(w, h, imgW) ||
+    oversizedFill(bubble.obbW * imgW / 1000, bubble.obbH * imgH / 1000, imgW) ||
+    w * h > .22 * imgW * imgH);
+  if (protectArt) {
+    const erased = shape !== 'transparent' && eraseBubbleLinesSafely(ctx, bubble, imgW, imgH);
+    if (erased) textColor = erased.avgLum > 142 ? '#111111' : '#ffffff';
+    shape = 'transparent';
+  } else {
+    const autoColor = !bgColor || bgColor === 'auto';
+    const sampled = autoColor ? sampleBubbleColors(ctx, x, y, w, h, imgW, imgH) : null;
+    if (sampled) {
+      bgColor = sampled.bgColor;
+      if (!textColor || textColor === 'auto') textColor = sampled.textColor;
+    }
+    const confirmed = parseHexColorInfo(bgColor)?.isNeutralBubble && (!sampled || sampled.isUniform);
+    if (!isManual && shape !== 'transparent' && !confirmed && !bubble.eraseLines?.length &&
+        (shape === 'rounded' || shape === 'ellipse' || autoColor)) {
+      shape = 'seamless';
     }
   }
-  if (!textColor || textColor === 'auto') {
-    textColor = '#111111';
-  }
-
-  // Artwork protection guard: allow large confirmed shout bubbles while protecting colorful non-bubble scenes
-  const normArea = ((bubble.xmax - bubble.xmin) / 1000) * ((bubble.ymax - bubble.ymin) / 1000);
-  const viewportArea = (w * h) / Math.max(1, imgW * imgW);
-  const bgInfo = parseHexColorInfo(bgColor);
-  const isNeutralBg = bgColor === '#ffffff' || bgColor === '#111111' || Boolean(bgInfo?.isNeutralBubble);
-  const isConfirmedBubble = isNeutralBg && isUniform;
-  const isSuspiciouslyGiant = !isManual && (
-    isConfirmedBubble
-      ? ((w > imgW * 0.86 && h > imgW * 0.78) || viewportArea > 0.62 || normArea > 0.45)
-      : ((w > imgW * 0.52 && h > imgW * 0.44) || viewportArea > 0.26 || normArea > 0.22)
-  );
-  if (isSuspiciouslyGiant) {
-    shape = 'transparent';
-  } else if (!isManual && !bubble.manualBg && !isConfirmedBubble && (shape === 'rounded' || shape === 'ellipse') && !bubble.eraseLines?.length) {
-    shape = 'seamless';
-  } else if (!isManual && (!bubble.bgColor || bubble.bgColor === 'auto') && !isUniform) {
-    // Colorful artwork behind text -> seamless ink removal & outlined text!
-    shape = 'seamless';
-  }
+  if (!textColor || textColor === 'auto') textColor = '#111111';
 
   const fontKey = bubble.fontFamily || defaultFont || 'mali';
   const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
@@ -889,6 +884,9 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
         : null;
       if (lineErased) {
         realAvgLum = lineErased.avgLum;
+      } else if (!isManual && bubble.eraseLines?.length) {
+        // A failed line safety check must not trigger an even wider erase.
+        shape = 'transparent';
       } else {
         const eraseMode = shape === 'ellipse' ? 'ellipse' : shape === 'rounded' ? 'rounded' : 'seamless';
         const erased = eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, eraseMode);
@@ -932,7 +930,7 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   const innerH = Math.max(12, h - padY * 2);
 
   // Auto-size font from max down to min so Thai text never overflows bubble or splits words unnecessarily
-  const preferredSize = bubble.fontSize
+  const preferredSize = protectArt ? Math.max(10, imgW * .034 * scaleFactor) : bubble.fontSize
     ? Math.max(10, (bubble.fontSize / 1000) * imgW * scaleFactor)
     : Math.max(11, Math.min(imgW * 0.055 * scaleFactor, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72)) * scaleFactor));
 
