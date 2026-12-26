@@ -178,6 +178,33 @@
         <span class="offline-shortcut-arrow">›</span>
       </button>
 
+      <section id="rouletteSection" class="panel roulette-panel" hidden aria-label="สุ่มเรื่องจากกองดอง">
+        <div class="roulette-head">
+          <strong>🎲 สุ่มเรื่องจากกองดอง</strong>
+          <span id="homeStreakPill" class="streak-pill" hidden></span>
+        </div>
+        <div class="roulette-moods" role="group" aria-label="เลือกอารมณ์เรื่องที่อยากอ่าน">
+          <button type="button" class="roulette-mood active" data-roulette-mood="all" aria-pressed="true">ทั้งหมด</button>
+          <button type="button" class="roulette-mood" data-roulette-mood="hype" aria-pressed="false">🔥 เดือด</button>
+          <button type="button" class="roulette-mood" data-roulette-mood="fun" aria-pressed="false">😂 เบาสมอง</button>
+          <button type="button" class="roulette-mood" data-roulette-mood="feels" aria-pressed="false">💖 อิน</button>
+          <button type="button" class="roulette-mood" data-roulette-mood="short" aria-pressed="false">⚡ สั้นจบไว</button>
+        </div>
+        <button type="button" id="btnSpinRoulette" class="btn btn-primary btn-sm">สุ่มเลย!</button>
+        <p id="rouletteEmptyMsg" class="roulette-empty" hidden role="status"></p>
+        <div id="rouletteResult" class="roulette-card" hidden>
+          <img id="rouletteCover" class="roulette-cover" src="./assets/demo_page_1.jpg" alt="">
+          <div class="roulette-info">
+            <strong id="rouletteTitle"></strong>
+            <span id="rouletteMeta"></span>
+            <small id="rouletteReason"></small>
+            <div class="roulette-actions">
+              <button type="button" id="btnRouletteOpen" class="btn btn-primary btn-sm">เปิดอ่านเลย</button>
+              <button type="button" id="btnRouletteAgain" class="btn btn-secondary btn-sm">สุ่มใหม่</button>
+            </div>
+          </div>
+        </div>
+      </section>
       <section class="studio-tools" hidden><strong>น่าอ่านจากแนวที่คุณชอบ</strong><div id="personalPicks" class="studio-results"></div></section>
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
@@ -229,6 +256,16 @@
         <p id="queueResult" role="status"></p>
       </details>
       <details class="studio-tools"><summary>ปฏิทินตอนใหม่และประวัติอ่าน</summary>
+        <div id="readingInsightsPanel" class="insights-panel">
+          <div class="insight-stats">
+            <div class="insight-tile"><span>ต่อเนื่อง</span><strong id="insightStreak">0 วัน</strong></div>
+            <div class="insight-tile"><span>สถิติสูงสุด</span><strong id="insightBestStreak">0 วัน</strong></div>
+            <div class="insight-tile"><span>อ่านแล้ว</span><strong id="insightPages">0 หน้า</strong></div>
+          </div>
+          <div id="readingHeatmap" class="reading-heatmap" role="grid" aria-label="แผนที่การอ่าน 12 สัปดาห์"></div>
+          <div id="readingGenreBars" class="insight-genres"></div>
+          <div id="readingBadges" class="insight-badges"></div>
+        </div>
         <label>วันที่อ่านหรือเพิ่มตอน <input id="readingDate" type="date" class="text-input"></label>
         <div class="studio-results" id="readingLog"></div>
       </details>
@@ -600,6 +637,10 @@
         <label class="btn btn-ghost btn-sm">+ เพิ่มไฟล์ตอน<input id="chapterFile" type="file" multiple hidden accept=".zip,.cbz,.pdf,.jpeg,.jpg,.png,.webp,.avif"></label>
       </div>
       <div id="seriesSpace" class="studio-note"></div>
+      <details id="seriesScenesDetails" class="studio-tools" hidden>
+        <summary>🖼️ ฉากโปรดที่เก็บไว้ (<span id="seriesScenesCount">0</span>)</summary>
+        <div id="seriesScenesGrid" class="scene-wall-grid"></div>
+      </details>
       <div id="seriesChaptersList"></div>
       <div style="display:flex; justify-content:space-between; margin-top:14px; gap:8px;">
         <button id="btnDeleteSeries" class="btn btn-ghost btn-sm" style="color:var(--accent);">ลบเรื่องนี้</button>
@@ -612,6 +653,27 @@
   <!-- FULLSCREEN MANGAX READER v5.0 (Seamless + FAB + Effects + Modal)    -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <dialog id="comparison"><button class="mini-btn" id="closeCompare">ปิด</button><div><img alt="ต้นฉบับ"><img alt="ฉบับแปล"></div></dialog>
+  <dialog id="quoteCardModal" class="quote-dialog" aria-label="การ์ดคำคมมังงะ">
+    <div class="quote-dialog-head">
+      <h3>🎨 การ์ดคำคม</h3>
+      <button id="btnQuoteClose" type="button" class="icon-btn" aria-label="ปิดการ์ดคำคม">✕</button>
+    </div>
+    <canvas id="quoteCardCanvas"></canvas>
+    <div class="quote-controls">
+      <label>ธีม
+        <select id="quoteThemeSelect" class="select-input" style="width:auto;">
+          <option value="midnight">🌌 ราตรี Hanru</option>
+          <option value="paper">📜 กระดาษอุ่น</option>
+          <option value="crimson">🔥 ดราม่าแดงเข้ม</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="quoteBilingualToggle"> แสดงต้นฉบับด้วย</label>
+    </div>
+    <div class="quote-actions">
+      <button id="btnQuoteDownload" type="button" class="btn btn-secondary btn-sm">ดาวน์โหลด PNG</button>
+      <button id="btnQuoteShare" type="button" class="btn btn-primary btn-sm">แชร์การ์ด</button>
+    </div>
+  </dialog>
   <div id="readerOverlay" class="reader-overlay">
     <div id="easeRail" hidden>
       <button id="easePrev" aria-label="ย้อนหน้า">↑</button>
@@ -619,7 +681,50 @@
       <button id="easeNext" aria-label="เลื่อนหน้า">↓</button>
     </div>
     <div id="easeHud" hidden><span id="easeCaption"></span><progress max="100" value="0" aria-label="ความคืบหน้าในการอ่าน"></progress></div>
+    <div id="dubBanner" class="dub-banner" hidden role="status" aria-live="polite">
+      <div class="dub-banner-head"><strong id="dubSpeaker"></strong><span id="dubMoodBadge"></span></div>
+      <p id="dubLine"></p>
+    </div>
     <button id="stopDub" hidden>หยุดพากย์</button>
+    <div id="recapCard" class="recap-card" hidden role="region" aria-label="ทบทวนก่อนอ่าน">
+      <div class="recap-card-inner">
+        <div class="recap-card-head">
+          <div>
+            <span id="recapKicker"></span>
+            <h2 id="recapTitle"></h2>
+          </div>
+          <button id="btnRecapClose" type="button" class="icon-btn" aria-label="ปิดหน้าทบทวน">✕</button>
+        </div>
+        <div id="recapChars" class="recap-chars" hidden></div>
+        <div id="recapLines" class="recap-lines"></div>
+        <button id="btnRecapStart" type="button" class="btn btn-primary btn-block">เริ่มอ่านเลย</button>
+      </div>
+    </div>
+    <div id="guidedSpotlight" class="guided-spotlight" hidden role="dialog" aria-label="โหมดโฟกัสทีละบับเบิล">
+      <div class="guided-top">
+        <span id="guidedMeta"></span>
+        <button id="guidedClose" type="button" aria-label="ปิดโหมดโฟกัส">✕ ปิด</button>
+      </div>
+      <div class="guided-stage">
+        <div class="guided-canvas-wrap">
+          <canvas id="guidedCanvas"></canvas>
+          <div id="guidedFocusBox" class="guided-focus-box"></div>
+        </div>
+      </div>
+      <div class="guided-hud">
+        <div class="guided-hud-head">
+          <strong id="guidedSpeaker"></strong>
+          <span id="guidedRoleBadge" hidden></span>
+        </div>
+        <p id="guidedText"></p>
+        <div class="guided-actions">
+          <button id="guidedPrev" type="button">← ก่อน</button>
+          <button id="guidedSpeak" type="button">🔊 ฟัง</button>
+          <button id="guidedOrigToggle" type="button">ดูต้นฉบับ</button>
+          <button id="guidedNext" type="button" class="primary">ถัดไป →</button>
+        </div>
+      </div>
+    </div>
     <dialog id="ease" class="ease" aria-labelledby="easeTitle">
       <header><div><span id="easePosition"></span><h2 id="easeTitle">อ่านสบาย</h2></div>
         <button id="easeClose" type="button" aria-label="ปิดเมนูอ่านสบาย">✕</button></header>
@@ -630,6 +735,7 @@
       <div class="ease-body">
         <section data-ease="read">
           <div class="ease-pair"><button class="primary" id="easeStart">เริ่มเลื่อนอัจฉริยะ</button><button id="easeFull">อ่านเต็มจอ</button></div>
+          <button id="easeGuided" type="button">🔎 โฟกัสทีละบับเบิล (Spotlight)</button>
           <p id="easeLive" role="status"></p>
           <label>ความเร็วพื้นฐาน<input id="easeSpeed" type="range" min="2" max="12"></label>
           <label>หยุดเลื่อนและเสียงเมื่อครบ<select id="easeTimer"><option value="0">ไม่ตั้งเวลา</option><option value="5">5 นาที</option><option value="15">15 นาที</option><option value="30">30 นาที</option><option value="60">60 นาที</option></select></label>
@@ -691,13 +797,24 @@
           <h3>พากย์ต่อเนื่องตามกรอบ</h3>
           <p>ใช้เสียงสังเคราะห์ภาษาไทยที่มีบนอุปกรณ์ เสียงออนไลน์ของระบบอาจส่งข้อความไปยังผู้ให้บริการเสียง</p>
           <label>ความเร็วเสียง <output id="dubRateText"></output><input data-pref="dubRate" type="range" min="0.6" max="1.6" step="0.1"></label>
+          <label><input type="checkbox" data-pref="dubMood"> ปรับน้ำเสียงและจังหวะตามอารมณ์ฉาก</label>
+          <label><input type="checkbox" data-pref="dubSkipSfx"> ข้ามกล่องเสียงประกอบ (SFX)</label>
           <div id="dubVoices"></div>
           <button class="primary" id="startDub">เริ่มพากย์จากหน้านี้</button>
         </section>
         <section data-ease="marks" hidden>
           <h3>ฉากโปรดในเรื่องนี้</h3>
+          <div id="sceneTagRow" class="scene-tags-row" role="group" aria-label="แท็กอารมณ์ฉาก">
+            <button type="button" class="scene-tag-btn" data-scene-tag="fire" aria-pressed="false">🔥 เดือด</button>
+            <button type="button" class="scene-tag-btn" data-scene-tag="laugh" aria-pressed="false">😂 ฮา</button>
+            <button type="button" class="scene-tag-btn" data-scene-tag="cry" aria-pressed="false">😭 ซึ้ง</button>
+            <button type="button" class="scene-tag-btn" data-scene-tag="peak" aria-pressed="false">🤯 พีค</button>
+            <button type="button" class="scene-tag-btn" data-scene-tag="heart" aria-pressed="false">💖 ฟิน</button>
+          </div>
+          <label>คำพูดเด่นในหน้านี้<select id="sceneQuoteSelect"><option value="">เลือกอัตโนมัติ / ไม่เลือก</option></select></label>
           <textarea id="easeNote" maxlength="400" rows="3" placeholder="จดสิ่งที่อยากจำในหน้านี้"></textarea>
           <button class="primary" id="saveScene">คั่นหน้านี้พร้อมโน้ต</button>
+          <div id="sceneFilterBar" class="scene-tags-row" hidden role="group" aria-label="กรองฉากตามอารมณ์"></div>
           <div id="easeBookmarks"></div>
         </section>
         <p id="easeMessage" role="status"></p>
@@ -722,6 +839,8 @@
             <div class="reader-more-panel">
               <strong id="readerMoreTitle"></strong>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
+              <button type="button" id="btnGuidedMode">โฟกัสทีละบับเบิล (Spotlight)</button>
+              <button type="button" id="btnOpenRecap">ทบทวนเรื่องนี้ (Previously On…)</button>
               <button id="btnBackgroundJob" type="button">แปลเบื้องหลัง</button>
               <button id="btnReaderAddressToggle" type="button" aria-controls="readerAddressStrip">ซ่อนแถบที่อยู่เว็บ</button>
               <button id="btnReaderAutoHide" type="button" role="switch" aria-checked="false">

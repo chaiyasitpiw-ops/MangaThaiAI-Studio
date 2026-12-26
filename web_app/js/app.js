@@ -1,4 +1,5 @@
 import {readingLibrary} from './reading-library.js';
+import {sceneTagLabel, openQuoteCardModal} from './reading-fun.js';
 import {suggestGenre} from './reading-flow.js';
 import {installCare} from './library-care.js';
 import { installLibraryTools } from './library-tools.js';
@@ -733,6 +734,67 @@ async function openSeriesModal(series) {
   const summaryEl = document.getElementById('seriesModalSummary');
   const listEl = document.getElementById('seriesChaptersList');
   listEl.innerHTML = '';
+
+  const scenesDetails = document.getElementById('seriesScenesDetails');
+  const scenesCount = document.getElementById('seriesScenesCount');
+  const scenesGrid = document.getElementById('seriesScenesGrid');
+  const bookmarks = Array.isArray(series.bookmarks) ? series.bookmarks : [];
+  if (scenesDetails && scenesGrid) {
+    scenesDetails.hidden = bookmarks.length === 0;
+    scenesDetails.open = false;
+    if (scenesCount) scenesCount.textContent = String(bookmarks.length);
+    scenesGrid.replaceChildren();
+    for (const entry of bookmarks) {
+      const card = document.createElement('article');
+      card.className = 'scene-card';
+      if (entry.thumbDataUrl) {
+        const img = document.createElement('img');
+        img.className = 'scene-thumb';
+        img.src = entry.thumbDataUrl;
+        img.alt = entry.quote || entry.note || entry.title || 'ฉากโปรด';
+        card.append(img);
+      }
+      const tagText = sceneTagLabel(entry.tag);
+      if (tagText) {
+        const pill = document.createElement('span');
+        pill.className = 'scene-tag-pill';
+        pill.textContent = tagText;
+        card.append(pill);
+      }
+      if (entry.quote) {
+        const q = document.createElement('p');
+        q.className = 'scene-quote-text';
+        q.textContent = `“${entry.quote}”`;
+        card.append(q);
+      }
+      if (entry.note) {
+        const noteEl = document.createElement('p');
+        noteEl.className = 'scene-note-text';
+        noteEl.textContent = entry.note;
+        card.append(noteEl);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'scene-card-actions';
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'mini-btn';
+      jumpBtn.textContent = `${entry.title || 'ตอน'} · หน้า ${(entry.index || 0) + 1}`;
+      jumpBtn.onclick = () => {
+        const target = chapters.find((c) => c.id === entry.chapterId);
+        if (!target) return showToast('ไม่พบตอนนี้ในคลัง');
+        document.getElementById('seriesModal').classList.remove('open');
+        readerEditor.openChapter(series, target, { startPageIndex: entry.index || 0 });
+      };
+      const quoteBtn = document.createElement('button');
+      quoteBtn.type = 'button';
+      quoteBtn.className = 'mini-btn';
+      quoteBtn.textContent = '🎨 การ์ดคำคม';
+      quoteBtn.onclick = () => openQuoteCardModal(entry, series.title, showToast);
+      actions.append(jumpBtn, quoteBtn);
+      card.append(actions);
+      scenesGrid.append(card);
+    }
+  }
 
   const summary = getSeriesTranslationSummary(chapters);
   if (summaryEl) {

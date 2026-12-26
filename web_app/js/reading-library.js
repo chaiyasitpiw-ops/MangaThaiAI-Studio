@@ -4,6 +4,7 @@ import {pendingJob, startBackground, backgroundStatus} from './background-jobs.j
 import {inferLangFromUrl} from './translator-offline.js';
 import {cloudStyle} from './translation-style.js';
 import {pinMissing} from './library-care.js';
+import {computeReadingInsights, pickRouletteCandidates} from './reading-fun.js';
 
 const el = id => document.getElementById(id);
 const day = (date = new Date()) => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
@@ -44,6 +45,178 @@ function textButton(label, action) {
   return b;
 }
 let busy=false, rows=[], reader;
+let rouletteMood = 'all', roulettePicked = null, rouletteLastId = '', spinTimer = null;
+
+function renderInsights(dailyLog, currentRows) {
+  const streakEl = el('insightStreak');
+  const bestEl = el('insightBestStreak');
+  const pagesEl = el('insightPages');
+  const mapEl = el('readingHeatmap');
+  const genresEl = el('readingGenreBars');
+  const badgesEl = el('readingBadges');
+  const homePill = el('homeStreakPill');
+  if (!mapEl) return;
+
+  const insights = computeReadingInsights(dailyLog, currentRows);
+  if (streakEl) streakEl.textContent = `${insights.currentStreak} วัน`;
+  if (bestEl) bestEl.textContent = `${insights.bestStreak} วัน`;
+  if (pagesEl) pagesEl.textContent = `${insights.totalPages} หน้า`;
+  if (homePill) {
+    homePill.hidden = insights.currentStreak < 1;
+    homePill.textContent = insights.currentStreak >= 1 ? `🔥 ${insights.currentStreak} วันติด` : '';
+  }
+
+  mapEl.replaceChildren();
+  for (const cell of insights.days) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'heat-cell';
+    btn.dataset.date = cell.dateKey;
+    btn.dataset.level = String(cell.level);
+    btn.title = `${cell.dateKey} · ${cell.chaptersCount} ตอน (${cell.pagesApprox} หน้า)`;
+    btn.setAttribute('aria-label', btn.title);
+    btn.onclick = () => {
+      const picker = el('readingDate');
+      if (picker) {
+        picker.value = cell.dateKey;
+        picker.onchange?.();
+      }
+    };
+    mapEl.append(btn);
+  }
+
+  if (genresEl) {
+    genresEl.replaceChildren();
+    for (const g of insights.topGenres) {
+      const row = document.createElement('div');
+      row.className = 'genre-bar-row';
+      const label = document.createElement('div');
+      label.className = 'genre-bar-label';
+      const name = document.createElement('span');
+      name.textContent = g.label;
+      const pct = document.createElement('strong');
+      pct.textContent = `${g.pct}%`;
+      label.append(name, pct);
+      const track = document.createElement('div');
+      track.className = 'genre-bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'genre-bar-fill';
+      fill.style.width = `${g.pct}%`;
+      track.append(fill);
+      row.append(label, track);
+      genresEl.append(row);
+    }
+  }
+
+  if (badgesEl) {
+    badgesEl.replaceChildren();
+    for (const label of insights.badges) {
+      const chip = document.createElement('span');
+      chip.className = 'insight-badge';
+      chip.textContent = label;
+      badgesEl.append(chip);
+    }
+  }
+}
+
+function showRoulettePick(item) {
+  const resultEl = el('rouletteResult');
+  const emptyEl = el('rouletteEmptyMsg');
+  if (!resultEl) return;
+  if (!item) {
+    resultEl.hidden = true;
+    roulettePicked = null;
+    if (emptyEl) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = "ยังไม่มีเรื่องแนวนี้ในชั้น ลองเลือก 'ทั้งหมด'";
+    }
+    return;
+  }
+  if (emptyEl) emptyEl.hidden = true;
+  roulettePicked = item;
+  rouletteLastId = item.series.id;
+  const cover = el('rouletteCover');
+  if (cover) {
+    cover.src = item.series.coverDataUrl || './assets/demo_page_1.jpg';
+    cover.alt = item.series.title;
+  }
+  if (el('rouletteTitle')) el('rouletteTitle').textContent = item.series.title;
+  if (el('rouletteMeta')) el('rouletteMeta').textContent = `${item.chapter.title} · ${item.chapter.pageCount || 0} หน้า`;
+  if (el('rouletteReason')) el('rouletteReason').textContent = item.reason;
+  resultEl.hidden = false;
+}
+
+function renderRoulette(currentRows, activeReader) {
+  const sec = el('rouletteSection');
+  const resultEl = el('rouletteResult');
+  const emptyEl = el('rouletteEmptyMsg');
+  if (!sec) return;
+  clearTimeout(spinTimer);
+  spinTimer = null;
+  // Always clear stale picks on shelf switches so private titles never leak into general shelf.
+  roulettePicked = null;
+  rouletteLastId = '';
+  if (resultEl) { resultEl.hidden = true; resultEl.classList.remove('is-spinning'); }
+  if (emptyEl) { emptyEl.hidden = true; emptyEl.textContent = ''; }
+  if (el('rouletteTitle')) el('rouletteTitle').textContent = '';
+  if (el('rouletteMeta')) el('rouletteMeta').textContent = '';
+  if (el('rouletteReason')) el('rouletteReason').textContent = '';
+
+  const hasChapters = currentRows.some(r => r.chapters.length > 0);
+  sec.hidden = !hasChapters;
+  if (!hasChapters) return;
+
+  const moodBtns = sec.querySelectorAll('[data-roulette-mood]');
+  moodBtns.forEach(btn => {
+    const active = btn.dataset.rouletteMood === rouletteMood;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.onclick = () => {
+      rouletteMood = btn.dataset.rouletteMood || 'all';
+      moodBtns.forEach(b => {
+        const isOn = b.dataset.rouletteMood === rouletteMood;
+        b.classList.toggle('active', isOn);
+        b.setAttribute('aria-pressed', String(isOn));
+      });
+      if (emptyEl) emptyEl.hidden = true;
+    };
+  });
+
+  const spin = () => {
+    clearTimeout(spinTimer);
+    const pool = pickRouletteCandidates(rows, rouletteMood);
+    if (!pool.length) return showRoulettePick(null);
+    const pickFinal = () => {
+      const fresh = pool.length > 1 ? pool.filter(c => c.series.id !== rouletteLastId) : pool;
+      const chosen = fresh[Math.floor(Math.random() * fresh.length)] || pool[0];
+      resultEl?.classList.remove('is-spinning');
+      showRoulettePick(chosen);
+    };
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || pool.length === 1) return pickFinal();
+    resultEl?.classList.add('is-spinning');
+    let ticks = 0;
+    const step = () => {
+      if (ticks < 2) {
+        showRoulettePick(pool[ticks % pool.length]);
+        ticks++;
+        spinTimer = setTimeout(step, 70);
+      } else {
+        pickFinal();
+      }
+    };
+    step();
+  };
+
+  if (el('btnSpinRoulette')) el('btnSpinRoulette').onclick = spin;
+  if (el('btnRouletteAgain')) el('btnRouletteAgain').onclick = spin;
+  if (el('btnRouletteOpen')) {
+    el('btnRouletteOpen').onclick = () => {
+      if (roulettePicked) activeReader.openChapter(roulettePicked.series, roulettePicked.chapter);
+    };
+  }
+}
+
 function selected(download=false) {
   const ids = new Set([...el('queueBooks').querySelectorAll('input:checked')].map(input=>input.value));
   return selectQueue(rows.filter(r=>ids.has(r.series.id)),Number(el('queueLimit').value),download);
@@ -128,6 +301,8 @@ export function readingLibrary(series, chapters, editor) {
   el('queueSend').onclick=()=>run(false);
   el('queuePin').onclick=()=>run(true);
   preview(); updateJobs();
+  renderInsights(history(), rows);
+  renderRoulette(rows, reader);
   const recs=el('personalPicks');
   recs.replaceChildren();
   const interests = series.filter(s=>s.favorite || s.rating>=4 || s.lastReadAt);

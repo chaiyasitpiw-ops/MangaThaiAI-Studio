@@ -2,6 +2,7 @@ import { getSettings, saveSettings } from './db.js';
 import { privateSpace } from './private-space.js';
 import { installStudy } from './reading-study.js';
 import { createFlow, readingPace } from './reading-flow.js';
+import { installGuidedSpotlight, installRecapCard } from './reading-fun.js';
 const el = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export function installComfort(api) {
@@ -22,9 +23,11 @@ export function installComfort(api) {
     zoom = el('pageZoom'),
     overlay = el('readerOverlay'),
     rail = el('easeRail');
-  const prefs = { side: '', railY: 60, dubRate: 1, ...getSettings().comfort };
+  const prefs = { side: '', railY: 60, dubRate: 1, dubMood: true, dubSkipSfx: false, ...getSettings().comfort };
   const flow = createFlow({ ...api, prefs });
   const study = installStudy({ ...api, prefs });
+  const guided = installGuidedSpotlight({ ...api, prefs, stopDub: study.stopDub });
+  const recap = installRecapCard({ state, notify });
   let timer,
     nightTicker,
     deadline = 0,
@@ -88,6 +91,18 @@ export function installComfort(api) {
   for (const btn of panel.querySelectorAll('[data-ease-tab]')) btn.onclick = () => tab(btn.dataset.easeTab);
   el('openEase').onclick = el('easeMenu').onclick = () => show();
   el('easeClose').onclick = () => panel.close();
+  el('easeGuided').onclick = () => {
+    panel.close();
+    guided.open(getVisiblePageIndex());
+  };
+  el('btnGuidedMode').onclick = () => {
+    el('readerMore').open = false;
+    guided.open(getVisiblePageIndex());
+  };
+  el('btnOpenRecap').onclick = () => {
+    el('readerMore').open = false;
+    recap.openManual();
+  };
   el('easePrev').onclick = () => stepViewportPage(-1);
   el('easeNext').onclick = () => {
     if (!stepViewportPage(1) && prefs.continuous) flow.go(1, true);
@@ -267,8 +282,10 @@ export function installComfort(api) {
   stage.addEventListener('touchcancel', () => {
     touch = null;
   });
-  function reset(continuation) {
+  function reset(continuation, prevReadAt = 0) {
     study.stopDub();
+    guided.close();
+    if (el('quoteCardModal')?.open) el('quoteCardModal').close();
     if (tap) clearTimeout(tap.timer);
     tap = null;
     touch = null;
@@ -284,12 +301,16 @@ export function installComfort(api) {
     flow.reset(continuation);
     apply();
     if (prefs.minimal) setReaderBarsVisible(false);
+    recap.onChapterOpen(prevReadAt, continuation);
   }
   function close() {
     clearInterval(nightTicker);
     clearTimeout(tap?.timer);
     tap = null;
     study.stopDub();
+    guided.close();
+    recap.close();
+    if (el('quoteCardModal')?.open) el('quoteCardModal').close();
     endTimer();
     flow.cancel();
     panel.close();
@@ -305,6 +326,6 @@ export function installComfort(api) {
     reset,
     close,
     pace: () => (smart ? scrollTempo : 1),
-    blocked: () => panel.open || zoom.open || document.hidden
+    blocked: () => panel.open || zoom.open || guided.isOpen() || Boolean(el('quoteCardModal')?.open) || document.hidden
   };
 }

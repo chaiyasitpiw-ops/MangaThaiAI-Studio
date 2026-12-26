@@ -306,7 +306,7 @@ export function createReaderEditor({
   const smallDevice = () => (navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 4) <= 4;
   const comfort=installComfort({
     state,stage:stageEl,notify:showToast,getVisiblePageIndex,stepViewportPage,setReaderBarsVisible,
-    openChapter,openBubbleEditor,jumpToPage,stopScroll:stopAutoScroll,startScroll:startAutoScroll,
+    openChapter,openBubbleEditor,jumpToPage,ensurePageImage,stopScroll:stopAutoScroll,startScroll:startAutoScroll,
     repaint:repaintAllPaintedCanvases,applyVisualFilters,refresh:onLibraryChanged,
     adaptiveChanged(enabled){
       if(state.queueRunning || cloudBusy() || pendingJob(state.chapter.id) || queueTicket) return;
@@ -1305,7 +1305,8 @@ export function createReaderEditor({
     overlay.classList.add('open');
     syncAutoHide();
     setReaderBarsVisible(true);
-    comfort.reset(options.continuation);
+    const prevReadAt = series.lastReadAt || 0;
+    comfort.reset(options.continuation, prevReadAt);
     document.body.classList.add('overlay-active');
     onOverlayVisibilityChanged?.();
 

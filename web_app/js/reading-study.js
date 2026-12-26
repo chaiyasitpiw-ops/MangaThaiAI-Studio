@@ -3,6 +3,7 @@ import { readingOrder, roles } from './scene-language.js';
 import { alternatives } from './language-review.js';
 import { inShelf, privateSpace } from './private-space.js';
 import { fetchJsonWithTimeout } from './translation-reliability.js';
+import { sceneTagLabel, dubProsody, captureSceneThumb, openQuoteCardModal } from './reading-fun.js';
 
 const el = (id) => document.getElementById(id);
 const label = (b) => b.speaker?.trim() || 'ผู้บรรยาย';
@@ -259,44 +260,153 @@ export function installStudy({
     wordList();
     msg.textContent = 'บันทึกคำศัพท์แล้ว';
   });
+  let selectedTag = '';
+  let filterTag = '';
+  let quoteCandidates = [];
+
+  function syncTagButtons() {
+    el('sceneTagRow')?.querySelectorAll('[data-scene-tag]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.sceneTag === selectedTag));
+    });
+  }
+
+  el('sceneTagRow')?.querySelectorAll('[data-scene-tag]').forEach((btn) => {
+    btn.onclick = () => {
+      selectedTag = selectedTag === btn.dataset.sceneTag ? '' : btn.dataset.sceneTag || '';
+      syncTagButtons();
+    };
+  });
+
+  function populateQuotePicker(pageIndex) {
+    const sel = el('sceneQuoteSelect');
+    if (!sel) return;
+    sel.replaceChildren(new Option('เลือกอัตโนมัติ / ไม่เลือก', ''));
+    quoteCandidates = ordered(state.pages[pageIndex]).filter((b) => b.thai?.trim());
+    quoteCandidates.forEach((b, idx) => {
+      const preview = `${b.speaker ? b.speaker + ': ' : ''}${b.thai.replace(/\s+/g, ' ').slice(0, 44)}`;
+      sel.add(new Option(preview, String(idx)));
+    });
+  }
+
   function marks() {
     const list = state.series.bookmarks || [],
-      host = el('easeBookmarks');
+      host = el('easeBookmarks'),
+      filterBar = el('sceneFilterBar');
+    populateQuotePicker(getVisiblePageIndex());
+    syncTagButtons();
+
+    const usedTags = [...new Set(list.map((x) => x.tag).filter(Boolean))];
+    if (filterTag && !usedTags.includes(filterTag)) filterTag = '';
+    if (filterBar) {
+      filterBar.replaceChildren();
+      filterBar.hidden = usedTags.length === 0;
+      if (usedTags.length) {
+        const makeFilter = (id, text) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'scene-tag-btn';
+          btn.textContent = text;
+          btn.setAttribute('aria-pressed', String(filterTag === id));
+          btn.onclick = () => {
+            filterTag = id;
+            marks();
+          };
+          filterBar.append(btn);
+        };
+        makeFilter('', 'ทั้งหมด');
+        for (const tagId of usedTags) makeFilter(tagId, sceneTagLabel(tagId) || tagId);
+      }
+    }
+
     host.replaceChildren();
-    if (!list.length) host.textContent = 'ยังไม่ได้คั่นหน้า';
-    for (const entry of list) {
+    const visible = filterTag ? list.filter((x) => x.tag === filterTag) : list;
+    if (!visible.length) {
+      host.textContent = list.length ? 'ไม่มีฉากที่ติดแท็กนี้' : 'ยังไม่ได้คั่นหน้า';
+      return;
+    }
+    for (const entry of visible) {
       const item = document.createElement('article');
-      item.textContent = entry.note;
-      button(item, entry.title + ' · หน้า ' + (entry.index + 1), async () => {
+      item.className = 'scene-card';
+      if (entry.thumbDataUrl) {
+        const img = document.createElement('img');
+        img.className = 'scene-thumb';
+        img.src = entry.thumbDataUrl;
+        img.alt = entry.quote || entry.note || entry.title || 'ฉากโปรด';
+        item.append(img);
+      }
+      const tagText = sceneTagLabel(entry.tag);
+      if (tagText) {
+        const pill = document.createElement('span');
+        pill.className = 'scene-tag-pill';
+        pill.textContent = tagText;
+        item.append(pill);
+      }
+      if (entry.quote) {
+        const q = document.createElement('p');
+        q.className = 'scene-quote-text';
+        q.textContent = `“${entry.quote}”`;
+        item.append(q);
+      }
+      if (entry.note) {
+        const noteEl = document.createElement('p');
+        noteEl.className = 'scene-note-text';
+        noteEl.textContent = entry.note;
+        item.append(noteEl);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'scene-card-actions';
+      // Keep the jump-to-page button FIRST inside <article> for quick keyboard/test targeting.
+      button(actions, entry.title + ' · หน้า ' + (entry.index + 1), async () => {
         const ch = await getChapter(entry.chapterId);
         if (ch?.seriesId !== state.series.id) throw Error('ไม่พบตอนนี้ ลองตรวจถังขยะ');
         panel.close();
         if (ch.id === state.chapter.id) jumpToPage(entry.index);
         else await openChapter(state.series, ch, { startPageIndex: entry.index });
       });
-      button(item, 'ลบ', async () => {
+      button(actions, '🎨 การ์ดคำคม', () => {
+        openQuoteCardModal(entry, state.series.title, notify);
+      });
+      button(actions, 'ลบ', async () => {
         await update({ bookmarks: list.filter((x) => x !== entry) });
         marks();
       });
+      item.append(actions);
       host.append(item);
     }
   }
   action('saveScene', async () => {
+    const idx = getVisiblePageIndex();
+    const selVal = el('sceneQuoteSelect')?.value ?? '';
+    const pickedBubble =
+      selVal !== ''
+        ? quoteCandidates[Number(selVal)] || null
+        : ordered(state.pages[idx]).find((b) => b.thai?.trim()) || null;
+    const thumbDataUrl = captureSceneThumb(el('readerCanvas_' + idx), pickedBubble);
     const mark = {
+      id: 'bm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
       title: state.chapter.title,
       chapterId: state.chapter.id,
-      index: getVisiblePageIndex(),
-      note: el('easeNote').value.trim()
+      index: idx,
+      note: el('easeNote').value.trim(),
+      tag: selectedTag,
+      quote: pickedBubble?.thai?.trim() || '',
+      original: pickedBubble?.original?.trim() || '',
+      speaker: pickedBubble?.speaker?.trim() || '',
+      thumbDataUrl,
+      createdAt: Date.now()
     };
-    await update({
-      bookmarks: [
-        mark,
-        ...(state.series.bookmarks || []).filter(
-          (m) => m.chapterId !== mark.chapterId || m.index !== mark.index
-        )
-      ]
-    });
+    const nextList = [
+      mark,
+      ...(state.series.bookmarks || []).filter(
+        (m) => m.chapterId !== mark.chapterId || m.index !== mark.index
+      )
+    ].slice(0, 40);
+    // Keep thumbnails only for the newest 25 scenes to keep IndexedDB and .hanru backups compact.
+    const trimmed = nextList.map((m, i) => (i >= 25 && m.thumbDataUrl ? { ...m, thumbDataUrl: '' } : m));
+    await update({ bookmarks: trimmed });
     el('easeNote').value = '';
+    selectedTag = '';
+    if (el('sceneQuoteSelect')) el('sceneQuoteSelect').value = '';
     marks();
     msg.textContent = 'คั่นหน้าแล้ว';
   });
@@ -328,11 +438,17 @@ export function installStudy({
   synth?.addEventListener?.('voiceschanged', () => {
     if (panel.open && !el('dubVoices').closest('section').hidden) voiceControls();
   });
+  function clearDubVisuals() {
+    document.querySelector('.dub-active')?.classList.remove('dub-active');
+    document.querySelectorAll('.dub-bubble-ring').forEach((n) => n.remove());
+    const banner = el('dubBanner');
+    if (banner) banner.hidden = true;
+  }
   function stopDub() {
     voiceSession++;
     if (!el('stopDub').hidden) synth?.cancel();
     el('stopDub').hidden = true;
-    document.querySelector('.dub-active')?.classList.remove('dub-active');
+    clearDubVisuals();
   }
   el('stopDub').onclick = stopDub;
   action('startDub', () => {
@@ -359,25 +475,52 @@ export function installStudy({
         notify(spoken ? 'อ่านถึงท้ายตอนแล้ว' : 'ยังไม่มีบทพูดที่แปลแล้ว');
         return;
       }
-      spoken = true;
       const b = queue.shift(),
         name = label(b),
         available = voices();
       if (!speakers.has(name)) speakers.set(name, speakers.size);
       const n = speakers.get(name);
+      const prosody = dubProsody(b, prefs.dubRate, n, prefs);
+      if (prosody.skip) {
+        setTimeout(speak, 20);
+        return;
+      }
+      spoken = true;
       const voice = state.series.voiceMap?.find((v) => v.name === name);
       const u = new SpeechSynthesisUtterance(b.thai);
       u.lang = 'th-TH';
-      u.rate = prefs.dubRate;
-      u.pitch = [1, 0.88, 1.12, 0.97][n % 4];
+      u.rate = prosody.rate;
+      u.pitch = prosody.pitch;
+      u.volume = prosody.volume;
       const chosen = available.find((v) => v.voiceURI === voice?.uri) || available[n % available.length];
       if (chosen) u.voice = chosen;
+      clearDubVisuals();
+      const banner = el('dubBanner');
+      if (banner) {
+        el('dubSpeaker').textContent = name;
+        const moodBadge = el('dubMoodBadge');
+        moodBadge.textContent = prosody.moodLabel;
+        moodBadge.hidden = !prosody.moodLabel;
+        el('dubLine').textContent = b.thai;
+        banner.hidden = false;
+      }
       const canvas = el('readerCanvas_' + (pos - 1));
-      document.querySelector('.dub-active')?.classList.remove('dub-active');
       if (canvas) {
-        canvas.closest('article,.reader-page-card')?.classList.add('dub-active');
-        const stage = el('readerStage'),
-          rect = canvas.getBoundingClientRect();
+        const card = canvas.closest('article,.reader-page-card');
+        card?.classList.add('dub-active');
+        const rect = canvas.getBoundingClientRect();
+        if (card && rect.width > 0 && rect.height > 0 && Number.isFinite(b.xmin) && Number.isFinite(b.xmax)) {
+          const ring = document.createElement('div');
+          ring.className = 'dub-bubble-ring';
+          Object.assign(ring.style, {
+            left: canvas.offsetLeft + (rect.width * b.xmin) / 1000 + 'px',
+            top: canvas.offsetTop + (rect.height * b.ymin) / 1000 + 'px',
+            width: Math.max(12, (rect.width * (b.xmax - b.xmin)) / 1000) + 'px',
+            height: Math.max(12, (rect.height * (b.ymax - b.ymin)) / 1000) + 'px'
+          });
+          card.append(ring);
+        }
+        const stage = el('readerStage');
         if (rect.height > stage.clientHeight)
           stage.scrollTo({
             top:
@@ -389,7 +532,7 @@ export function installStudy({
             behavior: 'smooth'
           });
       }
-      u.onend = () => setTimeout(speak, 80);
+      u.onend = () => setTimeout(speak, prosody.pauseMs);
       u.onerror = () => {
         if (session === voiceSession) {
           stopDub();
