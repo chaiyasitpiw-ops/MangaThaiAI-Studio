@@ -136,3 +136,33 @@ export function restoreInk(ctx, x, y, width, height) {
   ctx.putImageData(pixels, Math.floor(x), Math.floor(y));
   return true;
 }
+
+// Process short strips to keep scratch memory bounded on long vertical pages.
+// Smooth isolated low-contrast noise and sharpen moderate edges without bright halos.
+export function enhanceArt(ctx) {
+  const {width:w,height:h}=ctx.canvas;
+  if (w<3 || h<3) return;
+  for (let y=1;y<h-1;y+=128) {
+    const rows=Math.min(128,h-y-1);
+    const tile=ctx.getImageData(0,y-1,w,rows+2);
+    const out=tile.data, src=out.slice(), stride=w*4;
+    for (let row=1;row<=rows;row++) {
+      const end=(row+1)*stride-4;
+      for (let i=row*stride+4;i<end;i+=4) {
+        for(let j=i;j<i+3;j++) {
+          const avg=(src[j-stride]+src[j+stride]+src[j-4]+src[j+4])/4;
+          const delta=src[j]-avg;
+          out[j]=src[j]+(Math.abs(delta)<7?-delta*.55:Math.max(-12,Math.min(12,delta*.48)));
+        }
+      }
+    }
+    ctx.putImageData(tile,0,y-1,0,1,w,rows);
+  }
+}
+export function moodFont(b, fallback) {
+  if (b.fontFamily) return b.fontFamily;
+  if (b.role==='sfx') return 'chakrapetch';
+  if (/โกรธ|ตะโกน|ตกใจ|angry|shout/i.test(b.mood) || /[!！]{2}/.test(b.thai)) return 'kanit';
+  if (b.role==='thought' || /เศร้า|กระซิบ|เขิน|sad|whisper/i.test(b.mood)) return 'sriracha';
+  return fallback;
+}

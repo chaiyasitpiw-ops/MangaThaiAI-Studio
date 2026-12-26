@@ -1,5 +1,5 @@
 import {
-  importChapter,
+  allowPrefetch, importChapter,
   getSettings,
   saveSettings,
   getAllSeries,
@@ -10,7 +10,7 @@ import {
   saveSeries,
   saveChapter
 } from './db.js';
-import { inShelf, privateSpace } from './private-space.js';
+import { inShelf, privateSpace, adultLabel } from './private-space.js';
 import { importBook } from './books.js';
 import { fetchMangaFromUrl } from './url-fetcher.js';
 
@@ -127,6 +127,9 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     const saved = await saveSeries({
       ...active,
       category: el('category').value.trim(),
+      readingStatus:el('readingStatus').value,
+      rating:Number(el('myRating').value),
+      review:el('myReview').value.trim(),
       favorite: el('favorite').checked,
       memory: el('memory').value.trim()
     });
@@ -165,7 +168,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
         for (const chapter of await getChaptersBySeries(series.id)) {
           for (const page of await getPagesByChapter(chapter.id)) {
             const hit = page.bubbles.find((b) =>
-              [b.original, b.thai].some((text) => text?.toLowerCase().includes(query))
+              [b.original, b.thai, b.speaker, b.listener].some((text) => text?.toLowerCase().includes(query))
             );
             if (!hit) continue;
             result(
@@ -213,12 +216,22 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
         const fresh = await fetchMangaFromUrl(latest.sourceUrl, getSettings().workerUrl);
         const url = fresh.nextChapterUrl;
         if (/^https?:\/\//i.test(url) && !list.some((ch) => ch.sourceUrl === url)) {
-          if(!privateSpace && getSettings().autoDownload && !getSettings().economy) {
+          const prefs=getSettings();
+          if (!privateSpace && prefs.newAlerts && window.Notification?.permission==='granted' && navigator.serviceWorker?.controller) {
+            const key='hanru.update.'+series.id;
+            if (localStorage.getItem(key)!==url) {
+              const registration=await navigator.serviceWorker.ready;
+              await registration.showNotification('Hanru · พบตอนใหม่',{body:series.title,tag:key,icon:'./assets/hanru-192.png',data:{library:true}})
+                .then(()=>localStorage.setItem(key,url)).catch(()=>{});
+            }
+          }
+          if(!privateSpace && prefs.autoDownload && !prefs.economy && allowPrefetch()) {
             const data=await fetchMangaFromUrl(url,getSettings().workerUrl);
+            if([data.title,data.seriesTitle,data.contentRating].some(adultLabel)) throw Error('ตรวจตอนด้วยตนเอง');
             if(!data.images?.length || data.images.length>500) throw Error('จำนวนหน้าเกินขีดจำกัด');
             const {chapter}=await importChapter({...data,sourceUrl:url},series,series.id);
             const {pinMissing}=await import('./library-care.js');
-            await pinMissing(chapter,192*1048576);
+            await pinMissing(chapter,192*1048576,true);
             downloaded++;
           }
           result(output, series.title + ' · เปิดตอนถัดไป', () => openNext(url, series.id));
@@ -233,11 +246,22 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     if (errors) output.append(' · ตรวจไม่ได้ ' + errors + ' เรื่อง');
   }
   run('checkUpdates', checkNew);
-  if (!privateSpace && (settings.watchFavorites || settings.autoDownload) && navigator.onLine && !settings.economy)
-    checkNew().catch(() => notify('ตรวจตอนใหม่ไม่สำเร็จ'));
+  let checking=false;
+  function autoCheck() {
+    const prefs=getSettings();
+    if (checking || privateSpace || document.hidden || !navigator.onLine || prefs.economy ||
+        !(prefs.watchFavorites || prefs.autoDownload || prefs.newAlerts)) return;
+    checking=true;
+    checkNew().catch(()=>notify('ตรวจตอนใหม่ไม่สำเร็จ')).finally(()=>{ checking=false; });
+  }
+  autoCheck();
+  setInterval(autoCheck,30*60*1000);
   return async (series, list) => {
     active = series;
     chapters = list;
+    el('readingStatus').value=series.readingStatus || '';
+    el('myRating').value=series.rating || 0;
+    el('myReview').value=series.review || '';
     el('category').value = series.category || '';
     el('memory').value = series.memory || '';
     el('favorite').checked = !!series.favorite;

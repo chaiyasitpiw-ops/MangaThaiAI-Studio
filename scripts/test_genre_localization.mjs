@@ -152,7 +152,7 @@ assert.equal(aliasBubble.thai, 'โดฮยอน หยุดแล้ว');
 
 // assessLine uses smart glossary matching & flags fallback bubbles.
 const fallbackAssess = assessLine({ original: '도현이는 괜찮아', thai: 'ไม่เป็นไร', fallback: true }, { tone: 'natural' }, glossary);
-assert.ok(fallbackAssess.notes.includes('แปลสำรอง (รอแปลใหม่ด้วย AI)'));
+assert.ok(!fallbackAssess.notes.some(note=>note.includes('รอแปลใหม่ด้วย AI')));
 assert.ok(fallbackAssess.notes.some((n) => n.includes('โดฮยอน')));
 
 // 6. All 11 source languages: prompt scoping, chengyu, diminutives, SFX alternatives.

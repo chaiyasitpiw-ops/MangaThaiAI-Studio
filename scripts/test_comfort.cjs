@@ -123,7 +123,7 @@ const apple = process.env.TEST_BROWSER === 'webkit';
       trimCanvas(c, false);
       if (c.style.width) throw Error('reset trim');
       const image = await new Promise((resolve) => c.toBlob(resolve));
-      if (calls.length) throw Error('unexpected paid service');
+      if (window.calls?.length) throw Error('unexpected paid service');
       await db.saveSeries({
         id: 'series',
         title: 'ทดลอง',

@@ -1,6 +1,8 @@
 import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
 import {installComfort} from './comfort.js';
-import {trimCanvas} from './reading-art.js';
+import {recordReading} from './reading-library.js';
+import {allowPrefetch} from './db.js';
+import {enhanceArt, moodFont, trimCanvas} from './reading-art.js';
 import {rememberPhrasing,phrasing} from './reading-study.js';
 import {logIssue} from './usage.js';
 import { STYLE_OPTIONS, styleOptions, cloudStyle } from './translation-style.js';
@@ -1307,7 +1309,8 @@ export function createReaderEditor({
     document.body.classList.add('overlay-active');
     onOverlayVisibilityChanged?.();
 
-    const openedSeries = await saveSeries({ ...series, lastReadAt: Date.now(), lastChapterId: chapter.id });
+    recordReading(chapter,state.currentPageIndex);
+    const openedSeries = await saveSeries({ ...series, readingStatus:series.readingStatus || 'reading', lastReadAt: Date.now(), lastChapterId: chapter.id });
     if (generation !== state.readerGeneration) return;
     state.series = openedSeries;
     onLibraryChanged?.();
@@ -1414,6 +1417,7 @@ export function createReaderEditor({
 
   async function saveReadingProgress() {
     if (!state.chapter) return;
+    recordReading(state.chapter,state.currentPageIndex);
     const translatedCount = state.pages.filter((p) => p.translated).length;
     const generation = state.readerGeneration;
     const updatedChapter = await saveChapter({
@@ -1794,7 +1798,7 @@ export function createReaderEditor({
     const dim=comfort.night();
     const b = Math.min(dim?74:115,Number(brightnessInput.value) || 100);
     const w = Math.max(dim?26:0,Number(warmthInput.value) || 0);
-    pagesEl.style.filter = `brightness(${b}%)`;
+    pagesEl.style.filter = `brightness(${b}%)` + (comfort.prefs.colorArt && !state.showOriginal ? ' saturate(1.22) contrast(1.06)' : '');
     warmthLayer.style.background = `rgba(255, 165, 60, ${(w / 100).toFixed(2)})`;
   }
 
@@ -1857,7 +1861,7 @@ export function createReaderEditor({
   }
 
   function prefetchNextPages(fromIdx, count = 2) {
-    if (economy()) return;
+    if (economy() || !allowPrefetch()) return;
     count = Math.min(count, smallDevice() ? 1 : 3);
     for (let k = 1; k <= count; k++) {
       const p = state.pages[fromIdx + k];
@@ -1911,7 +1915,7 @@ export function createReaderEditor({
   function buildPageRenderSig(page, useOrig, settings, defaultFont, fontScale) {
     const revision = page.updatedAt || 0;
     const wmCount = (!useOrig && settings.eraseWatermarks !== false) ? (page.watermarks?.length || 0) : 0;
-    return `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}`;
+    return `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}:${!!comfort.prefs.cleanArt}:${!!comfort.prefs.expressive}`;
   }
 
   async function paintPageCanvas(canvas, page, showOriginalOverride = null) {
@@ -1969,6 +1973,7 @@ export function createReaderEditor({
       }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
+      if (!useOrig && comfort.prefs.cleanArt) enhanceArt(ctx);
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
       if (eraseWm && (page.bubbles?.length || page.watermarks?.length)) {
         eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
@@ -1976,7 +1981,7 @@ export function createReaderEditor({
       if (!useOrig && page.bubbles && page.bubbles.length) {
         for (const b of page.bubbles) {
           if (!b.hidden) {
-            drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont, fontScale,comfort.prefs.restoreArt);
+            drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, comfort.prefs.expressive ? moodFont(b,defaultFont) : defaultFont, fontScale,comfort.prefs.restoreArt);
           }
         }
       }
@@ -2497,7 +2502,14 @@ export function createReaderEditor({
         if (isCurrent() && !state.series?.genreSuggested && getActiveTone() === 'natural') {
           const texts = state.pages.flatMap(p => (p.bubbles || []).map(b => b.original).filter(Boolean));
           const picks = suggestGenres(texts, ['natural', 'adult_18']);
-          if (picks.length) showGenreSuggestion(picks);
+          if (picks.length && comfort.prefs.autoGenre && picks[0].score > (picks[1]?.score || 0) && allowedTone(picks[0].tone)) {
+            const saved = await saveSeries({...state.series,tone:picks[0].tone,genreSuggested:true});
+            if (isCurrent()) {
+              state.series=saved;
+              syncReaderStyleUi(saved.tone);
+              showToast('ใช้แนว '+TONE_PRESETS[saved.tone].label+' สำหรับหน้าถัดไป');
+            }
+          } else if (picks.length) showGenreSuggestion(picks);
         }
       } catch {}
 
@@ -3490,6 +3502,7 @@ export function createReaderEditor({
 
   btnToggleOrig.addEventListener('click', () => {
     state.showOriginal = !state.showOriginal;
+    applyVisualFilters();
     setDockButton(btnToggleOrig, state.showOriginal ? 'ดูแปลไทย' : 'ต้นฉบับ', state.showOriginal);
     document.querySelectorAll('.reader-page-card').forEach((card) => {
       const idx = Number(card.dataset.pageIndex);

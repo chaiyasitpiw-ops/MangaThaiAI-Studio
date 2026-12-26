@@ -91,6 +91,9 @@ def test_delivery():
             hanru_job.main()
             assert not Path('test.pem').exists()
     assert messages == [endpoint,endpoint]
+    with patch.object(hanru_job,'wait_for_file',return_value={'content':encoded(b'{"done":2,"total":4}')}):
+        assert hanru_job.group_counts({'done':3,'total':3},[{'id':'j'+'a'*36,'total':4}]) == {
+            'done':5, 'total':7, 'chapters':2}
 
 
 if __name__ == '__main__':

@@ -4,6 +4,7 @@ on:
     inputs:
       job_id: { description: 'job id', required: true }
       push_box: { description: 'Encrypted notification envelope', required: false, default: '' }
+      group: {description: 'Previous jobs for a combined completion alert', required: false, default: '[]'}
       notify: {description: 'Prepare Web Push', required: false, default: 'false'}
       images: { description: 'JSON array of image URLs', required: true }
       referer: { description: 'referer', required: false, default: '' }
@@ -75,6 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
           PUSH_BOX: ${{ inputs.push_box }}
+          JOB_GROUP: ${{ inputs.group }}
           NOTIFY: ${{ inputs.notify }}
           IMAGES: ${{ inputs.images }}
         run: python scripts/hanru_job.py publish

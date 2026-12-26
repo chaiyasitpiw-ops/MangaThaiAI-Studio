@@ -69,7 +69,7 @@ export function applySpeakerVoice(series, b) {
 export function assessLine(b, series, glossary = []) {
   const notes = meaningChecks(b.original, b.thai);
   if (!b.thai?.trim()) notes.push('ยังไม่มีคำแปล');
-  if (b.fallback) notes.push('แปลสำรอง (รอแปลใหม่ด้วย AI)');
+
   if (b.confidence != null && b.confidence < 0.72) notes.push('OCR ไม่ชัด');
   if (b._overflow) notes.push('ข้อความแน่นหรือล้นกรอบ');
   if (b.thai && applySpeakerVoice(series,b) !== b.thai) notes.push('คำลงท้ายไม่ตรงกับผู้พูด');

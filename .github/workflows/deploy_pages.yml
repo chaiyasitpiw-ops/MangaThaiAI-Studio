@@ -97,6 +97,7 @@ jobs:
             node scripts/test_library_care_ui.cjs
             node scripts/test_browser_and_stream.cjs
             node scripts/test_background_reader.cjs
+            node scripts/test_reading_library.cjs
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
           fi

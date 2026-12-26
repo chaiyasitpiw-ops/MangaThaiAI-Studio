@@ -19,7 +19,7 @@ import {
 } from './slang.js';
 import { styleProfile, styleOptions } from './translation-style.js';
 import { exactTerm } from './glossary-match.js';
-import { contextSize, genreTerms, preApplyTerms, genrePolish } from './genre-guides.js';
+import { contextSize, genreTerms, preApplyTerms, soundEffect } from './genre-guides.js';
 import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import {cacheHit} from './usage.js';
@@ -1038,7 +1038,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: [preGlossary.slice(0, 800)],
+          items: [preApplyTerms(preGlossary.slice(0,800),genreTerms(tone,meta.style,normalized,glossary))],
           webPageText: true, sl: gtxSl,
           tl: 'th',
           tone, style:styleOptions(meta.style),
@@ -1116,7 +1116,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[i] = exact.target;
       continue;
     }
-    const sfx = scene[position(i)]?.role === 'sfx' && koreanEffect(normalized);
+    const sfx = soundEffect(normalized) || (scene[position(i)]?.role === 'sfx' && koreanEffect(normalized));
     if (sfx) {
       results[i] = sfx;
       continue;
@@ -1181,7 +1181,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            items: group.map((g) => g.text),
+            items: group.map(g=>preApplyTerms(g.text,genreTerms(tone,meta.style,g.text,glossary))),
             webPageText: true, sl: gtxSl,
             tl: 'th',
             tone, style:styleOptions(meta.style),

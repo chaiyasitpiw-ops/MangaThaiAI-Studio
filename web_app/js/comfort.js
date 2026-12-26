@@ -162,7 +162,7 @@ export function installComfort(api) {
       save();
       if (key === 'continuous') flow.cancel();
       if (key === 'adaptive') adaptiveChanged(prefs.adaptive);
-      if (key === 'restoreArt' || key === 'trim') repaint();
+      if (['restoreArt','trim','cleanArt','expressive'].includes(key)) repaint();
       if (key === 'minimal') setReaderBarsVisible(!prefs.minimal);
       apply();
     };

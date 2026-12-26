@@ -144,6 +144,7 @@
       </section>
 
       <p id="backgroundNotice" role="status" hidden></p>
+      <p id="queueActive" class="studio-tools" role="status" hidden></p>
       <!-- Continue-Reading Hero (MangaX Style) -->
       <section id="heroContinueSection" class="hero-continue" style="display:none" aria-label="อ่านค้างไว้">
         <div id="heroAmbientBg" class="hero-ambient"></div>
@@ -177,6 +178,7 @@
         <span class="offline-shortcut-arrow">›</span>
       </button>
 
+      <section class="studio-tools" hidden><strong>น่าอ่านจากแนวที่คุณชอบ</strong><div id="personalPicks" class="studio-results"></div></section>
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
         <h2 class="section-title"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8 4v16M12 7v13m4-15 5 14"/></svg>บนชั้นหนังสือ</h2>
@@ -212,11 +214,29 @@
         <button class="btn btn-ghost btn-sm" id="checkUpdates">ตรวจตอนใหม่</button>
         <label><input type="checkbox" id="watchFavorites"> แจ้งในแอปเมื่อเปิด</label>
       </div>
+      <details class="studio-tools" id="aheadQueue">
+        <summary>แปลล่วงหน้าหลายเรื่อง · เก็บตอนที่ยังไม่อ่าน</summary>
+        <p>เลือกจากตอนที่เพิ่มไว้ในคลัง เริ่มที่ตอนอ่านล่าสุดของแต่ละเรื่อง สลับเรื่องละตอน</p>
+        <div id="queueBooks"></div>
+        <label>จำนวนตอนรวมสูงสุด <select class="select-input" id="queueLimit"><option>5</option><option>10</option><option>20</option></select></label>
+        <p id="queuePreview"></p>
+        <div class="studio-row">
+          <button class="btn btn-primary btn-sm" id="queueSend">แปลเบื้องหลัง</button>
+          <button class="btn btn-secondary btn-sm" id="queuePin">เก็บตอนที่ยังไม่อ่าน</button>
+        </div>
+        <p>แปลเฉพาะตอนจากเว็บ ผลแปลเป็นสาธารณะ เปิดแจ้งเตือนในตั้งค่าก่อนส่งเพื่อรับผลรวม</p>
+        <p id="queueProgress" role="status" hidden></p>
+        <p id="queueResult" role="status"></p>
+      </details>
+      <details class="studio-tools"><summary>ปฏิทินตอนใหม่และประวัติอ่าน</summary>
+        <label>วันที่อ่านหรือเพิ่มตอน <input id="readingDate" type="date" class="text-input"></label>
+        <div class="studio-results" id="readingLog"></div>
+      </details>
       <div id="updateResults" class="studio-results" aria-live="polite"></div>
       <details class="studio-tools">
         <summary>ค้นหาบทพูดทุกตอน</summary>
         <form id="searchDialog" class="studio-row">
-          <input id="dialogQuery" type="search" class="text-input" placeholder="คำแปลหรือต้นฉบับ" required>
+          <input id="dialogQuery" type="search" class="text-input" placeholder="บทพูด ต้นฉบับ หรือชื่อตัวละคร" required>
           <button class="btn btn-secondary btn-sm">ค้นหา</button>
         </form>
         <div id="dialogResults" class="studio-results" aria-live="polite"></div>
@@ -289,6 +309,7 @@
             <button type="button" data-lib-view="series">📚 ตามเรื่อง</button>
           </div>
         </div>
+        <select class="select-input" id="readingFilter" aria-label="สถานะการอ่าน"><option value="">ทุกสถานะการอ่าน</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select>
         <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง ชื่อตอน หรือหมวดหมู่...">
         <div id="libraryFilterPills" class="library-filter-pills">
           <button type="button" class="lib-filter-pill active" data-lib-filter="all">ทั้งหมด <span class="pill-cnt" data-cnt="all">0</span></button>
@@ -563,6 +584,9 @@
         <summary>ตั้งค่าเรื่องและความจำตัวละคร</summary>
         <label><input type="checkbox" id="favorite"> ★ เพิ่มในเรื่องโปรด</label>
         <input class="text-input" placeholder="หมวดหมู่ เช่น แฟนตาซี" id="category" maxlength="50">
+        <label>สถานะการอ่าน<select id="readingStatus" class="select-input"><option value="">ยังไม่จัดชั้น</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select></label>
+        <label>คะแนนส่วนตัว<select id="myRating" class="select-input"><option value="0">ยังไม่ให้คะแนน</option><option value="1">1 / 5</option><option value="2">2 / 5</option><option value="3">3 / 5</option><option value="4">4 / 5</option><option value="5">5 / 5</option></select></label>
+        <label>รีวิวส่วนตัว<textarea class="text-input" rows="2" id="myReview" maxlength="1200"></textarea></label>
         <label>บันทึกตัวละครและเนื้อเรื่อง
           <textarea id="memory" class="text-input" rows="4" maxlength="1600" placeholder="เช่น จินอู ชาย 21 ปี พูดสั้น แทนตัวว่าผมกับแม่ เรียกจินอาว่าน้อง"></textarea>
         </label>
@@ -612,6 +636,9 @@
           <label>แถบมือเดียว<select data-pref="side"><option value="">ปิด</option><option value="left">ซ้าย</option><option value="right">ขวา</option></select></label>
           <label>ตำแหน่งปุ่ม<input type="range" data-pref="railY" min="30" max="78"></label>
           <label><input type="checkbox" data-pref="minimal"> ซ่อนแถบเมื่อเปิดตอน แสดงความคืบหน้าด้านล่าง</label>
+          <label><input type="checkbox" data-pref="cleanArt"> ลดจุดรบกวนและเพิ่มความคมชัด</label>
+          <label><input type="checkbox" data-pref="colorArt"> เพิ่มสีสันภาพซีด</label>
+          <label><input type="checkbox" data-pref="expressive"> ปรับฟอนต์ตามอารมณ์และเสียงประกอบ</label>
           <label><input type="checkbox" data-pref="trim"> ตัดขอบสีพื้นอัตโนมัติ</label>
           <label><input type="checkbox" data-pref="night"> ลดแสงและเพิ่มโทนอุ่น 20.00–06.00 น.</label>
           <details><summary>ท่าทางและพื้นที่แตะ</summary>
@@ -633,7 +660,7 @@
             <label><input type="checkbox" data-pref="scene"> ตรวจข้อความตกหล่น</label>
             <p>เพิ่มการตรวจ OCR อีกครั้ง ควรยืนยันผู้พูดในแท็บสองภาษา</p>
             <label><input type="checkbox" data-pref="restoreArt"> เกลี่ยพื้นหลังเฉพาะรอยตัวอักษรในกรอบ</label>
-            <label><input type="checkbox" data-pref="autoGenre"> เลือกแนวอัตโนมัติจากชื่อและลิงก์เมื่อเพิ่มเรื่องใหม่</label>
+            <label><input type="checkbox" data-pref="autoGenre"> เลือกแนวจากชื่อ ลิงก์ และคำศัพท์เมื่อใช้โทนธรรมชาติ</label>
             <div id="personalStyle">
               <label><input type="checkbox" data-pref="sharedStyle"> จำสำนวนที่แก้ข้ามเรื่องในชั้นทั่วไป</label>
               <p>ส่งตัวอย่างคำแก้ล่าสุดให้ตัวแปลที่รองรับบริบท ไม่รวมชั้นส่วนตัว</p>

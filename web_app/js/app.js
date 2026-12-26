@@ -1,3 +1,4 @@
+import {readingLibrary} from './reading-library.js';
 import {suggestGenre} from './reading-flow.js';
 import {installCare} from './library-care.js';
 import { installLibraryTools } from './library-tools.js';
@@ -404,12 +405,14 @@ function getStatusBadgeInfo(st) {
 }
 
 function resetLibraryFilters() {
+  document.getElementById('readingFilter').value = '';
   libraryStatusFilter = 'all';
   librarySearchQuery = '';
   const searchEl = document.getElementById('librarySearchInput');
   if (searchEl) searchEl.value = '';
 }
 
+document.getElementById('readingFilter').onchange=()=>renderLibraryView(latestLibrarySnapshot);
 function renderLibraryView(snapshot,limit=48) {
   document.getElementById('moreBooks')?.remove();
   function visible(items,host) {
@@ -488,7 +491,8 @@ function renderLibraryView(snapshot,limit=48) {
     chapterListEl.innerHTML = '';
 
     const filtered = filterArchiveItems(chapterItems, libraryStatusFilter, librarySearchQuery)
-      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite);
+      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite)
+      .filter(({ series }) => !document.getElementById('readingFilter').value || series.readingStatus===document.getElementById('readingFilter').value);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -517,7 +521,7 @@ function renderLibraryView(snapshot,limit=48) {
         <img class="archive-thumb" src="${escapeHtml(coverSrc)}" alt="${escapeHtml(series.title)}">
         <div class="archive-body">
           <div class="archive-top-row">
-            <span class="archive-series">${series.favorite?'★ ':''}${escapeHtml(series.title)}</span>
+            <span class="archive-series">${series.favorite?'★ ':''}${escapeHtml(series.title)}${series.rating?' · '+Number(series.rating)+'/5':''}</span>
             <span class="status-badge ${badge.cls}">${badge.label}</span>
           </div>
           <div class="archive-title">${escapeHtml(chapter.title)}</div>
@@ -549,7 +553,8 @@ function renderLibraryView(snapshot,limit=48) {
     grid.innerHTML = '';
 
     const filtered = filterArchiveItems(seriesItems, libraryStatusFilter, librarySearchQuery)
-      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite);
+      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite)
+      .filter(({ series }) => !document.getElementById('readingFilter').value || series.readingStatus===document.getElementById('readingFilter').value);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -583,7 +588,7 @@ function renderLibraryView(snapshot,limit=48) {
           <button class="bookshelf-menu-btn" title="จัดการเรื่อง">⋯</button>
           <div class="cover-progress-strip"><div class="cover-progress-fill is-${summary.status}" style="width:${summary.pct}%;"></div></div>
         </div>
-        <div class="cover-title" style="cursor:pointer;">${series.favorite?'★ ':''}${escapeHtml(series.title)}</div>
+        <div class="cover-title" style="cursor:pointer;">${series.favorite?'★ ':''}${escapeHtml(series.title)}${series.rating?' · '+Number(series.rating)+'/5':''}</div>
         <div class="cover-meta">แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน • ${summary.translatedPages}/${summary.totalPages} หน้า</div>`;
 
       libCard.querySelector('.cover-thumb-wrap').addEventListener('click', (e) => {
@@ -626,6 +631,7 @@ async function refreshHomeAndLibrary() {
   const chaptersBySeriesId = new Map(chaptersEntries);
   const snapshot = buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId);
   latestLibrarySnapshot = snapshot;
+  readingLibrary(seriesList,chaptersBySeriesId,readerEditor);
 
   const quickLinksEl = document.getElementById('homeQuickLinks');
   if (quickLinksEl) {
@@ -671,6 +677,8 @@ async function refreshHomeAndLibrary() {
         const heroTitle = document.getElementById('heroTitle');
         if (heroTitle) heroTitle.textContent = ser.title;
         const heroMeta = document.getElementById('heroMeta');
+        document.querySelector('#heroContinueSection .hero-kicker').textContent =
+          'อ่านค้างไว้ · ' + Math.min(100,Math.round(((activeCh.lastPageIndex||0)+1)*100/Math.max(1,activeCh.pageCount))) + '%';
         if (heroMeta) {
           if (chStatus.isComplete) {
             heroMeta.textContent = `${activeCh.title} • ✅ แปลครบ ${chStatus.total} หน้าแล้ว`;
@@ -1464,6 +1472,7 @@ window.addEventListener('hanru-job-ended', async e => {
   await refreshHomeAndLibrary();
 });
 navigator.serviceWorker?.addEventListener('message', async e => {
+  if (e.data?.type === 'hanru-library') switchTab('library');
   if (e.data?.type === 'hanru-open') {
     await pollJobs();
     await openNotificationChapter(e.data.chapter);
@@ -1471,3 +1480,5 @@ navigator.serviceWorker?.addEventListener('message', async e => {
 });
 const fromNotification = new URL(location.href).searchParams.get('hanruChapter');
 if (fromNotification) pollJobs().then(() => openNotificationChapter(fromNotification));
+
+if (new URL(location.href).searchParams.has('hanruLibrary')) switchTab('library');

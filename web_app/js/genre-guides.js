@@ -450,3 +450,11 @@ export function bracketTerms(bubbles, tone, blend) {
   }
   return found;
 }
+
+// Match only standalone sound effects, never ordinary words inside dialogue.
+const soundBank = Object.values(GENRE_GUIDES).flatMap(g => g.terms || []).filter(t=>t.sfx);
+export function soundEffect(text) {
+  const value=normalizeForMatch(text || '').replace(/[!！.。…~〜]+$/u,'');
+  if (!value || value.length>20) return '';
+  return soundBank.find(t=>t.source.split('|').some(x=>normalizeForMatch(x)===value))?.target || '';
+}

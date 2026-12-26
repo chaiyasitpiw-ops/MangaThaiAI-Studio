@@ -8,6 +8,7 @@ const CORE_ASSETS = [
   './css/reading-room.css',
   './css/comfort.css',
   './js/comfort.js',
+  './js/reading-library.js',
   './js/reading-flow.js',
   './js/reading-study.js',
   './js/reading-art.js',
@@ -214,7 +215,7 @@ self.addEventListener('push', event => {
   const done = Number(d.done) || 0, total = Number(d.total) || 0;
   const complete = total > 0 && done === total;
   event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : done ? 'Hanru แปลได้บางหน้า' : 'Hanru ยังแปลไม่สำเร็จ', {
-    body: `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
+    body: (d.chapters ? `รวม ${Number(d.chapters)} ตอน · ` : '') + `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
     tag: 'hanru-'+d.job, data: {chapter: String(d.chapter || '')}
   }));
 });
@@ -222,11 +223,12 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   const chapter = event.notification.data?.chapter || '';
   const url = new URL('./', self.registration.scope);
-  url.searchParams.set('hanruChapter',chapter);
+  if (chapter) url.searchParams.set('hanruChapter',chapter);
+  else url.searchParams.set('hanruLibrary','1');
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({type:'window'});
     const win = wins.find(w => w.url.startsWith(self.registration.scope));
-    if (win) { await win.focus(); win.postMessage({type:'hanru-open',chapter}); }
+    if (win) { await win.focus(); win.postMessage({type:chapter?'hanru-open':'hanru-library',chapter}); }
     else await self.clients.openWindow(url.href);
   })());
 });

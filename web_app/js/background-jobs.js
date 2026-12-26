@@ -1,5 +1,7 @@
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
-import { openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
+import { soundEffect, genrePolish, genreTerms } from './genre-guides.js';
+import { exactTerm } from './glossary-match.js';
+import { getChapter, getGlossary, openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
 import { createCloudPagePlan, CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
 
 const prefix = 'hanru.background.';
@@ -73,7 +75,8 @@ async function advance(ticket, token, devicePromise, status) {
     saveTicket(ticket);
     await dispatch('translate_chapter.yml', {
       job_id:ticket.id, images:JSON.stringify(ticket.images), lang:ticket.lang,
-      referer:ticket.referer, notify:String(Boolean(ticket.notify))
+      referer:ticket.referer, notify:String(Boolean(ticket.notify)),
+      ...(ticket.group?.length ? {group:JSON.stringify(ticket.group)} : {})
     },token);
     ticket.translationSent = true;
     ticket.phase = ticket.notify ? 'channel' : 'submitted';
@@ -103,18 +106,18 @@ async function advance(ticket, token, devicePromise, status) {
   status(backgroundStatus(ticket) + (ticket.notice ? ' · '+ticket.notice : ''));
 }
 
-async function submitBackground(chapter, lang, notify, devicePromise, status, profile) {
+async function submitBackground(chapter, lang, notify, devicePromise, status, profile, group) {
   const token = getSettings().ghToken;
   if (!token) throw Error('เพิ่ม GitHub Token ที่ตั้งค่าเพื่อใช้การแปลเบื้องหลัง');
   if (pendingJob(chapter.id)) throw Error('ตอนนี้มีงานเบื้องหลังอยู่แล้ว');
   const todo = (await getPagesByChapter(chapter.id)).filter(p=>!p.translated);
   if (!todo.length) throw Error('ตอนนี้แปลครบแล้ว');
   if (todo.some(p=>!/^https?:\/\//i.test(p.imageUrl))) throw Error('แปลเบื้องหลังได้เฉพาะตอนที่มีลิงก์ภาพ');
-  if (new TextEncoder().encode(JSON.stringify(todo.map(p=>p.imageUrl)) + (chapter.sourceUrl || '')).length > 64000) {
+  if (new TextEncoder().encode(JSON.stringify(todo.map(p=>p.imageUrl)) + (chapter.sourceUrl || '')).length > 61000) {
     throw Error('ลิงก์ภาพยาวเกินขนาดงาน GitHub Actions กรุณาแปลบนเครื่อง');
   }
   const ticket = {id:'j'+crypto.randomUUID(),chapterId:chapter.id,created:Date.now(),
-    phase:'new',notify,lang,profile,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
+    phase:'new',notify,lang,profile,group,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
     pages:todo.map(p=>({id:p.id,index:p.index,updatedAt:p.updatedAt}))};
   saveTicket(ticket);
   try { await advance(ticket,token,devicePromise,status); }
@@ -122,11 +125,25 @@ async function submitBackground(chapter, lang, notify, devicePromise, status, pr
     if (ticket.phase === 'new' || [400,401,403,404,422].includes(err.status)) localStorage.removeItem(prefix+chapter.id);
     throw err;
   }
+  return ticket;
 }
 async function mergeResult(ticket,result) {
   if (result.job !== ticket.id) throw Error('เลขงานไม่ตรงกัน');
   const db = await openDB();
   const plan = createCloudPagePlan(ticket.pages,result);
+  const chapter = await getChapter(ticket.chapterId);
+  if (!chapter) return;
+  const glossary = await getGlossary(chapter.seriesId);
+  let style = {};
+  try { style = JSON.parse(ticket.profile || '{}'); } catch {}
+  function localize(b) {
+    if (!b.original || b.manual) return b;
+    const sound = soundEffect(b.original);
+    const term = exactTerm(genreTerms(style.tone,style,b.original,glossary), b.original);
+    const thai = exactTerm(glossary,b.original)?.target || sound || term?.target.split('/')[0] ||
+      genrePolish(style.tone,style,b.original,b.thai);
+    return {...b,thai: isValidTranslatedBubble({...b,thai}) ? thai : b.thai,role:sound?'sfx':b.role};
+  }
   return new Promise((resolve,reject)=>{
     const tx = db.transaction(['pages','chapters'],'readwrite');
     const pages = tx.objectStore('pages');
@@ -140,7 +157,7 @@ async function mergeResult(ticket,result) {
         const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
         const partial = raw.length === 1 && raw[0].ok === false && Array.isArray(raw[0].missing) && raw[0].missing.length && Array.isArray(raw[0].bubbles) ? raw[0] : null;
         if (!entry.bubbles && !partial) continue;
-        const bubbles = [...(entry.bubbles || partial.bubbles)];
+        const bubbles = (entry.bubbles || partial.bubbles).map(localize);
         const missing = [...(partial?.missing || [])];
         const overlaps = (a,b) => a.xmin < b.xmax && a.xmax > b.xmin && a.ymin < b.ymax && a.ymax > b.ymin;
         for (const prior of p.translationDraft?.missing || []) {
@@ -203,10 +220,10 @@ async function pollTickets() {
   }
 }
 
-export function startBackground(chapter, pages, lang, notify, status, profile = '{}') {
+export function startBackground(chapter, pages, lang, notify, status, profile = '{}', group) {
   // Request OS permission during the tap, before the cross-tab lock callback.
   const device = notify ? devicePush(true) : Promise.resolve(null);
   device.catch(() => {});
-  const submit = () => submitBackground(chapter, lang, notify, device, status, profile);
+  const submit = () => submitBackground(chapter, lang, notify, device, status, profile, group);
   return chapterLock(chapter.id, submit);
 }

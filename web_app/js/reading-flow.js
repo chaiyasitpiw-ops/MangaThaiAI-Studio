@@ -1,5 +1,5 @@
 import {
-  chapterSourceKey,
+  allowPrefetch, chapterSourceKey,
   findSavedChapter,
   getChaptersBySeries,
   getPagesByChapter,
@@ -14,6 +14,14 @@ import { privateSpace, adultLabel, inShelf } from './private-space.js';
 export function suggestGenre(text, fallback) {
   if (privateSpace || fallback !== 'natural') return fallback;
   const genres = [
+    ['wuxia', /murim|wuxia|ยุทธภพ|武林|무림/i],
+    ['school', /academy|high.school|โรงเรียน|学園|학교/i],
+    ['game', /level.up|rpg|player|system|เลเวล|ระบบเกม|เกมออนไลน์|레벨/i],
+    ['hunter', /hunter|ฮันเตอร์|헌터/i],
+    ['horror', /ghost|horror|ผีสาง|สยอง|幽霊|공포/i],
+    ['seinen', /surviv|zombie|apocalyp|วันสิ้นโลก|ซอมบี้|เอาชีวิตรอด|생존/i],
+    ['drama', /drama|betrayal|ดราม่า|ทรยศ/i],
+    ['court', /palace|empress|วังหลวง|จักรพรรดินี/i],
     ['xianxia', /cultivat|immortal|เซียน|บำเพ็ญ|修仙|仙尊/i],
     ['shojo', /romance|first.love|wedding|girlfriend|รักแรก|วิวาห์|เจ้าสาว|恋愛|로맨스/i],
     ['comedy', /comedy|parody|ตลก|กาว|ギャグ/i],
@@ -127,7 +135,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
       lastPage = current;
     }
     if (
-      !prefs.continuous ||
+      !prefs.continuous || !allowPrefetch() ||
       prepared ||
       state.chapter?.streamMode ||
       state.pages.length - current > 3 ||
@@ -144,7 +152,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
   }
   async function go(direction, automatic = false) {
     if (busy || !state.chapter || (automatic && attempted)) return false;
-    if (state.queueRunning || state.cloudController || state.restarting) {
+    if (state.queueRunning || state.restarting) {
       if (!automatic) notify('รอให้งานแปลจบหรือกดพักก่อนเปลี่ยนตอน');
       return false;
     }

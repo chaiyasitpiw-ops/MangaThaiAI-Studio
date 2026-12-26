@@ -98,8 +98,24 @@ def deliver(job, private, info):
     with tempfile.NamedTemporaryFile() as f:
         f.write(pem)
         f.flush()
-        webpush(subscription_info=sub, data=json.dumps({'job': job, 'done': info['done'], 'total': info['total'], 'chapter': str(secret.get('chapterId',''))[:128]}),
+        webpush(subscription_info=sub, data=json.dumps({'job': job, 'done': info['done'], 'total': info['total'], **({'chapters': info['chapters']} if 'chapters' in info else {}), 'chapter': str(secret.get('chapterId',''))[:128]}),
                 vapid_private_key=f.name, vapid_claims={'sub': 'https://chaiyasitpiw-ops.github.io'}, ttl=86400, timeout=15)
+
+
+def group_counts(current, group):
+    """Only the last dispatch holds a subscription. Earlier jobs may finish in any order."""
+    if not group:
+        return current
+    if len(group) > 19 or any(not re.fullmatch(r'j[0-9a-f-]{36}', item['id']) for item in group):
+        raise ValueError('Invalid group')
+    total = current['total'] + sum(int(item['total']) for item in group)
+    done = current['done']
+    deadline = time.monotonic() + 85 * 60
+    for item in group:
+        receipt = wait_for_file('totals/' + item['id'] + '.json', max(1, deadline - time.monotonic()))
+        if receipt:
+            done += unpack(receipt)['done']
+    return {'done': done, 'total': total, 'chapters': 1 + len(group)}
 
 
 def main():
@@ -130,12 +146,14 @@ def main():
     if os.getenv('PUSH_BOX'):
         publish('delivery/' + job + '.json', {'box': json.loads(os.environ['PUSH_BOX']), **counts})
     publish('results/' + job + '.json', result)
+    publish('totals/' + job + '.json', counts)
     if os.getenv('NOTIFY') == 'true' and keyfile.exists():
         # Keep the private key only on this runner. Even a failed Push leaves a readable result.
         try:
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
             subscription = wait_for_file('subscriptions/' + job + '.json', 300)
             if subscription:
+                counts = group_counts(counts, json.loads(os.getenv('JOB_GROUP') or '[]'))
                 deliver(job, load_pem_private_key(keyfile.read_bytes(), None),
                         {'box': unpack(subscription), **counts})
         except Exception:

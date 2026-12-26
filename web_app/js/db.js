@@ -107,6 +107,9 @@ function seriesRecord(series) {
     lastReadAt: series.lastReadAt || 0,
     lastChapterId: series.lastChapterId || null,
     category: series.category || '',
+    readingStatus: series.readingStatus || '',
+    rating: Math.max(0, Math.min(5,Number(series.rating)||0)),
+    review: String(series.review || '').slice(0,1200),
     favorite: Boolean(series.favorite),
     memory: series.memory || '',
     autoNotes: series.autoNotes || '',
@@ -688,6 +691,10 @@ function freeSettings(settings) {
   return settings;
 }
 
+export function allowPrefetch() {
+  return !getSettings().wifiOnly || navigator.connection?.type === 'wifi';
+}
+
 export function getSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -745,6 +752,6 @@ export async function clearAllData() {
   });
   globalThis.dispatchEvent?.(new Event('hanru-clear-cache'));
   for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(QUEUE_PREFIX)) localStorage.removeItem(key);
+    if (key.startsWith(QUEUE_PREFIX) || key.startsWith('hanru.daily.') || key.startsWith('hanru.background.') || key.startsWith('hanru.update.')) localStorage.removeItem(key);
   }
 }
