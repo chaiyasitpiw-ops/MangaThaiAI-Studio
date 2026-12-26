@@ -7,6 +7,15 @@ const assert = require('node:assert/strict');
     const p = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
+    // Keep Worker health polling independent of the external network across reloads on WebKit.
+    await p.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.pathname === '/health') return Promise.resolve(Response.json({ version: 'test' }));
+        return realFetch(input, init);
+      };
+    });
     await p.route(/^https:\/\/fonts\./, route => route.abort());
     await p.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
     await p.evaluate(async () => {
