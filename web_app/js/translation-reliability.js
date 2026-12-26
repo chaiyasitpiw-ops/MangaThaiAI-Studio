@@ -90,7 +90,9 @@ export function retryAfterSeconds(value) {
   return Math.max(0, (Date.parse(value) - Date.now()) / 1000) || 0;
 }
 
+import {reserveGemini, logIssue} from './usage.js';
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
+  if(String(url).startsWith('https://generativelanguage.googleapis.com/') && String(url).includes(':generateContent')) await reserveGemini();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -107,6 +109,7 @@ export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
     }
     return await response.json();
   } catch (err) {
+    logIssue(err,'request');
     if (err instanceof TypeError) err.code = 'NETWORK_UNAVAILABLE';
     if (controller.signal.aborted) throw Object.assign(new Error('เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด'), { code: 'TIMEOUT' });
     throw err;

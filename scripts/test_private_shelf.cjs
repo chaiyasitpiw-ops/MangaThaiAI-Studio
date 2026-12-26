@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
       for (const [id,title,tone] of [['ordinary','หนังสือทั่วไป','natural'],['hidden','ชื่อเรื่องส่วนตัว','adult_18']]) {
         await db.saveSeries({id,title,tone,lastReadAt:Date.now(), lastChapterId:id+'ch'});
         await db.saveChapter({id:id+'ch',seriesId:id,title:title+' ตอนหนึ่ง',sourceUrl:'https://example.test/'+id,pageCount:1});
+        await db.savePage({chapterId:id+'ch',index:0,bubbles:[]});
         await db.saveGlossaryEntry({seriesId:id,source:id,target:title+'คำ'});
       }
       // Recreate a record from before privateShelf existed.
@@ -58,7 +59,7 @@ const assert = require('node:assert/strict');
     await p.locator('#translationMode').selectOption('quality');
     assert.equal(await p.evaluate(async()=> (await import('./js/db.js')).getSettings().translationMode),'quality');
     await p.waitForFunction(()=>window.quotaChecked && document.getElementById('quotaChip')?.textContent === 'AI ?');
-    await p.locator('#privateEntry summary').click();
+    await p.locator('#privateEntry > summary').click();
     await p.locator('#enterPrivate').click();
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
     await p.waitForFunction(()=>document.getElementById('heroTitle').textContent==='ชื่อเรื่องส่วนตัว');

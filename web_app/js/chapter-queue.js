@@ -61,13 +61,23 @@ export function recoverMissingRegions(result, second) {
 export async function translateWithReview({ src, common, settings, useGemini, isCurrent }) {
   const mode = settings.translationMode || 'balanced';
   common = {...common, mode};
-  let result = useGemini
-    ? await translatePageWithGemini(src, {
-        ...common,
-        apiKey: settings.geminiApiKey,
-        model: settings.geminiModel
-      })
-    : await translatePageOffline(src, common);
+  let result;
+  const requestedGemini=useGemini;
+  if(useGemini) {
+    try {
+      result=await translatePageWithGemini(src,{...common,apiKey:settings.geminiApiKey,
+        model:settings.smartModel?'gemini-2.5-flash-lite':settings.geminiModel});
+    } catch(error) {
+      const transient=error.status===429 || error.status>=500 || error.code==='TIMEOUT' || error.code==='BUDGET_LIMIT';
+      if(!settings.autoFallback || !transient || !isCurrent() || common.signal?.aborted) throw error;
+      common.onProgress?.('เปลี่ยนไปใช้ Hanru Auto');
+      useGemini=false;
+    }
+  }
+  if(!useGemini) {
+    result=await translatePageOffline(src,common);
+    if(requestedGemini) result.usedFallback=true;
+  }
   if (!isCurrent()) return null;
   const retryRegions = result.draft?.missing?.length && common.allowFallbackOcr && common.resume?.missing?.length;
   if (retryRegions) {
@@ -109,7 +119,7 @@ export async function translateWithReview({ src, common, settings, useGemini, is
     }
   }
 
-  if (!result.draft && !result.reviewUnavailable && mode === 'quality' && isCurrent()) {
+  if (!result.draft && !result.reviewUnavailable && (mode === 'quality' || (settings.smartModel && useGemini)) && isCurrent()) {
     for (const b of result.bubbles || []) if (!b.manual) b.thai = applySpeakerVoice(common,b);
     try {
       await reviewRiskyLines(result.bubbles || [],common,settings,useGemini);

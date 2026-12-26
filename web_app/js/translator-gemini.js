@@ -328,7 +328,9 @@ export async function retranslateRegionWithGemini(srcOrBlob, normRect, options) 
 /**
  * Quick test to verify a user's Gemini API key works.
  */
+import {reserveGemini} from './usage.js';
 export async function testGeminiApiKey(apiKey, model = 'gemini-2.5-flash') {
+  await reserveGemini();
   const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     method: 'POST',

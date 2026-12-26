@@ -13,6 +13,7 @@ on:
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
       - "scripts/test_private_shelf.cjs"
+      - "scripts/test_library_care.cjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
 
@@ -91,6 +92,7 @@ jobs:
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
             node scripts/test_studio.cjs
+            node scripts/test_library_care.cjs
             node scripts/test_background_reader.cjs
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
@@ -116,3 +118,25 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify published reader and offline bundle
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib, time, urllib.request
+          base = os.environ['PAGE_URL'].rstrip('/') + '/'
+          for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js']:
+              expected = (pathlib.Path('web_app') / name).read_bytes()
+              for attempt in range(8):
+                  try:
+                      with urllib.request.urlopen(base + name + '?release=' + os.environ['GITHUB_SHA'], timeout=15) as response:
+                          if response.read() == expected:
+                              print('Verified', name, hashlib.sha256(expected).hexdigest())
+                              break
+                  except OSError as error:
+                      print('Waiting for Pages', error)
+                  time.sleep(10)
+              else:
+                  raise SystemExit('Published asset does not match ' + name)
+          PY

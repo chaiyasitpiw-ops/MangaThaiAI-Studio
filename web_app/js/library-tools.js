@@ -1,4 +1,5 @@
 import {
+  importChapter,
   getSettings,
   saveSettings,
   getAllSeries,
@@ -198,6 +199,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     'submit'
   );
   async function checkNew() {
+    let downloaded=0;
     const output = el('updateResults');
     output.replaceChildren();
     let errors = 0,
@@ -211,6 +213,14 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
         const fresh = await fetchMangaFromUrl(latest.sourceUrl, getSettings().workerUrl);
         const url = fresh.nextChapterUrl;
         if (/^https?:\/\//i.test(url) && !list.some((ch) => ch.sourceUrl === url)) {
+          if(!privateSpace && getSettings().autoDownload && !getSettings().economy) {
+            const data=await fetchMangaFromUrl(url,getSettings().workerUrl);
+            if(!data.images?.length || data.images.length>500) throw Error('จำนวนหน้าเกินขีดจำกัด');
+            const {chapter}=await importChapter({...data,sourceUrl:url},series,series.id);
+            const {pinMissing}=await import('./library-care.js');
+            await pinMissing(chapter,192*1048576);
+            downloaded++;
+          }
           result(output, series.title + ' · เปิดตอนถัดไป', () => openNext(url, series.id));
         }
       } catch {
@@ -219,10 +229,11 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     }
     if (output.childElementCount) notify('มีตอนถัดไป ' + output.childElementCount + ' เรื่อง ดูที่คลัง', 5000);
     else output.textContent = checked ? 'ยังไม่พบตอนใหม่' : 'เพิ่มเรื่องจากลิงก์ในรายการโปรดก่อน';
+    if(downloaded) {await refresh(); output.append(' · ดาวน์โหลดแล้ว '+downloaded+' ตอน');}
     if (errors) output.append(' · ตรวจไม่ได้ ' + errors + ' เรื่อง');
   }
   run('checkUpdates', checkNew);
-  if (!privateSpace && settings.watchFavorites && navigator.onLine && !settings.economy)
+  if (!privateSpace && (settings.watchFavorites || settings.autoDownload) && navigator.onLine && !settings.economy)
     checkNew().catch(() => notify('ตรวจตอนใหม่ไม่สำเร็จ'));
   return async (series, list) => {
     active = series;

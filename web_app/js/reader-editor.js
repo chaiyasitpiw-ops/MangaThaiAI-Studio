@@ -1,3 +1,5 @@
+import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap} from './story.js';
+import {estimate,logIssue} from './usage.js';
 import { STYLE_OPTIONS, styleOptions, cloudStyle } from './translation-style.js';
 import { translateWithReview, restylePage } from './chapter-queue.js';
 import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
@@ -280,6 +282,7 @@ export function createReaderEditor({
   const btnNextMissing = document.getElementById('btnStatusNextMissing');
   const btnStatusRecheckZero = document.getElementById('btnStatusRecheckZero');
   const btnStatusOpenLibrary = document.getElementById('btnStatusOpenLibrary');
+  const refreshRecap=installRecap(state,showToast);
   const statusPageGrid = document.getElementById('readerStatusPageGrid');
 
   // Editor DOM refs
@@ -957,7 +960,7 @@ export function createReaderEditor({
     document.getElementById('qualityReport').textContent =
       'รายงานการแปล · ค้าง ' + report.pending + ' หน้า · ' +
       (report.count ? 'ควรตรวจ ' + report.count + ' กล่อง ในหน้า ' + affected : 'ยังไม่พบจุดเสี่ยงในคำแปล') +
-      ' · ประเมินจาก OCR และกฎภาษา' +
+      ' · ประเมินจาก OCR และกฎภาษา · ' + qualityCounts(state.pages) +
       (unavailable ? ' · ตรวจซ้ำไม่ครบ ' + unavailable + ' หน้า เก็บคำแปลรอบแรกไว้แล้ว' : '');
     statusPageGrid.innerHTML = '';
     for (const item of info.items) {
@@ -1093,6 +1096,7 @@ export function createReaderEditor({
   });
 
   function openStatusSheet() {
+    refreshRecap();
     drawer?.classList.remove('open');
     closeEffectsSheet();
     closeSettingsModal();
@@ -1167,7 +1171,7 @@ export function createReaderEditor({
     if (generation !== state.readerGeneration) return;
     const actualTranslated = pages.filter((p) => p.translated).length;
     if (actualTranslated !== (chapter.translatedCount || 0) || pages.length !== (chapter.pageCount || 0)) {
-      chapter = await saveChapter({ ...chapter, pageCount: pages.length, translatedCount: actualTranslated });
+      chapter = await saveChapter({ ...chapter, pageCount: Math.max(chapter.pageCount||0,pages.length), translatedCount: actualTranslated });
       if (generation !== state.readerGeneration) return;
     }
 
@@ -1470,12 +1474,14 @@ export function createReaderEditor({
         let data = null;
         if (state.prefetchedNext?.url === nextUrl) {
           data = await state.prefetchedNext.promise;
+          if(!data && generation===state.readerGeneration) data=await fetchMangaFromUrl(nextUrl,workerUrl);
         } else {
           data = await fetchMangaFromUrl(nextUrl, workerUrl);
         }
         state.prefetchedNext = null;
         if (generation !== state.readerGeneration) return false;
 
+        if(!data?.images?.length) throw Error('โหลดภาพไม่ได้ กดดูรูปต่อไปเพื่อลองอีกครั้ง');
         if (data?.images?.length) {
           newImages = data.images.filter((u) => u && !existingImageUrls.has(u));
           nextReferer = data.referer || nextUrl;
@@ -1576,7 +1582,7 @@ export function createReaderEditor({
         appendStreamPageCards(startIdx);
         if (jumpToNew) {
           const card = pagesEl.querySelector(`.reader-page-card[data-page-index="${startIdx}"]`);
-          card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          card?.scrollIntoView({ behavior: 'instant', block: 'start' });
         }
       }
 
@@ -1599,7 +1605,10 @@ export function createReaderEditor({
       return true;
     } catch (err) {
       if (generation === state.readerGeneration) {
-        showToast(err?.message || 'โหลดรูปต่อไปไม่สำเร็จ', 3200);
+        state.autoStreamNext=false;
+        state.prefetchedNext=null;
+        logIssue(err,'stream');
+        showToast((err?.message || 'โหลดรูปต่อไปไม่สำเร็จ')+' · แตะดูรูปต่อไปเพื่อลองใหม่', 4200);
       }
       return false;
     } finally {
@@ -2304,7 +2313,7 @@ export function createReaderEditor({
         sourceUrl: chapter?.sourceUrl || '',
         titleHint: [series.title, chapter.title].join(' '),
         seriesTitle: series.title, chapterTitle: chapter.title,
-        memory: storyMemory(series, settings.learnEdits), prevContext, glossary,
+        memory: [earlierRecaps(series,chapter),storyMemory(series, settings.learnEdits)].filter(Boolean).join('\n').slice(0,3000), prevContext, glossary,
         economy: economy(), tone: getActiveTone(), style: state.series?.style, portraits:series.portraits, speakerVoices:series.speakerVoices,
         speakerGender: series?.speakerGender || settings.speakerGender || 'auto',
         workerUrl: settings.workerUrl,
@@ -2633,6 +2642,16 @@ export function createReaderEditor({
       const report = chapterReport(state.pages,state.series);
       const hint = report.count ? ' · ควรตรวจ ' + report.count + ' กล่อง แตะแถบสถานะเพื่อดูรายงาน' : '';
       showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!${hint}`, 5000);
+      if(getSettings().autoSummary && getSettings().geminiApiKey && !privateSpace) {
+        const {series,chapter,pages}=state;
+        try {
+          const recap=await analyzeChapter(series,chapter,pages);
+          if(state.chapter?.id!==chapter.id) return;
+          await storeRecap(series,chapter,recap.summary,recap.warnings);
+          refreshRecap(true);
+        } catch(e) {showToast('สรุปไม่ได้ · '+e.message);}
+        if(state.chapter?.id!==chapter.id) return;
+      }
       await advanceQueue();
     } else {
       updateSubtitle();
@@ -3094,6 +3113,11 @@ export function createReaderEditor({
       state.realtimeScanActive = false;
       syncRealtimeButton();
       stopRealtimeScanWatchdog();
+    }
+    const prefs=getSettings();
+    if(!state.queueRunning && prefs.engine==='gemini' && prefs.requestPrice>0) {
+      const n=state.pages.filter(needsTranslation).length;
+      if(!confirm('ประมาณ '+estimate(n,prefs)+' บาท สำหรับ '+n+' หน้า คิดหนึ่งคำขอต่อหน้า ไม่รวมการตรวจซ้ำหรือสรุป เริ่มแปลไหม?')) return;
     }
     state.currentPageIndex = getVisiblePageIndex();
     startRequestedTranslation();
@@ -3833,7 +3857,8 @@ export function createReaderEditor({
     page.updatedAt = Date.now();
     page.translated = keepBlank || (!page.translationDraft?.missing?.length && page.bubbles.length > 0 && page.bubbles.every(isValidTranslatedBubble));
     if (page.translationDraft) page.translationDraft.ready = page.bubbles.filter(isValidTranslatedBubble);
-    await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob });
+    await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob },
+      state.series.title+' · '+state.chapter.title+' หน้า '+(page.index+1));
     await rememberSpokenExamples(state.series.id, page.bubbles);
     if (getSettings().learnEdits) {
       state.series = await saveSeries({...state.series,corrections:learnCorrections(state.series,oldBubbles,page.bubbles,state.voices,getActiveTone())});

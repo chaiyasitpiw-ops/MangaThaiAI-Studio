@@ -1,3 +1,4 @@
+import {installCare} from './library-care.js';
 import { installLibraryTools } from './library-tools.js';
 /**
  * Hanru — Link-Only Serverless PWA Controller (Unlimited Pages & Chapters)
@@ -425,7 +426,19 @@ function resetLibraryFilters() {
   if (searchEl) searchEl.value = '';
 }
 
-function renderLibraryView(snapshot) {
+function renderLibraryView(snapshot,limit=48) {
+  document.getElementById('moreBooks')?.remove();
+  function visible(items,host) {
+    if(items.length>limit) {
+      const more=document.createElement('button');
+      more.id='moreBooks';
+      more.className='btn btn-secondary btn-sm';
+      more.textContent='แสดงเพิ่มเติม · เหลือ '+(items.length-limit);
+      more.onclick=()=>renderLibraryView(snapshot,limit+48);
+      host.after(more);
+    }
+    return items.slice(0,limit);
+  }
   const summaryCard = document.getElementById('librarySummaryCard');
   const controls = document.getElementById('libraryControls');
   const chapterListEl = document.getElementById('libraryChapterList');
@@ -508,7 +521,7 @@ function renderLibraryView(snapshot) {
       return;
     }
 
-    for (const item of filtered) {
+    for (const item of visible(filtered,chapterListEl)) {
       const { series, chapter, statusInfo: st } = item;
       const coverSrc = series.coverDataUrl || './assets/demo_page_1.jpg';
       const badge = getStatusBadgeInfo(st);
@@ -569,7 +582,7 @@ function renderLibraryView(snapshot) {
       return;
     }
 
-    for (const item of filtered) {
+    for (const item of visible(filtered,grid)) {
       const { series, activeChapter, summary } = item;
       const coverSrc = series.coverDataUrl || './assets/demo_page_1.jpg';
       const badgeLabel = summary.status === 'done'
@@ -791,7 +804,7 @@ async function openSeriesModal(series) {
         await deleteChapter(ch.id);
         await openSeriesModal(series);
         await refreshHomeAndLibrary();
-        showToast('ลบตอนออกจากคลังแล้ว');
+        showToast('ย้ายตอนไปถังขยะ 30 วันแล้ว');
       });
       listEl.appendChild(row);
     }
@@ -1161,7 +1174,7 @@ async function refreshOcrCacheInfo() {
 async function refreshStorageInfo() {
   const el = document.getElementById('storageEstimateText');
   const est = await getStorageEstimate();
-  el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.quotaMB} MB)` : 'เก็บข้อมูลคำแปลในเครื่อง';
+  el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.remainingMB} MB)${est.usageMB>=est.quotaMB*.85?" · ใกล้เต็ม ควรสำรองข้อมูล":""}` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
 let lastQuota = null;
@@ -1452,11 +1465,11 @@ document.getElementById('btnDeleteSeries').addEventListener('click', async () =>
   document.getElementById('seriesModal').classList.remove('open');
   refreshHomeAndLibrary();
   refreshGlossary();
-  showToast('ลบเรื่องออกจากคลังแล้ว');
+  showToast('ย้ายเรื่องไปถังขยะ 30 วันแล้ว');
 });
 
 document.getElementById('btnClearStorage').addEventListener('click', async () => {
-  if (!confirm('ล้างมังงะและคลังคำแปลทั้งหมดในเครื่องนี้ใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
+  if (!confirm('ล้างทุกชั้น รวมชั้นส่วนตัว ถังขยะ และสำเนาในเครื่องแบบถาวรใช่ไหม? (API Key ในตั้งค่าจะยังคงอยู่)')) return;
   await clearAllData();
   document.getElementById('dialogResults').replaceChildren();
   document.getElementById('updateResults').replaceChildren();
@@ -1522,7 +1535,7 @@ async function prepareHistory() {
   if (moved.length) saveSettings({searchHistory:settings.searchHistory.filter(s=>!sensitive(s)), privateHistory:[...new Set([...(settings.privateHistory || []),...moved])]});
 }
 
-document.getElementById('enterPrivate').onclick = () => changeShelf(true);
+
 document.getElementById('leavePrivate').onclick = () => changeShelf(false);
 document.getElementById('moveShelf').onclick = async () => {
   if (!activeModalSeries) return;
@@ -1559,46 +1572,7 @@ boot();
 window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); e.preventDefault(); });
 window.addEventListener('error', (e) => console.warn('error', e.message));
 
-let pendingBackup = null;
-const backupFile = document.getElementById('backupFile');
-const backupStatus = document.getElementById('restorePreview');
-const confirmRestore = document.getElementById('restoreConfirm');
-document.getElementById('exportLibrary').onclick = async () => {
-  try {
-    const { exportLibrary } = await import('./library-backup.js');
-    const url = URL.createObjectURL(await exportLibrary());
-    const a = document.createElement('a');
-    a.href = url; a.download = 'Hanru-' + new Date().toISOString().slice(0,10) + '.hanru';
-    a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (err) { backupStatus.textContent = err.message; }
-};
-document.getElementById('importLibrary').onclick = () => backupFile.click();
-backupFile.onchange = async () => {
-  const file = backupFile.files[0];
-  if (!file) return;
-  pendingBackup = null; confirmRestore.hidden = true;
-  try {
-    const { readLibraryBackup, restoreLibrary } = await import('./library-backup.js');
-    const data = await readLibraryBackup(file);
-    const count = await restoreLibrary(data, true);
-    pendingBackup = data;
-    backupStatus.textContent = `เพิ่ม ${count} ตอน · ซ้ำ ${data.chapters.length - count} ตอน · เก็บตอนเดิมไว้`;
-    confirmRestore.hidden = false;
-  } catch (err) { backupStatus.textContent = err.message; }
-  backupFile.value = '';
-};
-confirmRestore.onclick = async () => {
-  if (!pendingBackup || confirmRestore.disabled) return;
-  confirmRestore.disabled = true;
-  try {
-    const { restoreLibrary } = await import('./library-backup.js');
-    const count = await restoreLibrary(pendingBackup);
-    pendingBackup = null; confirmRestore.hidden = true;
-    backupStatus.textContent = `กู้คืนแล้ว ${count} ตอน`;
-    await refreshHomeAndLibrary();
-  } catch (err) { backupStatus.textContent = err.message; }
-  finally { confirmRestore.disabled = false; }
-};
+installCare({notify:showToast,refresh:()=>Promise.all([refreshHomeAndLibrary(),refreshGlossary(),refreshStorageInfo()])});
 
 async function openNotificationChapter(id) {
   const chapter = id && await getChapter(id);

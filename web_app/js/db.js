@@ -9,7 +9,7 @@ import { CURRENT_OCR_VERSION, isCompleteImageTranslation } from './translation-r
 import { applySavedName, meaningChecks } from './scene-language.js';
 
 const DB_NAME = 'MangaThaiX_DB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise = null;
 
@@ -19,6 +19,7 @@ export function openDB() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
+      if (!db.objectStoreNames.contains('vault')) db.createObjectStore('vault',{keyPath:'id'});
       if (!db.objectStoreNames.contains('series')) {
         const s = db.createObjectStore('series', { keyPath: 'id' });
         s.createIndex('updatedAt', 'updatedAt', { unique: false });
@@ -45,8 +46,13 @@ export function openDB() {
         t.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onblocked = () => globalThis.dispatchEvent(new Event('hanru-db-blocked'));
+    req.onsuccess = () => {
+      const db=req.result;
+      db.onversionchange=()=>{db.close();dbPromise=null;};
+      resolve(db);
+    };
+    req.onerror = () => {dbPromise=null;reject(req.error);};
   });
   return dbPromise;
 }
@@ -103,6 +109,7 @@ function seriesRecord(series) {
     category: series.category || '',
     favorite: Boolean(series.favorite),
     memory: series.memory || '',
+    recaps: series.recaps || [],
     corrections: series.corrections || [],
     privateShelf: privateSeries(series),
     isDemo: Boolean(series.isDemo)
@@ -115,33 +122,9 @@ export async function saveSeries(series) {
   return record;
 }
 
-export async function deleteSeries(seriesId) {
-  if (!seriesId || ['__global__', '__private_global__'].includes(seriesId)) throw Error('รหัสเรื่องไม่ถูกต้อง');
-  const db = await openDB();
-  const removed = [];
-  await new Promise((resolve,reject) => {
-    const tr = db.transaction(['series','chapters','pages','glossary'], 'readwrite');
-    tr.oncomplete = resolve;
-    tr.onabort = () => reject(tr.error || Error('ลบเรื่องไม่ได้'));
-    // Scope deletion by index. Reading the combined glossary would include shared terms.
-    function deleteByIndex(table, field, value, onKey) {
-      const store = tr.objectStore(table);
-      const keys = store.index(field).getAllKeys(value);
-      keys.onsuccess = () => {
-        for (const id of keys.result) {
-          onKey?.(id);
-          store.delete(id);
-        }
-      };
-    }
-    deleteByIndex('chapters','seriesId',seriesId, id => {
-      removed.push(id);
-      deleteByIndex('pages','chapterId',id);
-    });
-    deleteByIndex('glossary','seriesId',seriesId);
-    tr.objectStore('series').delete(seriesId);
-  });
-  for (const id of removed) setChapterQueue(id, null);
+export async function deleteSeries(id) {
+  const {recycle}=await import('./vault.js');
+  await recycle(id,true);
 }
 
 // ─── CHAPTERS ────────────────────────────────────────────────────────────────
@@ -273,20 +256,9 @@ export function setChapterQueue(id, queue) {
   else localStorage.removeItem(QUEUE_PREFIX + id);
 }
 
-export async function deleteChapter(chapterId) {
-  const pages = await getPagesByChapter(chapterId);
-  const db = await openDB();
-  await new Promise((resolve, reject) => {
-    const transaction = db.transaction(['pages', 'chapters'], 'readwrite');
-    const pageStore = transaction.objectStore('pages');
-    for (const p of pages) {
-      pageStore.delete(p.id);
-    }
-    transaction.objectStore('chapters').delete(chapterId);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-  });
-  setChapterQueue(chapterId, null);
+export async function deleteChapter(id) {
+  const {recycle}=await import('./vault.js');
+  await recycle(id,false);
 }
 
 // ─── PAGES ───────────────────────────────────────────────────────────────────
@@ -376,8 +348,18 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed, prev
   });
 }
 
-export async function savePage(page) {
+export async function savePage(page, editTitle='') {
   const record = pageRecord(page);
+  if(editTitle) {
+    const {transaction,result,putArchive}=await import('./vault.js');
+    await transaction(['pages','vault'],'readwrite',async s=>{
+      const old=await result(s('pages').get(record.id));
+      if(!old) throw Error('หน้านี้ถูกลบแล้ว');
+      await putArchive(s('vault'),'edit',editTitle,{...old,imageBlob:null});
+      s('pages').put({...record,imageBlob:record.imageBlob||old.imageBlob});
+    });
+    return record;
+  }
   if (page.id && !record.imageBlob) {
     await updateStoredPage(page.id, existing => ({ ...record, imageBlob: existing?.imageBlob || null }));
   } else {
@@ -599,6 +581,7 @@ export async function saveGlossaryEntry(entry) {
     source: (entry.source || '').trim(),
     target: (entry.target || '').trim(),
     note: (entry.note || '').trim(),
+    updatedAt: Date.now(),
     createdAt: entry.createdAt || Date.now()
   };
   const db = await openDB();
@@ -719,6 +702,7 @@ export async function getStorageEstimate() {
       const est = await navigator.storage.estimate();
       return {
         usageMB: ((est.usage || 0) / (1024 * 1024)).toFixed(1),
+        remainingMB: (Math.max(0,(est.quota || 0)-(est.usage || 0))/1048576).toFixed(0),
         quotaMB: ((est.quota || 0) / (1024 * 1024)).toFixed(0)
       };
     } catch {
@@ -731,7 +715,7 @@ export async function getStorageEstimate() {
 export async function clearAllData() {
   const db = await openDB();
   await new Promise((resolve, reject) => {
-    const stores = ['series', 'chapters', 'pages', 'glossary', 'ocrCache', 'txCache'].filter((name) =>
+    const stores = ['series', 'chapters', 'pages', 'glossary', 'ocrCache', 'txCache','vault'].filter((name) =>
       db.objectStoreNames.contains(name)
     );
     const transaction = db.transaction(stores, 'readwrite');

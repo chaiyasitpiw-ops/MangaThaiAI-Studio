@@ -20,6 +20,7 @@ import {
 import { styleProfile, styleOptions } from './translation-style.js';
 import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
+import {cacheHit} from './usage.js';
 import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache } from './db.js';
 import { scanPage } from './ocr-dispatch.js';
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
@@ -1014,12 +1015,12 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-8)]);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = translationCache.get(cacheKey);
-    if (isValidTranslatedBubble({original: normalized, thai: cached})) return cached;
+    if (isValidTranslatedBubble({original: normalized, thai: cached})) {cacheHit();return cached;}
   }
   const persisted = !meta.force && await getTxCache(cacheKey);
   if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
     rememberTranslation(cacheKey, persisted);
-    return persisted;
+    cacheHit(); return persisted;
   }
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
@@ -1121,7 +1122,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       if (isValidTranslatedBubble({original: normalized, thai: cached})) {
-        results[i] = cached;
+        cacheHit(); results[i] = cached;
         continue;
       }
     }
@@ -1132,7 +1133,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const persisted = hits[offset];
     if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
       rememberTranslation(cacheKey, persisted);
-      results[i] = persisted;
+      cacheHit(); results[i] = persisted;
       continue;
     }
     if (!navigator.onLine) {

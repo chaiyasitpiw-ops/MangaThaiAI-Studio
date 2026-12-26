@@ -214,10 +214,42 @@
       </details>
       <button id="libraryGlossary" class="utility-row">คลังคำแปล <span>→</span></button>
       <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
+        <div class="care">
+        <p>สำรองเฉพาะชั้นที่เปิดอยู่ เก็บรหัสผ่านแยกจากไฟล์ หากลืมจะกู้ไฟล์ที่เข้ารหัสไม่ได้</p>
+        <label>รหัสผ่านไฟล์ (เว้นว่างเพื่อส่งออกแบบไม่เข้ารหัส)
+          <input class="text-input" id="backupPassword" type="password" autocomplete="off" placeholder="อย่างน้อย 10 ตัวอักษร">
+        </label>
+        <div class="studio-row">
         <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
         <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
-        <input type="file" id="backupFile" accept=".hanru" hidden>
-        <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">กู้คืนตอนใหม่</button>
+        </div>
+        <input type="file" id="backupFile"  accept=".hanru" hidden>
+        <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">เพิ่มตอนและซ่อมหน้าที่ขาด</button>
+        <label><input type="checkbox" id="autoBackup"> สำรองในเครื่องทุกวันขณะเปิดแอป</label>
+        <p>เก็บฉบับล่าสุดในเบราว์เซอร์เดียวกัน หากล้างข้อมูลจะหายด้วย ควรดาวน์โหลดไฟล์เก็บแยก</p>
+        <button id="snapshotNow" class="mini-btn">เก็บสำเนาในเครื่องตอนนี้</button>
+        <details><summary>ซิงก์คลังเข้ารหัสข้ามเครื่อง</summary>
+          <p>ใช้รหัสผ่านด้านบนและไฟล์ส่วนตัวแยกต่อชั้นบน HTTPS ที่รองรับ CORS, GET, PUT และ ETag ส่งรวมภาพและคำแปล รับข้อมูลใหม่กว่าตามเวลาบนอุปกรณ์ ไม่ซิงก์การลบ</p>
+          <input class="text-input" type="url" id="libraryEndpoint" aria-label="ที่อยู่คลังเข้ารหัส" autocomplete="off" placeholder="https://…/library.hanru">
+          <button id="syncLibrary" class="mini-btn">ซิงก์คลังทั้งชั้น</button>
+        </details>
+        </div>
+      </details>
+      <details class="panel" id="carePanel"><summary>สุขภาพคลัง · พื้นที่ · ถังขยะ</summary>
+        <div class="care">
+          <progress id="usedBar" max="100" value="0"></progress>
+          <p id="careStats" role="status"></p>
+          <div class="studio-row">
+            <button id="inspectLibrary" class="mini-btn">ตรวจคลัง</button>
+            <button id="repairLibrary" class="mini-btn">ซ่อมตัวนับและโหลดภาพที่ขาด</button>
+            <button id="clearTemp" class="mini-btn">ล้างแคชชั่วคราว</button>
+            <button id="persistLibrary" class="mini-btn">ขอเก็บข้อมูลถาวร</button>
+          </div>
+          <p id="healthResults" role="status"></p>
+          <strong>ถังขยะและประวัติแก้ไข · 30 วัน</strong>
+          <p>กู้รายการที่ลบหรือย้อนการแก้ไขหน้าได้ที่นี่ สำเนารายวันจะเก็บไว้จนกว่าจะถูกแทนที่หรือลบ</p>
+          <div id="archiveRows"></div>
+        </div>
       </details>
       <!-- Translation Archive Summary Dashboard -->
       <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
@@ -300,7 +332,29 @@
       <h1 class="screen-title">ตั้งค่า</h1>
       <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
         <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
-        <button type="button" id="enterPrivate" class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
+        <div class="care">
+        <p>PIN ล็อกทางเข้าบนเครื่องนี้เท่านั้น ข้อมูลในเครื่องยังไม่เข้ารหัส</p>
+        <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="shelfPin" aria-label="PIN ปัจจุบัน" placeholder="PIN ปัจจุบัน (ถ้าตั้งไว้)">
+        <button type="button" id="enterPrivate"  class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
+        <details><summary>ตั้งหรือเปลี่ยน PIN</summary>
+          <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="newPin" aria-label="PIN ใหม่" placeholder="6–12 หลัก หรือเว้นว่างเพื่อยกเลิก PIN">
+          <button id="changePin" class="mini-btn">บันทึก PIN</button>
+        </details></div>
+      </details>
+      <details class="panel" id="costPanel"><summary>งบ Gemini · สถิติและการทำงานอัตโนมัติ</summary>
+        <div class="care">
+          <p id="usageStats"></p>
+          <p>ประมาณจากราคาต่อคำขอที่กรอกเอง รวมการลองซ้ำ ใช้เฉพาะ Gemini บนเครื่องนี้ รีเซ็ตตาม UTC ยอดจริงขึ้นกับผู้ให้บริการ ใส่ 0 เพื่อไม่จำกัดงบ</p>
+          <label>บาทต่อคำขอ<input class="text-input" id="requestPrice" type="number" min="0" step="0.001"></label>
+          <label>งบต่อวัน (บาท)<input class="text-input" id="dailyLimit" type="number" min="0" step="0.01"></label>
+          <label>งบต่อเดือน (บาท)<input class="text-input" id="monthlyLimit" type="number" min="0" step="0.01"></label>
+          <label><input id="smartModel" type="checkbox"> ใช้ Flash Lite อ่านหน้า แล้วใช้โมเดลที่เลือกตรวจจุดเสี่ยง</label>
+          <label><input id="autoFallback" type="checkbox"> ใช้ Hanru Auto เมื่อ Gemini ไม่ตอบหรือเต็มโควตา (ส่งข้อความไป Worker หรือ Google Translate)</label>
+          <label><input id="autoSummary" type="checkbox"> ส่งบทพูดและบริบทให้ Gemini สรุปอัตโนมัติเมื่อแปลทั้งตอนเสร็จ (ชั้นทั่วไป)</label>
+          <label><input id="autoDownload" type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
+          <button id="saveAutomation" class="btn btn-secondary btn-sm">บันทึกการทำงานอัตโนมัติ</button>
+          <button id="exportLog" class="mini-btn">ส่งออกรายงานข้อผิดพลาด</button>
+        </div>
       </details>
       <div class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
@@ -819,7 +873,16 @@
         </div>
         <div class="status-grid-hint">แตะหมายเลขหน้าเพื่อกระโดดไปอ่าน หรือแตะ ⚡ เพื่อแปลเฉพาะหน้านั้น</div>
         <p id="qualityReport" class="status-verdict-sub" aria-live="polite"></p>
-        <div id="readerStatusPageGrid"  class="status-page-grid"></div>
+        <details class="studio-tools"><summary>สรุปตอนและตรวจความสม่ำเสมอ</summary>
+          <div class="care">
+            <p>ระบบจะใช้สรุปที่บันทึกไว้สูงสุด 3 ตอนก่อนหน้าเป็นบริบทแปลตอนถัดไปตามลำดับที่เพิ่ม</p>
+            <textarea class="text-input" id="storySummary" aria-label="สรุปตอน" maxlength="800" rows="4"></textarea>
+            <p id="storyReport" role="status"></p>
+            <div class="studio-row"><button id="makeSummary" class="mini-btn">ตรวจทั้งตอนด้วย Gemini</button>
+            <button id="saveSummary" class="mini-btn">บันทึกสรุป</button></div>
+          </div>
+        </details>
+        <div id="readerStatusPageGrid"   class="status-page-grid"></div>
       </div>
     </div>
 

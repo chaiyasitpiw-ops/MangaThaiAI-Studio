@@ -330,3 +330,17 @@ button:focus-visible,summary:focus-visible { outline:2px solid currentColor; out
 #btnReaderAutoHide[aria-checked="true"] span::before { transform: translateX(14px); background: var(--brand-ink); }
 #btnStatusNextMissing[hidden] { display: none; }
 #btnStatusNextMissing { background: #d6adff; color: var(--brand-ink); min-height: 38px; }
+
+/* Library maintenance and reader review */
+.care {display:grid; gap:12px; grid-template-columns:minmax(0,1fr); margin-block:14px; line-height:1.6; font-size:.91rem; overflow-wrap:anywhere}
+.care p {margin:0; white-space:pre-line; opacity:.87}
+.care label {display:block}
+.care :is(.text-input,progress) {display:block; margin-top:6px; width:100%; max-width:100%; box-sizing:border-box}
+.care input, .care progress {accent-color:var(--accent)}
+.care .mini-btn {height:auto; white-space:normal; min-height:40px}
+.care details[open] summary {margin-bottom:10px}
+.care .studio-row {flex-wrap:wrap}
+#archiveRows {max-height:42vh; overflow:auto}
+#archiveRows article {border-top:1px solid #8884; padding:12px 0}
+#archiveRows button {margin:6px 6px 0 0}
+#archiveRows button:last-child {color:var(--accent)}
