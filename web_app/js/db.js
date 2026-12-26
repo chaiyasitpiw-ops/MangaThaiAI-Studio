@@ -162,6 +162,7 @@ function chapterRecord(chapter) {
     nextPageUrl: chapter.nextPageUrl || '',
     prevPageUrl: chapter.prevPageUrl || '',
     streamMode: Boolean(chapter.streamMode),
+    streamEnded: Boolean(chapter.streamEnded),
     visitedPageUrls: Array.isArray(chapter.visitedPageUrls) ? chapter.visitedPageUrls : [],
     pageCount: chapter.pageCount || 0,
     translatedCount: chapter.translatedCount || 0,

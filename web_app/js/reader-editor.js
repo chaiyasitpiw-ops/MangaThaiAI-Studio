@@ -1195,7 +1195,7 @@ export function createReaderEditor({
     state.loadingNextImage = false;
     state.autoStreamNext = false;
     state.prefetchedNext = null;
-    state.streamExhausted = false;
+    state.streamExhausted = Boolean(chapter.streamEnded && !state.hasJsNextControl);
 
     const settings = getSettings();
     state.realtimeScanActive = !pendingJob(chapter.id) && !queueTicket && Boolean(settings.autoTranslateAhead);
@@ -1560,7 +1560,10 @@ export function createReaderEditor({
       state.chapter.nextChapterUrl = nextPageUrl;
       if (prevPageUrl) state.chapter.prevPageUrl = prevPageUrl;
       state.chapter.streamMode = true;
-      if (loopDetected && !nextPageUrl) {
+      // A paginated site with no next link has ended. Only infer numbered image
+      // URLs for streams that never relied on explicit page links.
+      state.chapter.streamEnded = Boolean(nextUrl && !nextPageUrl && (loopDetected || !state.hasJsNextControl));
+      if (state.chapter.streamEnded) {
         state.streamExhausted = true;
         state.autoStreamNext = false;
       }

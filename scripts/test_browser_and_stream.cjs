@@ -644,7 +644,9 @@ async function run() {
     }, { timeout: 15000 });
 
     await page.click('#btnStreamAutoNext');
-    await page.waitForSelector('#btnStreamAutoNext.accent', { timeout: 5000 });
+    // Small images may already have reached the end before the first poll.
+    await page.waitForFunction(() => document.querySelector('#btnStreamAutoNext.accent') ||
+      document.querySelectorAll('#readerPages .reader-page-card').length===2, null, {timeout:5000});
     await page.evaluate(() => {
       const st = document.getElementById('readerStage');
       if (st) {
@@ -657,6 +659,8 @@ async function run() {
       const sub = document.getElementById('readerSubtitle')?.textContent || '';
       return cards.length >= 2 && sub.includes('2/2');
     }, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#btnStreamAutoNext').disabled &&
+      !document.querySelector('#btnStreamAutoNext').classList.contains('accent'), null, {timeout:5000});
 
     await page.click('#btnReaderClose');
     await page.waitForFunction(() => !document.getElementById('readerOverlay')?.classList.contains('open'), { timeout: 10000 });
