@@ -92,9 +92,17 @@ export function retryAfterSeconds(value) {
 
 import {reserveGemini, logIssue} from './usage.js';
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
+  const upstream = init.signal;
+  const checkCancelled = () => {
+    if (upstream?.aborted) throw new DOMException('หยุดแปลแล้ว', 'AbortError');
+  };
+  checkCancelled();
   if(String(url).startsWith('https://generativelanguage.googleapis.com/') && String(url).includes(':generateContent')) await reserveGemini();
+  checkCancelled();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const cancel = () => controller.abort();
+  upstream?.addEventListener('abort', cancel, {once:true});
+  const timer = setTimeout(cancel, timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) {
@@ -109,11 +117,13 @@ export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
     }
     return await response.json();
   } catch (err) {
+    checkCancelled();
     logIssue(err,'request');
     if (err instanceof TypeError) err.code = 'NETWORK_UNAVAILABLE';
     if (controller.signal.aborted) throw Object.assign(new Error('เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด'), { code: 'TIMEOUT' });
     throw err;
   } finally {
+    upstream?.removeEventListener('abort', cancel);
     clearTimeout(timer);
   }
 }

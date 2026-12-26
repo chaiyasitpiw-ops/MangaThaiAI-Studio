@@ -352,7 +352,7 @@ export function installCare({ notify, refresh }) {
       : 'เบราว์เซอร์ยังไม่อนุญาต ควรสำรองแยก'
   );
   const prices = ['requestPrice', 'dailyLimit', 'monthlyLimit'];
-  const flags = ['autoFallback', 'autoSummary', 'smartModel', 'autoDownload'];
+  const flags = ['autoFallback', 'autoSummary', 'smartModel', 'autoDownload', 'pasteStart'];
   const settings = getSettings();
   for (const id of flags) el(id).checked = !!settings[id];
   for (const id of prices) el(id).value = settings[id] || 0;

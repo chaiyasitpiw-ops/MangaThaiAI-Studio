@@ -1,3 +1,4 @@
+import {restoreInk} from './reading-art.js';
 /**
  * MangaThai X — On-Device Canvas Cleaner & Thai Manga Typesetter
  * Uses native Intl.Segmenter('th') for authentic Thai word wrapping (zero Python server needed!)
@@ -692,9 +693,15 @@ export function fitThaiText(ctx, text, weight, font, width, height, upper, noSpl
   const measure = size => {
     ctx.font = weight + ' ' + size + 'px ' + font;
     const {lines, hadForcedSplit} = wrapTextLinesWithInfo(ctx, text, width);
-    const lineHeight = size * ratio;
-    const fits = lines.length * lineHeight <= height && (!hadForcedSplit || size <= noSplit)
-      && lines.every(line => ctx.measureText(line).width <= width);
+    // Leave room for stacked Thai tone marks and below-base vowels in the selected font.
+    let lineHeight = size * ratio;
+    const withinWidth = lines.every(line => {
+      const m = ctx.measureText(line);
+      const inkHeight = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+      if (Number.isFinite(inkHeight)) lineHeight = Math.max(lineHeight, inkHeight + size * .06);
+      return m.width <= width;
+    });
+    const fits = withinWidth && lines.length * lineHeight <= height && (!hadForcedSplit || size <= noSplit);
     return {size, lines, lineHeight, fits};
   };
   let high = Math.max(1, Math.min(Number.isFinite(upper) ? upper : 12, height / ratio));
@@ -713,7 +720,7 @@ export function fitThaiText(ctx, text, weight, font, width, height, upper, noSpl
  * Draw a single cleaned bubble + auto-fitted Thai typography onto ctx.
  * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
  */
-export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali', fontScale = 1) {
+export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali', fontScale = 1, restoreArt = false) {
   // A legacy or incomplete box can have no geometry. NaN would never finish font fitting.
   if (![bubble?.xmin, bubble?.ymin, bubble?.xmax, bubble?.ymax].every(v => v != null && Number.isFinite(Number(v)))) return;
   const x = (bubble.xmin / 1000) * imgW;
@@ -882,7 +889,11 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       const lineErased = (canLineErase && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
         ? eraseBubbleLinesSafely(ctx, bubble, imgW, imgH)
         : null;
-      if (lineErased) {
+      const restored = restoreArt && !lineErased && !isManual && !bubble.eraseLines?.length &&
+        restoreInk(ctx,x,y,w,h);
+      if(restored) {
+        shape='seamless';
+      } else if (lineErased) {
         realAvgLum = lineErased.avgLum;
       } else if (!isManual && bubble.eraseLines?.length) {
         // A failed line safety check must not trigger an even wider erase.

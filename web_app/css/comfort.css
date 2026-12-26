@@ -1,0 +1,251 @@
+#ease,
+#pageZoom {
+  margin: auto;
+  padding: 0;
+  width: min(94vw, 480px);
+  max-width: 100vw;
+  border: 1px solid #514268;
+  background: #20182f;
+  color: #faf7ff;
+  border-radius: 22px;
+  box-shadow: 0 18px 70px #0006;
+  font-size: 15px;
+}
+#ease[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+}
+#ease::backdrop,
+#pageZoom::backdrop {
+  background: #0a061bb8;
+}
+#ease :is(header, nav, .ease-pair),
+#ease label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#ease header {
+  padding: 16px 20px 12px;
+  justify-content: space-between;
+}
+#ease h2 {
+  font-size: 22px;
+  line-height: 1.4;
+}
+#ease h3 {
+  font-size: 17px;
+}
+#ease p,
+#easePosition {
+  color: #c5bcd8;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+#ease nav {
+  padding: 0 12px 10px;
+  gap: 3px;
+  border-bottom: 1px solid #ffffff17;
+}
+#ease button,
+#ease :is(input:not([type='checkbox'], [type='range']), select, textarea),
+#easeRail button,
+#stopDub,
+#zoomClose {
+  border-radius: 12px;
+  background: #392c51;
+  padding: 9px 12px;
+  color: #fff;
+  min-height: 42px;
+  font: inherit;
+  border: 1px solid #ffffff10;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#ease button:disabled {
+  opacity: 0.48;
+}
+#ease nav button {
+  flex: 1;
+  padding: 7px 1px;
+  font-size: 14px;
+  background: transparent;
+  border: none;
+  color: #ccc0db;
+}
+#ease nav button[aria-pressed='true'],
+#ease .primary {
+  background: #d4baff;
+  color: #251042;
+  font-weight: 600;
+}
+#ease .ease-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 20px;
+}
+#ease section:not([hidden]),
+#ease details[open],
+#dubVoices,
+#easeBookmarks,
+#studyWords {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#ease :is(summary, label) {
+  line-height: 1.5;
+  min-height: 36px;
+}
+#ease details {
+  border-top: 1px solid #ffffff20;
+  padding-top: 10px;
+}
+#ease summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+#ease details[open] > *:not(summary) {
+  margin: 8px 0;
+}
+#ease :is(input, select) {
+  accent-color: #d4baff;
+  min-width: 0;
+}
+#ease :is(input:not([type='checkbox']), select) {
+  flex: 1;
+  max-width: 62%;
+}
+#ease input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+#ease .ease-pair > * {
+  flex: 1;
+}
+#ease .study-card {
+  padding: 16px;
+  background: #140e21;
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+#ease #studySource button {
+  padding: 0 2px;
+  font-size: 19px;
+  min-height: 34px;
+  background: none;
+  border: 0;
+}
+#ease #studySource button:focus {
+  background: #584283;
+}
+#ease #studyThai {
+  font-size: 25px;
+  margin-top: 10px;
+  line-height: 1.5;
+}
+#ease #studyPronunciation,
+#ease #easeMessage {
+  color: #e5caff;
+}
+#ease #easeMessage:not(:empty) {
+  margin-top: 12px;
+}
+#ease #easeBookmarks article,
+#studyWords article {
+  padding-top: 8px;
+  border-top: 1px solid #ffffff20;
+  overflow-wrap: anywhere;
+}
+#ease article button {
+  margin: 5px 5px 0 0;
+}
+#easeRail:not([hidden]) {
+  position: absolute;
+  display: grid;
+  gap: 5px;
+  z-index: 110;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+#easeRail button,
+#stopDub,
+#zoomClose {
+  background: #211735df;
+  box-shadow: 0 2px 8px #0003;
+}
+#easeRail button {
+  width: 44px;
+  padding: 6px;
+}
+#stopDub {
+  position: absolute;
+  z-index: 119;
+  bottom: calc(105px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+}
+#easeHud {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 112;
+  padding: 16px 18px calc(6px + var(--safe-bottom));
+  background: linear-gradient(transparent, #100720cf);
+  color: white;
+  pointer-events: none;
+  font-size: 12px;
+  text-align: right;
+}
+#easeHud progress {
+  display: block;
+  height: 4px;
+  width: 100%;
+  margin-top: 4px;
+  accent-color: #cda2ff;
+}
+#readerOverlay:not(.chrome-hidden) #easeHud,
+.reader-overlay.ease-minimal .reader-mini-progress {
+  display: none !important;
+}
+#readerOverlay.ease-minimal.chrome-hidden .reader-page-bar {
+  display: none;
+}
+#pageZoom[open] {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  background: #100e14;
+  overflow: hidden;
+}
+#pageZoom > div {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#pageZoom canvas {
+  display: block;
+  width: 210%;
+  max-width: none;
+}
+#zoomClose {
+  position: fixed;
+  top: calc(12px + var(--safe-top));
+  right: 14px;
+}
+.reader-page-card.ease-cropped {
+  overflow: hidden;
+}
+.reader-page-card.dub-active .reader-canvas {
+  outline: 3px solid #cda2ff;
+  outline-offset: -3px;
+}

@@ -112,6 +112,9 @@ function seriesRecord(series) {
     autoNotes: series.autoNotes || '',
     genreSuggested: Boolean(series.genreSuggested),
     recaps: series.recaps || [],
+    bookmarks: Array.isArray(series.bookmarks)?series.bookmarks:[],
+    wordbook: Array.isArray(series.wordbook)?series.wordbook:[],
+    voiceMap: Array.isArray(series.voiceMap)?series.voiceMap:[],
     corrections: series.corrections || [],
     privateShelf: privateSeries(series),
     isDemo: Boolean(series.isDemo)

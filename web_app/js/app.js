@@ -1,3 +1,4 @@
+import {suggestGenre} from './reading-flow.js';
 import {installCare} from './library-care.js';
 import { installLibraryTools } from './library-tools.js';
 /**
@@ -892,7 +893,9 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
       title: data.seriesTitle || data.title || 'จากลิงก์',
       coverDataUrl, privateShelf: privateSpace,
       sourceLang: document.getElementById('homeLangSelect').value,
-      tone: document.getElementById('homeToneSelect').value
+      tone: settings.comfort?.autoGenre
+        ? suggestGenre([data.seriesTitle,data.title,data.sourceUrl].join(' '),document.getElementById('homeToneSelect').value)
+        : document.getElementById('homeToneSelect').value
     }, appendToSeriesId);
     setGlobalProgress(false);
     if (!reused) resetLibraryFilters();
@@ -913,7 +916,7 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
 async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTranslateMissing = false } = {}) {
   const urlInput = document.getElementById('homeUrlInput');
   const raw = url ?? urlInput.value.trim();
-  const readerOptions = { autoTranslateMissing };
+  const readerOptions = { autoTranslateMissing, adaptiveOpen: autoTranslateMissing && !!getSettings().comfort?.adaptive };
   if (detected) {
     const { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick } = detected;
     Object.assign(readerOptions, { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick });
@@ -1335,7 +1338,11 @@ function syncHomeAction() {
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
 
-document.getElementById('homeUrlInput').addEventListener('input', syncHomeAction);
+document.getElementById('homeUrlInput').addEventListener('input', event=>{
+  syncHomeAction();
+  if(event.inputType==='insertFromPaste' && getSettings().pasteStart &&
+      classifyOmniboxInput(event.target.value).kind==='chapter') handleHomeOmniboxSubmit();
+});
 
 function handleHomeOmniboxSubmit() {
   const input = document.getElementById('homeUrlInput');
@@ -1368,7 +1375,8 @@ document.getElementById('btnPasteUrl').addEventListener('click', async () => {
     if (text) {
       document.getElementById('homeUrlInput').value = text.trim();
       syncHomeAction();
-      showToast('วางลิงก์จากคลิปบอร์ดแล้ว');
+      if (getSettings().pasteStart && classifyOmniboxInput(text.trim()).kind === 'chapter') handleHomeOmniboxSubmit();
+      else showToast('วางลิงก์จากคลิปบอร์ดแล้ว');
     } else {
       showToast('ไม่มีข้อความในคลิปบอร์ด');
     }

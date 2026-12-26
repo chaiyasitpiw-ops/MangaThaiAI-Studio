@@ -18,6 +18,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Itim&family=Kanit:wght@600;700&family=Mali:wght@600;700&family=Prompt:wght@400;500;600;700&family=Sriracha&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/app.css">
   <link rel="stylesheet" href="./css/reading-room.css">
+  <link rel="stylesheet" href="./css/comfort.css">
 </head>
 <body>
   <div class="app-shell">
@@ -360,7 +361,8 @@
           <label><input id="smartModel" type="checkbox"> ใช้ Flash Lite อ่านหน้า แล้วใช้โมเดลที่เลือกตรวจจุดเสี่ยง</label>
           <label><input id="autoFallback" type="checkbox"> ใช้ Hanru Auto เมื่อ Gemini ไม่ตอบหรือเต็มโควตา (ส่งข้อความไป Worker หรือ Google Translate)</label>
           <label><input id="autoSummary" type="checkbox"> ส่งบทพูดและบริบทให้ Gemini สรุปอัตโนมัติเมื่อแปลทั้งตอนเสร็จ (ชั้นทั่วไป)</label>
-          <label><input id="autoDownload" type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
+          <label><input id="pasteStart" type="checkbox"> วางลิงก์ตอนที่หน้าหลักแล้วเริ่มแปลทันทีด้วยตัวแปลที่เลือก</label>
+          <label><input id="autoDownload"  type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
           <button id="saveAutomation" class="btn btn-secondary btn-sm">บันทึกการทำงานอัตโนมัติ</button>
           <button id="exportLog" class="mini-btn">ส่งออกรายงานข้อผิดพลาด</button>
         </div>
@@ -621,6 +623,94 @@
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <dialog id="comparison"><button class="mini-btn" id="closeCompare">ปิด</button><div><img alt="ต้นฉบับ"><img alt="ฉบับแปล"></div></dialog>
   <div id="readerOverlay" class="reader-overlay">
+    <div id="easeRail" hidden>
+      <button id="easePrev" aria-label="ย้อนหน้า">↑</button>
+      <button id="easeMenu" aria-label="เปิดเมนูอ่านสบาย">•••</button>
+      <button id="easeNext" aria-label="เลื่อนหน้า">↓</button>
+    </div>
+    <div id="easeHud" hidden><span id="easeCaption"></span><progress max="100" value="0" aria-label="ความคืบหน้าในการอ่าน"></progress></div>
+    <button id="stopDub" hidden>หยุดพากย์</button>
+    <dialog id="ease" class="ease" aria-labelledby="easeTitle">
+      <header><div><span id="easePosition"></span><h2 id="easeTitle">อ่านสบาย</h2></div>
+        <button id="easeClose" type="button" aria-label="ปิดเมนูอ่านสบาย">✕</button></header>
+      <nav aria-label="เครื่องมืออ่าน">
+        <button data-ease-tab="read">การอ่าน</button><button data-ease-tab="study">สองภาษา</button>
+        <button data-ease-tab="audio">พากย์</button><button data-ease-tab="marks">ที่คั่น</button>
+      </nav>
+      <div class="ease-body">
+        <section data-ease="read">
+          <div class="ease-pair"><button class="primary" id="easeStart">เริ่มเลื่อนอัจฉริยะ</button><button id="easeFull">อ่านเต็มจอ</button></div>
+          <p id="easeLive" role="status"></p>
+          <label>ความเร็วพื้นฐาน<input id="easeSpeed" type="range" min="2" max="12"></label>
+          <label>หยุดเลื่อนและเสียงเมื่อครบ<select id="easeTimer"><option value="0">ไม่ตั้งเวลา</option><option value="5">5 นาที</option><option value="15">15 นาที</option><option value="30">30 นาที</option><option value="60">60 นาที</option></select></label>
+          <label>แถบมือเดียว<select data-pref="side"><option value="">ปิด</option><option value="left">ซ้าย</option><option value="right">ขวา</option></select></label>
+          <label>ตำแหน่งปุ่ม<input type="range" data-pref="railY" min="30" max="78"></label>
+          <label><input type="checkbox" data-pref="minimal"> ซ่อนแถบเมื่อเปิดตอน แสดงความคืบหน้าด้านล่าง</label>
+          <label><input type="checkbox" data-pref="trim"> ตัดขอบสีพื้นอัตโนมัติ</label>
+          <label><input type="checkbox" data-pref="night"> ลดแสงและเพิ่มโทนอุ่น 20.00–06.00 น.</label>
+          <details><summary>ท่าทางและพื้นที่แตะ</summary>
+            <label><input type="checkbox" data-pref="bubbleTap"> แตะคำพูดเพื่อขยายและดูคำแปลทางเลือก</label>
+            <label><input type="checkbox" data-pref="doubleTap"> แตะสองครั้งเพื่อซูมภาพ</label>
+            <label><input type="checkbox" data-pref="swipe"> ปัดซ้ายไปตอนถัดไป ปัดขวาย้อนตอน</label>
+            <label><input type="checkbox" data-pref="fontDrag"> ลากสองนิ้วขึ้นลงเพื่อปรับขนาดอักษร</label>
+            <label>แตะเปลี่ยนหน้า<select data-pref="zones"><option value="">ตามโหมดอ่าน</option><option value="left">ซ้ายย้อน ขวาถัดไป</option><option value="right">ขวาย้อน ซ้ายถัดไป</option><option value="off">ปิด</option></select></label>
+            <p>แตะกลางภาพเพื่อเรียกเครื่องมือ กดคำพูดค้างเพื่อดูต้นฉบับ</p>
+          </details>
+          <details open><summary>อ่านต่อและแปลล่วงหน้า</summary>
+            <label><input type="checkbox" data-pref="continuous"> เตรียมและเปิดตอนถัดไปเมื่อเลื่อนถึงท้ายตอน</label>
+            <label><input type="checkbox" data-pref="adaptive"> แปลล่วงหน้าตามความเร็วในการอ่าน</label>
+            <label>เครือข่าย<select data-pref="network"><option value="">ตรวจอัตโนมัติ</option><option value="wifi">Wi-Fi</option><option value="cellular">มือถือ</option></select></label>
+            <p>อาจใช้เน็ต พื้นที่ และโควตาตัวแปลที่เลือก เมื่อไม่ทราบเครือข่ายจะใช้ระยะมือถือ การเปิดอ่านต่อจะดึงลิงก์ตอนถัดไปและเก็บในคลัง</p>
+            <div class="ease-pair"><button id="easeBackChapter">ตอนก่อนหน้า</button><button id="easeNextChapter">ตอนถัดไป</button></div>
+          </details>
+          <details><summary>คุณภาพและความจำคำแปล</summary>
+            <label><input type="checkbox" data-pref="scene"> วิเคราะห์ฉากและตรวจข้อความตกหล่น</label>
+            <p>เพิ่มการตรวจ OCR อีกครั้ง เมื่อเลือก Gemini จะส่งภาพให้วิเคราะห์ก่อนแปลและใช้รูปอ้างอิงที่ตั้งไว้ ควรยืนยันผู้พูดในแท็บสองภาษา</p>
+            <label><input type="checkbox" data-pref="restoreArt"> เกลี่ยพื้นหลังเฉพาะรอยตัวอักษรในกรอบ</label>
+            <label><input type="checkbox" data-pref="autoGenre"> เลือกแนวอัตโนมัติจากชื่อและลิงก์เมื่อเพิ่มเรื่องใหม่</label>
+            <div id="personalStyle">
+              <label><input type="checkbox" data-pref="sharedStyle"> จำสำนวนที่แก้ข้ามเรื่องในชั้นทั่วไป</label>
+              <p>ส่งตัวอย่างคำแก้ล่าสุดให้ตัวแปลที่รองรับบริบท ไม่รวมชั้นส่วนตัว</p>
+              <button id="forgetStyle">ล้างตัวอย่างข้ามเรื่อง</button>
+            </div>
+          </details>
+        </section>
+        <section data-ease="study" hidden>
+          <div class="ease-pair"><button id="studyBack">← ก่อนหน้า</button><button id="studyNext">ถัดไป →</button></div>
+          <p id="studyMeta"></p>
+          <div class="study-card">
+            <div id="studySource" lang="und" dir="auto"></div>
+            <div id="studyPronunciation"></div>
+            <div id="studyThai"></div>
+          </div>
+          <div id="studyVariants"></div>
+          <button id="studyCompare">ส่งประโยคไปเทียบกับ Google Translate</button>
+          <div id="studyCompared" role="status"></div>
+          <button id="confirmSpeaker">ยืนยันหรือแก้ผู้พูด</button>
+          <button id="studyEdit">แก้ไขคำแปลในภาพ</button>
+          <label>คำศัพท์<input id="wordSource" maxlength="300" placeholder="แตะคำต้นฉบับหรือพิมพ์คำ"></label>
+          <label>คำแปล<input id="wordThai" maxlength="500"></label>
+          <p>ค้นคำอ่านและความหมายจะส่งข้อความในช่องคำศัพท์ไป Google Translate</p>
+          <div class="ease-pair"><button id="lookupWord">ค้นคำอ่านและแปล</button><button id="saveWord" class="primary">เก็บคำศัพท์</button></div>
+          <details><summary>สมุดคำศัพท์เรื่องนี้</summary><div id="studyWords"></div></details>
+        </section>
+        <section data-ease="audio" hidden>
+          <h3>พากย์ต่อเนื่องตามกรอบ</h3>
+          <p>ใช้เสียงสังเคราะห์ภาษาไทยที่มีบนอุปกรณ์ เสียงออนไลน์ของระบบอาจส่งข้อความไปยังผู้ให้บริการเสียง</p>
+          <label>ความเร็วเสียง <output id="dubRateText"></output><input data-pref="dubRate" type="range" min="0.6" max="1.6" step="0.1"></label>
+          <div id="dubVoices"></div>
+          <button class="primary" id="startDub">เริ่มพากย์จากหน้านี้</button>
+        </section>
+        <section data-ease="marks" hidden>
+          <h3>ฉากโปรดในเรื่องนี้</h3>
+          <textarea id="easeNote" maxlength="400" rows="3" placeholder="จดสิ่งที่อยากจำในหน้านี้"></textarea>
+          <button class="primary" id="saveScene">คั่นหน้านี้พร้อมโน้ต</button>
+          <div id="easeBookmarks"></div>
+        </section>
+        <p id="easeMessage" role="status"></p>
+      </div>
+    </dialog>
+    <dialog id="pageZoom" aria-label="ขยายภาพ"><button id="zoomClose">ปิดภาพขยาย</button><div><canvas></canvas></div></dialog>
     <div id="readerWarmthLayer" class="reader-warmth-layer"></div>
 
     <div class="reader-top">
@@ -638,6 +728,7 @@
             <summary aria-label="ตัวเลือกเพิ่มเติม" title="ตัวเลือกเพิ่มเติม"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
             <div class="reader-more-panel">
               <strong id="readerMoreTitle"></strong>
+              <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
               <button id="btnBackgroundJob" type="button">แปลเบื้องหลัง</button>
               <button id="btnReaderCloud" type="button" hidden>แปลบนคลาวด์ฟรี</button>
               <button id="btnReaderAddressToggle" type="button" aria-controls="readerAddressStrip">ซ่อนแถบที่อยู่เว็บ</button>

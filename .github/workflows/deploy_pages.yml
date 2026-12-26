@@ -6,6 +6,7 @@ on:
     paths:
       - "web_app/**"
       - "scripts/test_studio.cjs"
+      - "scripts/test_comfort.cjs"
       - "scripts/test_translation_speed.mjs"
       - "scripts/test_translation_profiles.mjs"
       - "scripts/test_genre_localization.mjs"
@@ -95,6 +96,7 @@ jobs:
           node scripts/test_private_shelf.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
+            node scripts/test_comfort.cjs
             node scripts/test_studio.cjs
             node scripts/test_library_care.cjs
             node scripts/test_library_care_ui.cjs
@@ -132,7 +134,9 @@ jobs:
           python3 - <<'PY'
           import hashlib, os, pathlib, time, urllib.request
           base = os.environ['PAGE_URL'].rstrip('/') + '/'
-          for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js', 'js/reader-editor.js', 'js/db.js']:
+          for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js', 'js/reader-editor.js', 'js/db.js',
+                       'css/comfort.css', 'js/comfort.js', 'js/reading-flow.js', 'js/reading-study.js', 'js/reading-art.js',
+                       'js/translation-reliability.js', 'js/translator-gemini.js', 'js/canvas-renderer.js']:
               expected = (pathlib.Path('web_app') / name).read_bytes()
               for attempt in range(8):
                   try:
