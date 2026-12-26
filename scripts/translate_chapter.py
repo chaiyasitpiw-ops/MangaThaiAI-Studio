@@ -21,15 +21,17 @@ def load_profile():
     output = subprocess.check_output(['node', '--input-type=module', '-e', '''
       import {cloudStyle,styleProfile} from './web_app/js/translation-style.js';
       import {languageGuide} from './web_app/js/language-review.js';
+      import {contextSize} from './web_app/js/genre-guides.js';
       const input = JSON.parse(process.env.TRANSLATION_PROFILE || '{}');
       const style = JSON.parse(cloudStyle({style:input}, input.tone));
-      const language = languageGuide(process.env.LANG_KEY || 'en');
-      console.log(JSON.stringify({tone:style.tone,style,memory:styleProfile(style.tone,style)+'\\n'+language}));
+      const language = languageGuide(process.env.LANG_KEY || 'en', 'auto', style);
+      console.log(JSON.stringify({tone:style.tone,style,contextLimit:contextSize(style.tone,style.blend),memory:styleProfile(style.tone,style)+'\\n'+language}));
     '''], cwd=Path(__file__).resolve().parents[1], text=True, timeout=15)
     return json.loads(output)
 
 
 profile = load_profile()
+ctx_limit = int(profile.pop('contextLimit', 8))
 
 
 def good(t):
@@ -81,7 +83,7 @@ def translate_regions(regions, history):
         basic = False
         try:
             response = requests.post('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',
-                json={**profile, 'items': items, 'sl': SL, 'tl': 'th', 'prevContext': history[-8:]}, timeout=35)
+                json={**profile, 'items': items, 'sl': SL, 'tl': 'th', 'prevContext': history[-ctx_limit:]}, timeout=35)
             response.raise_for_status()
             result = response.json()
             candidate = result.get('translations') if isinstance(result, dict) else None

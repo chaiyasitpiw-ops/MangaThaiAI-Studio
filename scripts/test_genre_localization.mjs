@@ -237,4 +237,25 @@ try {
   globalThis.fetch = savedFetch;
 }
 
-console.log('PASS genre localization benchmark: 30 tones, 35 genre pairs, blend/scene, detection, bracket lock, smart glossary, 11 language prompts, Worker GTX fallback polish');
+// 8. Regression checks from live benchmarks (Hanru v9.1.1).
+assert.equal(polishThaiDialogue('เตรียมอะดรีนาลีน 1 มก.', 'medical', true), 'เตรียมอะดรีนาลีน 1 มก.');
+assert.equal(polishThaiDialogue('เวลา 21:15 น.', 'mystery', true), 'เวลา 21:15 น.');
+assert.equal(polishThaiDialogue('สวัสดี.', 'natural', true), 'สวัสดี');
+assert.ok(buildLanguagePrompt('kr', '누나, 도와줘').includes('반말') && buildLanguagePrompt('kr', '누나, 도와줘').includes('NEVER add polite Thai endings'));
+
+const abbrevRes = await (await worker.fetch(new Request('https://example.org/translate', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ items: ['Prepare 1mg of epinephrine.', 'Hello.'], sl: 'en', tl: 'th', tone: 'medical' })
+}), { AI: { async run() { return { response: JSON.stringify(['เตรียมอะดรีนาลีน 1 มก.', 'สวัสดี.']) }; } } })).json();
+assert.deepEqual(abbrevRes.translations, ['เตรียมอะดรีนาลีน 1 มก.', 'สวัสดี']);
+
+for (const tone of allTones) {
+  if (tone === 'bl' || tone === 'gl') continue;
+  for (const [, good] of GENRE_GUIDES[tone].examples || []) {
+    assert.ok(!/(?:ครับ|ค่ะ|(?<!โย|รา|อุท)คะ(?=$|[\s!?….,])|ขอรับ)/u.test(good),
+      `Gender-neutral genre "${tone}" example should not inject gendered ending: ${good}`);
+  }
+}
+
+console.log('PASS genre localization benchmark: 30 tones, 35 genre pairs, blend/scene, detection, bracket lock, smart glossary, 11 language prompts, Worker GTX fallback polish, v9.1.1 regressions');

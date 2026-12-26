@@ -1916,6 +1916,7 @@ export function createBrowserTabs({
       };
 
       const {applySpeakerVoice} = await import('./scene-language.js');
+      const {contextSize} = await import('./genre-guides.js');
       const translateAllImages = async () => {
         if (!images.length) return;
         const rollingContext = [];
@@ -1953,12 +1954,13 @@ export function createBrowserTabs({
               }
             };
 
+            const activeTone = profile?.tone || settings.tone || 'natural';
             const common = {
               sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
-              seriesTitle: profile?.title || rawTitle || '', style: profile?.style, tone: profile?.tone || settings.tone || 'natural',
+              seriesTitle: profile?.title || rawTitle || '', style: profile?.style, tone: activeTone,
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
-              prevContext: rollingContext.slice(-8), workerUrl: workerBase,
+              prevContext: rollingContext.slice(-contextSize(activeTone, profile?.style?.blend)), workerUrl: workerBase,
               resume: draft, force: Boolean(retry), allowFallbackOcr: Boolean(retry && !draft && !useGemini),
               ocrEngine: settings.ocrEngine || 'paddle',
               economy,

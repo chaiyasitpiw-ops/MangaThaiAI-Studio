@@ -28,7 +28,7 @@ export const GENRE_GUIDES = {
   fantasy: {
     focus: 'Western magic and knights. ข้า/เจ้า only for nobles, ancient beings or formal rank gaps. Use western titles (ท่านดยุก, ท่านเคานต์, เซอร์). Avoid Chinese sect vocabulary unless the source text itself uses Chinese martial terms (e.g. 师兄).',
     examples: [['You got away last time, but this time you cannot escape.', 'คราวก่อนเจ้าหนีไปได้ แต่ครั้งนี้หนีไม่รอดแน่', 'ครั้งที่แล้วเจ้าอาจหนีไปได้'],
-      ['공작님, 마탑에서 연락이 왔습니다.', 'ท่านดยุก หอเวทติดต่อมาแล้วครับ', 'ท่านดยุก หอคอยเวทมนตร์ได้ทำการติดต่อมา']],
+      ['공작님, 마탑에서 연락이 왔습니다.', 'ท่านดยุก หอเวทติดต่อมาแล้ว', 'ท่านดยุก หอคอยเวทมนตร์ได้ทำการติดต่อมา']],
     terms: [T('기사단|騎士団|骑士团|Knights', 'อัศวิน'), T('마법사|魔法使い|魔法师|魔法師|Wizard|Mage', 'จอมเวท/นักเวท'),
       T('마탑|魔塔|Magic Tower', 'หอเวท'), T('마나|マナ|Mana', 'มานา'), T('영지|領地|领地', 'ดินแดน/อาณาเขต'),
       T('공작님|公爵|Duke', 'ดยุก'), T('백작|伯爵', 'เคานต์'), T('후작|侯爵|Marquis', 'มาร์ควิส'),
@@ -79,8 +79,8 @@ export const GENRE_GUIDES = {
     detect: /이세계|異世界|异世界|転生|召喚|冒険者|모험가|another world|isekai|reincarnat|summoned/iu
   },
   game: {
-    focus: 'Game/system UI. System windows are concise noun phrases. Keep every number, sign (+/-/%), stat abbreviation (HP MP SP EXP XP STR AGI INT VIT LV) and bracket type exactly as the source ([ ] 【 】 < > 『 』). Use the same wording for the same notification every time.',
-    examples: [['[Quest complete.]', '[ภารกิจสำเร็จ]', '[เควสต์เสร็จสมบูรณ์แล้ว]'], ['You gained 50 XP.', 'ได้รับ 50 XP', 'คุณได้รับค่าประสบการณ์ห้าสิบ'],
+    focus: 'Game/system UI. System windows are concise noun phrases. Keep every number, sign (+/-/%), stat abbreviation (HP MP SP EXP XP STR AGI INT VIT LV) and bracket type exactly as the source ([ ] 【 】 < > 『 』). Never add brackets if the source has none. Use the same wording for the same notification every time.',
+    examples: [['Quest complete.', 'ภารกิจสำเร็จ', '[ภารกิจสำเร็จ]'], ['You gained 50 XP.', 'ได้รับ 50 XP', 'คุณได้รับค่าประสบการณ์ห้าสิบ'],
       ['【스킬 \'화염구\'를 획득했습니다.】', '【ได้รับสกิล \'ลูกไฟ\'】', 'คุณได้รับทักษะลูกบอลไฟ'], ['LEVEL UP!', 'เลเวลอัพ!', 'ระดับขึ้น!']],
     terms: [T('레벨 업|레벨업|LEVEL UP|レベルアップ|升级', 'เลเวลอัพ'), T('퀘스트|クエスト|Quest|任务', 'ภารกิจ/เควสต์'),
       T('스킬|スキル|Skill|技能', 'สกิล'), T('상태창|ステータス|Status Window|状态栏', 'หน้าต่างสถานะ/สถานะ'), T('인벤토리|インベントリ|Inventory', 'ช่องเก็บของ/อินเวนทอรี'),
@@ -117,7 +117,7 @@ export const GENRE_GUIDES = {
   school: {
     focus: 'School life. Peers: casual (เรา/นาย/แก by closeness); juniors to seniors: รุ่นพี่ + polite; to teachers: อาจารย์/ครู + polite. Keep a pair\'s pronouns stable.',
     examples: [['오빠, 아직 안 갔어? 같이 가자.', 'พี่ ยังไม่กลับอีกเหรอ ไปด้วยกันสิ', 'โอปป้า ยังไม่ไปอีกหรือ ไปด้วยกันเถอะ'],
-      ['先輩、待ってください！', 'รุ่นพี่ รอก่อนสิคะ!', 'เซมไป กรุณารอด้วย!']],
+      ['先輩、待ってください！', 'รุ่นพี่ รอก่อนสิ!', 'เซมไป กรุณารอด้วย!']],
     terms: [T('선배|先輩|前辈|Senpai', 'รุ่นพี่'), T('후배|後輩|后辈|Kouhai', 'รุ่นน้อง'), T('학생회장|生徒会長|学生会长', 'ประธานนักเรียน'),
       T('동아리|部活|社团|社團', 'ชมรม'), T('담임|担任|班主任', 'ครูประจำชั้น'), T('반장|学級委員|班长', 'หัวหน้าห้อง')],
     detect: /선배|후배|반장|학생회|동아리|先輩|後輩|部活|生徒会|学校|학교|教室|교실|senpai|homeroom|班主任/iu
@@ -160,7 +160,7 @@ export const GENRE_GUIDES = {
   },
   mystery: {
     focus: 'Mystery. Exact times, dates, places, quantities and alibis are evidence: never change, round or drop them. Keep a suspect\'s uncertainty and never resolve ambiguity early.',
-    examples: [['Вы ведь не забыли? Он мог солгать.', 'คุณคงไม่ลืมใช่ไหมครับ เขาอาจโกหกก็ได้', 'คุณลืมแล้ว เขาโกหก'],
+    examples: [['Вы ведь не забыли? Он мог солгать.', 'คุณคงไม่ลืมใช่ไหม เขาอาจโกหกก็ได้', 'คุณลืมแล้ว เขาโกหก'],
       ['犯行時刻は午後9時15分だ。', 'เวลาก่อเหตุคือ 21:15 น.', 'เกิดเหตุตอนสามทุ่ม']],
     terms: [T('범인|犯人|凶手|Culprit', 'คนร้าย'), T('알리바이|アリバイ|不在场证明|不在場證明|Alibi', 'ข้อแก้ตัว/พยานที่อยู่/อาลิบาย'), T('탐정|探偵|侦探|偵探|Detective', 'นักสืบ')],
     timeCheck: true, context: 14, notes: 'clues, suspects, alibis and exact times'
@@ -179,7 +179,7 @@ export const GENRE_GUIDES = {
   historical: {
     focus: 'Period piece. Diction fits the era and country; no modern loanwords, no modern endings unless the style era is set to modern. Do not invent court or sect titles.',
     examples: [['We leave at dawn. Prepare the horses.', 'เราจะออกเดินทางตอนรุ่งสาง เตรียมม้าไว้', 'เราจะออกตอนเช้า โอเค เตรียมม้า'],
-      ['나리, 큰일 났습니다!', 'นายท่าน เกิดเรื่องใหญ่แล้วขอรับ!', 'คุณผู้ชาย มีปัญหาใหญ่ครับ!']],
+      ['나리, 큰일 났습니다!', 'นายท่าน เกิดเรื่องใหญ่แล้ว!', 'คุณผู้ชาย มีปัญหาใหญ่ครับ!']],
     terms: [T('나리|旦那様|老爷|老爺', 'นายท่าน'), T('양반|両班', 'ขุนนาง'), T('사또', 'ท่านเจ้าเมือง')],
     forbid: [PERIOD_LOAN],
     detect: /조선|Joseon|江戸|大名|藩主|대감|나리|사또|양반|samurai|武士|旦那様/iu
@@ -196,7 +196,7 @@ export const GENRE_GUIDES = {
   villainess: {
     focus: 'Villainess/otome isekai. Aristocratic register (คุณหนู, ท่านดยุก, องค์ชาย). Keep the "original novel" plot vs the protagonist\'s changes distinct; sharp sarcasm in elegant polite Thai.',
     examples: [['원작에서 악녀는 파혼당하고 죽는다.', 'ในนิยายต้นฉบับ นางร้ายถูกถอนหมั้นแล้วก็ตาย', 'ในงานต้นฉบับ ผู้หญิงชั่วร้ายถูกยกเลิกงานแต่งงานและตาย'],
-      ['婚約を破棄させていただきます。', 'ขออนุญาตถอนหมั้นค่ะ', 'ฉันจะทำลายการหมั้น']],
+      ['婚約を破棄させていただきます。', 'ขออนุญาตถอนหมั้น', 'ฉันจะทำลายการหมั้น']],
     terms: [T('악녀|悪役令嬢|恶女|惡女|恶毒女配|Villainess', 'นางร้าย'), T('영애|令嬢|Young Lady', 'คุณหนู'), T('공녀', 'คุณหนู/ท่านหญิง'),
       T('황태자|皇太子|Crown Prince', 'องค์รัชทายาท/รัชทายาท'), T('원작|原作', 'ต้นฉบับ'), T('여주인공|ヒロイン|女主', 'นางเอก'),
       T('파혼|婚約破棄|退婚', 'ถอนหมั้น'), T('약혼자|婚約者|未婚夫|未婚妻|Fiancé', 'คู่หมั้น')],
@@ -213,8 +213,8 @@ export const GENRE_GUIDES = {
   },
   office: {
     focus: 'Office/corporate. Titles follow Thai workplaces (ท่านประธาน, ผู้จัดการ, หัวหน้า). Polite to superiors, casual among close colleagues; keep corporate jargon crisp.',
-    examples: [['부장님, 오늘도 야근입니까?', 'ผู้จัดการคะ วันนี้ต้องทำโอทีอีกแล้วเหรอคะ', 'ท่านหัวหน้าแผนก วันนี้ทำงานกลางคืนอีกหรือ'],
-      ['社長がお呼びです。', 'ท่านประธานเรียกพบค่ะ', 'ประธานบริษัทกำลังเรียกคุณ']],
+    examples: [['부장님, 오늘도 야근입니까?', 'ผู้จัดการ วันนี้ต้องทำโอทีอีกแล้วเหรอ', 'ท่านหัวหน้าแผนก วันนี้ทำงานกลางคืนอีกหรือ'],
+      ['社長がお呼びです。', 'ท่านประธานเรียกพบ', 'ประธานบริษัทกำลังเรียกคุณ']],
     terms: [T('사장님|社長|总经理|總經理|CEO', 'ท่านประธาน/ประธาน'), T('부장님|部長|部长', 'ผู้จัดการ/ผู้จัดการฝ่าย'), T('팀장님|チーム長|组长', 'หัวหน้าทีม'),
       T('과장님|課長|科长', 'หัวหน้าแผนก/หัวหน้า'), T('야근|残業|加班', 'โอที/ทำงานล่วงเวลา'), T('신입|新入社員|新人', 'พนักงานใหม่/เด็กใหม่'), T('인턴|インターン|实习生', 'เด็กฝึกงาน')],
     detect: /부장님|과장님|팀장님|대리님|사장님|야근|部長|課長|社長|残業|总经理|加班|overtime|intern/iu
@@ -229,7 +229,7 @@ export const GENRE_GUIDES = {
   },
   military: {
     focus: 'Military. Ranks and unit sizes use Thai military terms; radio talk is clipped (รับทราบ, เปลี่ยน). Keep coordinates, times and numbers exact.',
-    examples: [['Roger that. Over.', 'รับทราบ เปลี่ยน', 'โรเจอร์ จบ'], ['대위님, 2소대가 고립됐습니다!', 'ผู้กอง หมวด 2 ถูกตัดขาดแล้วครับ!', 'กัปตัน ทีมสองโดดเดี่ยว!']],
+    examples: [['Roger that. Over.', 'รับทราบ เปลี่ยน', 'โรเจอร์ จบ'], ['대위님, 2소대가 고립됐습니다!', 'ผู้กอง หมวด 2 ถูกตัดขาดแล้ว!', 'กัปตัน ทีมสองโดดเดี่ยว!']],
     terms: [T('대위|大尉|上尉', 'ร้อยเอก/ผู้กอง'), T('중위|中尉', 'ร้อยโท'), T('소위|少尉', 'ร้อยตรี'), T('소령|少佐|少校', 'พันตรี'),
       T('중령|中佐|中校', 'พันโท'), T('대령|大佐|上校', 'พันเอก'), T('장군|将軍|將軍|将军|General', 'นายพล/แม่ทัพ'), T('사령관|司令官|司令', 'ผู้บัญชาการ'),
       T('소대|小隊|排', 'หมวด'), T('중대|中隊|连|連', 'กองร้อย'), T('대대|大隊|营|營', 'กองพัน'), T('저격수|狙撃手|狙击手|Sniper', 'พลซุ่มยิง/สไนเปอร์'),
@@ -239,7 +239,7 @@ export const GENRE_GUIDES = {
   },
   medical: {
     focus: 'Medical. Use real Thai clinical terms; dosages, vitals and times stay exact. Doctors\' jargon is brisk; patient talk is gentle.',
-    examples: [['혈압이 떨어지고 있어요! 심정지입니다!', 'ความดันตกค่ะ! หัวใจหยุดเต้นแล้ว!', 'ความดันเลือดกำลังตก! เป็นการหยุดของหัวใจ!'],
+    examples: [['혈압이 떨어지고 있어요! 심정지입니다!', 'ความดันตกแล้ว! หัวใจหยุดเต้นแล้ว!', 'ความดันเลือดกำลังตก! เป็นการหยุดของหัวใจ!'],
       ['Push 1mg of epinephrine.', 'ฉีดอะดรีนาลีน 1 มก.', 'ผลักอีพิเนฟรินหนึ่งมิลลิกรัม']],
     terms: [T('수술|手術|手术|Surgery', 'ผ่าตัด'), T('응급실|救急|急诊|急診|Emergency Room', 'ห้องฉุกเฉิน'), T('레지던트|研修医|住院医', 'แพทย์ประจำบ้าน/เรสซิเดนต์'),
       T('간호사|看護師|护士|護士|Nurse', 'พยาบาล'), T('심정지|心停止|心脏骤停|Cardiac Arrest', 'หัวใจหยุดเต้น'), T('바이탈|バイタル|Vitals', 'สัญญาณชีพ'),

@@ -821,8 +821,12 @@ function isAiRefusal(text) {
   return /(?:ขออภัย.*(?:ไม่สามารถ|ไม่อาจ).*(?:แปล|ช่วย|ดำเนินการ|เนื้อหา|ข้อความนี้)|(?:ไม่สามารถ|ไม่อาจ)(?:ช่วย)?แปล.*(?:เนื้อหา|สำหรับผู้ใหญ่|ไม่เหมาะสม|ทางเพศ|ลามก)|as an ai|i(?:'m| am) sorry.*cannot (?:translate|fulfill|assist)|i cannot (?:translate|fulfill|assist|process)|inappropriate or explicit content)/i.test(String(text || ''));
 }
 
+const THAI_ABBREV_END = /(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)\.\s*$/u;
+
 function cleanThaiOutput(text) {
-  return String(text || '').replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1').trim();
+  const s = String(text || '').trim();
+  if (THAI_ABBREV_END.test(s)) return s;
+  return s.replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1').trim();
 }
 
 function polishAdult18Output(src, text) {
@@ -2078,7 +2082,7 @@ export default {
         status: 'online',
         service: 'MangaThai X Edge Worker',
         version: '8.6.0',
-        localizationVersion: '8.14.5',
+        localizationVersion: '9.1.1',
         aiQuotaAvailable: isAiQuotaAvailable(),
         models: TRANSLATION_AI_MODELS.map((m) => m.id)
       });

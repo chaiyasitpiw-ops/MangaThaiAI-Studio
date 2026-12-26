@@ -381,7 +381,9 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     if (!isLlmOutput) {
       t = t.replace(/ไม่สามารถ([^\s!?.,]{2,18})ได้/g, '$1ไม่ได้');
     }
-    t = t.replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1');
+    if (!/(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)\.\s*$/u.test(t)) {
+      t = t.replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1');
+    }
     return stripUnbalancedOuterQuotes(t.replace(/\s+/g, ' ').trim());
   }
 
