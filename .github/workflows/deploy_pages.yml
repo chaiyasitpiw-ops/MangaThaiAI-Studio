@@ -29,6 +29,7 @@ on:
       - "scripts/test_library_care.cjs"
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
+      - "scripts/test_reading_library.cjs"
       - "scripts/test_reading_fun.cjs"
       - "scripts/test_universe.cjs"
       - ".github/workflows/deploy_pages.yml"
