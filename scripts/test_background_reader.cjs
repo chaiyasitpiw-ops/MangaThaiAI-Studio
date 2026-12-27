@@ -1,6 +1,6 @@
 /** Mobile reader, portable library, and cloud job recovery on a fresh client. */
 const assert = require('node:assert/strict');
-const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
+const {fixtureChannel,sealResult,eventually}=require('./private_job_test_helpers.cjs');
 const { chromium } = require('playwright');
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined, args:['--no-sandbox']});
@@ -105,7 +105,7 @@ const { chromium } = require('playwright');
     await page.close();
     resultAvailable=true;
     page=await ctx.newPage(); await page.goto(origin);
-    await page.waitForFunction(async()=> (await (await import('./js/db.js')).getPage('t99')).translated);
+    await eventually(()=>page.evaluate(async()=> (await (await import('./js/db.js')).getPage('t99')).translated));
     const archive=await page.evaluate(async()=>{
       const db=await import('./js/db.js'), io=await import('./js/library-backup.js');
       const file=await io.exportLibrary();

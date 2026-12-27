@@ -1,7 +1,7 @@
 /** Run against a local server serving web_app; requires Playwright and Chromium. */
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
+const {fixtureChannel,sealResult,eventually}=require('./private_job_test_helpers.cjs');
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
@@ -123,7 +123,7 @@ async function main() {
     const partial = await waitForRequest(1);
     const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
     await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
-    await page.waitForFunction(async () => (await window.db.getPage('A0')).translated && !localStorage.getItem('hanru.background.A'));
+    await eventually(()=>page.evaluate(async () => (await window.db.getPage('A0')).translated && !localStorage.getItem('hanru.background.A')));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, false, false]);
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);
@@ -172,7 +172,7 @@ async function main() {
     await page.locator('#edSpeakerVoice').selectOption('male');
     await page.locator('#edPersonality').fill('พูดสั้น สุภาพกับครู');
     await page.locator('#edSaveSpeakerVoice').click();
-    await page.waitForFunction(async () => (await window.db.getSeries('fixture')).speakerVoices?.[0]?.personality === 'พูดสั้น สุภาพกับครู');
+    await eventually(()=>page.evaluate(async () => (await window.db.getSeries('fixture')).speakerVoices?.[0]?.personality === 'พูดสั้น สุภาพกับครู'));
     page.once('dialog', dialog=>dialog.accept());
     await page.locator('#edPortrait').click();
     await page.locator('#editorStageBox').evaluate(stage=>{

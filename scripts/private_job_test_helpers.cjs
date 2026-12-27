@@ -23,4 +23,14 @@ function sealResult(job, result) {
   assert.ok(!JSON.stringify(box).includes('bubbles'));
   return box;
 }
-module.exports={fixtureChannel,sealResult};
+// Playwright waitForFunction on an async predicate can stop on the Promise
+// itself before the IndexedDB read resolves. Await actual booleans explicitly.
+async function eventually(check, timeout=30000) {
+  const deadline=Date.now()+timeout;
+  do {
+    if (await check()) return;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  } while(Date.now()<deadline);
+  throw new Error('Timed out waiting for verified IndexedDB state');
+}
+module.exports={fixtureChannel,sealResult,eventually};

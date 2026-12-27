@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 12
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - browser: chromium
