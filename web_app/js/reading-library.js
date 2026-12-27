@@ -10,7 +10,30 @@ const el = id => document.getElementById(id);
 const day = (date = new Date()) => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 const historyKey = 'hanru.daily.' + (privateSpace?'private':'main');
 function history() {
-  try { return JSON.parse(localStorage.getItem(historyKey) || '{}'); } catch { return {}; }
+  try {
+    const value = JSON.parse(localStorage.getItem(historyKey) || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+// The calendar log is separate from chapters, lastPageIndex and saved translations.
+export function clearReadingHistory(date = null) {
+  const scope = privateSpace ? 'ชั้นส่วนตัว' : 'ชั้นทั่วไป';
+  if (!confirm('ล้างประวัติเปิดอ่าน'+(date?'วันที่ '+date:'ทั้งหมด')+'ใน'+scope+'หรือไม่? สถิติการอ่านจะเปลี่ยน แต่คลัง คำแปล และหน้าอ่านค้างไม่ถูกลบ')) return false;
+  try {
+    if (date) {
+      const log = history();
+      delete log[date];
+      localStorage.setItem(historyKey,JSON.stringify(log));
+    } else localStorage.removeItem(historyKey);
+  } catch {
+    const status = el('readingHistoryStatus');
+    if (status) status.textContent = 'ล้างประวัติไม่สำเร็จ กรุณาลองอีกครั้ง';
+    return false;
+  }
+  renderInsights(history(),rows);
+  el('readingDate')?.onchange?.();
+  if (el('readingHistoryStatus')) el('readingHistoryStatus').textContent = date ? 'ล้างประวัติวันที่เลือกแล้ว' : 'ล้างประวัติเปิดอ่านแล้ว';
+  return true;
 }
 export function recordReading(chapter, index) {
   if (!chapter || document.hidden || !chapter.pageCount) return;
@@ -329,6 +352,9 @@ export function readingLibrary(series, chapters, editor) {
     if (!items.childElementCount) items.textContent='ไม่มีประวัติหรือการเพิ่มตอนในวันนี้';
   };
   picker.onchange();
+  const clearDay = el('btnClearReadingDay'), clearAll = el('btnClearReadingHistory');
+  if (clearDay) clearDay.onclick = () => clearReadingHistory(picker.value || day());
+  if (clearAll) clearAll.onclick = () => clearReadingHistory();
 }
 window.addEventListener('hanru-job-status',updateJobs);
 window.addEventListener('hanru-job-ended',updateJobs);
