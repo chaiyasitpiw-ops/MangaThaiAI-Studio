@@ -56,7 +56,7 @@ import {
   isCorruptedLegacyFallbackBubble,
   summarizeChapterPages,
   formatMissingPagesTh
-} from './translation-reliability.js';
+, requiresPageTranslation } from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchReaderImage, fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
@@ -372,13 +372,7 @@ export function createReaderEditor({
     return bestIdx;
   }
 
-  function needsTranslation(p) {
-    if (!p) return false;
-    if (!p.translated) return true;
-    // Earlier browser saves counted an empty automatic result as a completed page.
-    return !p.bubbles?.length && ((p.ocrVersion || 0) < CURRENT_OCR_VERSION
-      || p.engineUsed === 'smart_auto' || p.engineUsed === 'gemini');
-  }
+  function needsTranslation(p) { return requiresPageTranslation(p); }
 
   function setDockButton(btn, label, active) {
     btn.querySelector('.rd-lbl').textContent = label;
@@ -3327,7 +3321,7 @@ export function createReaderEditor({
       document.getElementById('setGhToken')?.focus();
       return showToast('ใส่ GitHub Token ที่มีสิทธิ์ Actions ก่อนส่งงาน');
     }
-    if (!confirm('ส่งลิงก์ภาพและลิงก์ตอนให้ GitHub Actions แปลฟรีผ่าน Google Translate หรือไม่? ผลแปลจะเผยแพร่สาธารณะ ห้ามส่งลิงก์ส่วนตัว')) return;
+    if (!confirm('ส่งลิงก์ภาพและลิงก์ตอนให้ GitHub Actions แปลฟรีผ่าน Google Translate หรือไม่? ผลแปลเข้ารหัสและเปิดได้จากอุปกรณ์เดิม ห้ามส่งลิงก์ส่วนตัว')) return;
     const resumeLocal = state.queueRunning || state.realtimeScanActive || ['retry','running','offline'].includes(queueTicket?.reason);
     submitting = true; bgButton.disabled = true;
     state.queueGeneration++;

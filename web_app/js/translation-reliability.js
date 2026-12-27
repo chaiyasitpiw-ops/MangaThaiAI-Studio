@@ -1,5 +1,70 @@
 export const CURRENT_OCR_VERSION = 3;
 
+// A saved flag is not sufficient when an older result is empty or has invalid
+// bubbles. Verified blank pages remain complete; ordinary illustrations require review.
+export function requiresPageTranslation(page) {
+  if (!page) return false;
+  if (!page.translated || page.translationDraft?.missing?.length) return true;
+  if (page.bubbles?.some(b => !isValidTranslatedBubble(b))) return true;
+  return !page.bubbles?.length && ((page.ocrVersion || 0) < CURRENT_OCR_VERSION
+    || page.engineUsed === 'smart_auto' || page.engineUsed === 'gemini');
+}
+
+// Cloud results and manual edits are merged only within the same page. A
+// duplicate/conflicting OCR region is never allowed to overwrite a manual edit.
+export function mergeCloudPageResult(page, raw, localize = b => b) {
+  if (!raw || typeof raw.ok !== 'boolean' || !Array.isArray(raw.bubbles)) return null;
+  const validBox = b => [b?.xmin,b?.ymin,b?.xmax,b?.ymax].every(Number.isFinite)
+    && b.xmin>=0 && b.ymin>=0 && b.xmax<=1000 && b.ymax<=1000 && b.xmax>b.xmin && b.ymax>b.ymin;
+  const same = (a,b) => {
+    if (a?.id && a.id === b?.id) return true;
+    if (!a || !b || !validBox(a) || !validBox(b)) return false;
+    const w=Math.max(0,Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin));
+    const h=Math.max(0,Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin));
+    const small=Math.min((a.xmax-a.xmin)*(a.ymax-a.ymin),(b.xmax-b.xmin)*(b.ymax-b.ymin));
+    return w*h/small>=0.65 && (a.original===b.original || a.manual || b.manual);
+  };
+  if (raw.error && !raw.bubbles.length && !raw.missing?.length) return null;
+  const rawValid = raw.bubbles.filter(b => validBox(b) && isValidTranslatedBubble(b));
+  const bubbles = rawValid.map(b=>localize({...b}));
+  const badMissing = Array.isArray(raw.missing) && raw.missing.some(b=>!validBox(b));
+  const missing = [...(Array.isArray(raw.missing)?raw.missing.filter(validBox):[]), ...raw.bubbles.filter(b=>!isValidTranslatedBubble(b)&&validBox(b))];
+  for (const prior of page.translationDraft?.missing || []) {
+    if (![...bubbles,...missing].some(b=>same(b,prior))) missing.push(prior);
+  }
+  for (const saved of [...(page.bubbles || []), ...(page.translationDraft?.ready || [])].filter(isValidTranslatedBubble)) {
+    const i=bubbles.findIndex(b=>same(b,saved));
+    if (i>=0) bubbles[i]=saved;
+    else bubbles.push(saved);
+  }
+  const remaining = missing.filter((b,i)=>!bubbles.some(prev=>same(prev,b))
+    && missing.findIndex(prev=>same(prev,b))===i);
+  const watermarks = Array.isArray(raw.watermarks)?raw.watermarks:(page.watermarks||[]);
+  const blank = raw.verifiedBlank === true && !bubbles.length && !remaining.length;
+  const uncertain = Boolean(raw.coverageUncertain || badMissing || raw.verifiedBlank && bubbles.length || rawValid.length !== raw.bubbles.length
+    || (!raw.ok && !raw.missing?.length && !remaining.length));
+  const done = !uncertain && !remaining.length && (blank || (raw.ok && bubbles.length>0)
+    || (!raw.ok && raw.missing?.length>0 && bubbles.length>0));
+  if (!done && !bubbles.length && !remaining.length && !uncertain) return null;
+  // If only OCR coverage is uncertain, save readable bubbles but leave the page
+  // incomplete; a later full rescan is needed, not a zero-region draft retry.
+  const draft = remaining.length ? {version:'github_cloud',ready:bubbles,missing:remaining,watermarks} : null;
+  return {translated:Boolean(done),reviewEmpty:!done&&!bubbles.length&&!draft,
+    reviewUnavailable:uncertain,bubbles,watermarks,translationDraft:draft,
+    ocrVersion:CURRENT_OCR_VERSION,engineUsed:blank?'verified_blank':'github_cloud'};
+}
+
+export function isShareableCloudUrl(value) {
+  try {
+    const u=new URL(value);
+    if (!['http:','https:'].includes(u.protocol) || u.username || u.password) return false;
+    // Signed or credential-bearing links must not be sent even in an encrypted
+    // GitHub job: the runner and download origin necessarily see plaintext.
+    return ![...u.searchParams.keys(),...new URLSearchParams(u.hash.slice(1)).keys()].some(k=>/^(?:.*(?:token|secret|signature|password|credential)|auth|authorization|sig|key|api[_-]?key|x-amz-.*|x-goog-.*)$/i.test(k));
+  } catch { return false; }
+}
+
+
 /** Keep a backend reply bound to the exact pages sent in its request. */
 export function createCloudPagePlan(requestPages, reply) {
   if (!Array.isArray(reply?.pages)) throw new Error('ผลแปลจากคลาวด์ไม่สมบูรณ์');
@@ -42,7 +107,7 @@ export function isValidTranslatedBubble(bubble) {
 
 // A successful OCR call can still be empty or contain only a partial draft.
 export function isCompleteImageTranslation(result) {
-  return Array.isArray(result?.bubbles) && !result.draft && !result.missing?.length
+  return Array.isArray(result?.bubbles) && !result.draft && !result.missing?.length && !result.coverageUncertain
     && (result.bubbles.length > 0 || result.verifiedBlank === true)
     && result.bubbles.every(isValidTranslatedBubble);
 }

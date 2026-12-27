@@ -14,6 +14,17 @@ on:
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
+      - "scripts/private_job_test_helpers.cjs"
+      - "scripts/test_private_cloud.py"
+      - "scripts/test_hardening.mjs"
+      - "scripts/test_private_recovery.cjs"
+      - "scripts/test_short_ocr.py"
+      - "scripts/test_free_chapter.py"
+      - "scripts/translate_chapter.py"
+      - "scripts/test_hanru_push.py"
+      - "scripts/hanru_job.py"
+      - ".github/workflows/translate_chapter.yml"
+      - ".github/workflows/hanru_notify.yml"
       - "scripts/test_private_shelf.cjs"
       - "scripts/test_library_care.cjs"
       - "scripts/test_library_care_ui.cjs"
@@ -55,6 +66,7 @@ jobs:
           node scripts/test_genre_localization.mjs
           node scripts/test_translation_speed.mjs
           node scripts/test_translation_profiles.mjs
+          node scripts/test_hardening.mjs
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7
@@ -91,6 +103,7 @@ jobs:
           "$RUNNER_TEMP/hanru-tests/node_modules/.bin/http-server" web_app -a 127.0.0.1 -p 4189 -c-1 &
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
           node scripts/test_private_shelf.cjs
+          node scripts/test_private_recovery.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
             node scripts/test_comfort.cjs
@@ -102,8 +115,13 @@ jobs:
             node scripts/test_reading_library.cjs
             node scripts/test_reading_fun.cjs
             node scripts/test_universe.cjs
-            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
+            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3 pytesseract pillow requests
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
+            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_private_cloud.py
+            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_free_chapter.py
+            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_short_ocr.py
           fi
   deploy:
     needs: verify

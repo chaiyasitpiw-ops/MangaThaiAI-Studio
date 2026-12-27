@@ -1,13 +1,19 @@
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
 import { soundEffect, genrePolish, genreTerms } from './genre-guides.js';
 import { exactTerm } from './glossary-match.js';
-import { getChapter, getGlossary, openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
-import { createCloudPagePlan, CURRENT_OCR_VERSION, isValidTranslatedBubble } from './translation-reliability.js';
+import { meaningChecks, applySpeakerVoice } from './scene-language.js';
+import { getChapter, getSeries, getGlossary, openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
+import { createCloudPagePlan, mergeCloudPageResult, requiresPageTranslation, isShareableCloudUrl, isValidTranslatedBubble } from './translation-reliability.js';
 
 const prefix = 'hanru.background.';
 const base = 'https://api.github.com/repos/' + GH_REPO;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+const b64 = b => {
+  const a = new Uint8Array(b);
+  let encoded = '';
+  for (let i=0; i<a.length; i+=8192) encoded += String.fromCharCode(...a.subarray(i,i+8192));
+  return btoa(encoded);
+};
 const decodeUrl = s => bytes(s.replace(/-/g, '+').replace(/_/g, '/'));
 const headers = token => ({ Authorization: 'Bearer '+token, Accept:'application/vnd.github+json' });
 export function pendingJob(chapterId) {
@@ -59,64 +65,81 @@ function chapterLock(id, fn) {
 }
 export function backgroundStatus(ticket) {
   if (!ticket) return 'แปลเบื้องหลัง';
-  if (ticket.phase === 'channel') return ticket.translationSent ? 'ส่งงานแล้ว · เปิดแอปไว้เพื่อเตรียมแจ้งเตือน' : 'กำลังเตรียมส่งงาน';
-  if (ticket.phase === 'new') return 'กำลังเตรียมส่งงาน';
-  if (ticket.phase === 'sending') return 'กำลังยืนยันการส่งงาน';
+  if (ticket.privacy !== 2) return 'งานรุ่นเดิม · กรุณาส่งเฉพาะหน้าที่เหลือใหม่';
+  if (ticket.phase !== 'submitted') return 'กำลังเตรียมงานเข้ารหัส · เปิดแอปไว้ก่อน';
   return ticket.notify ? 'ส่งงานแล้ว · พร้อมแจ้งเตือน · ปิดแอปได้' : 'ส่งงานแล้ว · ปิดแอปได้';
 }
 
-// Dispatch OCR first. A suspended client can lose Push setup, never the submitted translation.
+// Only encrypted input and output may enter the public results branch. Keep the
+// result key on this device; an ordinary public reader never receives it.
+async function decryptResult(ticket, box) {
+  if (ticket.privacy !== 2 || box?.v !== 2 || !ticket.resultKey || box?.job !== ticket.id)
+    throw Error('ผลแปลไม่ใช่ข้อมูลเข้ารหัสของงานนี้');
+  const key = await crypto.subtle.importKey('raw',bytes(ticket.resultKey),{name:'AES-GCM'},false,['decrypt']);
+  const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(box.iv),
+    additionalData:new TextEncoder().encode(ticket.id)},key,bytes(box.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
 async function advance(ticket, token, devicePromise, status) {
-  if (ticket.phase === 'sending' && Date.now()-ticket.sentAt < 180000) return;
-  if (ticket.phase !== 'channel' || !ticket.translationSent) {
+  if (ticket.privacy !== 2 || !ticket.resultKey) throw Error('งานรุ่นเดิมไม่สามารถส่งแบบส่วนตัวได้');
+  if (ticket.phase === 'submitted') return;
+  if (ticket.phase === 'new' || (ticket.phase === 'sending' && Date.now()-ticket.sentAt >= 180000)) {
     await checkFreeRepo(token);
-    ticket.phase = 'sending';
-    ticket.sentAt = Date.now();
-    saveTicket(ticket);
-    await dispatch('translate_chapter.yml', {
-      job_id:ticket.id, images:JSON.stringify(ticket.images), lang:ticket.lang,
-      referer:ticket.referer, notify:String(Boolean(ticket.notify)),
-      ...(ticket.group?.length ? {group:JSON.stringify(ticket.group)} : {})
-    },token);
-    ticket.translationSent = true;
-    ticket.phase = ticket.notify ? 'channel' : 'submitted';
-    ticket.channelAt = Date.now();
-    delete ticket.images;
-    delete ticket.referer;
-    delete ticket.box;
-    saveTicket(ticket);
+    ticket.phase = 'sending'; ticket.sentAt = Date.now(); saveTicket(ticket);
+    await dispatch('translate_chapter.yml',{job_id:ticket.id,privacy:'2',notify:String(Boolean(ticket.notify)),
+      ...(ticket.group?.length ? {group:JSON.stringify(ticket.group)} : {})},token);
+    ticket.phase='preparing'; ticket.channelAt=Date.now(); saveTicket(ticket);
     status(backgroundStatus(ticket));
   }
-  if (ticket.phase !== 'channel') return;
-  try {
-    if (Date.now()-ticket.channelAt > 300000) throw Error('ช่องแจ้งเตือนยังไม่พร้อม');
-    const device = await (devicePromise || devicePush());
+  if (!['preparing','sending','sending_payload'].includes(ticket.phase)) return;
+  if (!ticket.jobBox) {
     const channel = await readResult('channels/'+ticket.id+'.json',token);
     if (!channel) return;
-    const box = await sealNotification(channel, {...device,chapterId:ticket.chapterId});
-    await dispatch('hanru_notify.yml',{job_id:ticket.id, push_box:box},token);
-  } catch (err) {
-    // Retry transient GitHub errors on the next poll without resubmitting OCR.
-    if (Date.now()-ticket.channelAt < 300000 && (err.status >= 500 || err.name === 'TimeoutError' || err.name === 'TypeError')) return;
-    ticket.notify = false;
-    ticket.notice = 'งานนี้ไม่มีแจ้งเตือน · ' + err.message;
+    ticket.jobBox = await sealNotification(channel,{job:ticket.id,images:ticket.images,referer:ticket.referer,
+      lang:ticket.lang,resultKey:ticket.resultKey});
+    if (ticket.notify) {
+      try {
+        const device = await (devicePromise || devicePush());
+        ticket.pushBox = await sealNotification(channel,{...device,chapterId:ticket.chapterId});
+      } catch (err) {
+        ticket.notify=false; ticket.notice='งานนี้ไม่มีแจ้งเตือน · '+err.message;
+      }
+    }
+    saveTicket(ticket);
   }
-  ticket.phase = 'submitted';
-  saveTicket(ticket);
-  status(backgroundStatus(ticket) + (ticket.notice ? ' · '+ticket.notice : ''));
+  const confirmed = async () => {
+    const receipt = await readResult('inputs/'+ticket.id+'.json',token);
+    const sealed = JSON.parse(ticket.jobBox);
+    return receipt && receipt.key===sealed.key && receipt.iv===sealed.iv && receipt.data===sealed.data;
+  };
+  if (!(await confirmed())) {
+    if (ticket.phase !== 'sending_payload' || Date.now()-(ticket.payloadSentAt||0)>120000) {
+      ticket.phase='sending_payload';ticket.payloadSentAt=Date.now();saveTicket(ticket);
+      await dispatch('hanru_notify.yml',{job_id:ticket.id,job_box:ticket.jobBox,...(ticket.pushBox ? {push_box:ticket.pushBox} : {})},token);
+    }
+    if (!(await confirmed())) return;
+  }
+  // A dispatch HTTP 204 only queues a runner. Only the encrypted input receipt
+  // confirms the job actually has its data and the phone can close safely.
+  ticket.translationSent=true; ticket.phase='submitted'; ticket.confirmedAt=Date.now();
+  delete ticket.images; delete ticket.referer; delete ticket.jobBox; delete ticket.pushBox;
+  saveTicket(ticket); status(backgroundStatus(ticket));
+
 }
 
 async function submitBackground(chapter, lang, notify, devicePromise, status, profile, group) {
   const token = getSettings().ghToken;
   if (!token) throw Error('เพิ่ม GitHub Token ที่ตั้งค่าเพื่อใช้การแปลเบื้องหลัง');
   if (pendingJob(chapter.id)) throw Error('ตอนนี้มีงานเบื้องหลังอยู่แล้ว');
-  const todo = (await getPagesByChapter(chapter.id)).filter(p=>!p.translated);
+  const todo = (await getPagesByChapter(chapter.id)).filter(requiresPageTranslation);
   if (!todo.length) throw Error('ตอนนี้แปลครบแล้ว');
-  if (todo.some(p=>!/^https?:\/\//i.test(p.imageUrl))) throw Error('แปลเบื้องหลังได้เฉพาะตอนที่มีลิงก์ภาพ');
-  if (new TextEncoder().encode(JSON.stringify(todo.map(p=>p.imageUrl)) + (chapter.sourceUrl || '')).length > 61000) {
+  if (todo.some(p=>!isShareableCloudUrl(p.imageUrl)) || (chapter.sourceUrl && !isShareableCloudUrl(chapter.sourceUrl)))
+    throw Error('ลิงก์นี้อาจมีรหัสเข้าถึงหรือเป็นข้อมูลส่วนตัว กรุณาแปลบนเครื่อง');
+  if (new TextEncoder().encode(JSON.stringify(todo.map(p=>p.imageUrl)) + (chapter.sourceUrl || '')).length > 45000) {
     throw Error('ลิงก์ภาพยาวเกินขนาดงาน GitHub Actions กรุณาแปลบนเครื่อง');
   }
-  const ticket = {id:'j'+crypto.randomUUID(),chapterId:chapter.id,created:Date.now(),
+  const ticket = {id:'j'+crypto.randomUUID(),chapterId:chapter.id,created:Date.now(),privacy:2,resultKey:b64(crypto.getRandomValues(new Uint8Array(32))),
     phase:'new',notify,lang,profile,group,referer:chapter.sourceUrl || '',images:todo.map(p=>p.imageUrl),
     pages:todo.map(p=>({id:p.id,index:p.index,updatedAt:p.updatedAt}))};
   saveTicket(ticket);
@@ -134,6 +157,7 @@ async function mergeResult(ticket,result) {
   const chapter = await getChapter(ticket.chapterId);
   if (!chapter) return;
   const glossary = await getGlossary(chapter.seriesId);
+  const series = await getSeries(chapter.seriesId);
   let style = {};
   try { style = JSON.parse(ticket.profile || '{}'); } catch {}
   function localize(b) {
@@ -142,7 +166,12 @@ async function mergeResult(ticket,result) {
     const term = exactTerm(genreTerms(style.tone,style,b.original,glossary), b.original);
     const thai = exactTerm(glossary,b.original)?.target || sound || term?.target.split('/')[0] ||
       genrePolish(style.tone,style,b.original,b.thai);
-    return {...b,thai: isValidTranslatedBubble({...b,thai}) ? thai : b.thai,role:sound?'sfx':b.role};
+    const candidate = {...b,thai,role:sound?'sfx':b.role};
+    // Never impose a gender on an unattributed line or make an existing
+    // number/negation warning worse during style polishing.
+    candidate.thai = applySpeakerVoice(series,candidate);
+    return isValidTranslatedBubble(candidate) && meaningChecks(b.original,candidate.thai).length <= meaningChecks(b.original,b.thai).length
+      ? candidate : b;
   }
   return new Promise((resolve,reject)=>{
     const tx = db.transaction(['pages','chapters'],'readwrite');
@@ -153,26 +182,16 @@ async function mergeResult(ticket,result) {
       const byId = new Map(all.result.map(p=>[p.id,p]));
       for (const entry of plan) {
         const p = byId.get(entry.page.id);
-        if (!p || p.translated || p.updatedAt !== entry.page.updatedAt) continue;
+        if (!p || !requiresPageTranslation(p) || p.updatedAt !== entry.page.updatedAt) continue;
         const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
-        const partial = raw.length === 1 && raw[0].ok === false && Array.isArray(raw[0].missing) && raw[0].missing.length && Array.isArray(raw[0].bubbles) ? raw[0] : null;
-        if (!entry.bubbles && !partial) continue;
-        const bubbles = (entry.bubbles || partial.bubbles).map(localize);
-        const missing = [...(partial?.missing || [])];
-        const overlaps = (a,b) => a.xmin < b.xmax && a.xmax > b.xmin && a.ymin < b.ymax && a.ymax > b.ymin;
-        for (const prior of p.translationDraft?.missing || []) {
-          if (![...bubbles,...missing].some(b => overlaps(b,prior) && b.original === prior.original)) missing.push(prior);
-        }
-        for (const saved of (p.translationDraft?.ready || []).filter(isValidTranslatedBubble)) {
-          const i = bubbles.findIndex(b=>b.original && b.original === saved.original && b.ymin < saved.ymax && b.ymax > saved.ymin);
-          if (i>=0) bubbles[i]=saved; else bubbles.push(saved);
-        }
-        const draft = missing.length ? {version:'github_cloud',ready:bubbles,missing,watermarks:partial?.watermarks || entry.watermarks || []} : null;
-        Object.assign(p,{translated:!draft,reviewEmpty:false,bubbles,watermarks:entry.watermarks || draft?.watermarks || p.watermarks,translationDraft:draft,ocrVersion:CURRENT_OCR_VERSION,engineUsed:'github_cloud',translatedStyle:ticket.profile || '',updatedAt:Date.now()});
+        if (raw.length !== 1) continue;
+        const merged = mergeCloudPageResult(p,raw[0],localize);
+        if (!merged) continue;
+        Object.assign(p,merged,{translatedStyle:ticket.profile || '',updatedAt:Date.now()});
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);
-      ch.onsuccess = () => { if(ch.result) chs.put({...ch.result,translatedCount:all.result.filter(p=>p.translated).length,updatedAt:Date.now()}); };
+      ch.onsuccess = () => { if(ch.result) chs.put({...ch.result,translatedCount:all.result.filter(p=>!requiresPageTranslation(p)).length,updatedAt:Date.now()}); };
     };
     tx.oncomplete=resolve;
     tx.onabort=()=>reject(tx.error);
@@ -192,19 +211,35 @@ async function pollTickets() {
       await chapterLock(chapterId, async () => {
         const t = pendingJob(chapterId);
         if (!t) return;
-        const expired = Date.now()-t.created > 2*3600000;
-        let result = null;
-        if (t.translationSent || !['new','channel'].includes(t.phase)) result = await readResult('results/'+t.id+'.json',token);
-        // A short chapter can finish before the first poll. The runner still accepts Push setup.
-        if (!expired && (!result || (t.translationSent && t.phase === 'channel'))) {
-          if (['new','channel','sending'].includes(t.phase)) {
-            await advance(t,token,null,message => window.dispatchEvent(new CustomEvent('hanru-job-message',{detail:{message}})));
-            window.dispatchEvent(new CustomEvent('hanru-job-status',{detail:{chapterId}}));
-          }
-          if (!result) return;
+        if (t.privacy !== 2 || !t.resultKey) {
+          localStorage.removeItem(key);
+          window.dispatchEvent(new CustomEvent('hanru-job-message',{detail:{message:'หยุดงานรุ่นเดิมที่ไม่เข้ารหัสแล้ว กรุณาส่งเฉพาะหน้าที่เหลือใหม่ คำแปลที่บันทึกไว้ยังอยู่'}}));
+          window.dispatchEvent(new CustomEvent('hanru-job-ended',{detail:{chapterId,expired:true}}));
+          return;
         }
+        const expired = t.phase==='submitted'
+          ? Date.now()-(t.confirmedAt || t.created)>24*3600000
+          : Date.now()-t.created>20*60000;
+        let result = null;
+        if (!expired && t.phase !== 'submitted') {
+          await advance(t,token,null,message => window.dispatchEvent(new CustomEvent('hanru-job-message',{detail:{message}})));
+          window.dispatchEvent(new CustomEvent('hanru-job-status',{detail:{chapterId}}));
+        }
+        if (t.phase === 'submitted') {
+          const box = await readResult('results/'+t.id+'.json',token);
+          if (box) {
+            try { result = await decryptResult(t,box); }
+            catch {
+              localStorage.removeItem(key);
+              window.dispatchEvent(new CustomEvent('hanru-job-message',{detail:{message:'ตรวจสอบผลเข้ารหัสไม่ผ่าน กรุณาส่งเฉพาะหน้าที่เหลือใหม่ คำแปลเดิมยังอยู่'}}));
+              window.dispatchEvent(new CustomEvent('hanru-job-ended',{detail:{chapterId,expired:true}}));
+              return;
+            }
+          }
+        }
+        if (!result && !expired) return;
         if (result) await mergeResult(t,result);
-        const remaining = (await getPagesByChapter(chapterId)).filter(p=>!p.translated).length;
+        const remaining = (await getPagesByChapter(chapterId)).filter(requiresPageTranslation).length;
         setChapterQueue(chapterId, remaining ? {reason:'retry',until:Date.now()+30000} : null);
         localStorage.removeItem(key);
         window.dispatchEvent(new CustomEvent('hanru-job-ended',{detail:{chapterId,remaining,expired:!result}}));

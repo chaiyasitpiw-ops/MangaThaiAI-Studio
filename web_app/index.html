@@ -252,7 +252,7 @@
           <button class="btn btn-primary btn-sm" id="queueSend">แปลเบื้องหลัง</button>
           <button class="btn btn-secondary btn-sm" id="queuePin">เก็บตอนที่ยังไม่อ่าน</button>
         </div>
-        <p>แปลเฉพาะตอนจากเว็บ ผลแปลเป็นสาธารณะ เปิดแจ้งเตือนในตั้งค่าก่อนส่งเพื่อรับผลรวม</p>
+        <p>แปลเฉพาะตอนจากเว็บ ส่งงานและรับผลเข้ารหัส เปิดแอปไว้จนขึ้นว่าส่งงานแล้ว</p>
         <p id="queueProgress" role="status" hidden></p>
         <p id="queueResult" role="status"></p>
       </details>
@@ -534,7 +534,7 @@
         <p>สำหรับตอนจากลิงก์เว็บเท่านั้น รอข้อความ “ปิดแอปได้” ก่อนออก หากต้องการแจ้งเตือนให้เปิดสิทธิ์ด้านล่าง บน iPhone ให้เปิดจากหน้าจอโฮม</p>
         <label><input type="checkbox" id="autoBackground"> ใช้การแปลเบื้องหลังเมื่อกดแปลทั้งตอนในชั้นนี้</label><br>
         <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
-        <p>ส่งลิงก์ภาพไป GitHub Actions และข้อความไป Google Translate ผลแปลจะอยู่ในสาขา results สาธารณะ ห้ามส่งข้อมูลส่วนตัวหรือลิงก์ลับ</p>
+        <p>ลิงก์และผลแปลในสาขา results เข้ารหัส กุญแจอยู่บนเครื่องเดิม แต่ GitHub Actions และ Google Translate ยังประมวลผลข้อมูล ห้ามส่งข้อมูลส่วนตัวหรือลิงก์ลับ</p>
         <label for="setGhToken" class="field-label">GitHub Token สำหรับ <span id="backgroundRepo"></span> (สิทธิ์ Actions write และ Contents read)</label>
         <input id="setGhToken" autocomplete="off" type="password" class="text-input" placeholder="github_pat_...">
       </div>

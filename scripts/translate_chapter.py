@@ -1,5 +1,6 @@
 """GitHub Actions backend: OCR + Thai translation for a chapter. Outputs only bubble text/coords (no images stored)."""
-import io, json, os, re
+import io, json, os, re, unicodedata, time
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from PIL import Image
@@ -16,10 +17,20 @@ tess = TESS.get(lang, 'eng')
 SL = 'zh-CN' if lang == 'zh' else lang if lang in TESS else 'auto'
 
 def good(t):
-    t = t.strip()
-    if len(t) < 2: return bool(re.fullmatch(r'[가-힣ぁ-ヿ一-龯]', t))
-    letters = sum(ch.isalpha() for ch in t)
-    return letters / max(1, len(t)) > 0.6
+    t = unicodedata.normalize('NFKC', t).strip()
+    letters = ''.join(ch for ch in t if ch.isalpha())
+    if not letters:
+        # Standalone numbers / coded values in a panel are still meaningful.
+        return bool(re.fullmatch(r'[+−-]?\d+(?:[.,:/]\d+)*(?:\s*%)?', t))
+    if len(letters) <= 2:
+        # Keep Russian «Я!», Japanese え？, Chinese 他！, English I/A, etc.;
+        # punctuation must not reduce the confidence of a real short line.
+        if re.search(r'[가-힣ぁ-ヿ一-鿿\u0400-\u04ff]', letters):
+            return all(ch.isalpha() or ch.isspace() or unicodedata.category(ch).startswith('P') for ch in t)
+        if letters.lower() in ('i','a','no','ok','oh','hi','go','ah','uh'):
+            return all(ch.isalpha() or ch.isspace() or unicodedata.category(ch).startswith('P') for ch in t)
+    useful = sum(ch.isalnum() for ch in t)
+    return useful / max(1, len(t)) >= 0.5
 
 def fix(t):
     t = re.sub(r'\s+', ' ', t).strip()
@@ -36,13 +47,24 @@ def is_site_stamp(text):
 
 
 def valid_thai(value):
-    return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯А-я]', value)
+    return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯\u0400-\u04ff]', value)
 
 
+provider_pause = 0
+pause_lock = Lock()
 def translate_text(t):
+    global provider_pause
+    if time.monotonic() < provider_pause:
+        return ''
     try:
         response = requests.get('https://translate.googleapis.com/translate_a/single',
             params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
+        if response.status_code == 429:
+            try: delay = float(response.headers.get('Retry-After','10'))
+            except ValueError: delay = 10
+            with pause_lock:
+                provider_pause = max(provider_pause,time.monotonic()+max(1,min(30,delay)))
+            return ''
         response.raise_for_status()
         value = ''.join(p[0] for p in response.json()[0] if p[0])
         if valid_thai(value):
@@ -52,17 +74,57 @@ def translate_text(t):
     return ''
 
 
+# Scoped to one job; never cache failures or share dialogue between chapters.
+translation_cache = {}
 def translate_regions(regions):
-    # No API key, metered AI worker or paid fallback.
+    texts = list(dict.fromkeys(r['original'] for r in regions))
+    numeric = re.compile(r'[+−-]?\d+(?:[.,:/]\d+)*(?:\s*%)?')
+    missing = [t for t in texts if t not in translation_cache and not numeric.fullmatch(t)]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for region, thai in zip(regions, pool.map(translate_text, [r['original'] for r in regions])):
-            yield dict(region, thai=thai, fallback=True)
+        for text, thai in zip(missing, pool.map(translate_text, missing)):
+            if thai:
+                translation_cache[text] = thai
+    for region in regions:
+        source = region['original']
+        # Preserve pure numbers (including punctuation) even if the free endpoint
+        # has no Thai text to return.
+        identity = source if numeric.fullmatch(source) else ''
+        yield dict(region, thai=translation_cache.get(source, identity), fallback=True)
 
+def overlap(a, b):
+    x = max(0, min(a['x1'], b['x1']) - max(a['x0'], b['x0']))
+    y = max(0, min(a['y1'], b['y1']) - max(a['y0'], b['y0']))
+    aa = max(1, (a['x1']-a['x0'])*(a['y1']-a['y0']))
+    ba = max(1, (b['x1']-b['x0'])*(b['y1']-b['y0']))
+    return x*y/min(aa,ba)
+
+def merge_scans(primary, secondary):
+    out = list(primary)
+    conflict = False
+    for item in secondary:
+        near = [(overlap(item, prior), i) for i, prior in enumerate(out)]
+        score, index = max(near, default=(0,-1))
+        if score < .65:
+            out.append(item)
+            continue
+        prior = out[index]
+        a = re.sub(r'\W+', '', prior['text']).casefold()
+        b = re.sub(r'\W+', '', item['text']).casefold()
+        if a == b:
+            if item.get('confidence',0) > prior.get('confidence',0):
+                out[index] = item
+        elif a and b and (a in b or b in a):
+            # A cropped partial line may be extended by the overlapping scan.
+            if len(b)>len(a): out[index]=item
+        else:
+            conflict = True
+    return out, conflict
 
 def ocr_image(img, sparse=False):
     W, H = img.size
     out, step = [], 1600
     uncertain = False
+    recovery_budget = 12
     y = 0
     while y < H:
         h = min(step, H - y)
@@ -71,12 +133,30 @@ def ocr_image(img, sparse=False):
         groups = {}
         for i, txt in enumerate(d['text']):
             if not txt.strip(): continue
-            if float(d['conf'][i]) < 50:
-                uncertain |= any(ch.isalnum() for ch in txt)
-                continue
+            conf = float(d['conf'][i])
+            if conf < 50:
+                # Short quoted lines can score very poorly in a full-page scan
+                # despite readable glyphs. Try one tight, padded single-line
+                # OCR without guessing the missing characters.
+                x0,y0=d['left'][i],d['top'][i]
+                bw,bh=d['width'][i],d['height'][i]
+                if recovery_budget and good(txt) and len(txt)<=12 and 0<bw<=W*.55 and 0<bh<=W*.22:
+                    recovery_budget-=1
+                    try:
+                        tight=crop.crop((max(0,x0-18),max(0,y0-18),min(W,x0+bw+18),min(h,y0+bh+18)))
+                        r=pytesseract.image_to_data(tight,lang=tess,config='--psm 13',timeout=12,output_type=pytesseract.Output.DICT)
+                        candidates=[(str(t).strip(),float(c)) for t,c in zip(r['text'],r['conf']) if str(t).strip()]
+                        recovered=' '.join(t for t,c in candidates)
+                        if candidates and min(c for t,c in candidates)>=65 and good(recovered):
+                            txt=recovered;conf=min(c for t,c in candidates)
+                    except Exception:
+                        pass
+                if conf < 50:
+                    uncertain |= any(ch.isalnum() for ch in txt)
+                    continue
             k = (d['block_num'][i], d['par_num'][i])
-            g = groups.setdefault(k, {'w': [], 'x0': 10**9, 'y0': 10**9, 'x1': 0, 'y1': 0})
-            g['w'].append(txt)
+            g = groups.setdefault(k, {'w': [], 'c': [], 'x0': 10**9, 'y0': 10**9, 'x1': 0, 'y1': 0})
+            g['w'].append(txt); g['c'].append(conf)
             g['x0'] = min(g['x0'], d['left'][i]); g['y0'] = min(g['y0'], d['top'][i])
             g['x1'] = max(g['x1'], d['left'][i] + d['width'][i]); g['y1'] = max(g['y1'], d['top'][i] + d['height'][i])
         for g in groups.values():
@@ -90,9 +170,12 @@ def ocr_image(img, sparse=False):
                 continue
             pad = 8
             out.append({'text': text, 'x0': max(0, g['x0'] - pad), 'x1': min(W, g['x1'] + pad),
-                        'y0': y + max(0, g['y0'] - pad), 'y1': y + min(h, g['y1'] + pad)})
-        y += step
-    return out, uncertain
+                        'y0': y + max(0, g['y0'] - pad), 'y1': y + min(h, g['y1'] + pad),
+                        'confidence':sum(g['c'])/max(1,len(g['c']))})
+        if y+h >= H: break
+        y += step-128
+    deduped, conflict = merge_scans([],out)
+    return deduped, uncertain or conflict
 
 os.makedirs('results', exist_ok=True)
 output = f'results/{job}.json'
@@ -109,9 +192,10 @@ def translate_page(idx, previous=None):
     watermarks = []
     missing = []
     regions = []
+    coverage_uncertain = False
     try:
         # A partial OCR pass has exact coordinates. Retry only its missing strings.
-        if previous and previous.get('missing'):
+        if previous and previous.get('missing') and not previous.get('coverageUncertain'):
             bubbles = list(previous['bubbles'])
             watermarks = previous['watermarks']
             regions = previous['missing']
@@ -123,12 +207,14 @@ def translate_page(idx, previous=None):
             if min(W, H) >= 64 and all(lo == hi for lo, hi in img.getextrema()):
                 return {'index': idx, 'ok': True, 'verifiedBlank': True, 'bubbles': [], 'missing': [], 'watermarks': []}
             scan, uncertain = ocr_image(img, sparse=previous is not None)
-            # Check the same image in sparse mode before accepting an illustration or a stamp-only page.
-            verified_blank = False
-            if previous is None and min(W, H) >= 64 and not uncertain and all(is_site_stamp(b['text']) for b in scan):
-                second, uncertain = ocr_image(img, sparse=True)
-                verified_blank = not uncertain and all(is_site_stamp(b['text']) for b in second)
-                scan = second or scan
+            # Do not declare non-uniform art to be blank merely because OCR found
+            # no text. Re-scan doubtful pages and keep any newly discovered lines.
+            if uncertain or not any(not is_site_stamp(b['text']) for b in scan):
+                second, second_uncertain = ocr_image(img, sparse=previous is None)
+                scan, disagreement = merge_scans(scan, second)
+                coverage_uncertain = disagreement or (uncertain and (second_uncertain or not second))
+            if not any(not is_site_stamp(b['text']) for b in scan):
+                coverage_uncertain = True
             for i, b in enumerate(scan):
                 box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
                        'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
@@ -138,14 +224,21 @@ def translate_page(idx, previous=None):
                 shape = 'seamless' if (b['x1'] - b['x0']) > W * 0.55 and (b['y1'] - b['y0']) > W * 0.35 else 'rounded'
                 regions.append({'id': f'gh_{idx}_{i}', **box, 'original': b['text'],
                                 'shape': shape, 'bgColor': 'auto', 'textColor': '#111111'})
-            if verified_blank:
-                return {'index': idx, 'ok': True, 'verifiedBlank': True,
-                        'bubbles': [], 'missing': [], 'watermarks': watermarks}
+        if previous and previous.get('coverageUncertain'):
+            # Reuse exact source/position matches from the previous successful pass.
+            prior = previous.get('bubbles', [])
+            for region in regions[:]:
+                old = next((p for p in prior if p.get('original') == region['original']
+                    and min(p['xmax'],region['xmax'])>max(p['xmin'],region['xmin'])
+                    and min(p['ymax'],region['ymax'])>max(p['ymin'],region['ymin'])),None)
+                if old:
+                    bubbles.append(dict(region,thai=old['thai'],fallback=True))
+                    regions.remove(region)
         for region in translate_regions(regions):
             (bubbles if region['thai'] else missing).append(region)
         bubbles.sort(key=lambda b: (b['ymin'], b['xmin']))
-        return {'index': idx, 'ok': bool(bubbles) and not missing,
-                'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks}
+        return {'index': idx, 'ok': bool(bubbles) and not missing and not coverage_uncertain,
+                'bubbles': bubbles, 'missing': missing, 'watermarks': watermarks, 'coverageUncertain':coverage_uncertain}
     except Exception as exc:
         if previous:
             return previous

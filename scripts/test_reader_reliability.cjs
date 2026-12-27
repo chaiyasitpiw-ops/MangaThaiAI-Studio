@@ -1,6 +1,7 @@
 /** Run against a local server serving web_app; requires Playwright and Chromium. */
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
@@ -14,19 +15,29 @@ async function main() {
     await page.route('**/js/app.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
     await page.route(/^https:\/\/fonts\./, route => route.abort());
     const jobInputs = [];
+    const channel = fixtureChannel();
+    const inputsById = new Map();
+    const receipts = new Map();
     const pendingReplies = new Map();
     await page.route('https://api.github.com/**', async route => {
       const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       if (route.request().method() === 'POST') {
-        jobInputs.push(route.request().postDataJSON().inputs);
+        const inputs = route.request().postDataJSON().inputs;
+        if (inputs.job_box) {
+          const payload=channel.open(inputs.job_box);
+          inputsById.set(inputs.job_id,payload); receipts.set(inputs.job_id,JSON.parse(inputs.job_box));
+          jobInputs.push({job_id:inputs.job_id,images:JSON.stringify(payload.images)});
+        } else assert.equal(inputs.images,undefined);
         return route.fulfill({ status: 204, headers });
       }
       if (!route.request().url().includes('/contents/')) return route.fulfill({headers,json:{visibility:'public'}});
+      if (route.request().url().includes('/channels/')) return route.fulfill({headers,json:{key:channel.key}});
+      if (route.request().url().includes('/inputs/')) { const name=new URL(route.request().url()).pathname.match(/inputs\/(.+)\.json$/)[1]; return route.fulfill(receipts.has(name)?{headers,json:receipts.get(name)}:{headers,status:404}); }
       const id = new URL(route.request().url()).pathname.match(/results\/(.+)\.json$/)[1];
       return new Promise(resolve => {
         pendingReplies.set(id, async pages => {
-          try { await route.fulfill({ json: { job: id, pages }, headers }); } catch { /* request aborted on switch */ }
+          try { await route.fulfill({ json: sealResult(inputsById.get(id),{ job: id, pages }), headers }); } catch { /* request aborted on switch */ }
           resolve();
         });
       });
@@ -112,7 +123,7 @@ async function main() {
     const partial = await waitForRequest(1);
     const stamp = { xmin: 650, ymin: 900, xmax: 800, ymax: 940 };
     await pendingReplies.get(partial)([{ index: 0, ok: true, bubbles: [bubble], watermarks: [stamp] }, { index: 1, ok: false }]);
-    await page.waitForFunction(() => document.getElementById('readerSubtitle').textContent.includes('1/3'));
+    await page.waitForFunction(async () => (await window.db.getPage('A0')).translated && !localStorage.getItem('hanru.background.A'));
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPagesByChapter('A')).map(p => p.translated)), [true, false, false]);
     assert.match(await page.locator('#readerSubtitle').textContent(), /1\/3/);
     assert.deepEqual(await page.evaluate(async () => (await window.db.getPage('A0')).watermarks), [stamp]);

@@ -1,0 +1,63 @@
+name: Hanru candidate tests ONLY (no deployment)
+on:
+  push:
+    branches: ['fix/hanru11-reliability-private']
+permissions:
+  contents: read
+jobs:
+  verify:
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        include:
+          - browser: chromium
+            runner: ubuntu-24.04
+          - browser: webkit
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify data merge, speaker rules, and translation logic
+        run: |
+          node scripts/test_hardening.mjs
+          node scripts/test_genre_localization.mjs
+          node scripts/test_translation_speed.mjs
+          node scripts/test_translation_profiles.mjs
+      - uses: actions/checkout@v4
+        with:
+          ref: 98ce08327ae745ccd7cfa7a677a8f293b2e073d1
+          path: previous
+      - name: Install browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/hanru-tests" playwright@1.55.1 http-server@14.1.1
+          "$RUNNER_TEMP/hanru-tests/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
+      - name: Verify upgrade and encrypted job recovery in mobile browser
+        env:
+          TEST_BROWSER: ${{ matrix.browser }}
+          PREVIOUS_WEB_APP: previous/web_app
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/hanru-tests/node_modules"
+          node scripts/test_mobile_upgrade.cjs
+          "$RUNNER_TEMP/hanru-tests/node_modules/.bin/http-server" web_app -a 127.0.0.1 -p 4189 -c-1 &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
+          node scripts/test_private_shelf.cjs
+          node scripts/test_private_recovery.cjs
+          if [ "$TEST_BROWSER" = chromium ]; then
+            node scripts/test_background_reader.cjs
+            node scripts/test_reader_reliability.cjs
+            node scripts/test_universe.cjs
+          fi
+      - name: Verify actual synthetic OCR, encryption, and notification signing
+        if: matrix.browser == 'chromium'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
+          python3 -m pip install --target "$RUNNER_TEMP/hanru-python" pytesseract pillow requests pywebpush==2.0.3
+          export PYTHONPATH="$RUNNER_TEMP/hanru-python"
+          python3 scripts/test_free_chapter.py
+          python3 scripts/test_short_ocr.py
+          python3 scripts/test_private_cloud.py
+          python3 scripts/test_hanru_push.py

@@ -252,7 +252,7 @@ async function run(download) {
     out.textContent='เพิ่ม GitHub Token ในตั้งค่า → แปลต่อเมื่อปิดแอป'; return;
   }
   if (!confirm(download ? `เก็บภาพ ${queue.length} ตอนที่ยังไม่อ่านบนเครื่อง? ใช้เน็ตและพื้นที่สูงสุด 192 MB ต่อตอน` :
-    `ส่ง ${queue.length} ตอนในรายการให้ GitHub Actions และ Google Translate? ลิงก์และผลแปลจะอยู่ในโปรเจกต์สาธารณะ ห้ามส่งเนื้อหาส่วนตัว`)) return;
+    `ส่ง ${queue.length} ตอนในรายการให้ GitHub Actions และ Google Translate? ลิงก์และผลแปลเข้ารหัสที่โปรเจกต์สาธารณะ ห้ามส่งเนื้อหาส่วนตัว`)) return;
   busy=true;
   el('queueSend').disabled=el('queuePin').disabled=true;
   el('queueBooks').inert=el('queueLimit').disabled=true;
