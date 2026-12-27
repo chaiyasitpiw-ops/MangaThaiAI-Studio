@@ -55,8 +55,10 @@ import {
   isValidTranslatedBubble,
   isCorruptedLegacyFallbackBubble,
   summarizeChapterPages,
-  formatMissingPagesTh
-, requiresPageTranslation } from './translation-reliability.js';
+  formatMissingPagesTh,
+  requiresPageTranslation,
+  nextReadingTarget
+} from './translation-reliability.js';
 import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
 import { fetchReaderImage, fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
@@ -139,6 +141,7 @@ export function createReaderEditor({
     realtimeScanActive: false,
     realtimeBusy: false,
     realtimeRetryCounts: new Map(),
+    realtimeBlockedUntil: 0,
     realtimeWatchdogId: null,
     pageErrors: new Map(),
 
@@ -313,12 +316,12 @@ export function createReaderEditor({
     adaptiveChanged(enabled){
       if(state.queueRunning || cloudBusy() || pendingJob(state.chapter.id) || queueTicket) return;
       state.realtimeScanActive=enabled || !!getSettings().autoTranslateAhead;
-      if(state.realtimeScanActive){startRealtimeScanWatchdog();enqueueRealtimeWindow(state.currentPageIndex);}
+      if(state.realtimeScanActive){state.cancelQueue=false;startRealtimeScanWatchdog();enqueueRealtimeWindow(state.currentPageIndex);}
       else stopRealtimeScanWatchdog();
       syncRealtimeButton();
     }
   });
-  const aheadCount = () => comfort.prefs.adaptive ? comfort.flow.ahead() : economy() ? 1 : smallDevice() ? 3 : 5;
+  const aheadCount = () => comfort.prefs.adaptive ? comfort.flow.ahead() : economy() ? 1 : smallDevice() ? 5 : 8;
   let remainingChapters = [];
   let priorContext = [];
 
@@ -416,7 +419,8 @@ export function createReaderEditor({
   }
 
   async function enqueueRealtimeWindow(centerIdx) {
-    if (!state.realtimeScanActive || state.realtimeBusy || state.queueRunning || cloudBusy() || state.restarting) {
+    if (!state.realtimeScanActive || state.realtimeBusy || state.queueRunning || cloudBusy() || state.restarting
+        || !navigator.onLine || Date.now()<state.realtimeBlockedUntil) {
       return;
     }
     const generation = state.readerGeneration;
@@ -425,28 +429,39 @@ export function createReaderEditor({
     syncRealtimeButton();
     updateSubtitle();
     try {
-      while (!document.hidden && state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !cloudBusy() && !state.restarting) {
+      while (!document.hidden && navigator.onLine && state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !cloudBusy() && !state.restarting) {
         const cur = Math.max(0, Math.min(state.pages.length - 1, getVisiblePageIndex()));
         state.currentPageIndex = cur;
         const canTry = (i) => {
           const p = state.pages[i];
           return Boolean(needsTranslation(p) && !state.translatingSet.has(p.id) && (state.realtimeRetryCounts.get(p.id) || 0) < 2);
         };
-        const priorityIndices = Array.from({length:aheadCount()+1}, (_,i)=>cur+i);
-        const nextIdx = priorityIndices.find(canTry);
+        const indices=Array.from({length:state.pages.length},(_,i)=>i);
+        const nextIdx = nextReadingTarget(indices,cur,aheadCount(),canTry);
         if (nextIdx === undefined) break;
         const targetPage = state.pages[nextIdx];
-        prefetchNextPages(nextIdx, 1);
+        const aheadIdx = nextReadingTarget(indices,cur,aheadCount(),i=>i!==nextIdx && canTry(i));
+        prefetchNextPages(nextIdx,2);
         try {
-          await translateSinglePage(nextIdx, false, state.realtimeRetryCounts.has(targetPage.id));
-          translatedAny = true;
-          state.realtimeRetryCounts.delete(targetPage.id);
+          const done = await translateSinglePage(nextIdx,false,state.realtimeRetryCounts.has(targetPage.id),aheadIdx ?? -1);
+          if (done) {
+            translatedAny=true;
+            state.realtimeRetryCounts.delete(targetPage.id);
+          } else if (generation === state.readerGeneration && needsTranslation(targetPage)) {
+            state.realtimeRetryCounts.set(targetPage.id,(state.realtimeRetryCounts.get(targetPage.id)||0)+1);
+          }
         } catch (err) {
           if (/API_KEY_INVALID/i.test(String(err?.message || ''))) {
             state.realtimeScanActive = false;
             syncRealtimeButton();
             stopRealtimeScanWatchdog();
             showToast(String(err.message), 4000);
+            break;
+          }
+          if (!navigator.onLine || err?.code==='NETWORK_UNAVAILABLE') break;
+          if (err?.status===429) {
+            state.realtimeBlockedUntil = Date.now()+1000*(err.retryAfter || 60);
+            showToast('ระบบแปลกำลังจำกัดคำขอ จะเริ่มต่อเมื่อครบเวลารอ',4000);
             break;
           }
           const tries = (state.realtimeRetryCounts.get(targetPage.id) || 0) + 1;
@@ -922,6 +937,8 @@ export function createReaderEditor({
     if (!state.pages.length) return;
     const target = Math.max(0, Math.min(state.pages.length - 1, Number(idx) || 0));
     state.currentPageIndex = target;
+    prefetchNextPages(Math.max(-1,target-1),2);
+    if(state.realtimeScanActive)enqueueRealtimeWindow(target);
     if ((modeSelect.value || 'webtoon') !== 'webtoon') {
       renderReaderView();
       saveReadingProgress().catch(() => {});
@@ -1226,6 +1243,7 @@ export function createReaderEditor({
     state.restarting = false;
     state.realtimeBusy = false;
     state.realtimeRetryCounts = new Map();
+    state.realtimeBlockedUntil=0;
     state.pageErrors = new Map();
     stopEtaTicker();
     const pages = await getPagesByChapter(chapter.id);
@@ -2401,25 +2419,41 @@ export function createReaderEditor({
         pendingWrite = pendingWrite.then(async () => {
           if (!accepting || !isCurrent() || page.translated) return;
           const partial = { ...page, translated: false, reviewEmpty: false, bubbles: draft.ready, translationDraft: draft, watermarks: draft.watermarks };
-          await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
-          if (isCurrent()) Object.assign(page, partial);
+          const stored=await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
+          if (isCurrent()) {
+            Object.assign(page,partial,{updatedAt:stored.updatedAt});
+            const canvas=document.getElementById(`readerCanvas_${idx}`);
+            if (draft.ready?.length && canvas && (modeSelect.value!=='webtoon' || isCardNearViewport(canvas.closest('.reader-page-card'),200))) {
+              // Render the validated lines immediately. The unreadable regions
+              // stay in the draft and the page is NOT counted as complete.
+              paintPageCanvas(canvas,page).catch(()=>{});
+            }
+          }
         });
         return pendingWrite;
       };
       const prevContext = [...priorContext, ...dialogueContext(state.pages.slice(Math.max(0,idx-3),idx))].slice(-8);
       const queueGeneration = state.queueGeneration;
       const nextImage = async () => {
-        const next = state.pages[nextIdx];
-        const active = () => isCurrent() && state.queueGeneration === queueGeneration && state.queueRunning && !state.cancelQueue;
-        if (!active() || !needsTranslation(next) || next.translationDraft || next.reviewEmpty) return null;
-        const img = await ensurePageImage(next);
-        return active() ? img : null;
+        const live = () => isCurrent() && state.queueGeneration===queueGeneration && !state.cancelQueue
+          && (state.queueRunning || state.realtimeBusy && state.realtimeScanActive);
+        if (!live() || economy() || !allowPrefetch()) return null;
+        const eligible = i => i!==idx && needsTranslation(state.pages[i])
+          && !state.pages[i].translationDraft && !state.pages[i].reviewEmpty && !state.translatingSet.has(state.pages[i].id);
+        // Choose at the instant translation begins, not at enqueue time. A
+        // reader who jumps ahead gets the new visible page pre-scanned first.
+        const near=nextReadingTarget(state.pages.map((_,i)=>i),getVisiblePageIndex(),aheadCount(),eligible);
+        const chosen=near ?? (eligible(nextIdx)?nextIdx:undefined);
+        if (chosen===undefined) return null;
+        const img=await ensurePageImage(state.pages[chosen]);
+        return live() && eligible(chosen)?img:null;
       };
       const detailedScan = Boolean(rescuingLegacyZero || page.engineUsed === 'verified_blank' || page.reviewEmpty || state.pageErrors.has(page.id)
         || page.translationDraft || queueTicket?.retryIds?.includes(page.id));
       if (detailedScan && !page.translationDraft) onProgress('กำลังสแกนข้อความแบบละเอียด...');
       const common = {
-        decodedImage, nextImage: nextIdx >= 0 ? nextImage : null,
+        decodedImage, nextImage: nextIdx >= 0 || state.realtimeScanActive || state.queueRunning ? nextImage : null,
+        liveRead: (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount(),
         sourceLang: series?.sourceLang || settings.sourceLang,
         sourceUrl: chapter?.sourceUrl || '',
         titleHint: [series.title, chapter.title].join(' '),
@@ -2702,16 +2736,21 @@ export function createReaderEditor({
     const initialMissing = new Map(pass.map(i => [i, state.pages[i].translationDraft?.missing?.length]));
     for (let attempt = 0; attempt < 3 && pass.length; attempt++) {
       const retry = [];
-      for (const [pos, idx] of pass.entries()) {
+      const remaining = [...pass];
+      while (remaining.length) {
         if (!active() || state.cancelQueue) break;
-        if (!needsTranslation(state.pages[idx])) continue;
+        const visible = getVisiblePageIndex();
+        const choose = i => needsTranslation(state.pages[i]);
+        const idx=nextReadingTarget(remaining,visible,aheadCount(),choose,true);
+        if (idx===undefined) break;
+        remaining.splice(remaining.indexOf(idx),1);
         if (!navigator.onLine) {
           rememberQueue('offline', 0, retryRound, retryIds);
           state.cancelQueue = true;
           break;
         }
-        const next = pass[pos + 1];
-        if (next !== undefined) prefetchNextPages(next - 1, 1);
+        const next=nextReadingTarget(remaining,visible,aheadCount(),choose,true);
+        if (next!==undefined) prefetchNextPages(next-1,2);
         try {
           const done = await translateSinglePage(idx, false, fallback.has(idx) || attempt === 2, next);
           if (!done && active() && needsTranslation(state.pages[idx])) retry.push(idx);
@@ -3250,6 +3289,8 @@ export function createReaderEditor({
     syncRealtimeButton();
     if (state.realtimeScanActive) {
       state.realtimeRetryCounts.clear();
+      state.realtimeBlockedUntil=0;
+      state.cancelQueue=false;
       state.currentPageIndex = getVisiblePageIndex();
       showToast('เปิดโหมดแปลตามการเลื่อนแล้ว (แปล + รีเช็คหน้าค้างอัตโนมัติ)');
       startRealtimeScanWatchdog();

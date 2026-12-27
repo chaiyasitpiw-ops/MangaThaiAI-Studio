@@ -445,3 +445,43 @@ export function formatMissingPagesTh(missingPageNumbers, maxShow = 3) {
   return `เหลือ ${nums.length} หน้า (หน้า ${nums.slice(0, maxShow).join(', ')}...)`;
 }
 
+
+
+/** Prefer the visible page and nearby forward pages; use chronological fallback
+ * only for a full-chapter queue. Never enqueue the same in-flight page twice. */
+export function nextReadingTarget(indices, focus, ahead, eligible, fallback = false) {
+  const available = new Set(indices.filter(eligible));
+  const center = Math.max(0, Number.isFinite(focus) ? Math.trunc(focus) : 0);
+  for (let i=center; i<=center+Math.max(0,ahead); i++) if (available.has(i)) return i;
+  if (fallback) return indices.find(i=>available.has(i));
+  return undefined;
+}
+
+export function createLiveRoutePolicy({ deadline = 12000, cooldown = 60000, now = Date.now } = {}) {
+  const until = new Map();
+  return {
+    timeout: live => live ? deadline : 35000,
+    available: (base, live) => !live || (until.get(base)||0) <= now(),
+    failed(base,error,live) {
+      if (live && (error?.code==='TIMEOUT' || error?.code==='NETWORK_UNAVAILABLE' || error?.status>=500 || error?.status===403 || error?.status===404))
+        until.set(base,now()+cooldown);
+    },
+    succeeded(base) { until.delete(base); }
+  };
+}
+
+
+// Natural-language separators such as [[[B]]] can be translated to [[[ข]]]
+// by Google. Use a numeric marker not present in the input and validate
+// every separated line. Any altered marker/count falls back safely.
+export function stableBatchMarker(texts) {
+  let token=987654321;
+  while(texts.some(t=>String(t).includes(String(token))))token++;
+  return '[[['+token+']]]';
+}
+export function parseStableBatch(value,marker,sources) {
+  if(typeof value!=='string')return null;
+  const parts=value.split(marker).map(s=>s.trim());
+  return parts.length===sources.length && parts.every((thai,i)=>
+    isValidTranslatedBubble({original:sources[i],thai})) ? parts : null;
+}

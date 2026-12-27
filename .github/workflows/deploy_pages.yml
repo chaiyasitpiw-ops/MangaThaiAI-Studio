@@ -17,6 +17,9 @@ on:
       - "scripts/private_job_test_helpers.cjs"
       - "scripts/test_private_cloud.py"
       - "scripts/test_hardening.mjs"
+      - "scripts/test_live_speed.mjs"
+      - "scripts/test_live_reading.cjs"
+      - "scripts/test_live_pipeline.cjs"
       - "scripts/test_private_recovery.cjs"
       - "scripts/test_short_ocr.py"
       - "scripts/test_free_chapter.py"
@@ -69,6 +72,7 @@ jobs:
           node scripts/test_translation_speed.mjs
           node scripts/test_translation_profiles.mjs
           node scripts/test_hardening.mjs
+          node scripts/test_live_speed.mjs
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7
@@ -108,6 +112,8 @@ jobs:
           node scripts/test_private_recovery.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
+            node scripts/test_live_reading.cjs
+            node scripts/test_live_pipeline.cjs
             node scripts/test_comfort.cjs
             node scripts/test_studio.cjs
             node scripts/test_library_care.cjs
