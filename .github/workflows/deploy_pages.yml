@@ -14,6 +14,12 @@ on:
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
+      - "scripts/private_job_test_helpers.cjs"
+      - "scripts/test_private_cloud.py"
+      - "scripts/test_hanru_push.py"
+      - "scripts/hanru_job.py"
+      - ".github/workflows/translate_chapter.yml"
+      - ".github/workflows/hanru_notify.yml"
       - "scripts/test_private_shelf.cjs"
       - "scripts/test_library_care.cjs"
       - "scripts/test_library_care_ui.cjs"
@@ -102,6 +108,7 @@ jobs:
             node scripts/test_reading_fun.cjs
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
+            PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_private_cloud.py
           fi
   deploy:
     needs: verify

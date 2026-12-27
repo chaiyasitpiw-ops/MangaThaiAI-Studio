@@ -2,6 +2,7 @@ name: Hanru completion notification
 on:
   workflow_dispatch:
     inputs:
+      job_box: {description: 'Encrypted translation inputs', required: false, default: ''}
       push_box: {description: 'Encrypted subscription', required: false, default: ''}
       job_id: {description: 'Hanru job', required: true}
 permissions:
@@ -14,10 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install pywebpush==2.0.3
-        if: inputs.push_box == ''
+        if: inputs.push_box == '' && inputs.job_box == ''
       - name: Prepare secure channel and deliver notification
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
+          JOB_BOX: ${{ inputs.job_box }}
           PUSH_BOX: ${{ inputs.push_box }}
         run: python scripts/hanru_job.py notify

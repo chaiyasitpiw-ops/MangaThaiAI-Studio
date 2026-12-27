@@ -87,8 +87,15 @@ def test_delivery():
             Path('results').mkdir()
             Path('results/test.json').write_text(json.dumps({'job':'test','total':3,'pages':[
                 {'ok':True,'verifiedBlank':True}, {'ok':False}, {'ok':True,'bubbles':[{'thai':'คำแปล'}]}]}))
+            key = os.urandom(32)
+            Path('test.private.json').write_text(json.dumps({'resultKey':encoded(key),'total':3}))
             sys.argv[1] = 'publish'
             hanru_job.main()
+            box = files['results/test.json']
+            assert box['v'] == 2 and 'pages' not in box
+            assert 'คำแปล' not in json.dumps(box,ensure_ascii=False)
+            private = json.loads(AESGCM(key).decrypt(base64.b64decode(box['iv']),base64.b64decode(box['data']),b'test'))
+            assert private['pages'][2]['bubbles'][0]['thai'] == 'คำแปล'
             assert not Path('test.pem').exists()
     assert messages == [endpoint,endpoint]
     with patch.object(hanru_job,'wait_for_file',return_value={'content':encoded(b'{"done":2,"total":4}')}):

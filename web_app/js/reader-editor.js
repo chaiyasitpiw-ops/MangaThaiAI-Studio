@@ -3306,7 +3306,7 @@ export function createReaderEditor({
       document.getElementById('setGhToken')?.focus();
       return showToast('ใส่ GitHub Token ที่มีสิทธิ์ Actions ก่อนส่งงาน');
     }
-    if (!confirm('ส่งลิงก์ภาพและลิงก์ตอนให้ GitHub Actions แปลฟรีผ่าน Google Translate หรือไม่? ผลแปลจะเผยแพร่สาธารณะ ห้ามส่งลิงก์ส่วนตัว')) return;
+    if (!confirm('ส่งลิงก์ภาพและลิงก์ตอนให้ GitHub Actions แปลฟรีผ่าน Google Translate หรือไม่? ผลแปลเข้ารหัสและเปิดได้จากอุปกรณ์เดิม ห้ามส่งลิงก์ส่วนตัว')) return;
     const resumeLocal = state.queueRunning || state.realtimeScanActive || ['retry','running','offline'].includes(queueTicket?.reason);
     submitting = true; bgButton.disabled = true;
     state.queueGeneration++;

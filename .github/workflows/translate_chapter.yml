@@ -3,22 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       job_id: { description: 'job id', required: true }
-      push_box: { description: 'Encrypted notification envelope', required: false, default: '' }
+      privacy: { description: 'Encrypted protocol version', required: true }
       group: {description: 'Previous jobs for a combined completion alert', required: false, default: '[]'}
       notify: {description: 'Prepare Web Push', required: false, default: 'false'}
-      images: { description: 'JSON array of image URLs', required: true }
-      referer: { description: 'referer', required: false, default: '' }
-      profile: { description: 'Thai style options (JSON)', required: false, default: '{}' }
-      lang: { description: 'source language', required: false, default: 'en' }
 permissions:
   contents: write
 concurrency:
   group: translate-${{ github.event.inputs.job_id }}
 jobs:
   translate:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.privacy == '2'
     runs-on: ubuntu-latest
-    timeout-minutes: 105
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - name: Check for a previously published result
@@ -47,9 +43,8 @@ jobs:
               if (err.status !== 404) throw err;
               return false;
             }
-      - name: Prepare encrypted Web Push channel
-        if: steps.previous.outputs.result == 'false' && inputs.notify == 'true'
-        continue-on-error: true
+      - name: Prepare encrypted job channel
+        if: steps.previous.outputs.result == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
@@ -65,18 +60,14 @@ jobs:
       - name: Translate
         if: steps.previous.outputs.result == 'false'
         env:
-          JOB_ID: ${{ github.event.inputs.job_id }}
-          IMAGES: ${{ github.event.inputs.images }}
-          REFERER: ${{ github.event.inputs.referer }}
-          LANG_KEY: ${{ github.event.inputs.lang }}
-        run: timeout 80m python scripts/translate_chapter.py
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: python scripts/hanru_job.py translate
       - name: Publish translation result
         if: ${{ !cancelled() && steps.previous.outputs.result == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
-          PUSH_BOX: ${{ inputs.push_box }}
           JOB_GROUP: ${{ inputs.group }}
           NOTIFY: ${{ inputs.notify }}
-          IMAGES: ${{ inputs.images }}
         run: python scripts/hanru_job.py publish

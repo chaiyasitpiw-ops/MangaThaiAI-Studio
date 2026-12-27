@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -77,14 +78,50 @@ def unpack(row):
     return json.loads(b64(row['content'].replace('\n', '')))
 
 
+def open_box(private, box):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = private.decrypt(b64(box['key']), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    return json.loads(AESGCM(key).decrypt(b64(box['iv']), b64(box['data']), None))
+
+
+def encrypt_result(job, result, key):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if len(key) != 32 or result.get('job') != job:
+        raise ValueError('Invalid result key or job')
+    iv = os.urandom(12)
+    data = AESGCM(key).encrypt(iv, json.dumps(result, ensure_ascii=False).encode(), job.encode())
+    return {'v': 2, 'job': job, 'iv': base64.b64encode(iv).decode(), 'data': base64.b64encode(data).decode()}
+
+
+def read_job(job, keyfile):
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    row = wait_for_file('inputs/' + job + '.json', 600)
+    if not row or not keyfile.exists():
+        raise ValueError('Encrypted job not received')
+    payload = open_box(load_pem_private_key(keyfile.read_bytes(), None), unpack(row))
+    if payload.get('job') != job or len(b64(payload['resultKey'])) != 32:
+        raise ValueError('Invalid job envelope')
+    images = payload['images']
+    if not isinstance(images, list) or not images or any(not isinstance(u, str) or urlparse(u).scheme not in ('http','https') or not urlparse(u).hostname for u in images):
+        raise ValueError('Invalid image sources')
+    return payload
+
+
+def checked_envelope(value):
+    obj = json.loads(value)
+    if set(obj) != {'key', 'iv', 'data'} or len(b64(obj['key'])) != 256 or len(b64(obj['iv'])) != 12 or len(b64(obj['data'])) < 16:
+        raise ValueError('Invalid encrypted envelope')
+    return obj
+
+
 def deliver(job, private, info):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec, padding
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from pywebpush import webpush
-    box = info['box']
-    key = private.decrypt(b64(box['key']), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-    secret = json.loads(AESGCM(key).decrypt(b64(box['iv']), b64(box['data']), None))
+    secret = open_box(private, info['box'])
     sub = secret['subscription']
     endpoint = urlparse(sub['endpoint'])
     host = endpoint.hostname or ''
@@ -129,8 +166,14 @@ def main():
         keyfile.write_bytes(private.private_bytes(serialization.Encoding.PEM,
                             serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         return
+    if sys.argv[1] == 'notify' and os.getenv('JOB_BOX'):
+        job_box = checked_envelope(os.environ['JOB_BOX'])
+        if os.getenv('PUSH_BOX'):
+            publish('subscriptions/' + job + '.json', checked_envelope(os.environ['PUSH_BOX']))
+        publish('inputs/' + job + '.json', job_box)
+        return
     if sys.argv[1] == 'notify' and os.getenv('PUSH_BOX'):
-        publish('subscriptions/' + job + '.json', json.loads(os.environ['PUSH_BOX']))
+        publish('subscriptions/' + job + '.json', checked_envelope(os.environ['PUSH_BOX']))
         return
     if sys.argv[1] == 'notify':
         try:
@@ -138,14 +181,29 @@ def main():
         except Exception:
             raise SystemExit('Notification delivery failed') from None
         return
+    jobfile = Path(os.getenv('RUNNER_TEMP', '.'), job + '.private.json')
+    if sys.argv[1] == 'translate':
+        try:
+            payload = read_job(job, keyfile)
+            jobfile.write_text(json.dumps({'resultKey':payload['resultKey'],'total':len(payload['images'])}))
+            env = dict(os.environ, IMAGES=json.dumps(payload['images']), REFERER=payload.get('referer',''), LANG_KEY=payload.get('lang','en'))
+            subprocess.run([sys.executable, 'scripts/translate_chapter.py'], env=env, check=True, timeout=80*60)
+        except Exception:
+            raise SystemExit('Encrypted translation could not complete') from None
+        return
+    if sys.argv[1] != 'publish' or not jobfile.exists():
+        raise SystemExit('No private result key; refusing to publish')
+    meta = json.loads(jobfile.read_text())
     file = Path('results', job + '.json')
-    result = json.loads(file.read_text()) if file.exists() else {'job': job, 'pages': [], 'total': len(json.loads(os.environ['IMAGES']))}
+    result = json.loads(file.read_text()) if file.exists() else {'job': job, 'pages': [], 'total': meta['total']}
     pages = result['pages']
     counts = {'done': sum(bool(p.get('ok') and (p.get('bubbles') or p.get('verifiedBlank'))) for p in pages),
               'total': result.get('total', len(pages))}
     if os.getenv('PUSH_BOX'):
         publish('delivery/' + job + '.json', {'box': json.loads(os.environ['PUSH_BOX']), **counts})
-    publish('results/' + job + '.json', result)
+    publish('results/' + job + '.json', encrypt_result(job, result, b64(meta['resultKey'])))
+    jobfile.unlink(missing_ok=True)
+    file.unlink(missing_ok=True)
     publish('totals/' + job + '.json', counts)
     if os.getenv('NOTIFY') == 'true' and keyfile.exists():
         # Keep the private key only on this runner. Even a failed Push leaves a readable result.
@@ -163,4 +221,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        raise SystemExit('Hanru private job failed') from None

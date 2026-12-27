@@ -1,6 +1,6 @@
 /** Mobile reader, portable library, and cloud job recovery on a fresh client. */
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
+const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
 const { chromium } = require('playwright');
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined, args:['--no-sandbox']});
@@ -8,24 +8,24 @@ const { chromium } = require('playwright');
   const origin = process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
   const errors = [];
   ctx.on('page', p=>p.on('pageerror',e=>errors.push(e.message)));
-  let visibility = 'private', job, envelope, channelJob, channelAvailable = false, resultAvailable = false;
+  let visibility = 'private', job, envelope, payload, channelJob, channelAvailable = false, resultAvailable = false;
   const dispatches = [];
-  const rsa = crypto.generateKeyPairSync('rsa', {modulusLength:2048});
-  const channelKey = rsa.publicKey.export({format:'der',type:'spki'}).toString('base64');
+  const channel = fixtureChannel();
+  const channelKey = channel.key;
   await ctx.route('https://api.github.com/**', route=>{
     if (route.request().method()==='OPTIONS') return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}});
     const headers = {'Access-Control-Allow-Origin':'*'};
     if (route.request().method()==='POST') {
       const inputs = route.request().postDataJSON().inputs;
       dispatches.push(inputs.job_id);
-      if (route.request().url().includes('hanru_notify.yml')) {channelJob = inputs.job_id; envelope=inputs.push_box;}
+      if (route.request().url().includes('hanru_notify.yml')) {channelJob = inputs.job_id; envelope=inputs.push_box; payload=channel.open(inputs.job_box); assert.ok(!JSON.stringify(inputs).includes('example.test'));}
       else job = inputs;
       return route.fulfill({status:204,headers});
     }
     if (!route.request().url().includes('/contents/')) return route.fulfill({headers,json:{visibility}});
     if (route.request().url().includes('/channels/')) return route.fulfill(channelAvailable ? {headers,json:{key:channelKey}} : {headers,status:404});
     if (!resultAvailable || !job) return route.fulfill({headers,status:404});
-    return route.fulfill({headers,json:{job:job.job_id,pages:[{index:0,ok:true,bubbles:[{id:'new',xmin:5,ymin:5,xmax:300,ymax:300,thai:'คำแปลใหม่'}]}]}});
+    return route.fulfill({headers,json:sealResult(payload,{job:job.job_id,pages:[{index:0,ok:true,bubbles:[{id:'new',xmin:5,ymin:5,xmax:300,ymax:300,thai:'คำแปลใหม่'}]}]})});
   });
   try {
     let page = await ctx.newPage();
@@ -85,7 +85,7 @@ const { chromium } = require('playwright');
     assert.equal(dispatches.length,1);
     assert.equal(job.notify,'true');
     assert.equal(channelJob,undefined);
-    assert.equal(job.push_box,undefined);
+    assert.equal(job.push_box,undefined); assert.equal(job.images,undefined); assert.equal(job.privacy,'2');
     await page.close();
     channelAvailable=true;
     page=await ctx.newPage(); await page.goto(origin);
@@ -95,14 +95,9 @@ const { chromium } = require('playwright');
     await page.locator('#btnHeroResume').click();
     await page.waitForFunction(()=>document.getElementById('btnBackgroundJob').textContent.includes('พร้อมแจ้งเตือน'));
     assert.deepEqual(dispatches,[channelJob,channelJob]);
-    assert.equal(JSON.parse(job.images).length,1);
+    assert.equal(payload.images.length,1); assert.equal(payload.referer,'https://example.test/test-long');
     assert.equal(channelJob,job.job_id);
-    const boxData=JSON.parse(envelope);
-    const aes=crypto.privateDecrypt({key:rsa.privateKey,oaepHash:'sha256'},Buffer.from(boxData.key,'base64'));
-    const cipher=crypto.createDecipheriv('aes-256-gcm',aes,Buffer.from(boxData.iv,'base64'));
-    const data=Buffer.from(boxData.data,'base64');
-    cipher.setAuthTag(data.subarray(-16));
-    const device=JSON.parse(Buffer.concat([cipher.update(data.subarray(0,-16)),cipher.final()]));
+    const device=channel.open(envelope);
     assert.equal(device.chapterId,'long');
     assert.equal(device.subscription.keys.auth,'test');
     assert.equal(Buffer.from(device.d,'base64url').length,32);
