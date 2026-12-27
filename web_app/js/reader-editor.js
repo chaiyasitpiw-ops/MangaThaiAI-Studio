@@ -59,7 +59,8 @@ import {
   requiresPageTranslation,
   nextReadingTarget
 } from './translation-reliability.js';
-import { translatePageOffline, inferLangFromUrl } from './translator-offline.js';
+import * as offlineTranslator from './translator-offline.js';
+const { translatePageOffline, inferLangFromUrl, warmReaderOcr } = offlineTranslator;
 import { fetchReaderImage, fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
 import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
@@ -2406,11 +2407,20 @@ export function createReaderEditor({
       heartbeat();
       const reuse = restyle && page.bubbles?.length && !page.translationDraft &&
         page.bubbles.every(b=>b.original?.trim() || b.manual);
-      const decodedImage = reuse ? null : await Promise.race([ensurePageImage(page), stalled]);
+      const liveRead = (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount();
+      // Warm the same OCR worker while the page image and local context load.
+      // Do not wake it for already translated, partial, or economy-mode pages.
+      if (liveRead && !reuse && !force && !allowFallbackOcr && !page.translationDraft
+        && !economy() && navigator.onLine && (settings.ocrEngine || 'paddle') === 'paddle') {
+        warmReaderOcr?.({sourceLang:series.sourceLang || settings.sourceLang, sourceUrl:chapter.sourceUrl || '',
+          titleHint:[series.title,chapter.title].join(' '),workerUrl:settings.workerUrl,
+          signal:attemptController.signal,onProgress});
+      }
+      const [decodedImage, glossary, voices] = await Promise.race([
+        Promise.all([reuse ? null : ensurePageImage(page), getGlossary(series.id), getVoicePairs(series.id)]), stalled
+      ]);
       if (!isCurrent()) return false;
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
-      const [glossary, voices] = await Promise.all([getGlossary(series.id), getVoicePairs(series.id)]);
-      if (!isCurrent()) return false;
 
       let pendingWrite = Promise.resolve();
       const onCheckpoint = draft => {
@@ -2453,7 +2463,7 @@ export function createReaderEditor({
       if (detailedScan && !page.translationDraft) onProgress('กำลังสแกนข้อความแบบละเอียด...');
       const common = {
         decodedImage, nextImage: nextIdx >= 0 || state.realtimeScanActive || state.queueRunning ? nextImage : null,
-        liveRead: (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount(),
+        liveRead,
         sourceLang: series?.sourceLang || settings.sourceLang,
         sourceUrl: chapter?.sourceUrl || '',
         titleHint: [series.title, chapter.title].join(' '),
