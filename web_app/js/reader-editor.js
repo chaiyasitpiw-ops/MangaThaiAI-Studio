@@ -106,6 +106,7 @@ export function createReaderEditor({
   onOpenLibrary,
   onOpenBrowserUrl,
   onOpenTabsSwitcher,
+  onClearBrowsingHistory,
   onStepBrowserNextImage,
   onOverlayVisibilityChanged
 }) {
@@ -885,10 +886,7 @@ export function createReaderEditor({
         : 'ปิดอยู่ — แสดงแถบคั่นหน้าทุกหน้า';
     }
     if (modalHistoryMeta) {
-      const cnt = Array.isArray(s.searchHistory) ? s.searchHistory.length : 0;
-      modalHistoryMeta.textContent = cnt
-        ? `มีประวัติ URL ที่เปิดไว้ ${cnt} รายการ`
-        : 'ลบ URL ที่ค้นหาไว้ก่อนหน้านี้ทั้งหมด';
+      modalHistoryMeta.textContent = 'ลบประวัติ URL และคำค้นหา โดยเก็บแท็บปัจจุบันและคลังไว้';
     }
     try {
       const gl = await getGlossary(state.series?.id);
@@ -3899,9 +3897,14 @@ export function createReaderEditor({
   });
 
   btnModalClearHistory?.addEventListener('click', () => {
-    saveSettings({ searchHistory: [] });
-    if (modalHistoryMeta) modalHistoryMeta.textContent = 'ล้างประวัติการค้นหาแล้ว';
-    showToast('ล้างประวัติการค้นหาทั้งหมดแล้ว');
+    if (onClearBrowsingHistory) {
+      if (!onClearBrowsingHistory()) return;
+    } else {
+      if (!confirm('ล้างประวัติ URL ที่ค้นหาไว้ โดยไม่ลบคลังหรือไม่?')) return;
+      saveSettings({searchHistory:[]});
+      showToast('ล้างประวัติ URL แล้ว');
+    }
+    if (modalHistoryMeta) modalHistoryMeta.textContent = 'ล้างประวัติแล้ว';
     onSettingsChanged?.();
   });
 
