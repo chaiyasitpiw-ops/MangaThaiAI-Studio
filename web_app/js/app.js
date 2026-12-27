@@ -60,10 +60,16 @@ let libraryDirtyWhileReading = false;
 
 let chapterLoadPending = false;
 let pendingSwReload = false;
+let wasReaderOpen = false;
 
 function syncOverlayBodyLock() {
   const readerOpen = Boolean(document.getElementById('readerOverlay')?.classList.contains('open'));
   const browserOpen = Boolean(document.getElementById('browserOverlay')?.classList.contains('open'));
+  if (wasReaderOpen && !readerOpen && toastEl) {
+    clearTimeout(toastEl._t);
+    toastEl.classList.remove('show');
+  }
+  wasReaderOpen = readerOpen;
   document.body.classList.toggle('overlay-active', readerOpen || browserOpen);
   if (pendingSwReload && !chapterLoadPending && !readerOpen && !browserOpen && !privateSpace) {
     pendingSwReload = false;
@@ -313,12 +319,49 @@ function switchTab(tabName) {
   window.scrollTo(0,0);
 }
 
+const THEME_NAMES = {
+  dark: 'ราตรี (Midnight)',
+  oled: 'มืดสนิท (OLED)',
+  paper: 'กระดาษอุ่น (Paper)'
+};
+
+const FONT_STACKS = {
+  mali: "'Mali', sans-serif",
+  kanit: "'Kanit', sans-serif",
+  chakrapetch: "'Chakra Petch', sans-serif",
+  sriracha: "'Sriracha', cursive",
+  itim: "'Itim', sans-serif"
+};
+
+let toneFilterQuery = '';
+
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme || 'dark');
+  const active = THEME_NAMES[theme] ? theme : 'dark';
+  document.documentElement.setAttribute('data-theme', active);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', theme === 'paper' ? '#fff8ed' : theme === 'oled' ? '#000000' : '#190545');
+    metaTheme.setAttribute('content', active === 'paper' ? '#fff8ed' : active === 'oled' ? '#000000' : '#190545');
   }
+  document.querySelectorAll('#settingsThemePicker [data-theme-choice]').forEach((btn) => {
+    const isSelected = btn.dataset.themeChoice === active;
+    btn.classList.toggle('active', isSelected);
+    btn.setAttribute('aria-checked', String(isSelected));
+    btn.setAttribute('aria-pressed', String(isSelected));
+  });
+  const toggleBtn = document.getElementById('btnToggleTheme');
+  if (toggleBtn) {
+    const tip = `ธีม: ${THEME_NAMES[active]} — แตะเพื่อสลับ`;
+    toggleBtn.title = tip;
+    toggleBtn.setAttribute('aria-label', tip);
+  }
+}
+
+function syncFontPreview(fontKey) {
+  const el = document.getElementById('fontPreviewSample');
+  if (!el) return;
+  const key = FONT_STACKS[fontKey] ? fontKey : 'mali';
+  el.style.fontFamily = FONT_STACKS[key];
+  el.dataset.font = key;
 }
 
 function getSafeToneKey(tone) {
@@ -329,9 +372,30 @@ function renderSettingsTonePicker(activeTone = getSettings().tone) {
   const host = document.getElementById('settingsTonePicker');
   if (!host) return;
   const current = getSafeToneKey(activeTone);
+  const spotlight = document.getElementById('activeTonePreview');
+  const currentPreset = TONE_PRESETS[current];
+  if (spotlight && currentPreset) {
+    spotlight.innerHTML = `
+      <div class="active-tone-head">
+        <span class="active-tone-kicker">กำลังใช้อยู่</span>
+        ${currentPreset.badge ? `<span class="tone-badge">${escapeHtml(currentPreset.badge)}</span>` : ''}
+      </div>
+      <div class="active-tone-title">${escapeHtml(currentPreset.label)}</div>
+      <div class="active-tone-desc">${escapeHtml(currentPreset.desc)}</div>
+      <div class="tone-card-sample">“${escapeHtml(currentPreset.sample)}”</div>
+    `;
+  }
+
+  const q = toneFilterQuery.trim().toLowerCase();
   host.innerHTML = '';
+  let shown = 0;
   for (const [key, preset] of Object.entries(TONE_PRESETS)) {
     if (!allowedTone(key)) continue;
+    if (q) {
+      const hay = `${key} ${preset.label} ${preset.desc} ${preset.sample}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    shown++;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `tone-card${key === current ? ' active' : ''}`;
@@ -356,6 +420,18 @@ function renderSettingsTonePicker(activeTone = getSettings().tone) {
     });
     host.appendChild(card);
   }
+  if (!shown) {
+    const empty = document.createElement('div');
+    empty.className = 'tone-empty-filter';
+    empty.innerHTML = `<span>ไม่พบแนวคำแปลที่ตรงกับ “${escapeHtml(toneFilterQuery.trim())}”</span><button type="button" class="btn btn-secondary btn-sm">ล้างคำค้น</button>`;
+    empty.querySelector('button')?.addEventListener('click', () => {
+      toneFilterQuery = '';
+      const filterEl = document.getElementById('toneFilterInput');
+      if (filterEl) filterEl.value = '';
+      renderSettingsTonePicker(current);
+    });
+    host.appendChild(empty);
+  }
 }
 
 function syncGlobalControlsFromSettings() {
@@ -373,6 +449,7 @@ function syncGlobalControlsFromSettings() {
   renderSettingsTonePicker(safeTone);
   const fontEl = document.getElementById('setFontSelect');
   if (fontEl) fontEl.value = s.fontFamily;
+  syncFontPreview(s.fontFamily);
   const modeEl = document.getElementById('setReadingMode');
   if (modeEl) modeEl.value = s.readingMode;
   const aheadEl = document.getElementById('setAutoAhead');
@@ -446,7 +523,18 @@ function renderLibraryView(snapshot,limit=48) {
       <div class="empty-state" style="width:100%;">
         <h3>ชั้นหนังสือยังว่างอยู่</h3>
         <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-empty-act="new-link">+ วางลิงก์ใหม่</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-empty-act="demo">อ่านตอนตัวอย่าง</button>
+        </div>
       </div>`;
+    chapterListEl.querySelector('[data-empty-act="new-link"]')?.addEventListener('click', () => {
+      switchTab('home');
+      document.getElementById('homeUrlInput')?.focus();
+    });
+    chapterListEl.querySelector('[data-empty-act="demo"]')?.addEventListener('click', () => {
+      document.getElementById('btnOpenDemo')?.click();
+    });
     return;
   }
 
@@ -650,7 +738,17 @@ async function refreshHomeAndLibrary() {
       <div class="empty-state" style="width:100%;">
         <h3>ชั้นหนังสือยังว่างอยู่</h3>
         <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-empty-act="demo">อ่านตอนตัวอย่าง</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-empty-act="browser">เปิดเบราว์เซอร์ค้นหา</button>
+        </div>
       </div>`;
+    rail.querySelector('[data-empty-act="demo"]')?.addEventListener('click', () => {
+      document.getElementById('btnOpenDemo')?.click();
+    });
+    rail.querySelector('[data-empty-act="browser"]')?.addEventListener('click', () => {
+      browserTabs?.openBrowser();
+    });
     renderLibraryView(snapshot);
     return;
   }
@@ -681,8 +779,11 @@ async function refreshHomeAndLibrary() {
         const heroTitle = document.getElementById('heroTitle');
         if (heroTitle) heroTitle.textContent = ser.title;
         const heroMeta = document.getElementById('heroMeta');
+        const readPct = Math.min(100, Math.round(((activeCh.lastPageIndex || 0) + 1) * 100 / Math.max(1, activeCh.pageCount)));
         document.querySelector('#heroContinueSection .hero-kicker').textContent =
-          'อ่านค้างไว้ · ' + Math.min(100,Math.round(((activeCh.lastPageIndex||0)+1)*100/Math.max(1,activeCh.pageCount))) + '%';
+          'อ่านค้างไว้ · ' + readPct + '%';
+        const heroProgressFill = document.getElementById('heroProgressFill');
+        if (heroProgressFill) heroProgressFill.style.width = `${readPct}%`;
         if (heroMeta) {
           if (chStatus.isComplete) {
             heroMeta.textContent = `${activeCh.title} • ✅ แปลครบ ${chStatus.total} หน้าแล้ว`;
@@ -1045,8 +1146,25 @@ function initSettingsUI() {
   if (setGenderEl) setGenderEl.value = s.speakerGender || 'auto';
   renderSettingsTonePicker(safeTone);
 
+  document.querySelectorAll('#settingsThemePicker [data-theme-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.themeChoice;
+      if (!THEME_NAMES[next]) return;
+      saveSettings({ theme: next });
+      applyTheme(next);
+      readerEditor.syncFromSettings?.();
+      showToast(`เปลี่ยนธีมเป็น ${THEME_NAMES[next]} แล้ว`);
+    });
+  });
+
+  document.getElementById('toneFilterInput')?.addEventListener('input', (e) => {
+    toneFilterQuery = e.target.value || '';
+    renderSettingsTonePicker(getSettings().tone);
+  });
+
   document.getElementById('setWorkerUrl').value = s.workerUrl;
   document.getElementById('setFontSelect').value = s.fontFamily;
+  syncFontPreview(s.fontFamily);
   document.getElementById('setReadingMode').value = s.readingMode;
   document.getElementById('setAutoAhead').checked = s.autoTranslateAhead;
   document.getElementById('bookmarkletCodeBox').value = buildSafariBookmarkletCode();
@@ -1145,6 +1263,7 @@ function initSettingsUI() {
 
   document.getElementById('setFontSelect').addEventListener('change', (e) => {
     saveSettings({ fontFamily: e.target.value });
+    syncFontPreview(e.target.value);
     readerEditor.syncFromSettings?.();
   });
 

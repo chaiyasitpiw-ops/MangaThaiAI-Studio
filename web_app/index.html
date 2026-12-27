@@ -161,6 +161,7 @@
             <span class="hero-kicker">อ่านค้างไว้</span>
             <div id="heroTitle" class="hero-title">ดวลเดือดบนดาดฟ้า</div>
             <div id="heroMeta" class="hero-meta">ตอนที่ 1 • แตะปุ่มเล่นเพื่ออ่านต่อ</div>
+            <div class="hero-progress-track" aria-hidden="true"><div id="heroProgressFill" class="hero-progress-fill" style="width:0%"></div></div>
           </div>
           <button id="btnHeroResume" class="hero-play-btn" title="อ่านต่อจากหน้าเดิม" aria-label="อ่านต่อ"><span>อ่านต่อ</span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
@@ -184,14 +185,16 @@
           <strong>🎲 สุ่มเรื่องจากกองดอง</strong>
           <span id="homeStreakPill" class="streak-pill" hidden></span>
         </div>
-        <div class="roulette-moods" role="group" aria-label="เลือกอารมณ์เรื่องที่อยากอ่าน">
-          <button type="button" class="roulette-mood active" data-roulette-mood="all" aria-pressed="true">ทั้งหมด</button>
-          <button type="button" class="roulette-mood" data-roulette-mood="hype" aria-pressed="false">🔥 เดือด</button>
-          <button type="button" class="roulette-mood" data-roulette-mood="fun" aria-pressed="false">😂 เบาสมอง</button>
-          <button type="button" class="roulette-mood" data-roulette-mood="feels" aria-pressed="false">💖 อิน</button>
-          <button type="button" class="roulette-mood" data-roulette-mood="short" aria-pressed="false">⚡ สั้นจบไว</button>
+        <div class="roulette-bar">
+          <div class="roulette-moods" role="group" aria-label="เลือกอารมณ์เรื่องที่อยากอ่าน">
+            <button type="button" class="roulette-mood active" data-roulette-mood="all" aria-pressed="true">ทั้งหมด</button>
+            <button type="button" class="roulette-mood" data-roulette-mood="hype" aria-pressed="false">🔥 เดือด</button>
+            <button type="button" class="roulette-mood" data-roulette-mood="fun" aria-pressed="false">😂 เบาสมอง</button>
+            <button type="button" class="roulette-mood" data-roulette-mood="feels" aria-pressed="false">💖 อิน</button>
+            <button type="button" class="roulette-mood" data-roulette-mood="short" aria-pressed="false">⚡ สั้นจบไว</button>
+          </div>
+          <button type="button" id="btnSpinRoulette" class="btn btn-primary btn-sm roulette-spin-btn">สุ่มเลย!</button>
         </div>
-        <button type="button" id="btnSpinRoulette" class="btn btn-primary btn-sm">สุ่มเลย!</button>
         <p id="rouletteEmptyMsg" class="roulette-empty" hidden role="status"></p>
         <div id="rouletteResult" class="roulette-card" hidden>
           <img id="rouletteCover" class="roulette-cover" src="./assets/demo_page_1.jpg" alt="">
@@ -224,100 +227,6 @@
         <button id="btnLibNewLink" class="btn btn-primary btn-sm">+ วางลิงก์ใหม่</button>
       </div>
 
-      <details class="studio-tools">
-        <summary>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</summary>
-        <div class="studio-row">
-          <label class="btn btn-primary btn-sm">เพิ่มหนังสือ<input id="bookFile" type="file" hidden multiple accept=".zip,.cbz,.pdf,.jpg,.jpeg,.png,.avif,.webp"></label>
-        </div>
-        <p>เลือกรูปหลายภาพ หรือ CBZ, ZIP, PDF ครั้งละเล่ม สูงสุด 192 MB และ 500 หน้า</p>
-        <p>ไฟล์สำรองเก็บคำแปล คลังคำ และภาพที่บันทึกลงเครื่องแล้ว ไม่รวมคีย์และแคช เก็บไฟล์นี้เป็นส่วนตัว</p>
-        <label>ซิงก์ตำแหน่งอ่านผ่านไฟล์ HTTPS ส่วนตัว
-          <input class="text-input" type="url" id="syncUrl" placeholder="https://…/progress.json" autocomplete="off">
-        </label>
-        <p>ใช้กับคลังที่กู้จากไฟล์เดียวกัน เซิร์ฟเวอร์ต้องรองรับ CORS และ GET / PUT ส่งเฉพาะรหัสตอน เลขหน้า และเวลาอ่าน</p>
-        <button class="btn btn-secondary btn-sm" id="syncProgress">ซิงก์ตอนนี้</button>
-      </details>
-      <div class="studio-row">
-        <label><input type="checkbox" id="favoritesOnly"> ★ เรื่องโปรด</label>
-        <button class="btn btn-ghost btn-sm" id="checkUpdates">ตรวจตอนใหม่</button>
-        <label><input type="checkbox" id="watchFavorites"> แจ้งในแอปเมื่อเปิด</label>
-      </div>
-      <details class="studio-tools" id="aheadQueue">
-        <summary>แปลล่วงหน้าหลายเรื่อง · เก็บตอนที่ยังไม่อ่าน</summary>
-        <p>เลือกจากตอนที่เพิ่มไว้ในคลัง เริ่มที่ตอนอ่านล่าสุดของแต่ละเรื่อง สลับเรื่องละตอน</p>
-        <div id="queueBooks"></div>
-        <label>จำนวนตอนรวมสูงสุด <select class="select-input" id="queueLimit"><option>5</option><option>10</option><option>20</option></select></label>
-        <p id="queuePreview"></p>
-        <div class="studio-row">
-          <button class="btn btn-primary btn-sm" id="queueSend">แปลเบื้องหลัง</button>
-          <button class="btn btn-secondary btn-sm" id="queuePin">เก็บตอนที่ยังไม่อ่าน</button>
-        </div>
-        <p>แปลเฉพาะตอนจากเว็บ ส่งงานและรับผลเข้ารหัส เปิดแอปไว้จนขึ้นว่าส่งงานแล้ว</p>
-        <p id="queueProgress" role="status" hidden></p>
-        <p id="queueResult" role="status"></p>
-      </details>
-      <details class="studio-tools"><summary>ปฏิทินตอนใหม่และประวัติอ่าน</summary>
-        <div id="readingInsightsPanel" class="insights-panel">
-          <div class="insight-stats">
-            <div class="insight-tile"><span>ต่อเนื่อง</span><strong id="insightStreak">0 วัน</strong></div>
-            <div class="insight-tile"><span>สถิติสูงสุด</span><strong id="insightBestStreak">0 วัน</strong></div>
-            <div class="insight-tile"><span>อ่านแล้ว</span><strong id="insightPages">0 หน้า</strong></div>
-          </div>
-          <div id="readingHeatmap" class="reading-heatmap" role="grid" aria-label="แผนที่การอ่าน 12 สัปดาห์"></div>
-          <div id="readingGenreBars" class="insight-genres"></div>
-          <div id="readingBadges" class="insight-badges"></div>
-        </div>
-        <label>วันที่อ่านหรือเพิ่มตอน <input id="readingDate" type="date" class="text-input"></label>
-        <div class="studio-results" id="readingLog"></div>
-      </details>
-      <div id="updateResults" class="studio-results" aria-live="polite"></div>
-      <details class="studio-tools">
-        <summary>ค้นหาบทพูดทุกตอน</summary>
-        <form id="searchDialog" class="studio-row">
-          <input id="dialogQuery" type="search" class="text-input" placeholder="บทพูด ต้นฉบับ หรือชื่อตัวละคร" required>
-          <button class="btn btn-secondary btn-sm">ค้นหา</button>
-        </form>
-        <div id="dialogResults" class="studio-results" aria-live="polite"></div>
-      </details>
-      <button id="libraryGlossary" class="utility-row">คลังคำแปล <span>→</span></button>
-      <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
-        <div class="care">
-        <p>สำรองเฉพาะชั้นที่เปิดอยู่ เก็บรหัสผ่านแยกจากไฟล์ หากลืมจะกู้ไฟล์ที่เข้ารหัสไม่ได้</p>
-        <label>รหัสผ่านไฟล์ (เว้นว่างเพื่อส่งออกแบบไม่เข้ารหัส)
-          <input class="text-input" id="backupPassword" type="password" autocomplete="off" placeholder="อย่างน้อย 10 ตัวอักษร">
-        </label>
-        <div class="studio-row">
-        <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
-        <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
-        </div>
-        <input type="file" id="backupFile"  accept=".hanru" hidden>
-        <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">เพิ่มตอนและซ่อมหน้าที่ขาด</button>
-        <label><input type="checkbox" id="autoBackup"> สำรองในเครื่องทุกวันขณะเปิดแอป</label>
-        <p>เก็บฉบับล่าสุดในเบราว์เซอร์เดียวกัน หากล้างข้อมูลจะหายด้วย ควรดาวน์โหลดไฟล์เก็บแยก</p>
-        <button id="snapshotNow" class="mini-btn">เก็บสำเนาในเครื่องตอนนี้</button>
-        <details><summary>ซิงก์คลังเข้ารหัสข้ามเครื่อง</summary>
-          <p>ใช้รหัสผ่านด้านบนและไฟล์ส่วนตัวแยกต่อชั้นบน HTTPS ที่รองรับ CORS, GET, PUT และ ETag ส่งรวมภาพและคำแปล รับข้อมูลใหม่กว่าตามเวลาบนอุปกรณ์ ไม่ซิงก์การลบ</p>
-          <input class="text-input" type="url" id="libraryEndpoint" aria-label="ที่อยู่คลังเข้ารหัส" autocomplete="off" placeholder="https://…/library.hanru">
-          <button id="syncLibrary" class="mini-btn">ซิงก์คลังทั้งชั้น</button>
-        </details>
-        </div>
-      </details>
-      <details class="panel" id="carePanel"><summary>สุขภาพคลัง · พื้นที่ · ถังขยะ</summary>
-        <div class="care">
-          <progress id="usedBar" max="100" value="0"></progress>
-          <p id="careStats" role="status"></p>
-          <div class="studio-row">
-            <button id="inspectLibrary" class="mini-btn">ตรวจคลัง</button>
-            <button id="repairLibrary" class="mini-btn">ซ่อมตัวนับและโหลดภาพที่ขาด</button>
-            <button id="clearTemp" class="mini-btn">ล้างแคชชั่วคราว</button>
-            <button id="persistLibrary" class="mini-btn">ขอเก็บข้อมูลถาวร</button>
-          </div>
-          <p id="healthResults" role="status"></p>
-          <strong>ถังขยะและประวัติแก้ไข · 30 วัน</strong>
-          <p>กู้รายการที่ลบหรือย้อนการแก้ไขหน้าได้ที่นี่ สำเนารายวันจะเก็บไว้จนกว่าจะถูกแทนที่หรือลบ</p>
-          <div id="archiveRows"></div>
-        </div>
-      </details>
       <!-- Translation Archive Summary Dashboard -->
       <div id="librarySummaryCard" class="library-summary-card" style="display:none;">
         <div class="lib-stat-grid">
@@ -346,8 +255,8 @@
             <button type="button" data-lib-view="chapters" class="active">📑 คลังตอนที่แปล</button>
             <button type="button" data-lib-view="series">📚 ตามเรื่อง</button>
           </div>
+          <select class="select-input library-status-select" id="readingFilter" aria-label="สถานะการอ่าน"><option value="">ทุกสถานะการอ่าน</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select>
         </div>
-        <select class="select-input" id="readingFilter" aria-label="สถานะการอ่าน"><option value="">ทุกสถานะการอ่าน</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select>
         <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง ชื่อตอน หรือหมวดหมู่...">
         <div id="libraryFilterPills" class="library-filter-pills">
           <button type="button" class="lib-filter-pill active" data-lib-filter="all">ทั้งหมด <span class="pill-cnt" data-cnt="all">0</span></button>
@@ -357,8 +266,115 @@
         </div>
       </div>
 
+      <div class="studio-row lib-quick-bar">
+        <label class="lib-chip-toggle"><input type="checkbox" id="favoritesOnly"> ★ เรื่องโปรด</label>
+        <button class="btn btn-secondary btn-sm lib-chip-btn" id="checkUpdates">ตรวจตอนใหม่</button>
+        <label class="lib-chip-toggle"><input type="checkbox" id="watchFavorites"> แจ้งในแอปเมื่อเปิด</label>
+      </div>
+      <div id="updateResults" class="studio-results" aria-live="polite"></div>
+
       <div id="libraryChapterList" class="archive-chapter-list"></div>
       <div id="libraryGrid" class="bookshelf-grid" style="display:none;"></div>
+
+      <div class="library-tools-section">
+        <div class="setting-group-title">เครื่องมือจัดการคลัง</div>
+        <div class="library-tools-grid">
+          <button id="libraryGlossary" class="utility-row library-tool-card" type="button">
+            <span class="utility-row-main">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/></svg>
+              คลังคำแปล
+            </span>
+            <span class="utility-row-arrow" aria-hidden="true">→</span>
+          </button>
+          <details class="studio-tools">
+            <summary>ค้นหาบทพูดทุกตอน</summary>
+            <form id="searchDialog" class="studio-row">
+              <input id="dialogQuery" type="search" class="text-input" placeholder="บทพูด ต้นฉบับ หรือชื่อตัวละคร" required>
+              <button class="btn btn-secondary btn-sm">ค้นหา</button>
+            </form>
+            <div id="dialogResults" class="studio-results" aria-live="polite"></div>
+          </details>
+          <details class="studio-tools"><summary>ปฏิทินตอนใหม่และประวัติอ่าน</summary>
+            <div id="readingInsightsPanel" class="insights-panel">
+              <div class="insight-stats">
+                <div class="insight-tile"><span>ต่อเนื่อง</span><strong id="insightStreak">0 วัน</strong></div>
+                <div class="insight-tile"><span>สถิติสูงสุด</span><strong id="insightBestStreak">0 วัน</strong></div>
+                <div class="insight-tile"><span>อ่านแล้ว</span><strong id="insightPages">0 หน้า</strong></div>
+              </div>
+              <div id="readingHeatmap" class="reading-heatmap" role="grid" aria-label="แผนที่การอ่าน 12 สัปดาห์"></div>
+              <div id="readingGenreBars" class="insight-genres"></div>
+              <div id="readingBadges" class="insight-badges"></div>
+            </div>
+            <label>วันที่อ่านหรือเพิ่มตอน <input id="readingDate" type="date" class="text-input"></label>
+            <div class="studio-results" id="readingLog"></div>
+          </details>
+          <details class="studio-tools">
+            <summary>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</summary>
+            <div class="studio-row">
+              <label class="btn btn-primary btn-sm">เพิ่มหนังสือ<input id="bookFile" type="file" hidden multiple accept=".zip,.cbz,.pdf,.jpg,.jpeg,.png,.avif,.webp"></label>
+            </div>
+            <p>เลือกรูปหลายภาพ หรือ CBZ, ZIP, PDF ครั้งละเล่ม สูงสุด 192 MB และ 500 หน้า</p>
+            <p>ไฟล์สำรองเก็บคำแปล คลังคำ และภาพที่บันทึกลงเครื่องแล้ว ไม่รวมคีย์และแคช เก็บไฟล์นี้เป็นส่วนตัว</p>
+            <label>ซิงก์ตำแหน่งอ่านผ่านไฟล์ HTTPS ส่วนตัว
+              <input class="text-input" type="url" id="syncUrl" placeholder="https://…/progress.json" autocomplete="off">
+            </label>
+            <p>ใช้กับคลังที่กู้จากไฟล์เดียวกัน เซิร์ฟเวอร์ต้องรองรับ CORS และ GET / PUT ส่งเฉพาะรหัสตอน เลขหน้า และเวลาอ่าน</p>
+            <button class="btn btn-secondary btn-sm" id="syncProgress">ซิงก์ตอนนี้</button>
+          </details>
+          <details class="studio-tools" id="aheadQueue">
+            <summary>แปลล่วงหน้าหลายเรื่อง · เก็บตอนที่ยังไม่อ่าน</summary>
+            <p>เลือกจากตอนที่เพิ่มไว้ในคลัง เริ่มที่ตอนอ่านล่าสุดของแต่ละเรื่อง สลับเรื่องละตอน</p>
+            <div id="queueBooks"></div>
+            <label>จำนวนตอนรวมสูงสุด <select class="select-input" id="queueLimit"><option>5</option><option>10</option><option>20</option></select></label>
+            <p id="queuePreview"></p>
+            <div class="studio-row">
+              <button class="btn btn-primary btn-sm" id="queueSend">แปลเบื้องหลัง</button>
+              <button class="btn btn-secondary btn-sm" id="queuePin">เก็บตอนที่ยังไม่อ่าน</button>
+            </div>
+            <p>แปลเฉพาะตอนจากเว็บ ส่งงานและรับผลเข้ารหัส เปิดแอปไว้จนขึ้นว่าส่งงานแล้ว</p>
+            <p id="queueProgress" role="status" hidden></p>
+            <p id="queueResult" role="status"></p>
+          </details>
+          <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
+            <div class="care">
+            <p>สำรองเฉพาะชั้นที่เปิดอยู่ เก็บรหัสผ่านแยกจากไฟล์ หากลืมจะกู้ไฟล์ที่เข้ารหัสไม่ได้</p>
+            <label>รหัสผ่านไฟล์ (เว้นว่างเพื่อส่งออกแบบไม่เข้ารหัส)
+              <input class="text-input" id="backupPassword" type="password" autocomplete="off" placeholder="อย่างน้อย 10 ตัวอักษร">
+            </label>
+            <div class="studio-row">
+            <button id="exportLibrary" class="mini-btn">สำรองคลัง</button>
+            <button id="importLibrary" class="mini-btn">เลือกไฟล์กู้คืน</button>
+            </div>
+            <input type="file" id="backupFile" accept=".hanru" hidden>
+            <p id="restorePreview" role="status"></p><button id="restoreConfirm" hidden class="mini-btn">เพิ่มตอนและซ่อมหน้าที่ขาด</button>
+            <label><input type="checkbox" id="autoBackup"> สำรองในเครื่องทุกวันขณะเปิดแอป</label>
+            <p>เก็บฉบับล่าสุดในเบราว์เซอร์เดียวกัน หากล้างข้อมูลจะหายด้วย ควรดาวน์โหลดไฟล์เก็บแยก</p>
+            <button id="snapshotNow" class="mini-btn">เก็บสำเนาในเครื่องตอนนี้</button>
+            <details><summary>ซิงก์คลังเข้ารหัสข้ามเครื่อง</summary>
+              <p>ใช้รหัสผ่านด้านบนและไฟล์ส่วนตัวแยกต่อชั้นบน HTTPS ที่รองรับ CORS, GET, PUT และ ETag ส่งรวมภาพและคำแปล รับข้อมูลใหม่กว่าตามเวลาบนอุปกรณ์ ไม่ซิงก์การลบ</p>
+              <input class="text-input" type="url" id="libraryEndpoint" aria-label="ที่อยู่คลังเข้ารหัส" autocomplete="off" placeholder="https://…/library.hanru">
+              <button id="syncLibrary" class="mini-btn">ซิงก์คลังทั้งชั้น</button>
+            </details>
+            </div>
+          </details>
+          <details class="panel" id="carePanel"><summary>สุขภาพคลัง · พื้นที่ · ถังขยะ</summary>
+            <div class="care">
+              <progress id="usedBar" max="100" value="0"></progress>
+              <p id="careStats" role="status"></p>
+              <div class="studio-row">
+                <button id="inspectLibrary" class="mini-btn">ตรวจคลัง</button>
+                <button id="repairLibrary" class="mini-btn">ซ่อมตัวนับและโหลดภาพที่ขาด</button>
+                <button id="clearTemp" class="mini-btn">ล้างแคชชั่วคราว</button>
+                <button id="persistLibrary" class="mini-btn">ขอเก็บข้อมูลถาวร</button>
+              </div>
+              <p id="healthResults" role="status"></p>
+              <strong>ถังขยะและประวัติแก้ไข · 30 วัน</strong>
+              <p>กู้รายการที่ลบหรือย้อนการแก้ไขหน้าได้ที่นี่ สำเนารายวันจะเก็บไว้จนกว่าจะถูกแทนที่หรือลบ</p>
+              <div id="archiveRows"></div>
+            </div>
+          </details>
+        </div>
+      </div>
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════ -->
@@ -369,7 +385,7 @@
         <h2 class="section-title">คลังคำแปล (Glossary)</h2>
       </div>
       <div class="panel">
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+        <div class="glossary-form-grid">
           <div>
             <label for="gloSourceInput" class="field-label">คำต้นฉบับ (เช่น ชื่อตัวละคร)</label>
             <input id="gloSourceInput" type="text" class="text-input" placeholder="เช่น 도현|김도현 หรือ Grid">
@@ -379,8 +395,8 @@
             <input id="gloTargetInput" type="text" class="text-input" placeholder="เช่น โดฮยอน หรือ กริด">
           </div>
         </div>
-        <div style="display:flex; gap:8px; align-items:end;">
-          <div style="flex:1;">
+        <div class="glossary-form-footer">
+          <div class="glossary-series-field">
             <label for="gloSeriesSelect" class="field-label">ใช้กับเรื่อง</label>
             <select id="gloSeriesSelect" class="select-input">
               <option value="__global__">🌐 ทุกเรื่อง (Global)</option>
@@ -398,40 +414,41 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
       <h1 class="screen-title">ตั้งค่า</h1>
-      <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
-        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
-        <div class="care">
-        <p>PIN ล็อกทางเข้าบนเครื่องนี้เท่านั้น ข้อมูลในเครื่องยังไม่เข้ารหัส</p>
-        <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="shelfPin" aria-label="PIN ปัจจุบัน" placeholder="PIN ปัจจุบัน (ถ้าตั้งไว้)">
-        <button type="button" id="enterPrivate"  class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
-        <details><summary>ตั้งหรือเปลี่ยน PIN</summary>
-          <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="newPin" aria-label="PIN ใหม่" placeholder="6–12 หลัก หรือเว้นว่างเพื่อยกเลิก PIN">
-          <button id="changePin" class="mini-btn">บันทึก PIN</button>
-        </details></div>
-      </details>
-      <details class="panel" id="costPanel"><summary>สถิติและการทำงานอัตโนมัติ</summary>
-        <div class="care">
-          <p id="usageStats"></p>
-          <label><input id="autoSummary" type="checkbox"> สรุปบทพูดบนเครื่องเมื่อแปลเสร็จ (ชั้นทั่วไป)</label>
-          <label><input id="wifiOnly" type="checkbox"> ดาวน์โหลดล่วงหน้าเฉพาะ Wi-Fi (หยุดเมื่อระบุเครือข่ายไม่ได้)</label>
-          <label><input id="newAlerts" type="checkbox"> แจ้งเตือนตอนใหม่เมื่อตรวจเรื่องโปรดในแอป</label>
-          <label><input id="pasteStart" type="checkbox"> วางลิงก์ตอนที่หน้าหลักแล้วเริ่มแปลทันทีด้วยตัวแปลที่เลือก</label>
-          <label><input id="autoDownload"  type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
-          <button id="saveAutomation" class="btn btn-secondary btn-sm">บันทึกการทำงานอัตโนมัติ</button>
-          <button id="exportLog" class="mini-btn">ส่งออกรายงานข้อผิดพลาด</button>
+
+      <div class="setting-group-title">ธีมการแสดงผล</div>
+      <div class="panel">
+        <div id="settingsThemePicker" class="theme-picker-grid" role="radiogroup" aria-label="เลือกธีมการแสดงผล">
+          <button type="button" class="theme-choice-card" data-theme-choice="dark" role="radio" aria-checked="false" aria-pressed="false">
+            <span class="theme-swatch is-dark" aria-hidden="true"><i></i><b></b></span>
+            <span class="theme-choice-label">ราตรี</span>
+            <span class="theme-choice-sub">Midnight</span>
+          </button>
+          <button type="button" class="theme-choice-card" data-theme-choice="oled" role="radio" aria-checked="false" aria-pressed="false">
+            <span class="theme-swatch is-oled" aria-hidden="true"><i></i><b></b></span>
+            <span class="theme-choice-label">มืดสนิท</span>
+            <span class="theme-choice-sub">OLED</span>
+          </button>
+          <button type="button" class="theme-choice-card" data-theme-choice="paper" role="radio" aria-checked="false" aria-pressed="false">
+            <span class="theme-swatch is-paper" aria-hidden="true"><i></i><b></b></span>
+            <span class="theme-choice-label">กระดาษอุ่น</span>
+            <span class="theme-choice-sub">Paper</span>
+          </button>
         </div>
-      </details>
+      </div>
+
       <div class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
-        <div class="field-label" style="margin-bottom:8px;">เลือกแนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
+        <div class="field-label">แนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
+        <div id="activeTonePreview" class="active-tone-preview"></div>
+        <input id="toneFilterInput" type="search" class="text-input tone-filter-input" placeholder="ค้นหาแนวคำแปล... เช่น แอ็กชัน, กำลังภายใน, โรแมนซ์" aria-label="ค้นหาแนวคำแปล">
         <div id="settingsTonePicker" class="tone-picker-grid" role="radiogroup" aria-label="แนวคำแปลภาษาไทย"></div>
 
-        <div class="setting-row" style="margin-top:12px;">
+        <div class="setting-row setting-row-divider">
           <div class="setting-info">
             <strong>ภาษาต้นฉบับเริ่มต้น</strong>
             <span>ตรวจจับอัตโนมัติ หรือเลือกภาษาเฉพาะ</span>
           </div>
-          <select id="setSourceLang" class="select-input" style="width:auto; min-width:155px;" aria-label="ภาษาต้นฉบับเริ่มต้น">
+          <select id="setSourceLang" class="select-input setting-select" aria-label="ภาษาต้นฉบับเริ่มต้น">
             <option value="auto">🌐 อัตโนมัติ</option>
             <option value="kr">🇰🇷 เกาหลี</option>
             <option value="jp">🇯🇵 ญี่ปุ่น</option>
@@ -452,25 +469,26 @@
             <strong>เพศตัวเอก / เสียงพูดเริ่มต้น</strong>
             <span>ใช้เป็นข้อมูลเฉพาะเมื่อระบุได้ว่าตัวเอกเป็นคนพูด</span>
           </div>
-          <select id="setSpeakerGender" class="select-input" style="width:auto; min-width:155px;" aria-label="เพศตัวเอกเริ่มต้น">
+          <select id="setSpeakerGender" class="select-input setting-select" aria-label="เพศตัวเอกเริ่มต้น">
             <option value="auto">🤖 อัตโนมัติ (ตามต้นฉบับ)</option>
             <option value="male">👨 เพศชาย</option>
             <option value="female">👩 เพศหญิง</option>
           </select>
         </div>
-      </div>
 
-      <div class="panel">
         <div class="setting-row">
-          <div class="setting-info"><strong>ความเร็วและการตรวจทาน</strong>
-            <span id="modeNotice"></span></div>
-          <select class="select-input" id="translationMode" aria-label="ความเร็วและการตรวจทาน" style="width:auto">
+          <div class="setting-info">
+            <strong>ความเร็วและการตรวจทาน</strong>
+            <span id="modeNotice"></span>
+          </div>
+          <select class="select-input setting-select" id="translationMode" aria-label="ความเร็วและการตรวจทาน">
             <option value="fast">เร็ว</option>
             <option value="balanced">ปกติ</option>
             <option value="quality">คุณภาพสูง</option>
           </select>
         </div>
       </div>
+
       <div class="setting-group-title">การอ่านและฟอนต์ภาษาไทย</div>
       <div class="panel">
         <div class="setting-row">
@@ -478,7 +496,7 @@
             <strong>ฟอนต์คำแปลหลัก</strong>
             <span>เลือกได้ 5 ฟอนต์การ์ตูนไทย</span>
           </div>
-          <select id="setFontSelect" class="select-input" style="width:auto; min-width:165px;">
+          <select id="setFontSelect" class="select-input setting-select">
             <option value="mali">Mali (การ์ตูนน่ารัก)</option>
             <option value="kanit">Kanit (โชเน็นคมชัด)</option>
             <option value="chakrapetch">Chakra Petch (ไซไฟ/เกม)</option>
@@ -486,13 +504,14 @@
             <option value="itim">Itim (อ่านสบายตา)</option>
           </select>
         </div>
+        <div id="fontPreviewSample" class="font-preview-sample" data-font="mali">“พร้อมลุยกันหรือยัง? ไปต่อตอนถัดไปเลย!”</div>
 
         <div class="setting-row">
           <div class="setting-info">
             <strong>รูปแบบการอ่านเริ่มต้น</strong>
             <span>เลื่อนยาวเว็บตูน หรือพลิกทีละหน้า</span>
           </div>
-          <select id="setReadingMode" class="select-input" style="width:auto; min-width:165px;">
+          <select id="setReadingMode" class="select-input setting-select">
             <option value="webtoon">เว็บตูน (เลื่อนยาว)</option>
             <option value="manga_rtl">มังงะ (ขวา → ซ้าย)</option>
             <option value="manga_ltr">คอมิก (ซ้าย → ขวา)</option>
@@ -504,7 +523,7 @@
             <strong>แปลต่อเนื่องอัตโนมัติเมื่อเปิดอ่าน</strong>
             <span>แปลล่วงหน้า 3–5 หน้าตามอุปกรณ์ หรือ 1 หน้าในโหมดประหยัด</span>
           </div>
-          <input id="setAutoAhead" type="checkbox" style="width:20px; height:20px; accent-color:var(--accent);">
+          <input id="setAutoAhead" type="checkbox" class="toggle-switch">
         </div>
       </div>
 
@@ -529,6 +548,31 @@
         </div>
       </div>
 
+      <div class="setting-group-title">ความเป็นส่วนตัวและงานเบื้องหลัง</div>
+      <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
+        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
+        <div class="care">
+        <p>PIN ล็อกทางเข้าบนเครื่องนี้เท่านั้น ข้อมูลในเครื่องยังไม่เข้ารหัส</p>
+        <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="shelfPin" aria-label="PIN ปัจจุบัน" placeholder="PIN ปัจจุบัน (ถ้าตั้งไว้)">
+        <button type="button" id="enterPrivate" class="btn btn-secondary">เปิดชั้นส่วนตัว</button>
+        <details><summary>ตั้งหรือเปลี่ยน PIN</summary>
+          <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="newPin" aria-label="PIN ใหม่" placeholder="6–12 หลัก หรือเว้นว่างเพื่อยกเลิก PIN">
+          <button id="changePin" class="mini-btn">บันทึก PIN</button>
+        </details></div>
+      </details>
+      <details class="panel" id="costPanel"><summary>สถิติและการทำงานอัตโนมัติ</summary>
+        <div class="care">
+          <p id="usageStats"></p>
+          <label><input id="autoSummary" type="checkbox"> สรุปบทพูดบนเครื่องเมื่อแปลเสร็จ (ชั้นทั่วไป)</label>
+          <label><input id="wifiOnly" type="checkbox"> ดาวน์โหลดล่วงหน้าเฉพาะ Wi-Fi (หยุดเมื่อระบุเครือข่ายไม่ได้)</label>
+          <label><input id="newAlerts" type="checkbox"> แจ้งเตือนตอนใหม่เมื่อตรวจเรื่องโปรดในแอป</label>
+          <label><input id="pasteStart" type="checkbox"> วางลิงก์ตอนที่หน้าหลักแล้วเริ่มแปลทันทีด้วยตัวแปลที่เลือก</label>
+          <label><input id="autoDownload" type="checkbox"> ดาวน์โหลดลงเครื่องครั้งละหนึ่งตอนใหม่ต่อเรื่องโปรดเมื่อเปิดแอป (ชั้นทั่วไป ใช้เน็ตและพื้นที่)</label>
+          <button id="saveAutomation" class="btn btn-secondary btn-sm">บันทึกการทำงานอัตโนมัติ</button>
+          <button id="exportLog" class="mini-btn">ส่งออกรายงานข้อผิดพลาด</button>
+        </div>
+      </details>
+
       <div class="panel studio-tools" id="backgroundSettings">
         <strong>แปลต่อเมื่อปิดแอป · ฟรี</strong>
         <p>สำหรับตอนจากลิงก์เว็บเท่านั้น รอข้อความ “ปิดแอปได้” ก่อนออก หากต้องการแจ้งเตือนให้เปิดสิทธิ์ด้านล่าง บน iPhone ให้เปิดจากหน้าจอโฮม</p>
@@ -540,7 +584,7 @@
       </div>
 
       <details class="panel advanced-settings">
-        <summary class="advanced-settings-summary">⚙️ ตั้งค่าขั้นสูง (OCR / Worker / บุ๊กมาร์ก Safari)</summary>
+        <summary class="advanced-settings-summary">ตั้งค่าขั้นสูง (OCR / Worker / บุ๊กมาร์ก Safari)</summary>
         <div class="advanced-settings-body">
           <div class="studio-tools">
             <label><input type="checkbox" id="economy"> ประหยัดแบตเตอรี่และอินเทอร์เน็ต</label>
@@ -1221,7 +1265,7 @@
                     <summary>ปรับสำนวนและความสัมพันธ์</summary>
                     <div id="styleOptions"></div>
                   </details>
-                  <button type="button" class="btn btn-sm btn-block" id="previewStyle">ลองแปลจากหน้านี้</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-block" id="previewStyle">ลองแปลจากหน้านี้</button>
                   <label class="style-scope">ใช้กับ
                     <select id="styleScope" class="select-input">
                       <option value="page">หน้าที่กำลังอ่าน</option>
