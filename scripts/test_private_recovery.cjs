@@ -1,11 +1,15 @@
-/** Chromium browser + real IndexedDB/WebCrypto, synthetic source and mocked network. */
+/** Installed-reader storage + real IndexedDB/WebCrypto, synthetic source and mocked network. */
 const assert=require('node:assert/strict');
 const {chromium,webkit}=require('playwright');
 const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
 (async()=>{
- const engine=process.env.TEST_BROWSER==='webkit'?webkit:chromium;
- const browser=await engine.launch(engine===chromium?{executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']}:{});
- const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+ const isWebKit=process.env.TEST_BROWSER==='webkit';
+ // Installed iPhone PWAs use disk-backed IDB. Ephemeral WebKit profiles
+ // cannot persist Blob/File records (see test_mobile_upgrade).
+ const browser=isWebKit?null:await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
+ const options={viewport:{width:390,height:844},serviceWorkers:'block'};
+ const ctx=isWebKit?await webkit.launchPersistentContext('',options):await browser.newContext(options);
+ try {
  const channel=fixtureChannel(), jobs=new Map(), receipts=new Map(), reply=new Map(), posted=[];
  let allowReceipt=false;
  await ctx.route('**/js/app.js',route=>route.fulfill({contentType:'text/javascript',body:''}));
@@ -59,7 +63,9 @@ const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
    const db=await import('./js/db.js'), api=await import('./js/background-jobs.js'), backup=await import('./js/library-backup.js');
    await api.collectBackground();
    const before=await db.getChapter('56'), manual=await db.getPage('p42'), pages=await db.getPagesByChapter('56');
-   const data=await backup.readLibraryBackup(await backup.exportLibrary());
+   // Model an exported file that was saved to disk, independent of IDB-backed Blob references.
+   const file=await backup.exportLibrary();
+   const data=await backup.readLibraryBackup(new Blob([await file.arrayBuffer()]));
    await db.deleteSeries('demo');await backup.restoreLibrary(data);
    const after=await db.getChapter('56'), restored=await db.getPage('p42');
    return {count:before.translatedCount,done:pages.filter(p=>p.translated).length,
@@ -95,5 +101,5 @@ const {fixtureChannel,sealResult}=require('./private_job_test_helpers.cjs');
  reply.set(bad.job,sealResult({...bad,resultKey:require('node:crypto').randomBytes(32).toString('base64')},{job:bad.job,pages:[{index:0,ok:true,bubbles:automatic.pages[0].bubbles}]}));
  assert.deepEqual(await page.evaluate(async()=>{const db=await import('./js/db.js'),api=await import('./js/background-jobs.js');await api.collectBackground();return [(await db.getPage('x')).translated,!!api.pendingJob('tamper')]}),[false,false]);
  console.log('PASS: browser WebCrypto+IndexedDB, interrupted upload receipt, 43/56 recovery, reopen, backup/restore, concurrent manual edit, wrong-key rejection');
- await browser.close();
+ } finally { await ctx.close(); if(browser) await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});
