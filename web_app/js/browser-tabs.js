@@ -4,7 +4,7 @@
 
 import { adultLabel, globalScope, privateSpace, inShelf } from './private-space.js';
 import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
-import { getSettings } from './db.js';
+import { getSettings, saveSettings } from './db.js';
 import { chapterBridge, validChapters, renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
 
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
@@ -454,7 +454,8 @@ export function createBrowserTabs({
         activeTabId: state.activeTabId,
         tabs: compactTabs
       }));
-    } catch {}
+      return true;
+    } catch { return false; }
   }
 
   function loadRecentHistory() {
@@ -479,12 +480,30 @@ export function createBrowserTabs({
   }
 
   function clearRecentHistory() {
+    const scope = privateSpace ? 'ชั้นส่วนตัว' : 'ชั้นทั่วไป';
+    if (!confirm('ล้างประวัติเข้าเว็บและค้นหาทั้งหมดใน'+scope+'บนเครื่องนี้หรือไม่? แท็บที่เปิดอยู่ คลัง คำแปล และตำแหน่งอ่านจะยังอยู่')) return false;
     recentHistory = [];
+    // Retain only the current location in each open tab. The old Back/Forward
+    // paths and imported URL suggestions must not survive the history clear.
+    for (const tab of state.tabs) {
+      tab.history = [{mode:tab.mode, url:tab.mode==='web'?tab.url||'':'', query:tab.mode==='search'?tab.query||'':''}];
+      tab.historyIndex = 0;
+      if (tab.mode !== 'search') {
+        tab.searchResults = [];
+        tab.searchNextCursor = '';
+        tab.searchTerm = '';
+      }
+    }
+    let ok = true;
     try {
       localStorage.removeItem(STORAGE_HISTORY_KEY);
-    } catch {}
+      saveSettings({searchHistory:[]});
+    } catch { ok = false; }
+    ok = saveState() && ok;
     renderStartView();
-    showToast('ล้างประวัติเบราว์เซอร์แล้ว');
+    syncNavButtons(getActiveTab());
+    showToast(ok ? 'ล้างประวัติเข้าเว็บและค้นหาแล้ว' : 'ล้างประวัติไม่สำเร็จทั้งหมด กรุณาลองอีกครั้ง');
+    return ok;
   }
 
   function getActiveTab() {
@@ -807,15 +826,15 @@ export function createBrowserTabs({
       </button>
     `).join('');
 
-    const recentBlockHtml = recentHistory.length ? `
+    const recentBlockHtml = `
       <div class="browser-google-recent">
         <div class="browser-history-head">
           <div class="browser-section-label" style="margin:0;">ล่าสุด</div>
           <button type="button" id="btnBrowserClearRecent" class="quiet-action">ล้างประวัติ</button>
         </div>
-        <div class="browser-history-list">${historyHtml}</div>
+        <div class="browser-history-list">${historyHtml || '<span class="browser-history-sub">ยังไม่มีประวัติการเข้าเว็บ</span>'}</div>
       </div>
-    ` : '';
+    `;
 
     startView.innerHTML = `
       <div class="browser-google-page">
@@ -1368,7 +1387,7 @@ export function createBrowserTabs({
     tab.blocked = false;
     tab.updatedAt = Date.now();
     if (pushHist) pushTabHistoryEntry(tab, { mode: 'web', url: cleanUrl });
-    pushRecentHistory({ kind: 'url', value: cleanUrl, label: host, sub: cleanUrl.slice(0, 60) });
+    if (pushHist) pushRecentHistory({ kind: 'url', value: cleanUrl, label: host, sub: cleanUrl.slice(0, 60) });
     saveState();
     if (tab.id === state.activeTabId) {
       syncActiveView(forceReload);
@@ -2448,6 +2467,7 @@ export function createBrowserTabs({
     openSearch,
     openOmnibox,
     openTabsSwitcher: openTabsModal,
+    clearBrowsingHistory: clearRecentHistory,
     stepTabNextImage,
     addTab,
     getTabCount: () => state.tabs.length,
