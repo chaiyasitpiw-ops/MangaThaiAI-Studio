@@ -1,4 +1,4 @@
-import {readingLibrary} from './reading-library.js';
+import {readingLibrary, clearReadingHistory} from './reading-library.js';
 import {sceneTagLabel, openQuoteCardModal} from './reading-fun.js';
 import {suggestGenre} from './reading-flow.js';
 import {installCare} from './library-care.js';
@@ -161,6 +161,7 @@ const readerEditor = createReaderEditor({
   onOpenTabsSwitcher: () => {
     browserTabs?.openTabsSwitcher();
   },
+  onClearBrowsingHistory: () => browserTabs?.clearBrowsingHistory() || false,
   onStepBrowserNextImage: (tabId, dir, seen) => browserTabs?.stepTabNextImage(tabId, dir, seen),
   onOverlayVisibilityChanged: syncOverlayBodyLock
 });
@@ -1135,6 +1136,10 @@ async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTran
 
 function initSettingsUI() {
   const s = getSettings();
+  document.getElementById('btnSettingsClearBrowsing')?.addEventListener('click', () => browserTabs?.clearBrowsingHistory());
+  document.getElementById('btnSettingsClearReading')?.addEventListener('click', () => {
+    if (clearReadingHistory()) showToast('ล้างประวัติเปิดอ่านแล้ว คลังและหน้าอ่านค้างยังอยู่');
+  });
   applyTheme(s.theme);
   const safeTone = getSafeToneKey(s.tone);
 
