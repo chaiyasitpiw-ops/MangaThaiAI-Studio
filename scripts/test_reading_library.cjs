@@ -1,21 +1,41 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const {fixtureChannel}=require('./private_job_test_helpers.cjs');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  try {
   const page=await browser.newPage({viewport:{width:375,height:810},serviceWorkers:'block'});
-  const jobs=[],errors=[];
+  const jobs=[],errors=[],payloads=new Map(),receipts=new Map();
+  const channel=fixtureChannel();
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
   await page.route('https://api.github.com/**',route=>{
     const r=route.request(), headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'};
     if (r.method()==='OPTIONS') return route.fulfill({headers,status:204});
     if(r.method()==='POST') {
-      jobs.push(r.postDataJSON().inputs);
+      const input=r.postDataJSON().inputs;
+      if(input.job_box){
+        const payload=channel.open(input.job_box);
+        payloads.set(input.job_id,payload);receipts.set(input.job_id,JSON.parse(input.job_box));
+        assert.ok(!JSON.stringify(input).includes('example.test'));
+      } else {
+        assert.equal(input.privacy,'2');assert.equal(input.images,undefined);assert.equal(input.referer,undefined);
+        jobs.push(input);
+      }
       return route.fulfill({headers,status:204});
+    }
+    if(r.url().includes('/channels/'))return route.fulfill({headers,json:{key:channel.key}});
+    if(r.url().includes('/inputs/')){
+      const job=new URL(r.url()).pathname.match(/inputs\/(.+)\.json$/)[1];
+      return route.fulfill(receipts.has(job)?{headers,json:receipts.get(job)}:{headers,status:404});
     }
     if(r.url().includes('/contents/')) return route.fulfill({headers,status:404});
     return route.fulfill({headers,json:{visibility:'public'}});
+  });
+  await page.addInitScript(()=>{
+    Object.defineProperty(window,'Notification',{configurable:true,value:{permission:'granted',requestPermission:async()=>'granted'}});
+    const registration={pushManager:{getSubscription:async()=>null,subscribe:async()=>({toJSON:()=>({endpoint:'https://fcm.googleapis.com/fcm/send/fixture',keys:{auth:'test',p256dh:'test'}})})}};
+    Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve(registration),addEventListener(){},register:async()=>registration}});
   });
   await page.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
   const check=await page.evaluate(async()=>{
@@ -53,7 +73,10 @@ const {chromium}=require('playwright');
   assert.equal(jobs.at(-1).notify,'true');
   assert.equal(jobs.filter(j=>j.notify==='true').length,1);
   assert.deepEqual(JSON.parse(jobs[4].group).map(j=>j.id),jobs.slice(0,4).map(j=>j.job_id));
-  assert.equal(new Set(jobs.slice(0,2).map(j=>j.referer.slice(0,-1))).size,2);
+  assert.equal(payloads.size,5);
+  assert.equal(new Set(jobs.slice(0,2).map(j=>payloads.get(j.job_id).referer.slice(0,-1))).size,2);
+  assert.deepEqual(jobs.map(j=>payloads.get(j.job_id).images.length),[1,1,1,1,1]);
+  assert.ok([...payloads.values()].every(p=>p.resultKey));
   assert.deepEqual(errors,[]);
   console.log('PASS reading calendar, local picks, art filter, SFX, Wi-Fi guard, combined five-chapter queue');
  }finally{await browser.close();}

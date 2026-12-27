@@ -49,6 +49,8 @@ jobs:
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_background_reader.cjs
             node scripts/test_reader_reliability.cjs
+            node scripts/test_reading_library.cjs
+            node scripts/test_reading_fun.cjs
             node scripts/test_universe.cjs
           fi
       - name: Verify actual synthetic OCR, encryption, and notification signing
