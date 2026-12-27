@@ -1,60 +1,83 @@
 import { recognizePageWithPaddle } from './ocr-paddle.js';
 
-let worker,
-  disabled = false,
-  loaded = null,
-  pending = null;
-export function workerLanguage() {
-  return loaded;
-}
+let worker, disabled = false, loaded = null, pending = null;
+export function workerLanguage() { return loaded; }
 export function releaseOcrWorker() {
-  worker?.terminate();
+  const instance = worker;
   worker = null;
   loaded = null;
-  pending?.(Error('ยกเลิก OCR เพื่อคืนหน่วยความจำ'));
+  pending?.(Object.assign(Error('ยกเลิก OCR เพื่อคืนหน่วยความจำ'), {code:'OCR_CANCELLED'}));
+  instance?.terminate();
 }
-// Page OCR calls are serialized by ocrChain. Reuse the loaded models between pages.
-export async function scanPage(img, options) {
-  if (
-    !disabled &&
-    typeof Worker !== 'undefined' &&
-    typeof OffscreenCanvas !== 'undefined' &&
-    typeof createImageBitmap === 'function'
-  ) {
+const supportsWorker = () => !disabled && typeof Worker !== 'undefined'
+  && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function';
+
+function requestWorker(instance, options, bitmap, warm = false) {
+  return new Promise((resolve, reject) => {
+    let done = false, timer;
+    const finish = (err, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (pending === cancel) pending = null;
+      instance.onmessage = null;
+      instance.onerror = null;
+      if (err) reject(err); else resolve(value);
+    };
+    const cancel = err => finish(err);
+    const heartbeat = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(Error('OCR timeout')), 150000);
+    };
+    heartbeat();
+    pending = cancel;
+    instance.onerror = e => { e.preventDefault?.(); finish(Error(e.message)); };
+    instance.onmessage = ({data}) => {
+      if (data.progress) { heartbeat(); try { options.onProgress?.(data.progress); } catch (err) { finish(err); } return; }
+      if (data.error) { finish(Error(data.error)); return; }
+      if (worker !== instance) { finish(Object.assign(Error('OCR cancelled'),{code:'OCR_CANCELLED'})); return; }
+      loaded = options.langKey;
+      finish(null, warm ? data.warmed === true : data.result);
+    };
     try {
-      worker ||= new Worker(new URL('./ocr-worker.js', import.meta.url));
+      instance.postMessage({bitmap, warm, mode:options.mode, detailedScan:options.detailedScan,
+        langKey:options.langKey, workerUrl:options.workerUrl}, bitmap ? [bitmap] : []);
+    } catch (error) { bitmap?.close(); finish(error); }
+  });
+}
+
+// The caller serializes warm-up and scanning on the same OCR lane. No second
+// worker, no duplicate model bytes, no new model or reduced OCR quality.
+export async function warmOcrWorker(options) {
+  if (!supportsWorker() || options.signal?.aborted) return false;
+  if (worker && loaded === options.langKey) return true;
+  let instance;
+  const abort = () => { if (worker === instance) releaseOcrWorker(); };
+  try {
+    instance = worker ||= new Worker(new URL('./ocr-worker.js', import.meta.url));
+    options.signal?.addEventListener('abort',abort,{once:true});
+    if (options.signal?.aborted) { abort(); return false; }
+    return await requestWorker(instance, options, null, true);
+  } catch {
+    if (worker === instance) releaseOcrWorker();
+    return false;
+  } finally { options.signal?.removeEventListener('abort',abort); }
+}
+
+// Page OCR calls are serialized by scanQueue. Reuse loaded models between pages.
+export async function scanPage(img, options) {
+  if (supportsWorker()) {
+    let instance;
+    try {
+      instance = worker ||= new Worker(new URL('./ocr-worker.js', import.meta.url));
       const bitmap = await createImageBitmap(img);
-      return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('OCR timeout')), 150000);
-        pending = (err) => {
-          clearTimeout(timer);
-          reject(err);
-        };
-        worker.onerror = (e) => {
-          clearTimeout(timer);
-          e.preventDefault();
-          reject(Error(e.message));
-        };
-        worker.onmessage = ({ data }) => {
-          if (data.progress) return options.onProgress?.(data.progress);
-          clearTimeout(timer);
-          if (data.error) reject(Error(data.error));
-          else {
-            loaded = options.langKey;
-            resolve(data.result);
-          }
-        };
-        worker.postMessage({ bitmap, mode:options.mode, detailedScan:options.detailedScan, langKey: options.langKey, workerUrl: options.workerUrl }, [bitmap]);
-      });
+      if (instance !== worker) { bitmap.close(); throw Object.assign(Error('OCR cancelled'),{code:'OCR_CANCELLED'}); }
+      return await requestWorker(instance, options, bitmap);
     } catch (err) {
-      if (!worker && pending) throw err;
-      worker?.terminate();
-      worker = null;
-      loaded = null;
+      if (err.code === 'OCR_CANCELLED' || (instance && instance !== worker)) throw err;
+      releaseOcrWorker();
       disabled = true;
       options.onProgress?.('กำลังสลับไปใช้ OCR ในเบราว์เซอร์');
-    } finally {
-      pending = null;
     }
   }
   return recognizePageWithPaddle(img, options);
