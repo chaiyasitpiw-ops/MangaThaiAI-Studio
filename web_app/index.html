@@ -307,6 +307,11 @@
             </div>
             <label>วันที่อ่านหรือเพิ่มตอน <input id="readingDate" type="date" class="text-input"></label>
             <div class="studio-results" id="readingLog"></div>
+            <div class="studio-row">
+              <button id="btnClearReadingDay" class="btn btn-secondary btn-sm" type="button">ลบประวัติวันที่เลือก</button>
+              <button id="btnClearReadingHistory" class="btn btn-secondary btn-sm" type="button">ล้างประวัติเปิดอ่านทั้งหมด</button>
+            </div>
+            <p id="readingHistoryStatus" role="status">ลบเฉพาะประวัติและสถิติอ่าน วันที่เพิ่มตอนและหน้าอ่านค้างยังอยู่</p>
           </details>
           <details class="studio-tools">
             <summary>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</summary>
@@ -549,6 +554,16 @@
       </div>
 
       <div class="setting-group-title">ความเป็นส่วนตัวและงานเบื้องหลัง</div>
+      <div class="panel">
+        <div class="setting-row">
+          <div class="setting-info"><strong>ประวัติการเข้าเว็บและค้นหา</strong><span>ลบ URL และคำค้นหาในชั้นปัจจุบันบนเครื่องนี้ แท็บที่เปิดอยู่ยังคงอยู่</span></div>
+          <button id="btnSettingsClearBrowsing" type="button" class="btn btn-secondary btn-sm">ล้างประวัติ</button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info"><strong>ประวัติเปิดอ่าน</strong><span>ลบสถิติการอ่าน โดยเก็บคลัง คำแปล และหน้าอ่านค้างไว้</span></div>
+          <button id="btnSettingsClearReading" type="button" class="btn btn-secondary btn-sm">ล้างประวัติ</button>
+        </div>
+      </div>
       <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
         <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
         <div class="care">
@@ -1352,7 +1367,7 @@
               <button id="btnModalClearHistory" class="mx-group-row mx-btn-row" type="button">
                 <div class="mx-row-ico mx-ico-muted">🕒</div>
                 <div class="mx-group-text">
-                  <strong>ล้างประวัติการค้นหา</strong>
+                  <strong>ล้างประวัติเข้าเว็บและค้นหา</strong>
                   <span id="modalHistoryMeta">ลบ URL ที่ค้นหาไว้ก่อนหน้านี้ทั้งหมด</span>
                 </div>
                 <span class="mx-chev">›</span>
