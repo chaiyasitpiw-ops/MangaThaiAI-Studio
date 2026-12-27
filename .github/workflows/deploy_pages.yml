@@ -20,6 +20,7 @@ on:
       - "scripts/test_live_speed.mjs"
       - "scripts/test_live_reading.cjs"
       - "scripts/test_live_pipeline.cjs"
+      - "scripts/test_iphone_read_speed.cjs"
       - "scripts/test_private_recovery.cjs"
       - "scripts/test_short_ocr.py"
       - "scripts/test_free_chapter.py"
@@ -110,6 +111,7 @@ jobs:
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
           node scripts/test_private_shelf.cjs
           node scripts/test_private_recovery.cjs
+          node scripts/test_iphone_read_speed.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
             node scripts/test_live_reading.cjs
