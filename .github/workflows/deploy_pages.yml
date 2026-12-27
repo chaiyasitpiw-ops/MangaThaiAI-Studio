@@ -21,6 +21,7 @@ on:
       - "scripts/test_live_reading.cjs"
       - "scripts/test_live_pipeline.cjs"
       - "scripts/test_iphone_read_speed.cjs"
+      - "scripts/test_clear_history.cjs"
       - "scripts/test_private_recovery.cjs"
       - "scripts/test_short_ocr.py"
       - "scripts/test_free_chapter.py"
@@ -112,6 +113,7 @@ jobs:
           node scripts/test_private_shelf.cjs
           node scripts/test_private_recovery.cjs
           node scripts/test_iphone_read_speed.cjs
+          node scripts/test_clear_history.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
             node scripts/test_live_reading.cjs
