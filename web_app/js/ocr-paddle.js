@@ -2138,14 +2138,16 @@ export function normalizePageGroups(pageGroups, imgW, imgH) {
  * Full-page on-device PaddleOCR recognition + MangaX line-to-bubble grouping.
  * Returns normalized 0..1000 regions ready for contextual page-batch translation.
  */
-export async function recognizePageWithPaddle(img, options = {}) {
-  const { langKey = 'en', workerUrl = '', onProgress = null } = options;
-  const imgW = img.naturalWidth || img.width;
-  const imgH = img.naturalHeight || img.height;
-
+export async function preparePaddleModels({langKey = 'en', workerUrl = '', onProgress = null} = {}) {
   const detector = getDetSession(onProgress, workerUrl);
   if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
-  const [detSession, recBundle] = await Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
+  return Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
+}
+export async function recognizePageWithPaddle(img, options = {}) {
+  const { langKey = 'en', onProgress = null } = options;
+  const imgW = img.naturalWidth || img.width;
+  const imgH = img.naturalHeight || img.height;
+  const [detSession, recBundle] = await preparePaddleModels(options);
 
   const slices = buildSmartSlices(img, options.detailedScan);
   const pageGroups = [];
