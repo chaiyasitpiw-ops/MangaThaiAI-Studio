@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Hanru — อ่านและแปลเป็นภาษาไทย</title>
   <meta name="description" content="แอพวางลิงก์แปลมังงะ มังฮวา เว็บตูนเป็นภาษาไทย ด้วย Neural OCR บนเครื่อง แปลไม่จำกัดหน้าและตอน 24 ชม.">
-  <meta name="theme-color" content="#190545">
+  <meta name="theme-color" content="#0d0f14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Hanru">
@@ -137,6 +137,45 @@
         <div class="mangax-cta-pair">
           <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
             เปิดในเบราว์เซอร์
+          </button>
+        </div>
+
+        <div class="home-quick-grid" aria-label="ทางลัด">
+          <button id="btnHomeQuickBrowser" type="button" class="quick-hub-tile">
+            <span class="quick-hub-ico" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+            </span>
+            <span class="quick-hub-text">
+              <strong>เบราว์เซอร์</strong>
+              <small>ค้นหาเว็บมังงะ</small>
+            </span>
+          </button>
+          <button id="btnHomeQuickImport" type="button" class="quick-hub-tile">
+            <span class="quick-hub-ico" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            </span>
+            <span class="quick-hub-text">
+              <strong>นำเข้าไฟล์</strong>
+              <small>CBZ · PDF · รูป</small>
+            </span>
+          </button>
+          <button id="btnHomeQuickDemo" type="button" class="quick-hub-tile">
+            <span class="quick-hub-ico" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+            </span>
+            <span class="quick-hub-text">
+              <strong>ลองอ่าน</strong>
+              <small>ตอนตัวอย่าง</small>
+            </span>
+          </button>
+          <button id="btnHomeQuickLibrary" type="button" class="quick-hub-tile">
+            <span class="quick-hub-ico" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            </span>
+            <span class="quick-hub-text">
+              <strong>คลังของฉัน</strong>
+              <small>ตอนที่บันทึก</small>
+            </span>
           </button>
         </div>
 
@@ -425,18 +464,18 @@
         <div id="settingsThemePicker" class="theme-picker-grid" role="radiogroup" aria-label="เลือกธีมการแสดงผล">
           <button type="button" class="theme-choice-card" data-theme-choice="dark" role="radio" aria-checked="false" aria-pressed="false">
             <span class="theme-swatch is-dark" aria-hidden="true"><i></i><b></b></span>
-            <span class="theme-choice-label">ราตรี</span>
-            <span class="theme-choice-sub">Midnight</span>
+            <span class="theme-choice-label">สตูดิโอราตรี</span>
+            <span class="theme-choice-sub">Obsidian Ink</span>
           </button>
           <button type="button" class="theme-choice-card" data-theme-choice="oled" role="radio" aria-checked="false" aria-pressed="false">
             <span class="theme-swatch is-oled" aria-hidden="true"><i></i><b></b></span>
             <span class="theme-choice-label">มืดสนิท</span>
-            <span class="theme-choice-sub">OLED</span>
+            <span class="theme-choice-sub">True OLED</span>
           </button>
           <button type="button" class="theme-choice-card" data-theme-choice="paper" role="radio" aria-checked="false" aria-pressed="false">
             <span class="theme-swatch is-paper" aria-hidden="true"><i></i><b></b></span>
-            <span class="theme-choice-label">กระดาษอุ่น</span>
-            <span class="theme-choice-sub">Paper</span>
+            <span class="theme-choice-label">กระดาษวาชิ</span>
+            <span class="theme-choice-sub">Warm Paper</span>
           </button>
         </div>
       </div>
@@ -550,6 +589,13 @@
             <span id="storageEstimateText">กำลังคำนวณ...</span>
           </div>
           <button id="btnClearStorage" class="btn btn-secondary btn-sm">ล้างคลังทั้งหมด</button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>เวอร์ชันแอป</strong>
+            <span id="appVersionText">Hanru v11.0.6</span>
+          </div>
+          <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
       </div>
 
@@ -1271,7 +1317,7 @@
                 </select>
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
-                  <div id="genreSuggestionBar" class="status-verdict-sub" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(168,85,247,0.14);align-items:center;gap:8px;flex-wrap:wrap;" role="status" aria-live="polite">
+                  <div id="genreSuggestionBar" class="status-verdict-sub" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(243,178,76,0.14);align-items:center;gap:8px;flex-wrap:wrap;" role="status" aria-live="polite">
                     <span id="genreSuggestionText" style="flex:1;min-width:160px;"></span>
                     <button type="button" id="btnAcceptGenreSuggestion" class="mini-btn">ใช้แนวนี้</button>
                     <button type="button" id="btnDismissGenreSuggestion" class="mini-btn">ปิด</button>
@@ -1324,9 +1370,9 @@
                   <span id="modalThemeLabel">Midnight</span>
                 </div>
                 <div class="mx-theme-dots" aria-hidden="true">
-                  <span style="background:#a855f7;"></span>
-                  <span style="background:#22d3ee;"></span>
-                  <span style="background:#f472b6;"></span>
+                  <span style="background:#f3b24c;"></span>
+                  <span style="background:#d97706;"></span>
+                  <span style="background:#f9f4ea;"></span>
                 </div>
                 <span class="mx-chev">›</span>
               </button>
@@ -1344,7 +1390,7 @@
                       <option value="sriracha">Sriracha</option>
                       <option value="itim">Itim</option>
                     </select>
-                    <input id="modalFontSizeRange" type="range" min="13" max="22" step="1" value="16" style="width:90px; accent-color:#a855f7;">
+                    <input id="modalFontSizeRange" type="range" min="13" max="22" step="1" value="16" style="width:90px; accent-color:#f3b24c;">
                   </div>
                 </div>
               </div>

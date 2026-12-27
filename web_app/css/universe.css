@@ -1,8 +1,8 @@
 /* The reader's journal lives in a native modal, including in fullscreen. */
 #universe {
-  --ink: #f8f5ff;
-  --accent-world: #cbb4ff;
-  --line: #ffffff24;
+  --ink: #f7f3eb;
+  --accent-world: #f3b24c;
+  --line: rgba(255, 248, 235, 0.14);
   width: min(94vw, 540px);
   max-width: none;
   max-height: min(90dvh, 790px);
@@ -10,32 +10,32 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 22px;
-  background: #141222;
+  background: #131620;
   color: var(--ink);
   color-scheme: dark;
   font: inherit;
   overflow: hidden;
-  box-shadow: 0 25px 90px #05020b88;
+  box-shadow: 0 25px 90px rgba(0, 0, 0, 0.65);
 }
 #universe[data-theme="jade"] { --accent-world: #85ecce; background: #0e2223; }
 #universe[data-theme="sun"] { --accent-world: #ffcb83; background: #251b15; }
 #universe[open] { display: flex; flex-direction: column; }
-#universe::backdrop { background: #070414b8; backdrop-filter: blur(5px); }
+#universe::backdrop { background: rgba(6, 8, 12, 0.78); backdrop-filter: blur(5px); }
 #universe header, #universe form, #universe label, .world-row {
   display: flex; align-items: center; gap: 8px;
 }
-#universe header { padding: 16px 18px 10px; justify-content: space-between; background: linear-gradient(120deg,#9c78ff20,transparent); }
+#universe header { padding: 16px 18px 10px; justify-content: space-between; background: linear-gradient(120deg, rgba(243, 178, 76, 0.14), transparent); }
 #universe :is(h2,h3,p,small) { margin: 0; overflow-wrap: anywhere; }
 #universe h2 { font-size: 1.25rem; line-height: 1.5; }
 #universe h3 { font-size: 1rem; margin-top: 6px; }
-#universe small { display: block; color: #ded9ee; font-size: .8rem; }
+#universe small { display: block; color: #b8bcc9; font-size: .8rem; }
 #universe button, #universe select, #universe input:not([type=checkbox],[type=range]), #roleNext {
   color: var(--ink, white);
   font: inherit;
   font-size: .91rem;
   line-height: 1.5;
   padding: 9px 12px;
-  border: 1px solid var(--line, #ffffff38);
+  border: 1px solid var(--line, #ffffff28);
   border-radius: 12px;
   background: #ffffff0c;
   min-height: 42px;
@@ -46,7 +46,7 @@
 #universe button:disabled { opacity: .5; cursor: default; }
 #universe button:hover:not(:disabled) { border-color: var(--accent-world); }
 #universe :is(.world-primary,button[aria-pressed=true]) {
-  background: var(--accent-world); color: #181224; font-weight: 600;
+  background: var(--accent-world); color: #161108; font-weight: 600;
 }
 #universe nav {
   display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding: 0 14px 12px;
@@ -68,25 +68,25 @@
 #universe .world-delete { color: #ffb6be; }
 #universe .world-line { text-align: start; }
 #universe .world-line small { color: var(--accent-world); margin-top: 4px; }
-.world-map { overflow: auto; max-height: min(36dvh,320px); border-radius: 16px; background: radial-gradient(ellipse,#7059b341,#0001); }
+.world-map { overflow: auto; max-height: min(36dvh,320px); border-radius: 16px; background: radial-gradient(ellipse, rgba(243, 178, 76, 0.16), transparent); }
 .world-orbit { position: relative; aspect-ratio: 1.48; min-height: 209px; isolation: isolate; }
 .world-orbit > * { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); }
 .world-orbit i { width: 34%; height: 1px; transform-origin: left; background: var(--accent-world); opacity: .6; z-index: -1; }
 #universe .world-orbit button, .world-orbit strong {
   max-width: 31%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: .79rem; padding: 8px; background: #302c46; border-radius: 16px;
+  font-size: .79rem; padding: 8px; background: #1f2433; border-radius: 16px;
 }
-.world-orbit strong { color: #161228; background: var(--accent-world); }
+.world-orbit strong { color: #161108; background: var(--accent-world); }
 .world-compare { position: relative; touch-action: pan-y; cursor: ew-resize; }
 .world-compare canvas { display: block; width: 100%; }
 .world-compare canvas + canvas { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0); }
 .world-compare::after { content: ''; position: absolute; inset: 0 auto 0 var(--split, 50%); width: 2px; background: white; box-shadow: 0 0 5px black; }
-#roleNext { pointer-events: auto; background: #563b7b; }
+#roleNext { pointer-events: auto; background: #262c3e; border-color: #f3b24c66; }
 #toneOptions[hidden], #guidedCanvas[hidden], #roleNext[hidden] { display: none; }
 #guidedSpotlight.motion-playing .guided-canvas-wrap { transition-duration: 950ms; }
-#guidedSpotlight.motion-playing .guided-focus-box { box-shadow: 0 0 0 9999px #08041245; transition-duration: 820ms; }
+#guidedSpotlight.motion-playing .guided-focus-box { box-shadow: 0 0 0 9999px rgba(8, 10, 14, 0.45); transition-duration: 820ms; }
 #sceneLight {
-  --glow: #9377df52;
+  --glow: rgba(243, 178, 76, 0.28);
   position: absolute; inset: 0; z-index: 106; pointer-events: none;
   box-shadow: inset 0 0 10vmin var(--glow); transition: box-shadow 800ms;
 }

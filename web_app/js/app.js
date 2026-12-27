@@ -321,9 +321,9 @@ function switchTab(tabName) {
 }
 
 const THEME_NAMES = {
-  dark: 'ราตรี (Midnight)',
+  dark: 'สตูดิโอราตรี (Ink)',
   oled: 'มืดสนิท (OLED)',
-  paper: 'กระดาษอุ่น (Paper)'
+  paper: 'กระดาษวาชิ (Paper)'
 };
 
 const FONT_STACKS = {
@@ -341,7 +341,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', active);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', active === 'paper' ? '#fff8ed' : active === 'oled' ? '#000000' : '#190545');
+    metaTheme.setAttribute('content', active === 'paper' ? '#f9f4ea' : active === 'oled' ? '#000000' : '#0d0f14');
   }
   document.querySelectorAll('#settingsThemePicker [data-theme-choice]').forEach((btn) => {
     const isSelected = btn.dataset.themeChoice === active;
@@ -416,6 +416,7 @@ function renderSettingsTonePicker(activeTone = getSettings().tone) {
       const homeToneEl = document.getElementById('homeToneSelect');
       if (homeToneEl) homeToneEl.value = key;
       renderSettingsTonePicker(key);
+      syncHeaderEngineStatus();
       readerEditor.syncFromSettings?.();
       showToast(`เปลี่ยนแนวคำแปลเป็น "${preset.label}" แล้ว`);
     });
@@ -472,6 +473,17 @@ function syncHeaderEngineStatus() {
     ? `อ่านข้อความบนเครื่องได้แล้ว (${ocrName} · ${loaded})`
     : `อ่านข้อความบนเครื่องด้วย ${ocrName} · เตรียมโมเดลเมื่อใช้ครั้งแรก`;
   translation.textContent = 'Google Translate ออนไลน์ · ไม่ต้องใช้คีย์แปลภาษา';
+  const chipLabel = document.getElementById('engineStatusLabel');
+  if (chipLabel) {
+    const safeTone = getSafeToneKey(s.tone);
+    const preset = TONE_PRESETS[safeTone];
+    const shortTone = String(preset?.label || 'ธรรมชาติ')
+      .replace(/^[^\p{L}\p{N}]+/u, '')
+      .split('/')[0]
+      .trim();
+    const langCode = String(s.sourceLang || 'auto').toUpperCase();
+    chipLabel.textContent = `${langCode} → TH · ${shortTone}`;
+  }
 }
 
 // ─── HOME & LIBRARY RENDERING ────────────────────────────────────────────────
@@ -1258,6 +1270,7 @@ function initSettingsUI() {
   setLangEl?.addEventListener('change', (e) => {
     saveSettings({ sourceLang: e.target.value });
     document.getElementById('homeLangSelect').value = e.target.value;
+    syncHeaderEngineStatus();
     readerEditor.syncFromSettings?.();
   });
 
@@ -1285,6 +1298,7 @@ function initSettingsUI() {
   document.getElementById('homeLangSelect').addEventListener('change', (e) => {
     saveSettings({ sourceLang: e.target.value });
     if (setLangEl) setLangEl.value = e.target.value;
+    syncHeaderEngineStatus();
     readerEditor.syncFromSettings?.();
   });
 
@@ -1292,6 +1306,7 @@ function initSettingsUI() {
     const nextTone = getSafeToneKey(e.target.value);
     saveSettings({ tone: nextTone });
     renderSettingsTonePicker(nextTone);
+    syncHeaderEngineStatus();
     readerEditor.syncFromSettings?.();
   });
 }
@@ -1579,12 +1594,48 @@ if ('serviceWorker' in navigator) {
         swReloading = true;
         window.location.reload();
       });
+      if (navigator.onLine && !privateSpace) {
+        setTimeout(() => {
+          if (!document.hidden && !privateSpace) {
+            navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+          }
+        }, 1500);
+      }
     }
     // Controlled navigations already trigger a browser update check. Starting
     // another fetch during a shelf switch can race WebKit's document teardown.
-    if (!hadController) navigator.serviceWorker.register('./sw.js').catch(() => {});
+    if (!hadController) {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    }
   });
 }
+
+document.getElementById('btnHomeQuickBrowser')?.addEventListener('click', () => browserTabs?.openBrowser());
+document.getElementById('btnHomeQuickImport')?.addEventListener('click', () => document.getElementById('bookFile')?.click());
+document.getElementById('btnHomeQuickDemo')?.addEventListener('click', () => document.getElementById('btnOpenDemo')?.click());
+document.getElementById('btnHomeQuickLibrary')?.addEventListener('click', () => switchTab('library'));
+
+document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg) {
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.0.6)');
+      return;
+    }
+    await reg.update();
+    if (reg.installing || reg.waiting) {
+      showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
+    } else {
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.0.6)');
+    }
+  } catch {
+    showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 const showProfile=installLibraryTools({
   reader: readerEditor, notify: showToast, progress: setGlobalProgress,
