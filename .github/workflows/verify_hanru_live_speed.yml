@@ -1,7 +1,7 @@
-name: Verify iPhone live reading candidate (no deployment)
+name: Verify iPhone reading and history candidate (no deployment)
 on:
   push:
-    branches: ['fix/hanru-iphone-speed']
+    branches: ['fix/hanru-iphone-history']
 permissions:
   contents: read
   deployments: read
@@ -69,6 +69,7 @@ jobs:
           node scripts/test_private_shelf.cjs
           node scripts/test_private_recovery.cjs
           node scripts/test_iphone_read_speed.cjs
+          node scripts/test_clear_history.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
             node scripts/test_reader_reliability.cjs
             node scripts/test_live_reading.cjs
