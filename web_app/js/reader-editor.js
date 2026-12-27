@@ -1,3 +1,5 @@
+import { renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
+import { toneIdeas } from './scene-effects.js';
 import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
 import {installComfort} from './comfort.js';
 import {recordReading} from './reading-library.js';
@@ -306,7 +308,7 @@ export function createReaderEditor({
   const smallDevice = () => (navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 4) <= 4;
   const comfort=installComfort({
     state,stage:stageEl,notify:showToast,getVisiblePageIndex,stepViewportPage,setReaderBarsVisible,
-    openChapter,openBubbleEditor,jumpToPage,ensurePageImage,stopScroll:stopAutoScroll,startScroll:startAutoScroll,
+    openChapter,openBubbleEditor,jumpToPage,ensurePageImage,paintPageCanvas,stopScroll:stopAutoScroll,startScroll:startAutoScroll,
     repaint:repaintAllPaintedCanvases,applyVisualFilters,refresh:onLibraryChanged,
     adaptiveChanged(enabled){
       if(state.queueRunning || cloudBusy() || pendingJob(state.chapter.id) || queueTicket) return;
@@ -913,6 +915,15 @@ export function createReaderEditor({
     settingsModal.setAttribute('aria-hidden', 'true');
   }
 
+  async function selectChapter(url) {
+    if (state.queueRunning || state.restarting) return showToast('พักการแปลก่อนเปลี่ยนตอน');
+    const generation = state.readerGeneration;
+    readerMore.open = false;
+    stopAutoScroll();
+    const opened = await onOpenNextUrl?.(url, state.series.id);
+    if (!opened && generation === state.readerGeneration) showToast('เปิดตอนนี้ไม่ได้ ลองตรวจเลขตอนหรือเปิดเว็บต้นฉบับ');
+  }
+
   function jumpToPage(idx) {
     if (!state.pages.length) return;
     const target = Math.max(0, Math.min(state.pages.length - 1, Number(idx) || 0));
@@ -1259,6 +1270,11 @@ export function createReaderEditor({
     clearTimeout(retryTimer);
     queueTicket = getChapterQueue(chapter.id);
     remainingChapters = options.remaining?.map(c => typeof c === 'string' ? c : c.id) || queueTicket?.remaining || [];
+    // The new title is set before the library save and page rendering finish.
+    // Remove the old chapter's controls before they can navigate a second time.
+    pagesEl.querySelector('.next-chapter-card')?.remove();
+    state.chapterLinks = options.chapterLinks || (state.series?.id === series.id
+      ? carryChapterLinks(state.chapter?.sourceUrl,chapter.sourceUrl,state.chapterLinks) : []);
     state.series = series;
     state.chapter = chapter;
     state.pages = pages;
@@ -1295,6 +1311,7 @@ export function createReaderEditor({
 
     titleEl.textContent = series.title;
     readerMore.open = false;
+    renderChapterPicker(document.getElementById('readerChapterPicker'), chapter.sourceUrl, state.chapterLinks, selectChapter);
     syncReaderAddress();
     document.getElementById('readerMoreTitle').textContent = [...new Set([series.title, chapter.title].filter(Boolean))].join(' · ');
     btnTranslateAll.textContent = 'แปลทั้งตอน';
@@ -1959,7 +1976,7 @@ export function createReaderEditor({
       canvas.style.aspectRatio = canvas.dataset.ratio;
       canvas.style.minHeight = '';
 
-      pruneOffscreenCanvases(card, MAX_PAINTED_CANVASES);
+      if (card) pruneOffscreenCanvases(card, MAX_PAINTED_CANVASES);
       if (canvas._paintToken !== paintToken) return;
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
@@ -2218,6 +2235,10 @@ export function createReaderEditor({
         <button id="btnReaderOpenNext" class="btn btn-primary btn-sm">อ่านต่อ →</button>
       </div>
     `;
+    const picker = document.createElement('div');
+    picker.className = 'chapter-picker';
+    renderChapterPicker(picker,state.chapter?.sourceUrl,state.chapterLinks,selectChapter);
+    nextBox.querySelector('.input-row').before(picker);
     pagesEl.appendChild(nextBox);
     if (streamMore) {
       nextBox.querySelector('#btnReaderStreamNextCard')?.addEventListener('click', () => {
@@ -4113,6 +4134,11 @@ export function createReaderEditor({
       edBubblesLayer.querySelector('.selected')?.scrollIntoView({block:'center'});
     }
   };
+  document.getElementById('toggleTones').onclick = event => {
+    const options = document.getElementById('toneOptions');
+    options.hidden = !options.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!options.hidden));
+  };
   function updateMeaning(b) {
     const {level,notes:hints} = assessLine(b,state.series,state.editorTerms);
     document.getElementById('edConfidence').textContent = 'ความมั่นใจโดยประมาณ · ' + level + ' (จาก OCR และกฎภาษา)';
@@ -4134,6 +4160,25 @@ export function createReaderEditor({
       advice.appendChild(accept);
     }
     document.getElementById('edNextRisk').hidden = !state.editingBubbles.some(other=>other!==b && needsReview(other));
+    const tones = document.getElementById('toneOptions');
+    tones.replaceChildren();
+    const samePair = line => line.preferredTone && line.speaker === b.speaker && line.listener === b.listener;
+    const remembered = getSettings().learnEdits && b.speaker && b.listener &&
+      (state.editingBubbles.findLast(samePair) || state.series.corrections?.find(samePair))?.preferredTone;
+    for (const [tone, text] of toneIdeas(b, edRegister.value, remembered)) {
+      const button = document.createElement('button');
+      button.className = 'mini-btn';
+      button.type = 'button';
+      button.textContent = tone + ' · ' + text;
+      button.onclick = () => {
+        if (selectedBubble() !== b) return;
+        if (getSettings().learnEdits) b.preferredTone = tone;
+        edText.value = text;
+        edText.dispatchEvent(new Event('input'));
+      };
+      tones.append(button);
+    }
+    document.getElementById('edTones').hidden = !tones.childElementCount;
     const choices = document.getElementById('edAlternatives');
     choices.replaceChildren();
     for (const text of alternatives(b, state.editorTerms)) {
@@ -4150,6 +4195,7 @@ export function createReaderEditor({
     }
     document.getElementById('edMeaning').textContent = hints.length ? 'ลองเทียบต้นฉบับอีกครั้ง · ' + hints.join(' · ') : '';
   }
+  edRegister.oninput = () => { if (selectedBubble()) updateMeaning(selectedBubble()); };
   edOriginalText.oninput = () => {
     const b = selectedBubble();
     if (b) { b.original = edOriginalText.value; updateMeaning(b); }
@@ -4197,9 +4243,10 @@ export function createReaderEditor({
     } catch { showToast('แปลข้อความนี้ไม่สำเร็จ ลองอีกครั้งได้'); }
     finally { button.disabled = false; }
   };
-  edText.addEventListener('input', () => {
+  edText.addEventListener('input', (event) => {
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;
+    if (event.isTrusted) delete b.preferredTone;
     b.thai = edText.value;
     updateMeaning(b);
     repaintEditor();

@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="./css/app.css">
   <link rel="stylesheet" href="./css/reading-room.css">
   <link rel="stylesheet" href="./css/comfort.css">
+  <link rel="stylesheet" href="./css/universe.css">
 </head>
 <body>
   <div class="app-shell">
@@ -681,9 +682,26 @@
       <button id="easeNext" aria-label="เลื่อนหน้า">↓</button>
     </div>
     <div id="easeHud" hidden><span id="easeCaption"></span><progress max="100" value="0" aria-label="ความคืบหน้าในการอ่าน"></progress></div>
+    <div id="sceneLight" hidden aria-hidden="true"></div>
+    <dialog id="universe" aria-labelledby="universeTitle">
+      <header>
+        <div><small id="worldPosition"></small><h2 id="universeTitle">โลกของเรื่อง</h2></div>
+        <button id="worldClose" type="button" aria-label="ปิดโลกของเรื่อง">✕</button>
+      </header>
+      <nav aria-label="สำรวจโลกของเรื่อง">
+        <button data-world="play">อ่าน</button>
+        <button data-world="cast">ตัวละคร</button>
+        <button data-world="ask">ถาม Hanru</button>
+        <button data-world="notes">ปม / ทาย</button>
+        <button data-world="rank">เลเวล</button>
+      </nav>
+      <div id="worldBody"></div>
+      <small id="worldStatus" role="status"></small>
+    </dialog>
     <div id="dubBanner" class="dub-banner" hidden role="status" aria-live="polite">
       <div class="dub-banner-head"><strong id="dubSpeaker"></strong><span id="dubMoodBadge"></span></div>
       <p id="dubLine"></p>
+      <button type="button" id="roleNext" hidden>ตาคุณ · อ่านจบแล้วไปต่อ →</button>
     </div>
     <button id="stopDub" hidden>หยุดพากย์</button>
     <div id="recapCard" class="recap-card" hidden role="region" aria-label="ทบทวนก่อนอ่าน">
@@ -703,6 +721,7 @@
     <div id="guidedSpotlight" class="guided-spotlight" hidden role="dialog" aria-label="โหมดโฟกัสทีละบับเบิล">
       <div class="guided-top">
         <span id="guidedMeta"></span>
+        <button id="guidedAuto" type="button" aria-pressed="false">▶ เล่นอัตโนมัติ</button>
         <button id="guidedClose" type="button" aria-label="ปิดโหมดโฟกัส">✕ ปิด</button>
       </div>
       <div class="guided-stage">
@@ -735,6 +754,7 @@
       <div class="ease-body">
         <section data-ease="read">
           <div class="ease-pair"><button class="primary" id="easeStart">เริ่มเลื่อนอัจฉริยะ</button><button id="easeFull">อ่านเต็มจอ</button></div>
+          <button id="easeWorld" type="button">✦ โลกของเรื่อง · ตัวละคร · เล่นอัตโนมัติ</button>
           <button id="easeGuided" type="button">🔎 โฟกัสทีละบับเบิล (Spotlight)</button>
           <p id="easeLive" role="status"></p>
           <label>ความเร็วพื้นฐาน<input id="easeSpeed" type="range" min="2" max="12"></label>
@@ -838,7 +858,9 @@
             <summary aria-label="ตัวเลือกเพิ่มเติม" title="ตัวเลือกเพิ่มเติม"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
             <div class="reader-more-panel">
               <strong id="readerMoreTitle"></strong>
+              <div class="chapter-picker" id="readerChapterPicker" hidden></div>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
+              <button type="button" id="openWorld">✦ โลกของเรื่อง · ถาม Hanru</button>
               <button type="button" id="btnGuidedMode">โฟกัสทีละบับเบิล (Spotlight)</button>
               <button type="button" id="btnOpenRecap">ทบทวนเรื่องนี้ (Previously On…)</button>
               <button id="btnBackgroundJob" type="button">แปลเบื้องหลัง</button>
@@ -1328,6 +1350,7 @@
     <div id="browserSuggestList" class="browser-suggest-list" style="display:none;" role="listbox"></div>
     <div id="browserProgressBar" class="browser-progress"><div id="browserProgressFill" class="browser-progress-fill"></div></div>
 
+    <div class="chapter-picker" id="browserChapterPicker" hidden></div>
     <div class="browser-body">
       <div id="browserStartView" class="browser-start-view"></div>
       <div id="browserSearchView" class="browser-search-view" style="display:none;">
@@ -1422,6 +1445,10 @@
           <div id="edAiAdvice" hidden></div>
           <span id="edMeaning" aria-live="polite"></span>
           <div id="edAlternatives"></div>
+          <div id="edTones">
+            <button class="mini-btn" type="button" id="toggleTones" aria-expanded="false" aria-controls="toneOptions">ลอง 3 น้ำเสียงจากคำแปลไทย</button>
+            <div id="toneOptions" hidden></div>
+          </div>
           <button id="edCompare" class="mini-btn" hidden>เทียบคำแปล A/B</button>
           <div id="edReviewHistory"></div>
           <div id="edReview" hidden></div>

@@ -174,6 +174,7 @@ function chapterRecord(chapter) {
     visitedPageUrls: Array.isArray(chapter.visitedPageUrls) ? chapter.visitedPageUrls : [],
     pageCount: chapter.pageCount || 0,
     translatedCount: chapter.translatedCount || 0,
+    journal: chapter.journal || { visits: [], notes: [] },
     readAt: chapter.readAt || 0,
     lastPageIndex: chapter.lastPageIndex || 0,
     createdAt: chapter.createdAt || now,
@@ -183,7 +184,15 @@ function chapterRecord(chapter) {
 
 export async function saveChapter(chapter) {
   const record = chapterRecord(chapter);
-  await tx('chapters', 'readwrite', (s) => s.put(record));
+  // Progress, background jobs and the reader's journal can save independently.
+  await tx('chapters', 'readwrite', (store) => {
+    const request = store.get(record.id);
+    request.onsuccess = () => {
+      const old = request.result;
+      if (old?.seriesId === record.seriesId && old.journal) record.journal = old.journal;
+      store.put(record);
+    };
+  });
   return record;
 }
 

@@ -1,3 +1,4 @@
+import { installUniverse } from './universe.js';
 import { getSettings, saveSettings } from './db.js';
 import { privateSpace } from './private-space.js';
 import { installStudy } from './reading-study.js';
@@ -37,12 +38,14 @@ export function installComfort(api) {
     touch,
     scrollTempo = 1;
   const save = () => saveSettings({ comfort: { ...prefs } });
+  const world = installUniverse(api, prefs, guided, study, save);
   const night = () => prefs.night && (new Date().getHours() >= 20 || new Date().getHours() < 6);
   function progress() {
     if (!state.chapter || !overlay.classList.contains('open')) return;
     const idx = state.currentPageIndex,
       total = state.pages.length;
     flow.progress();
+    world.progress();
     scrollTempo = readingPace(state.pages[idx]);
     const pct = total ? Math.round((100 * (idx + 1)) / total) : 0;
     const text = state.chapter.title + ' · ' + (idx + 1) + '/' + total + ' · ' + pct + '%';
@@ -135,6 +138,8 @@ export function installComfort(api) {
   }
   function expire() {
     endTimer();
+    guided.close();
+    world.reset();
     study.stopDub();
     stopScroll();
     smart = false;
@@ -283,6 +288,7 @@ export function installComfort(api) {
     touch = null;
   });
   function reset(continuation, prevReadAt = 0) {
+    world.reset();
     study.stopDub();
     guided.close();
     if (el('quoteCardModal')?.open) el('quoteCardModal').close();
@@ -307,6 +313,7 @@ export function installComfort(api) {
     clearInterval(nightTicker);
     clearTimeout(tap?.timer);
     tap = null;
+    world.reset();
     study.stopDub();
     guided.close();
     recap.close();
@@ -326,6 +333,6 @@ export function installComfort(api) {
     reset,
     close,
     pace: () => (smart ? scrollTempo : 1),
-    blocked: () => panel.open || zoom.open || guided.isOpen() || Boolean(el('quoteCardModal')?.open) || document.hidden
+    blocked: () => world.blocked() || panel.open || zoom.open || guided.isOpen() || Boolean(el('quoteCardModal')?.open) || document.hidden
   };
 }

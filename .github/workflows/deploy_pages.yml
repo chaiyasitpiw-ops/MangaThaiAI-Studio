@@ -19,6 +19,7 @@ on:
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
       - "scripts/test_reading_fun.cjs"
+      - "scripts/test_universe.cjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
 
@@ -100,6 +101,7 @@ jobs:
             node scripts/test_background_reader.cjs
             node scripts/test_reading_library.cjs
             node scripts/test_reading_fun.cjs
+            node scripts/test_universe.cjs
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
           fi
@@ -133,6 +135,7 @@ jobs:
           import hashlib, os, pathlib, time, urllib.request
           base = os.environ['PAGE_URL'].rstrip('/') + '/'
           for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js', 'js/reader-editor.js', 'js/db.js',
+                       'css/universe.css', 'js/universe.js', 'js/chapter-picker.js', 'js/scene-effects.js', 'js/story-journal.js',
                        'css/comfort.css', 'js/comfort.js', 'js/reading-fun.js', 'js/reading-flow.js', 'js/reading-study.js', 'js/reading-art.js',
                        'js/translation-reliability.js', 'js/translator-offline.js', 'js/canvas-renderer.js',
                        'js/background-jobs.js', 'js/cloud-actions.js', 'js/reading-library.js', 'js/library-tools.js',

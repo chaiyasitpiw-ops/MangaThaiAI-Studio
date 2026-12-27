@@ -5,6 +5,7 @@
 import { adultLabel, globalScope, privateSpace, inShelf } from './private-space.js';
 import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
 import { getSettings } from './db.js';
+import { chapterBridge, validChapters, renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
 
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
 const STORAGE_HISTORY_KEY = privateSpace ? 'hanru_private_history' : 'mangathai_x_browser_history_v1';
@@ -88,6 +89,9 @@ export function filterBrowserHtml(html, target, mode) {
     base.href = target;
     doc.head.prepend(base);
   }
+  const chapters = doc.createElement('script');
+  chapters.textContent = chapterBridge;
+  doc.querySelector('base').after(chapters);
   const style = doc.createElement('style');
   style.textContent = selector + '{display:none!important;pointer-events:none!important}';
   doc.head.append(style);
@@ -522,6 +526,23 @@ export function createBrowserTabs({
       tab.inPageUrl === tab.url &&
       (tab.inPageTranslatedBubbles > 0 || tab.inPageTranslatedTexts > 0)
     );
+  }
+
+  const picker = document.getElementById('browserChapterPicker');
+  function syncPicker(tab) {
+    const base = tab.mode === 'web' ? tab.url : '';
+    const editing = document.activeElement === picker.querySelector('input') && picker.dataset.base === base;
+    const draft = editing ? document.activeElement.value : '';
+    picker.dataset.base = base;
+    renderChapterPicker(picker,base,base ? tab.chapterLinks : [],url=>{
+      if (tab !== getActiveTab() || tab.url !== base || blockedResource(url,base,modeFor(tab))) return;
+      loadUrlOnTab(tab,url,{pushHist:true});
+    });
+    const input = picker.querySelector('input');
+    if (editing && input) {
+      input.value = draft;
+      input.focus({preventScroll:true});
+    }
   }
 
   function syncNavButtons(tab) {
@@ -1093,6 +1114,7 @@ export function createBrowserTabs({
     if (!tab) return;
     hideSuggestions();
     updateTabCountBadges();
+    syncPicker(tab);
     syncNavButtons(tab);
     syncChapterBanner(tab);
 
@@ -1328,6 +1350,8 @@ export function createBrowserTabs({
     }
     const host = getHostname(cleanUrl) || cleanUrl;
     const sameUrl = tab.url === cleanUrl;
+    tab.chapterLinks = tab.mode === 'web' && !forceReload
+      ? carryChapterLinks(tab.url,cleanUrl,tab.chapterLinks) : [];
     tab.mode = 'web';
     tab.url = cleanUrl;
     tab.query = '';
@@ -1570,6 +1594,7 @@ export function createBrowserTabs({
       const detected = imgs.length ? {
         title: tab.title || getHostname(tab.url),
         coverUrl: imgs[0],
+        chapterLinks: tab.chapterLinks || [],
         nextChapterUrl: nextUrl,
         prevChapterUrl: prevUrl,
         nextPageUrl: nextUrl,
@@ -2291,7 +2316,16 @@ export function createBrowserTabs({
       data.images = cleanImages(data.images, targetTab);
       if (picked) data.imageIndex = data.images.indexOf(picked);
     }
-    if (data.type === 'mangax:navigate' && data.url) {
+    if (data.type === 'mangax:chapters') {
+      const links = validChapters(data.items,targetTab.url).filter(item =>
+        !isBlockedAdNavUrl(item.url) && !blockedResource(item.url,targetTab.url,modeFor(targetTab)));
+      // Keep the series index when its chapter pages only expose adjacent links.
+      if (links.length || targetTab.chapterLinks?.length) {
+        const merged = [...links,...(targetTab.chapterLinks || [])];
+        targetTab.chapterLinks = validChapters(merged,targetTab.url);
+        if (targetTab.id === state.activeTabId) syncPicker(targetTab);
+      }
+    } else if (data.type === 'mangax:navigate' && data.url) {
       if (isBlockedAdNavUrl(data.url) || blockedResource(data.url, targetTab.url, modeFor(targetTab))) return;
       if (data.newTab) {
         openUrl(data.url, { newTab: true });
@@ -2304,6 +2338,8 @@ export function createBrowserTabs({
       }
       if (data.url && targetTab.url !== data.url) {
         targetTab.url = data.url;
+        targetTab.chapterLinks = [];
+        if (targetTab.id === state.activeTabId) syncPicker(targetTab);
         pushTabHistoryEntry(targetTab, { mode: 'web', url: data.url });
       }
       if (data.title) targetTab.title = String(data.title).trim().slice(0, 120);

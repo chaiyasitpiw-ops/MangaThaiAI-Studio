@@ -215,6 +215,7 @@ async function ensureDemoChapter() {
     bubbles: [
       {
         id: 'demo_b1',
+        speaker: 'เรน', listener: 'อากิ', mood: 'ตะโกน',
         xmin: 170,
         ymin: 95,
         xmax: 332,
@@ -228,6 +229,7 @@ async function ensureDemoChapter() {
       },
       {
         id: 'demo_b2',
+        speaker: 'อากิ', listener: 'เรน', mood: 'เยือกเย็น',
         xmin: 530,
         ymin: 562,
         xmax: 772,
@@ -241,6 +243,7 @@ async function ensureDemoChapter() {
       },
       {
         id: 'demo_b3',
+        speaker: 'เรน', listener: 'อากิ', mood: 'ฮึกเหิม',
         xmin: 644,
         ymin: 642,
         xmax: 716,
@@ -971,6 +974,7 @@ async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTran
   const raw = url ?? urlInput.value.trim();
   const readerOptions = { autoTranslateMissing, adaptiveOpen: autoTranslateMissing && !!getSettings().comfort?.adaptive };
   if (detected) {
+    readerOptions.chapterLinks = detected.chapterLinks;
     const { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick } = detected;
     Object.assign(readerOptions, { startPageIndex, sourceTabId, hasJsNextControl, singleImagePick });
   }

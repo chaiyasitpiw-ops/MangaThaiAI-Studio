@@ -106,6 +106,7 @@ export function learnCorrections(series, oldList, edits, voices = [], tone = ser
     if (!old || !entry.source || old.thai === b.thai || !isValidTranslatedBubble(b)) continue;
     const key = correctionKey(entry);
     history.delete(key);
+    if (b.preferredTone) entry.preferredTone = b.preferredTone;
     history.set(key, { ...entry, target: b.thai.trim() });
   }
   return Array.from(history.values()).reverse().slice(0, 100);

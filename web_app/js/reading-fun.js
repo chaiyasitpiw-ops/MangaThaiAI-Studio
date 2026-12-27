@@ -414,6 +414,23 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
   const nextBtn = el('guidedNext');
   const speakBtn = el('guidedSpeak');
   const closeBtn = el('guidedClose');
+  const autoBtn = el('guidedAuto');
+  let autoplay = false, timer, renderId = 0;
+  function play(enabled) {
+    clearTimeout(timer);
+    autoplay = enabled;
+    root.classList.toggle('motion-playing',enabled);
+    autoBtn.textContent = enabled ? 'Ⅱ พัก' : '▶ เล่นอัตโนมัติ';
+    autoBtn.setAttribute('aria-pressed',String(enabled));
+    if (!enabled) return;
+    const delay = clamp(1500 + textEl.textContent.length * 85, 2200, 11000);
+    timer = setTimeout(() => {
+      if (!isOpenFlag || document.hidden || !findNextTarget()) return play(false);
+      step(1);
+    }, delay);
+  }
+  autoBtn.onclick = () => play(!autoplay);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && autoplay) play(false); });
 
   let isOpenFlag = false;
   let pageIndex = 0;
@@ -428,7 +445,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
       isRtl()
     );
 
-  async function paintGuidedPage(idx) {
+  async function paintGuidedPage(idx, id) {
     const page = state.pages?.[idx];
     if (!page || !canvas) return false;
     if (renderedPageId === page.id && canvas.width > 0) return true;
@@ -443,7 +460,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     try {
       jumpToPage?.(idx);
       const img = await ensurePageImage?.(page);
-      if (!img) return false;
+      if (!img || id !== renderId) return false;
       const maxW = 1000;
       const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
       canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
@@ -463,8 +480,12 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     bubbleIndex = clamp(bubbleIndex, 0, list.length - 1);
     const b = list[bubbleIndex];
 
-    await paintGuidedPage(pageIndex);
-    if (!isOpenFlag) return;
+    const id = ++renderId;
+    clearTimeout(timer);
+    const painted = await paintGuidedPage(pageIndex, id);
+    if (!isOpenFlag || id !== renderId) return;
+    canvas.hidden = !painted;
+    focusBox.hidden = !painted;
 
     const stageW = Math.max(240, stage.clientWidth || window.innerWidth);
     const stageH = Math.max(200, stage.clientHeight || window.innerHeight * 0.62);
@@ -509,6 +530,8 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
 
     prevBtn.disabled = !findPrevTarget();
     nextBtn.disabled = !findNextTarget();
+    autoBtn.disabled = nextBtn.disabled;
+    play(autoplay && !nextBtn.disabled);
   }
 
   function findNextTarget() {
@@ -542,7 +565,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     await renderCurrent();
   }
 
-  async function open(startPageIdx = 0, startBubble = null) {
+  async function open(startPageIdx = 0, startBubble = null, auto = false) {
     if (!root) return false;
     stopScroll?.();
     stopDub?.();
@@ -577,6 +600,8 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     bubbleIndex = foundIdx;
     showOrig = false;
     renderedPageId = null;
+    if (foundPage !== startPageIdx) jumpToPage?.(foundPage);
+    autoplay = auto;
     isOpenFlag = true;
     root.hidden = false;
     await renderCurrent();
@@ -585,6 +610,8 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
 
   function close() {
     if (!root) return;
+    renderId++;
+    play(false);
     isOpenFlag = false;
     root.hidden = true;
     renderedPageId = null;
@@ -600,6 +627,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
       renderCurrent();
     });
     speakBtn?.addEventListener('click', () => {
+      play(false);
       const synth = window.speechSynthesis;
       const b = bubblesOf(pageIndex)[bubbleIndex];
       if (!synth || !window.SpeechSynthesisUtterance || !b?.thai?.trim()) return;
@@ -623,6 +651,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     });
     document.addEventListener('keydown', (e) => {
       if (!isOpenFlag) return;
+      if (e.target === autoBtn && (e.key === 'Enter' || e.key === ' ')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         close();

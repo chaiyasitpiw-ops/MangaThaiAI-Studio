@@ -17,6 +17,7 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const WEB_APP_DIR = path.join(ROOT, 'web_app');
+const ASURA = 'https://asurascans.com/comics/talent-swallowing-magician-6e0e08db/chapter/';
 const WORKER_FILE = path.join(ROOT, 'cloudflare_worker', 'worker.js');
 
 
@@ -131,6 +132,9 @@ function createMockFetch() {
     }
     if (s.includes('lite.duckduckgo.com/lite/')) {
       const form = new URLSearchParams(init.body);
+      if (form.get('q') === 'talent swallowing magician') {
+        return new Response('<table><tr><td><a href="' + ASURA + '146" class="result-link">Talent Swallowing Magician Chapter 146</a></td></tr></table>');
+      }
       if (form.get('q')?.startsWith('code geass')) {
         if (form.get('q').includes('โดจิน')) return new Response('');
         const label = form.get('kp') === '-2' ? 'extended' : 'standard';
@@ -200,6 +204,18 @@ function createMockFetch() {
       });
     }
 
+    if (s.startsWith(ASURA)) {
+      const n = s.slice(ASURA.length);
+      const controls = n !== '146' ? '' :
+        '<select id="chapter" onchange="location.href=this.value"><option selected value="146">Chapter 146</option>' +
+        '<option value="123">Chapter 123</option><option value="123.5" data-url="' + ASURA + '123.5">Chapter 123.5</option>' +
+        '<option value="https://elsewhere.example/chapter/99">Chapter 99</option></select>' +
+        '<select id="page"><option>1</option><option>2</option></select>' +
+        '<a href="../chapter/147">Next chapter</a>';
+      return new Response('<html><head><title>Talent Swallowing Magician - Chapter ' + n + '</title></head><body>' +
+        controls + '<div class="reading-content"><img src="https://multi.example/img/m1.png"><img src="https://multi.example/img/m2.png"></div></body></html>',
+        {headers:{'Content-Type':'text/html; charset=utf-8'}});
+    }
     const multiImgMatch = s.match(/^https:\/\/multi\.example\/img\/(m\d)\.png$/);
     if (multiImgMatch) {
       return new Response(pngs[multiImgMatch[1]], {
@@ -421,7 +437,7 @@ async function run() {
       }
     }, WORKER_ORIGIN);
 
-    for (const prefix of ['https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**', 'https://submanhwa-mock.example/**', 'https://media-mock.submanhwa.example/**']) {
+    for (const prefix of ['https://asurascans.com/**', 'https://gallery.example/**', 'https://autostream.example/**', 'https://multi.example/**', 'https://jsviewer.example/**', 'https://popunder.example/**', 'https://submanhwa-mock.example/**', 'https://media-mock.submanhwa.example/**']) {
       await context.route(prefix, async (route) => {
         const res = await mockFetch(route.request().url());
         const buf = Buffer.from(await res.arrayBuffer());
@@ -515,9 +531,42 @@ async function run() {
     await page.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({ timeout: 8000 });
     assert.equal(await page.isChecked('#browserIncludeAdult'), true);
 
+    // Asura-style chapter numbers, a scripted dropdown, and a non-chapter page selector.
+    await page.fill('#browserAddressInput','talent swallowing magician');
+    await page.press('#browserAddressInput','Enter');
+    await page.locator('.browser-result-title',{hasText:'Talent Swallowing Magician'}).first().click({timeout:8000});
+    const chapterPicker = page.locator('#browserChapterPicker');
+    const atChapter = async number => {
+      await page.waitForFunction(url => document.getElementById('browserAddressInput').value === url, ASURA + number, {timeout:6000});
+      await page.locator('#browserWebView iframe[data-target-url="' + ASURA + number + '"]').contentFrame().locator('.reading-content').waitFor({timeout:8000});
+    };
+    await atChapter('146');
+    const frame146 = page.frameLocator('#browserWebView iframe[data-target-url$="/chapter/146"]');
+    await chapterPicker.locator('option',{hasText:'Chapter 123.5'}).waitFor({state:'attached',timeout:5000});
+    assert.equal(await chapterPicker.locator('option[value*="elsewhere"]').count(),0);
+    await frame146.locator('#page').selectOption('2');
+    assert.equal(await page.inputValue('#browserAddressInput'), ASURA + '146');
+    await frame146.locator('#chapter').selectOption('123');
+    await atChapter('123');
+    await page.click('#btnBrowserBottomBack');
+    await atChapter('146');
+    await chapterPicker.locator('select').selectOption(ASURA+'123.5');
+    await atChapter('123.5');
+    await chapterPicker.locator('input').fill('87');
+    await chapterPicker.locator('input').press('Enter');
+    await atChapter('87');
+    await chapterPicker.locator('select').selectOption(ASURA+'24');
+    await atChapter('24');
+    await chapterPicker.locator('select').selectOption(ASURA+'125');
+    await atChapter('125');
+    await chapterPicker.locator('input').fill('-1');
+    await chapterPicker.locator('button').click();
+    assert.equal(await page.inputValue('#browserAddressInput'), ASURA+'125');
+
     // TEST A2: Popunder/ad-hijack protection on proxied websites
     await page.fill('#browserAddressInput', 'https://popunder.example/ch/1');
     await page.press('#browserAddressInput', 'Enter');
+    assert.equal(await chapterPicker.locator('option[value*="asurascans"]').count(),0);
     const popFrame = page.frameLocator('#browserWebView iframe');
     await popFrame.locator('img[src*="p1.png"]').waitFor({ state: 'visible', timeout: 15000 });
     const sandboxAttr = await page.locator('#browserWebView iframe.browser-frame').first().getAttribute('sandbox');
@@ -932,6 +981,23 @@ async function run() {
     assert.equal(await cards.locator('.archive-meta', { hasText: 'แปลแล้ว 2/2' }).count(), 3);
     console.log('TEST E PASSED: Browser and home translations share one series and persist in the library.');
 
+    // Jump from the browser into reader mode, then choose a non-adjacent episode.
+    await page.click('[data-tab="browser"]');
+    await page.fill('#browserAddressInput',ASURA+'146');
+    await page.press('#browserAddressInput','Enter');
+    await atChapter('146');
+    await page.click('#btnBrowserOpenReaderBanner',{timeout:6000});
+    await waitTranslated();
+    await page.click('#readerMore summary');
+    await page.selectOption('#readerChapterPicker select',ASURA+'123');
+    await page.waitForFunction(()=>document.getElementById('readerMoreTitle').textContent.includes('Chapter 123'),null,{timeout:10000});
+    const footer = page.locator('.next-chapter-card .chapter-picker');
+    await footer.locator('span',{hasText:'ตอน 123'}).waitFor({timeout:8000});
+    await footer.locator('input').fill('24');
+    await footer.locator('button').click();
+    await footer.locator('span',{hasText:'ตอน 24'}).waitFor({timeout:10000});
+    assert.equal(await page.locator('#readerChapterPicker span').textContent(),'ตอน 24');
+    console.log('PASS search to chapter, native picker, history, chapter shortcuts and reader jump');
     assert.equal(errors.length, 0, `Unexpected runtime console/page errors:\n${errors.join('\n')}`);
     console.log('ALL E2E BROWSER & STREAM TESTS PASSED WITH ZERO ERRORS!');
   } catch (err) {

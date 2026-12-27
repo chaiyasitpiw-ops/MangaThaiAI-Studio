@@ -344,3 +344,23 @@ button:focus-visible,summary:focus-visible { outline:2px solid currentColor; out
 #archiveRows article {border-top:1px solid #8884; padding:12px 0}
 #archiveRows button {margin:6px 6px 0 0}
 #archiveRows button:last-child {color:var(--accent)}
+
+/* Chapter jumps are separate from image/page navigation. */
+.chapter-picker:not([hidden]) {
+  display: flex; align-items: center; gap: 6px; padding: 7px 10px;
+  font-size: 13px; color: var(--g-text, #f3efff);
+  background: var(--g-bg, #241a35); color-scheme: dark; flex-wrap: wrap;
+}
+.chapter-picker span { white-space: nowrap; }
+.chapter-picker :is(select,input,button) {
+  font: inherit; min-width: 0; padding: 6px 8px; min-height: 38px; color: inherit;
+  border: 1px solid #ffffff32; border-radius: 9px; background: #ffffff0b;
+}
+.chapter-picker select { flex: 2 1 82px; max-width: 100%; text-overflow: ellipsis; }
+.chapter-picker option { background: #241a35; color: #fff; }
+.chapter-picker input { flex: 1 1 68px; width: 68px; font-size: 16px; }
+.chapter-picker input::placeholder { font-size: 13px; color: inherit; opacity: .82; }
+.chapter-picker button { width: auto; min-width: 40px; background: #d2b5ff; color: #20132e; text-align: center; cursor: pointer; }
+.reader-more-panel .chapter-picker select { flex-basis: 100%; }
+.reader-more-panel .chapter-picker button { width: auto; text-align: center; min-height: 38px; padding: 6px 10px; }
+.next-chapter-card .chapter-picker { border-radius: 12px; margin-top: 10px; }

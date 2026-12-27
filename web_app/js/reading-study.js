@@ -443,6 +443,8 @@ export function installStudy({
     document.querySelectorAll('.dub-bubble-ring').forEach((n) => n.remove());
     const banner = el('dubBanner');
     if (banner) banner.hidden = true;
+    el('roleNext').hidden = true;
+    el('roleNext').onclick = null;
   }
   function stopDub() {
     voiceSession++;
@@ -451,11 +453,13 @@ export function installStudy({
     clearDubVisuals();
   }
   el('stopDub').onclick = stopDub;
-  action('startDub', () => {
-    if (!synth || !window.SpeechSynthesisUtterance) throw Error('อุปกรณ์นี้ไม่มีระบบอ่านออกเสียง');
+  action('startDub', () => startDub());
+  function startDub(role = '') {
+    const canSpeak = synth && window.SpeechSynthesisUtterance;
+    if (!role && !canSpeak) throw Error('อุปกรณ์นี้ไม่มีระบบอ่านออกเสียง');
     stopScroll();
     stopDub();
-    synth.cancel();
+    synth?.cancel();
     panel.close();
     const session = voiceSession;
     let pos = getVisiblePageIndex(),
@@ -487,13 +491,6 @@ export function installStudy({
       }
       spoken = true;
       const voice = state.series.voiceMap?.find((v) => v.name === name);
-      const u = new SpeechSynthesisUtterance(b.thai);
-      u.lang = 'th-TH';
-      u.rate = prosody.rate;
-      u.pitch = prosody.pitch;
-      u.volume = prosody.volume;
-      const chosen = available.find((v) => v.voiceURI === voice?.uri) || available[n % available.length];
-      if (chosen) u.voice = chosen;
       clearDubVisuals();
       const banner = el('dubBanner');
       if (banner) {
@@ -532,6 +529,25 @@ export function installStudy({
             behavior: 'smooth'
           });
       }
+      const localVoices = role ? available.filter(v => v.localService === true) : available;
+      if (role && (name === role || !canSpeak || !localVoices.length)) {
+        const next = el('roleNext');
+        next.textContent = name === role ? 'ตาคุณ · อ่านจบแล้วไปต่อ →' : 'ไม่มีเสียงไทยในเครื่อง · ถัดไป →';
+        next.hidden = false;
+        next.onclick = () => {
+          next.hidden = true;
+          next.onclick = null;
+          speak();
+        };
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(b.thai);
+      u.lang = 'th-TH';
+      u.rate = prosody.rate;
+      u.pitch = prosody.pitch;
+      u.volume = prosody.volume;
+      const chosen = localVoices.find((v) => v.voiceURI === voice?.uri) || localVoices[n % localVoices.length];
+      if (chosen) u.voice = chosen;
       u.onend = () => setTimeout(speak, prosody.pauseMs);
       u.onerror = () => {
         if (session === voiceSession) {
@@ -542,6 +558,6 @@ export function installStudy({
       synth.speak(u);
     }
     speak();
-  });
-  return { line, marks, voiceControls, stopDub };
+  }
+  return { line, marks, voiceControls, stopDub, startRole: startDub };
 }
