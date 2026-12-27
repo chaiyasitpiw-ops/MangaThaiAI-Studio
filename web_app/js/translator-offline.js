@@ -24,7 +24,8 @@ import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import {cacheHit} from './usage.js';
 import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache } from './db.js';
-import { scanPage } from './ocr-dispatch.js';
+import * as ocrDispatch from './ocr-dispatch.js';
+const {scanPage} = ocrDispatch;
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
 import { isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError, createLiveRoutePolicy, stableBatchMarker, parseStableBatch } from './translation-reliability.js';
@@ -1331,6 +1332,18 @@ let ocrChain = Promise.resolve();
 // second call replace its message handler. Only reuse work for the same image.
 let scanQueue = Promise.resolve();
 const prepared = new WeakMap();
+
+// Start model setup during the actual image fetch/decoding (especially useful
+// when iOS has reclaimed the worker after backgrounding the reader).
+export function warmReaderOcr({sourceLang, sourceUrl, titleHint, workerUrl, signal, onProgress} = {}) {
+  if (!ocrDispatch.warmOcrWorker || signal?.aborted) return Promise.resolve(false);
+  const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
+  const work = scanQueue.then(() => signal?.aborted ? false : ocrDispatch.warmOcrWorker({
+    langKey, workerUrl:(workerUrl || '').trim().replace(/\/+$/, ''), signal, onProgress
+  }));
+  scanQueue = work.catch(() => {});
+  return work.catch(() => false);
+}
 
 function scanInOrder(img, options) {
   const work = scanQueue.then(() => options.shouldRun && !options.shouldRun() ? null : scanPage(img, options));
