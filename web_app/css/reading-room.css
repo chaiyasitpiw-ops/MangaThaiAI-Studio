@@ -1,4 +1,4 @@
-/* Hanru v11.1.1 — Obsidian Ink editorial studio, warm lantern gold, warm washi paper & illustrated home scenes. */
+/* Hanru v11.1.2 — Obsidian Ink editorial studio, warm lantern gold, warm washi paper & illustrated home scenes. */
 :root {
   color-scheme: dark;
   --bg: #0d0f14;
@@ -2674,4 +2674,36 @@ body:has(.mx-modal-overlay.open) .toast.show {
   .modal-backdrop.open .modal-sheet {
     animation: none;
   }
+}
+
+/* Hanru v11.1.2 — Clean floating action bar when an embedded site hits anti-bot protection */
+.browser-icon-btn[hidden] {
+  display: none !important;
+}
+.browser-blocked-bar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 18px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.browser-blocked-bar > * {
+  pointer-events: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+}
+.browser-blocked-bar .btn-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  border: 1px solid rgba(255, 248, 235, 0.16);
+}
+.browser-blocked-bar .btn-secondary {
+  background: var(--g-surface-2);
+  color: var(--g-text);
+  border: 1px solid var(--g-border);
 }

@@ -326,6 +326,7 @@ export function createBrowserTabs({
     btnReload.click();
   });
   const btnClose = document.getElementById('btnBrowserClose');
+  const btnOpenExternal = document.getElementById('btnBrowserOpenExternal');
 
   const startView = document.getElementById('browserStartView');
   const searchView = document.getElementById('browserSearchView');
@@ -572,6 +573,7 @@ export function createBrowserTabs({
     if (btnBottomBack) btnBottomBack.disabled = !canBack;
     if (btnBottomForward) btnBottomForward.disabled = !canForward;
     if (btnReload) btnReload.disabled = !tab || tab.mode === 'home';
+    if (btnOpenExternal) btnOpenExternal.hidden = !(tab && tab.mode === 'web' && tab.url);
 
     const canWeb = Boolean(tab && tab.mode === 'web' && tab.url && !tab.blocked);
     const count = tab?.detectedImages?.length || 0;
@@ -1047,10 +1049,13 @@ export function createBrowserTabs({
     if (!bar) {
       bar = document.createElement('div');
       bar.className = 'browser-blocked-bar';
-      bar.style.cssText = 'position:absolute;left:16px;right:16px;bottom:18px;z-index:4;display:flex;justify-content:center;pointer-events:auto;';
       webView.appendChild(bar);
     }
-    bar.innerHTML = `<a class="btn btn-primary btn-sm" href="${escapeHtml(tab.url)}" target="_blank" rel="noopener">เปิดเว็บนี้ใน Safari โดยตรง ↗</a>`;
+    bar.innerHTML = `<a class="btn btn-primary btn-sm" href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer">เปิดในเบราว์เซอร์จริง ↗</a><button type="button" class="btn btn-secondary btn-sm" data-act="retry-blocked">ลองโหลดใหม่</button>`;
+    bar.querySelector('[data-act="retry-blocked"]')?.addEventListener('click', () => {
+      cancelInPageTranslation(tab, { reset: true });
+      loadUrlOnTab(tab, tab.url, { pushHist: false, forceReload: true });
+    });
     bar.style.display = 'flex';
   }
 
@@ -2259,6 +2264,13 @@ export function createBrowserTabs({
     }
   });
 
+  btnOpenExternal?.addEventListener('click', () => {
+    const tab = getActiveTab();
+    if (tab?.url && /^https?:\/\//i.test(tab.url)) {
+      window.open(tab.url, '_blank', 'noopener,noreferrer');
+    }
+  });
+
   btnHome?.addEventListener('click', goHomeOnActiveTab);
 
   btnClose?.addEventListener('click', closeBrowser);
@@ -2457,10 +2469,31 @@ export function createBrowserTabs({
       targetTab.isSingleImagePage = false;
       targetTab.detectedImages = [];
       targetTab.pickMode = false;
+      if (typeof data.url === 'string' && /^https?:\/\//i.test(data.url) && /\/edge\/challenge/i.test(targetTab.url || '')) {
+        targetTab.url = data.url;
+      }
       if (targetTab.id === state.activeTabId) {
         setLoadingProgress(false);
+        if (addressInput && targetTab.url && document.activeElement !== addressInput) {
+          addressInput.value = targetTab.url;
+        }
         syncChapterBanner(targetTab);
         syncNavButtons(targetTab);
+        syncBlockedOverlay(targetTab);
+      }
+    } else if (data.type === 'mangax:openExternal') {
+      const extUrl = typeof data.url === 'string' ? data.url.trim() : '';
+      if (/^https?:\/\//i.test(extUrl)) {
+        window.open(extUrl, '_blank', 'noopener,noreferrer');
+      }
+    } else if (data.type === 'mangax:copyUrl') {
+      const cpUrl = typeof data.url === 'string' ? data.url.trim() : '';
+      if (/^https?:\/\//i.test(cpUrl)) {
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(cpUrl).then(() => showToast('คัดลอกลิงก์แล้ว')).catch(() => showToast('คัดลอกไม่สำเร็จ กรุณาคัดลอกจากแถบที่อยู่'));
+        } else {
+          showToast('คัดลอกไม่สำเร็จ กรุณาคัดลอกจากแถบที่อยู่');
+        }
       }
     }
   });

@@ -1550,31 +1550,460 @@ async function handleSuggest(reqUrl) {
   return jsonResponse({ query: q, suggestions });
 }
 
-function blockedBrowseHtml(targetUrl, status = 403) {
+function isChallengeResponse(finalUrl, html, status) {
+  const code = Number(status) || 0;
+  if (code === 403 || code === 429 || code === 503) return true;
+  try {
+    const pathname = new URL(String(finalUrl || '')).pathname;
+    if (/\/(?:edge\/challenge|cdn-cgi\/challenge|challenge-platform|ddos-guard|captcha)\b/i.test(pathname)) {
+      return true;
+    }
+  } catch {}
+  const body = String(html || '');
+  const headLower = body.slice(0, 12000).toLowerCase();
+  const strongMarkers = [
+    'cf-browser-verification',
+    'challenges.cloudflare.com',
+    'cdn-cgi/challenge-platform',
+    'cf-turnstile',
+    'just a moment...',
+    'attention required! | cloudflare',
+    'checking if the site connection is secure',
+    'enable javascript and cookies to continue',
+    'powblock',
+    'ddos-guard',
+    "making sure you're not a bot",
+    'anubis',
+    'datadome',
+    'incapsula',
+    'sucuri website firewall'
+  ];
+  if (strongMarkers.some((m) => headLower.includes(m))) return true;
+  if (body.length < 60000) {
+    if (
+      headLower.includes('browser verification') ||
+      headLower.includes('verification failed') ||
+      headLower.includes('verify you are human')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function blockedBrowseHtml(targetUrl, status = 403, kind = 'challenge') {
   const code = Number(status) || 403;
   const safeUrl = escapeHtmlAttr(targetUrl);
-  const safeUrlJson = JSON.stringify(String(targetUrl || ''));
-  const titleText = code === 429
-    ? '⏳ เว็บนี้จำกัดความถี่ชั่วคราว (HTTP 429)'
-    : `🔒 เว็บนี้ติดระบบป้องกัน (HTTP ${code})`;
-  const descText = code === 429
-    ? 'เว็บต้นทางจำกัดการเรียกซ้ำจากเซิร์ฟเวอร์ชั่วคราว คุณสามารถค้นหาผ่านช่องค้นหาด้านบน หรือเปิดเว็บนี้ใน Safari โดยตรงได้ครับ'
-    : 'เว็บต้นทางมีระบบตรวจสอบ Cloudflare/กันบอท จึงไม่สามารถเปิดภายในกรอบเว็บโดยตรงได้';
+  const safeUrlJson = JSON.stringify(String(targetUrl || '')).replace(/</g, '\\u003c');
+  const safeKindJson = JSON.stringify(String(kind || 'challenge')).replace(/</g, '\\u003c');
+  let titleText = 'เว็บนี้ต้องเปิดผ่านเบราว์เซอร์จริง';
+  let descText = 'เว็บต้นทางมีระบบตรวจสอบกันบอทหรือยืนยันเบราว์เซอร์ จึงไม่สามารถโหลดภายในกรอบเว็บได้ กรุณาเปิดในเบราว์เซอร์จริง หรือคัดลอกลิงก์ตอนไปวางหน้าแรก/นำเข้าไฟล์รูป CBZ หรือ PDF ครับ';
+  if (code === 429) {
+    titleText = 'เว็บนี้จำกัดคำขอชั่วคราว (HTTP 429)';
+    descText = 'เว็บต้นทางจำกัดการเรียกซ้ำชั่วคราว ลองรอสักครู่แล้วกดโหลดใหม่ หรือเปิดในเบราว์เซอร์จริงได้เลยครับ';
+  } else if (kind === 'network' || code === 502 || code === 504) {
+    titleText = 'เชื่อมต่อเว็บนี้ไม่สำเร็จ';
+    descText = 'เซิร์ฟเวอร์ปลายทางไม่ตอบสนองหรือถูกจำกัดเครือข่าย คุณสามารถลองเปิดในเบราว์เซอร์จริง หรือนำเข้าไฟล์รูป/CBZ/PDF แทนได้ครับ';
+  } else if (kind === 'http' && code >= 400 && code !== 403 && code !== 503) {
+    titleText = `ไม่สามารถเปิดหน้านี้ได้ (HTTP ${code})`;
+    descText = 'เว็บต้นทางส่งสถานะผิดพลาดกลับมา คุณสามารถตรวจสอบลิงก์หรือเปิดในเบราว์เซอร์จริงได้ครับ';
+  }
   return new Response(
     `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<style>body{margin:0;background:#0a0910;color:#f1f5f9;font-family:-apple-system,Prompt,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}` +
-    `.box{max-width:360px;background:#15141f;border:1px solid rgba(168,85,247,.35);border-radius:18px;padding:22px;text-align:center;box-shadow:0 14px 36px rgba(0,0,0,.5)}` +
-    `h3{margin:0 0 8px;font-size:16px}p{margin:0 0 16px;font-size:13px;color:#94a3b8;line-height:1.5}` +
-    `a{display:inline-block;padding:10px 16px;border-radius:12px;background:linear-gradient(135deg,#b86eff,#7c3aed);color:#fff;text-decoration:none;font-weight:700;font-size:13px}</style>` +
-    `</head><body><div class="box"><h3>${titleText}</h3>` +
-    `<p>${descText}</p>` +
-    `<a href="${safeUrl}" target="_blank" rel="noopener">เปิดเว็บนี้ใน Safari โดยตรง ↗</a></div>` +
-    `<script>try{window.parent.postMessage({type:'mangax:blocked',url:${safeUrlJson}},'*');}catch(_e){}<\/script></body></html>`,
+    `<style>` +
+    `*{box-sizing:border-box}` +
+    `body{margin:0;background:#0d0f14;color:#f7f3eb;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans Thai',Prompt,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px}` +
+    `.box{max-width:400px;width:100%;background:#161a24;border:1px solid rgba(243,178,76,.28);border-radius:20px;padding:26px 22px;text-align:center;box-shadow:0 18px 46px rgba(0,0,0,.48)}` +
+    `.ico{width:52px;height:52px;margin:0 auto 14px;border-radius:16px;background:rgba(243,178,76,.14);border:1px solid rgba(243,178,76,.28);color:#f3b24c;display:grid;place-items:center}` +
+    `h3{margin:0 0 8px;font-size:17px;line-height:1.35;color:#f7f3eb}` +
+    `p{margin:0 0 18px;font-size:13.5px;color:#aeb4c4;line-height:1.58}` +
+    `.host{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:14px;padding:4px 10px;border-radius:999px;background:#0f121a;border:1px solid rgba(255,248,235,.1);font-size:12px;color:#c9cfde}` +
+    `.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}` +
+    `a.primary{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:12px;background:linear-gradient(135deg,#f6be60,#d97706);color:#161108;text-decoration:none;font-weight:700;font-size:13.5px}` +
+    `a.primary:hover{filter:brightness(1.06)}` +
+    `button.secondary{display:inline-flex;align-items:center;justify-content:center;padding:10px 16px;border-radius:12px;background:#202536;border:1px solid rgba(255,248,235,.14);color:#f7f3eb;font-weight:600;font-size:13px;cursor:pointer}` +
+    `button.secondary:hover{background:#2a3145}` +
+    `</style></head><body><div class="box">` +
+    `<div class="ico" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-3Z"/><path d="M12 8v4m0 4h.01"/></svg></div>` +
+    `<h3>${escapeHtmlText(titleText)}</h3>` +
+    `<div class="host">${safeUrl}</div>` +
+    `<p>${escapeHtmlText(descText)}</p>` +
+    `<div class="actions">` +
+    `<a id="mxOpenExt" class="primary" href="${safeUrl}" target="_blank" rel="noopener noreferrer">เปิดเว็บนี้ในเบราว์เซอร์จริง ↗</a>` +
+    `<button id="mxCopyUrl" class="secondary" type="button">คัดลอกลิงก์</button>` +
+    `</div></div>` +
+    `<script>(function(){` +
+    `var u=${safeUrlJson};` +
+    `try{window.parent.postMessage({type:'mangax:blocked',url:u,status:${code},kind:${safeKindJson}},'*');}catch(_e){}` +
+    `var a=document.getElementById('mxOpenExt');if(a)a.addEventListener('click',function(e){try{if(window.parent&&window.parent!==window){e.preventDefault();window.parent.postMessage({type:'mangax:openExternal',url:u},'*');}}catch(_e){}});` +
+    `var b=document.getElementById('mxCopyUrl');if(b)b.addEventListener('click',function(){try{window.parent.postMessage({type:'mangax:copyUrl',url:u},'*');b.textContent='คัดลอกแล้ว';setTimeout(function(){b.textContent='คัดลอกลิงก์';},1600);}catch(_e){}});` +
+    `})();<\/script></body></html>`,
     {
       status: 200,
-      headers: { 'Content-Type': 'text/html; charset=utf-8', ...CORS_HEADERS }
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...CORS_HEADERS }
     }
   );
+}
+
+const MANGADEX_API_BASE = 'https://api.mangadex.org';
+const MANGADEX_API_UA = 'Hanru/11.1.2 (+https://github.com/chaiyasitpiw-ops/MangaThaiAI-Studio)';
+
+function parseMangaDexBrowseUrl(rawUrl) {
+  try {
+    let u = new URL(String(rawUrl || ''));
+    if (!/(?:^|\.)mangadex\.org$/i.test(u.hostname)) return null;
+    if (/^\/edge\/challenge/i.test(u.pathname)) {
+      const src = u.searchParams.get('src') || '';
+      if (src) {
+        try {
+          const pad = src.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = pad + '='.repeat((4 - (pad.length % 4)) % 4);
+          const decoded = atob(padded);
+          if (/^https?:\/\//i.test(decoded)) {
+            const inner = new URL(decoded);
+            if (/(?:^|\.)mangadex\.org$/i.test(inner.hostname)) u = inner;
+          }
+        } catch {}
+      }
+    }
+    const chMatch = u.pathname.match(/^\/chapter\/([0-9a-f-]{36})(?:\/|$)/i);
+    if (chMatch) return { kind: 'chapter', id: chMatch[1] };
+
+    const titleMatch = u.pathname.match(/^\/title\/([0-9a-f-]{36})(?:\/|$)/i);
+    if (titleMatch) {
+      const lang = (u.searchParams.get('lang') || '').toLowerCase().replace(/[^a-z-]/g, '');
+      const offset = Math.max(0, Math.min(9000, parseInt(u.searchParams.get('offset') || '0', 10) || 0));
+      return { kind: 'title', id: titleMatch[1], lang, offset };
+    }
+
+    const query = (u.searchParams.get('q') || u.searchParams.get('title') || '').trim().slice(0, 120);
+    const sortParam = (u.searchParams.get('sort') || '').toLowerCase();
+    const sort = (u.pathname.toLowerCase().includes('/latest') || sortParam === 'latest') ? 'latest' : 'followed';
+    const offset = Math.max(0, Math.min(9000, parseInt(u.searchParams.get('offset') || '0', 10) || 0));
+    return { kind: 'catalog', query, sort, offset };
+  } catch {
+    return null;
+  }
+}
+
+function mdPickLocalized(map, fallback = '') {
+  if (!map || typeof map !== 'object') return fallback;
+  for (const key of ['th', 'en', 'ja-ro', 'ko-ro', 'zh-ro', 'ja', 'ko', 'zh']) {
+    if (typeof map[key] === 'string' && map[key].trim()) return map[key].trim();
+  }
+  for (const val of Object.values(map)) {
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return fallback;
+}
+
+function mdCoverUrl(manga) {
+  if (!manga || !manga.id || !Array.isArray(manga.relationships)) return '';
+  const rel = manga.relationships.find((r) => r && r.type === 'cover_art' && r.attributes?.fileName);
+  if (!rel) return '';
+  return `https://uploads.mangadex.org/covers/${encodeURIComponent(manga.id)}/${encodeURIComponent(rel.attributes.fileName)}.256.jpg`;
+}
+
+function mdBaseStyle() {
+  return `*{box-sizing:border-box}` +
+    `body{margin:0;background:#0d0f14;color:#f7f3eb;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans Thai',Prompt,sans-serif;line-height:1.45}` +
+    `a{color:inherit;text-decoration:none}` +
+    `.wrap{max-width:1040px;margin:0 auto;padding:16px 14px 48px}` +
+    `.md-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}` +
+    `.md-brand{display:inline-flex;align-items:center;gap:9px;font-weight:800;font-size:18px;letter-spacing:-.02em}` +
+    `.md-dot{width:28px;height:28px;border-radius:9px;background:rgba(243,178,76,.16);border:1px solid rgba(243,178,76,.34);color:#f3b24c;display:grid;place-items:center;font-size:13px;font-weight:800}` +
+    `.md-badge{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:rgba(243,178,76,.14);border:1px solid rgba(243,178,76,.26);color:#ffcf7d}` +
+    `.md-search{display:flex;gap:8px;width:100%;max-width:480px;background:#161a24;border:1px solid rgba(255,248,235,.14);border-radius:999px;padding:4px 5px 4px 16px}` +
+    `.md-search:focus-within{border-color:#f3b24c;box-shadow:0 0 0 3px rgba(243,178,76,.16)}` +
+    `.md-search input{flex:1;min-width:0;border:0;background:transparent;color:#f7f3eb;font-size:15px;outline:none;padding:7px 0}` +
+    `.md-search button,.md-btn{border:0;border-radius:999px;padding:8px 16px;background:linear-gradient(135deg,#f6be60,#d97706);color:#161108;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}` +
+    `.md-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}` +
+    `.md-pill{padding:6px 13px;border-radius:999px;background:#161a24;border:1px solid rgba(255,248,235,.12);color:#c7cddb;font-size:13px;font-weight:500}` +
+    `.md-pill.active{background:rgba(243,178,76,.16);border-color:rgba(243,178,76,.5);color:#ffcf7d;font-weight:700}` +
+    `.md-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:12px}` +
+    `.md-card{display:flex;flex-direction:column;background:#161a24;border:1px solid rgba(255,248,235,.09);border-radius:14px;overflow:hidden;transition:border-color .15s,transform .15s}` +
+    `.md-card:hover{border-color:#f3b24c;transform:translateY(-2px)}` +
+    `.md-cover{aspect-ratio:3/4;width:100%;object-fit:cover;background:#10131b;display:block}` +
+    `.md-card-body{padding:9px 10px 10px}` +
+    `.md-card-title{font-size:13px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}` +
+    `.md-card-meta{font-size:11px;color:#9ea6b8;margin-top:4px}` +
+    `.md-pager{display:flex;justify-content:center;gap:10px;margin-top:20px}` +
+    `.md-detail{display:flex;gap:18px;align-items:flex-start;background:#161a24;border:1px solid rgba(255,248,235,.1);border-radius:18px;padding:16px;margin-bottom:18px}` +
+    `.md-detail img{width:132px;border-radius:12px;aspect-ratio:3/4;object-fit:cover;flex-shrink:0;background:#10131b}` +
+    `.md-detail h1{margin:0 0 6px;font-size:20px;line-height:1.3}` +
+    `.md-desc{font-size:13px;color:#c7cddb;line-height:1.55;margin:10px 0 0;white-space:pre-line;max-height:150px;overflow:auto}` +
+    `.md-sub{font-size:12.5px;color:#9ea6b8}` +
+    `.md-ch-list{display:flex;flex-direction:column;gap:8px}` +
+    `.md-ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;background:#161a24;border:1px solid rgba(255,248,235,.09);border-radius:12px}` +
+    `.md-ch:hover{border-color:#f3b24c;background:#1c2130}` +
+    `.md-ch-main{min-width:0;flex:1}` +
+    `.md-ch-title{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+    `.md-ch-meta{font-size:11.5px;color:#9ea6b8;margin-top:2px}` +
+    `.md-lang{font-size:11px;font-weight:700;padding:3px 8px;border-radius:7px;background:rgba(243,178,76,.14);color:#ffcf7d;text-transform:uppercase;flex-shrink:0}` +
+    `.md-ch-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#161a24;border-bottom:1px solid rgba(255,248,235,.1);position:sticky;top:0;z-index:2}` +
+    `.md-ch-select{background:#0f121a;color:#f7f3eb;border:1px solid rgba(255,248,235,.16);border-radius:9px;padding:6px 10px;font-size:13px;max-width:210px}` +
+    `.reading-content{max-width:900px;margin:0 auto;padding:8px 0 40px;display:flex;flex-direction:column;align-items:center;gap:4px}` +
+    `.reading-content img{max-width:100%;height:auto;display:block;background:#10131b}` +
+    `.md-empty{padding:36px 16px;text-align:center;color:#9ea6b8;background:#161a24;border:1px dashed rgba(255,248,235,.16);border-radius:14px}` +
+    `@media(max-width:600px){.md-detail{flex-direction:column;align-items:center;text-align:center}.md-detail img{width:118px}.md-grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}}`;
+}
+
+function mdHtmlResponse(title, pageUrl, workerOrigin, bodyHtml) {
+  const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta name="referrer" content="no-referrer">` +
+    `<title>${escapeHtmlText(title)}</title>` +
+    `<style>${mdBaseStyle()}</style>${buildBrowseBridgeScript(pageUrl, workerOrigin)}</head><body>${bodyHtml}</body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...CORS_HEADERS
+    }
+  });
+}
+
+async function fetchMangaDexJson(apiPath) {
+  const res = await fetch(`${MANGADEX_API_BASE}${apiPath}`, {
+    headers: {
+      'User-Agent': MANGADEX_API_UA,
+      'Accept': 'application/json'
+    }
+  });
+  if (!res.ok) {
+    const err = new Error(`MangaDex API HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return await res.json();
+}
+
+async function renderMangaDexBrowseHtml(reqUrl, targetUrl, parsed) {
+  try {
+    if (parsed.kind === 'catalog') {
+      const limit = 24;
+      const offset = parsed.offset || 0;
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      params.set('offset', String(offset));
+      params.append('includes[]', 'cover_art');
+      params.append('contentRating[]', 'safe');
+      params.append('contentRating[]', 'suggestive');
+      params.set('hasAvailableChapters', 'true');
+      if (parsed.query) {
+        params.set('title', parsed.query);
+        params.set('order[relevance]', 'desc');
+      } else if (parsed.sort === 'latest') {
+        params.set('order[latestUploadedChapter]', 'desc');
+      } else {
+        params.set('order[followedCount]', 'desc');
+      }
+      const data = await fetchMangaDexJson(`/manga?${params.toString()}`);
+      const items = Array.isArray(data?.data) ? data.data : [];
+      const total = Number(data?.total) || 0;
+
+      const makePageUrl = (nextOffset) => {
+        const u = new URL('https://mangadex.org/search');
+        if (parsed.query) u.searchParams.set('q', parsed.query);
+        if (parsed.sort === 'latest' && !parsed.query) u.searchParams.set('sort', 'latest');
+        if (nextOffset > 0) u.searchParams.set('offset', String(nextOffset));
+        return u.href;
+      };
+
+      const cards = items.map((m) => {
+        const title = mdPickLocalized(m.attributes?.title, 'ไม่ทราบชื่อเรื่อง');
+        const cover = mdCoverUrl(m);
+        const year = m.attributes?.year ? String(m.attributes.year) : '';
+        const status = m.attributes?.status || '';
+        const meta = [year, status].filter(Boolean).join(' · ');
+        const href = `https://mangadex.org/title/${encodeURIComponent(m.id)}`;
+        return `<a class="md-card" href="${escapeHtmlAttr(href)}">` +
+          (cover ? `<img class="md-cover" src="${escapeHtmlAttr(cover)}" alt="${escapeHtmlAttr(title)}" loading="lazy" referrerpolicy="no-referrer">` : `<div class="md-cover"></div>`) +
+          `<div class="md-card-body"><div class="md-card-title">${escapeHtmlText(title)}</div>` +
+          (meta ? `<div class="md-card-meta">${escapeHtmlText(meta)}</div>` : '') +
+          `</div></a>`;
+      }).join('');
+
+      const prevBtn = offset > 0
+        ? `<a class="md-pill" href="${escapeHtmlAttr(makePageUrl(Math.max(0, offset - limit)))}">← หน้าก่อน</a>`
+        : '';
+      const nextBtn = offset + items.length < total
+        ? `<a class="md-pill" href="${escapeHtmlAttr(makePageUrl(offset + limit))}">หน้าถัดไป →</a>`
+        : '';
+
+      const pageTitle = parsed.query ? `${parsed.query} — MangaDex` : 'MangaDex — แคตตาล็อกมังงะ (API)';
+      const canonicalUrl = makePageUrl(offset);
+      const body = `<div class="wrap">` +
+        `<div class="md-head">` +
+          `<a class="md-brand" href="https://mangadex.org/"><span class="md-dot">MD</span>MangaDex <span class="md-badge">Official API</span></a>` +
+          `<form class="md-search" action="https://mangadex.org/search" method="GET">` +
+            `<input type="search" name="q" value="${escapeHtmlAttr(parsed.query)}" placeholder="ค้นหาชื่อมังงะใน MangaDex..." enterkeyhint="search">` +
+            `<button type="submit">ค้นหา</button>` +
+          `</form>` +
+        `</div>` +
+        `<div class="md-tabs">` +
+          `<a class="md-pill${!parsed.query && parsed.sort === 'followed' ? ' active' : ''}" href="https://mangadex.org/">ยอดนิยม</a>` +
+          `<a class="md-pill${!parsed.query && parsed.sort === 'latest' ? ' active' : ''}" href="https://mangadex.org/titles/latest">อัปเดตล่าสุด</a>` +
+          (parsed.query ? `<span class="md-pill active">ผลค้นหา: ${escapeHtmlText(parsed.query)} (${total})</span>` : '') +
+        `</div>` +
+        (cards ? `<div class="md-grid">${cards}</div>` : `<div class="md-empty">ไม่พบเรื่องที่ตรงกับคำค้นหา</div>`) +
+        (prevBtn || nextBtn ? `<div class="md-pager">${prevBtn}${nextBtn}</div>` : '') +
+        `</div>`;
+      return mdHtmlResponse(pageTitle, canonicalUrl, reqUrl.origin, body);
+    }
+
+    if (parsed.kind === 'title') {
+      const limit = 96;
+      const offset = parsed.offset || 0;
+      const feedParams = new URLSearchParams();
+      feedParams.set('limit', String(limit));
+      feedParams.set('offset', String(offset));
+      feedParams.set('order[chapter]', 'desc');
+      feedParams.append('includes[]', 'scanlation_group');
+      feedParams.set('includeExternalUrl', '0');
+      if (parsed.lang) feedParams.append('translatedLanguage[]', parsed.lang);
+
+      const [mangaData, feedData] = await Promise.all([
+        fetchMangaDexJson(`/manga/${encodeURIComponent(parsed.id)}?includes[]=cover_art&includes[]=author`),
+        fetchMangaDexJson(`/manga/${encodeURIComponent(parsed.id)}/feed?${feedParams.toString()}`)
+      ]);
+      const manga = mangaData?.data;
+      if (!manga) return blockedBrowseHtml(targetUrl, 404, 'http');
+      const title = mdPickLocalized(manga.attributes?.title, 'ไม่ทราบชื่อเรื่อง');
+      const desc = mdPickLocalized(manga.attributes?.description, '');
+      const cover = mdCoverUrl(manga);
+      const author = (manga.relationships || []).find((r) => r.type === 'author')?.attributes?.name || '';
+      const year = manga.attributes?.year ? String(manga.attributes.year) : '';
+      const chapters = Array.isArray(feedData?.data) ? feedData.data : [];
+      const total = Number(feedData?.total) || chapters.length;
+
+      const makeTitleUrl = (langVal, nextOffset = 0) => {
+        const u = new URL(`https://mangadex.org/title/${encodeURIComponent(parsed.id)}`);
+        if (langVal) u.searchParams.set('lang', langVal);
+        if (nextOffset > 0) u.searchParams.set('offset', String(nextOffset));
+        return u.href;
+      };
+
+      const langs = [
+        ['', 'ทั้งหมด'],
+        ['en', 'EN'],
+        ['ja', 'JA'],
+        ['ko', 'KO'],
+        ['zh', 'ZH'],
+        ['th', 'TH']
+      ];
+      const langChips = langs.map(([code, label]) =>
+        `<a class="md-pill${parsed.lang === code ? ' active' : ''}" href="${escapeHtmlAttr(makeTitleUrl(code, 0))}">${escapeHtmlText(label)}</a>`
+      ).join('');
+
+      const chSelectOpts = chapters.map((ch) => {
+        const a = ch.attributes || {};
+        const chNum = a.chapter ? `ตอนที่ ${a.chapter}` : 'ตอนพิเศษ';
+        const lbl = [chNum, a.title].filter(Boolean).join(' — ');
+        const href = `https://mangadex.org/chapter/${encodeURIComponent(ch.id)}`;
+        return `<option value="${escapeHtmlAttr(href)}">${escapeHtmlText(lbl)}</option>`;
+      }).join('');
+
+      const chRows = chapters.map((ch) => {
+        const a = ch.attributes || {};
+        const chNum = a.chapter ? `ตอนที่ ${a.chapter}` : 'ตอนพิเศษ';
+        const chTitle = a.title ? ` — ${a.title}` : '';
+        const grp = (ch.relationships || []).find((r) => r.type === 'scanlation_group')?.attributes?.name || '';
+        const pages = a.pages ? `${a.pages} หน้า` : '';
+        const meta = [grp, pages].filter(Boolean).join(' · ');
+        const href = `https://mangadex.org/chapter/${encodeURIComponent(ch.id)}`;
+        return `<a class="md-ch" href="${escapeHtmlAttr(href)}">` +
+          `<div class="md-ch-main"><div class="md-ch-title">${escapeHtmlText(chNum + chTitle)}</div>` +
+          (meta ? `<div class="md-ch-meta">${escapeHtmlText(meta)}</div>` : '') +
+          `</div><span class="md-lang">${escapeHtmlText(a.translatedLanguage || '?')}</span></a>`;
+      }).join('');
+
+      const prevBtn = offset > 0 ? `<a class="md-pill" href="${escapeHtmlAttr(makeTitleUrl(parsed.lang, Math.max(0, offset - limit)))}">← ตอนใหม่กว่า</a>` : '';
+      const nextBtn = offset + chapters.length < total ? `<a class="md-pill" href="${escapeHtmlAttr(makeTitleUrl(parsed.lang, offset + limit))}">ตอนเก่ากว่า →</a>` : '';
+
+      const canonicalUrl = makeTitleUrl(parsed.lang, offset);
+      const body = `<div class="wrap">` +
+        `<div class="md-head">` +
+          `<a class="md-pill" href="https://mangadex.org/">← แคตตาล็อก MangaDex</a>` +
+          `<span class="md-badge">Official API</span>` +
+        `</div>` +
+        `<div class="md-detail">` +
+          (cover ? `<img src="${escapeHtmlAttr(cover)}" alt="${escapeHtmlAttr(title)}" referrerpolicy="no-referrer">` : '') +
+          `<div><h1>${escapeHtmlText(title)}</h1>` +
+          `<div class="md-sub">${escapeHtmlText([author, year, `${total} ตอน`].filter(Boolean).join(' · '))}</div>` +
+          (desc ? `<p class="md-desc">${escapeHtmlText(desc.slice(0, 1200))}</p>` : '') +
+          `</div></div>` +
+        `<div class="md-tabs">${langChips}</div>` +
+        (chapters.length ? `<select id="chapter" hidden aria-hidden="true">${chSelectOpts}</select>` : '') +
+        (chRows ? `<div class="md-ch-list">${chRows}</div>` : `<div class="md-empty">ไม่พบตอนที่อ่านได้ในภาษานี้</div>`) +
+        (prevBtn || nextBtn ? `<div class="md-pager">${prevBtn}${nextBtn}</div>` : '') +
+        `</div>`;
+      return mdHtmlResponse(`${title} — MangaDex`, canonicalUrl, reqUrl.origin, body);
+    }
+
+    // chapter
+    const [metaRes, atHome] = await Promise.all([
+      fetchMangaDexJson(`/chapter/${encodeURIComponent(parsed.id)}?includes[]=manga`).catch(() => null),
+      fetchMangaDexJson(`/at-home/server/${encodeURIComponent(parsed.id)}`)
+    ]);
+    const useSaver = Boolean(atHome?.chapter?.dataSaver?.length);
+    const files = useSaver ? atHome.chapter.dataSaver : (atHome?.chapter?.data || []);
+    if (!files.length) return blockedBrowseHtml(targetUrl, 404, 'http');
+
+    const attrs = metaRes?.data?.attributes || {};
+    const mangaRel = (metaRes?.data?.relationships || []).find((r) => r.type === 'manga');
+    const mangaId = mangaRel?.id || '';
+    const seriesTitle = mdPickLocalized(mangaRel?.attributes?.title, 'MangaDex');
+    const chLabel = attrs.chapter ? `ตอนที่ ${attrs.chapter}` : 'ตอนพิเศษ';
+    const chTitle = attrs.title ? ` — ${attrs.title}` : '';
+    const lang = attrs.translatedLanguage || '';
+
+    let prevUrl = '';
+    let nextUrl = '';
+    let selectOpts = '';
+    if (mangaId) {
+      try {
+        const fParams = new URLSearchParams({ limit: '96', 'order[chapter]': 'asc', includeExternalUrl: '0' });
+        if (lang) fParams.append('translatedLanguage[]', lang);
+        const feed = await fetchMangaDexJson(`/manga/${encodeURIComponent(mangaId)}/feed?${fParams.toString()}`);
+        const list = Array.isArray(feed?.data) ? feed.data : [];
+        const idx = list.findIndex((c) => c.id === parsed.id);
+        if (idx > 0) prevUrl = `https://mangadex.org/chapter/${encodeURIComponent(list[idx - 1].id)}`;
+        if (idx >= 0 && idx < list.length - 1) nextUrl = `https://mangadex.org/chapter/${encodeURIComponent(list[idx + 1].id)}`;
+        selectOpts = list.map((c) => {
+          const ca = c.attributes || {};
+          const lbl = [ca.chapter ? `ตอนที่ ${ca.chapter}` : 'ตอนพิเศษ', ca.title].filter(Boolean).join(' — ');
+          const href = `https://mangadex.org/chapter/${encodeURIComponent(c.id)}`;
+          return `<option value="${escapeHtmlAttr(href)}"${c.id === parsed.id ? ' selected' : ''}>${escapeHtmlText(lbl)}</option>`;
+        }).join('');
+      } catch {}
+    }
+
+    const qualityFolder = useSaver ? 'data-saver' : 'data';
+    const base = String(atHome.baseUrl || '').replace(/\/+$/, '');
+    const hash = atHome.chapter.hash;
+    const imgsHtml = files.map((file, idx) => {
+      const src = `${base}/${qualityFolder}/${hash}/${file}`;
+      return `<img src="${escapeHtmlAttr(src)}" alt="หน้า ${idx + 1}" loading="${idx < 3 ? 'eager' : 'lazy'}" referrerpolicy="no-referrer">`;
+    }).join('\n');
+
+    const titleHref = mangaId ? `https://mangadex.org/title/${encodeURIComponent(mangaId)}` : 'https://mangadex.org/';
+    const chapterHref = `https://mangadex.org/chapter/${encodeURIComponent(parsed.id)}`;
+    const body = `<div class="md-ch-bar">` +
+      `<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">` +
+        `<a class="md-pill" href="${escapeHtmlAttr(titleHref)}">← ${escapeHtmlText(seriesTitle)}</a>` +
+        `<span style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtmlText(chLabel + chTitle)}</span>` +
+      `</div>` +
+      `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">` +
+        (selectOpts ? `<select id="chapter" class="md-ch-select" aria-label="เลือกตอน">${selectOpts}</select>` : '') +
+        (prevUrl ? `<a class="md-pill" href="${escapeHtmlAttr(prevUrl)}">← ตอนก่อน</a>` : '') +
+        (nextUrl ? `<a class="md-pill" href="${escapeHtmlAttr(nextUrl)}">ตอนถัดไป →</a>` : '') +
+      `</div></div>` +
+      `<div class="reading-content">${imgsHtml}</div>`;
+    return mdHtmlResponse(`${seriesTitle} - ${chLabel}${chTitle} — MangaDex`, chapterHref, reqUrl.origin, body);
+  } catch (err) {
+    return blockedBrowseHtml(targetUrl, err?.status || 502, 'network');
+  }
 }
 
 function buildBrowseBridgeScript(pageUrl, workerOrigin) {
@@ -1583,6 +2012,10 @@ function buildBrowseBridgeScript(pageUrl, workerOrigin) {
   const blockJson = JSON.stringify(BLOCKED_KEYWORDS);
   return `<script data-mangax-bridge="1">(function(){` +
     `if(window.__MANGAX_BRIDGE__)return;window.__MANGAX_BRIDGE__=true;` +
+    `function _mkStore(){var m=new Map();return{get length(){return m.size;},getItem:function(k){k=String(k);return m.has(k)?m.get(k):null;},setItem:function(k,v){m.set(String(k),String(v));},removeItem:function(k){m.delete(String(k));},clear:function(){m.clear();},key:function(i){var a=Array.from(m.keys());return i>=0&&i<a.length?a[i]:null;}};}` +
+    `['localStorage','sessionStorage'].forEach(function(name){try{void window[name];}catch(_e){try{Object.defineProperty(window,name,{value:_mkStore(),configurable:true});}catch(_e2){}}});` +
+    `try{void document.cookie;}catch(_e){var _ck='';try{Object.defineProperty(document,'cookie',{get:function(){return _ck;},set:function(v){var nv=String(v||'').split(';')[0];var eq=nv.indexOf('=');if(eq>0){var k=nv.slice(0,eq).trim();var parts=_ck?_ck.split(/;\\s*/).filter(function(p){return p&&p.split('=')[0]!==k;}):[];parts.push(nv.trim());_ck=parts.join('; ');}},configurable:true});}catch(_e2){}}` +
+    `try{if(window.history){['pushState','replaceState'].forEach(function(fn){var orig=history[fn];if(typeof orig==='function'){history[fn]=function(){try{return orig.apply(history,arguments);}catch(_e){}};}});}}catch(_e){}` +
     `var PAGE_URL=${pJson},WORKER_ORIGIN=${wJson},BLOCK=${blockJson};` +
     `var AD_HOST_RE=/(?:^|\\.)(?:juicyads\\.com|jads\\.co|massive-hall\\.com|popads\\.net|popcash\\.net|exoclick\\.com|exosrv\\.com|magsrv\\.com|realsrv\\.com|hilltopads\\.net|propellerads\\.com|monetag\\.com|adsterra\\.com|highperformanceformat\\.com|profitablegate\\w*\\.com|clickadu\\.com|adcash\\.com|trafficjunky\\.net|onclkds\\.com|pushame\\.com|cougr\\.com|doubleclick\\.net|googlesyndication\\.com|chaturbate\\.com|stripchat\\.com|jerkmate\\.com|bongacams\\.com|livejasmin\\.com)$/i;` +
     `function hostBase(raw){try{return new URL(raw,PAGE_URL).hostname.replace(/^www\\./,'').toLowerCase();}catch(_e){return '';}}` +
@@ -2001,6 +2434,11 @@ async function handleBrowse(reqUrl) {
       return renderSearchPortalHtml(reqUrl, targetUrl, se.query, data);
     }
 
+    const mdBrowse = parseMangaDexBrowseUrl(targetUrl);
+    if (mdBrowse) {
+      return await renderMangaDexBrowseHtml(reqUrl, targetUrl, mdBrowse);
+    }
+
     let res = await fetch(targetUrl, {
       headers: {
         'User-Agent': IPHONE_UA,
@@ -2009,7 +2447,7 @@ async function handleBrowse(reqUrl) {
       },
       redirect: 'follow'
     });
-    if (res.status === 403 || res.status === 429) {
+    if (res.status === 403 || res.status === 406 || res.status === 429 || res.status === 503) {
       try {
         const retryRes = await fetch(targetUrl, {
           headers: {
@@ -2019,7 +2457,7 @@ async function handleBrowse(reqUrl) {
           },
           redirect: 'follow'
         });
-        if (retryRes.ok || (retryRes.status !== 403 && retryRes.status !== 429)) {
+        if (retryRes.ok || (retryRes.status !== 403 && retryRes.status !== 406 && retryRes.status !== 429 && retryRes.status !== 503)) {
           res = retryRes;
         }
       } catch {}
@@ -2027,7 +2465,7 @@ async function handleBrowse(reqUrl) {
 
     const finalUrl = res.url || targetUrl;
     if (!isSafePublicHttpUrl(finalUrl)) {
-      return jsonResponse({ error: 'Forbidden redirect target' }, 403);
+      return blockedBrowseHtml(targetUrl, 403, 'challenge');
     }
     const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
     if (ctype.startsWith('image/')) {
@@ -2038,17 +2476,13 @@ async function handleBrowse(reqUrl) {
       );
     }
     const html = await res.text();
-    const headLower = html.slice(0, 6000).toLowerCase();
-    const isCf = res.status === 403 || res.status === 429 || res.status === 503 ||
-      headLower.includes('cf-browser-verification') ||
-      headLower.includes('challenges.cloudflare.com') ||
-      headLower.includes('just a moment...');
-    if (isCf || !res.ok || (se && res.status === 202)) {
+    const challenge = isChallengeResponse(finalUrl, html, res.status);
+    if (challenge || !res.ok || (se && res.status === 202)) {
       if (se) {
         const data = se.query ? await executeWebSearch(se.query, se.cursor) : null;
         return renderSearchPortalHtml(reqUrl, finalUrl, se.query, data);
       }
-      return blockedBrowseHtml(finalUrl, res.status);
+      return blockedBrowseHtml(targetUrl, res.status, challenge ? 'challenge' : 'http');
     }
     const rewritten = rewriteHtmlForBrowse(html, finalUrl, reqUrl.origin);
     return new Response(rewritten, {
@@ -2064,7 +2498,7 @@ async function handleBrowse(reqUrl) {
       const data = se.query ? await executeWebSearch(se.query, se.cursor) : null;
       return renderSearchPortalHtml(reqUrl, targetUrl, se.query, data);
     }
-    return jsonResponse({ error: String(err && err.message || err) }, 502);
+    return blockedBrowseHtml(targetUrl, 502, 'network');
   }
 }
 
