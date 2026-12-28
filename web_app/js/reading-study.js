@@ -1,3 +1,8 @@
+import { scopedSeries } from './chronology.js';
+import { learnCorrections, storyMemory } from './reader-tools.js';
+import { getVoicePairs } from './db.js';
+import { assessLine, nearbyContext, sceneLine } from './scene-language.js';
+import { isValidTranslatedBubble } from './translation-reliability.js';
 import { getSeries, saveSeries, getChapter, savePage, getGlossary, getSettings, saveSettings } from './db.js';
 import { readingOrder, roles } from './scene-language.js';
 import { alternatives } from './language-review.js';
@@ -38,6 +43,7 @@ export function installStudy({
   getVisiblePageIndex,
   notify,
   stopScroll,
+  repaint,
   refresh
 }) {
   const panel = el('ease'),
@@ -127,6 +133,18 @@ export function installStudy({
         : '');
     el('studyThai').textContent = b?.thai || 'ยังไม่มีคำแปลในกรอบนี้';
     el('studyEdit').disabled = !b;
+    el('studyHide').disabled=!b;
+    el('studyHide').textContent=b?.peekOnly ? 'แสดงคำแปลจุดนี้' : 'ซ่อนคำแปลจุดนี้';
+    el('studyCast').disabled=!b?.speaker;
+    el('studyCast').dataset.name=b?.speaker || '';
+    el('studyCast').textContent=b?.speaker ? 'ดูประวัติ '+b.speaker : 'ยังไม่ระบุผู้พูด';
+    el('repair').open=false;
+    el('repair').hidden=!b;
+    el('repairBefore').textContent='ก่อนแก้ · '+(b?.thai || '');
+    el('repairSpeaker').value=b?.speaker || '';
+    el('repairSource').value=b?.original || '';
+    el('repairReason').selectedIndex=0;
+    el('repairThai').value=b?.aiSuggestion?.before===b?.thai && b?.aiSuggestion?.source===b?.original && b?.aiSuggestion?.thai || (b && alternatives(b)[0]) || b?.thai || '';
     el('studyCompare').disabled = !b?.original;
     el('studyCompared').textContent = '';
     el('confirmSpeaker').disabled = !b;
@@ -181,6 +199,61 @@ export function installStudy({
   action('studyEdit', () => {
     panel.close();
     openBubbleEditor(index, current.id);
+  });
+  function editable() {
+    const page=state.pages[index];
+    if(!page?.bubbles?.includes(current) || state.translatingSet.has(page.id) || page.translationDraft)
+      throw Error('กรุณารอให้แปลหน้านี้เสร็จก่อน');
+    return page;
+  }
+  async function saveLine(page,b,next) {
+    if(editable()!==page || current!==b) throw Error('เลือกกล่องอีกครั้ง');
+    const bubbles=page.bubbles.map(item=>item===b ? next : item);
+    const saved=await savePage({...page,bubbles},state.chapter.title+' หน้า '+(index+1));
+    if(state.pages[index]!==page) return;
+    Object.assign(page,saved);
+    repaint();
+    if(current===b) line(index,next);
+  }
+  action('studyHide',async()=>{
+    const page=editable();
+    await saveLine(page,current,{...current,peekOnly:!current.peekOnly});
+    panel.close();
+  });
+  function proposed() {
+    return {...current,original:el('repairSource').value.trim(),thai:el('repairThai').value.trim(),
+      speaker:el('repairSpeaker').value.trim(),repairReason:el('repairReason').value};
+  }
+  action('repairSuggest',async()=>{
+    const page=editable(), b=current, draft=proposed(), settings=getSettings();
+    if(!draft.original) throw Error('กรอกต้นฉบับก่อน');
+    const series=scopedSeries(state.series,state.chapter);
+    const list=ordered(page), pos=list.indexOf(b);
+    const [glossary,voices,client]=await Promise.all([getGlossary(series.id),getVoicePairs(series.id,state.chapter),import('./translator-offline.js')]);
+    if(current!==b || state.pages[index]!==page) return;
+    const context=nearbyContext(list,pos,pos,[],voices);
+    context.push(sceneLine(draft),'Revise Thai · '+draft.repairReason+' · '+draft.thai.slice(0,100));
+    msg.textContent='กำลังขอคำแปลใหม่…';
+    const thai=await client.translateSingleClient(draft.original,series.sourceLang,series.tone,glossary,settings.workerUrl,context,
+      {force:true,memory:storyMemory(series,settings.learnEdits),style:series.style,speakerGender:series.speakerGender});
+    if(current!==b || state.pages[index]!==page || !panel.open) return;
+    if(JSON.stringify(proposed())!==JSON.stringify(draft)) throw Error('มีการเปลี่ยนข้อความ กรุณาลองอีกครั้ง');
+    if(!isValidTranslatedBubble({...draft,thai})) throw Error('ยังไม่ได้คำแปลใหม่');
+    el('repairThai').value=thai;
+    msg.textContent=assessLine({...draft,thai},series,glossary).notes.join(' · ') || 'ตรวจคำแปลก่อนบันทึก';
+  });
+  action('repairSave',async()=>{
+    const page=editable(), b=current, draft=proposed();
+    if(!draft.original || !isValidTranslatedBubble(draft)) throw Error('ตรวจต้นฉบับและคำแปลไทยอีกครั้ง');
+    const next={...draft,manual:true,previousThai:b.thai,aiSuggestion:null,
+      speakerConfirmed:draft.speaker!==b.speaker ? !!draft.speaker : b.speakerConfirmed};
+    if(draft.repairReason==='ล้นกรอบ') delete next.fontSize;
+    const chapter=state.chapter, series=state.series;
+    const voices=await getVoicePairs(series.id,chapter);
+    await saveLine(page,b,next);
+    if(state.pages[index]!==page) return;
+    if(getSettings().learnEdits) await update({corrections:learnCorrections(state.series,[b],[next],voices,series.tone,chapter)});
+    msg.textContent='บันทึกคำแก้แล้ว';
   });
   action('confirmSpeaker', async () => {
     const page = state.pages[index];

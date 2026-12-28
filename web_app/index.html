@@ -580,7 +580,7 @@
           </div>
           <select class="select-input setting-select" id="translationMode" aria-label="ความเร็วและการตรวจทาน">
             <option value="fast">เร็ว</option>
-            <option value="balanced">ปกติ</option>
+            <option value="balanced">อ่านธรรมชาติ</option>
             <option value="quality">คุณภาพสูง</option>
           </select>
         </div>
@@ -647,7 +647,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v11.2.0</span>
+            <span id="appVersionText">Hanru v12.0.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -905,6 +905,21 @@
           <div class="ease-pair"><button class="primary" id="easeStart">เริ่มเลื่อนอัจฉริยะ</button><button id="easeFull">อ่านเต็มจอ</button></div>
           <button id="easeWorld" type="button">✦ โลกของเรื่อง · ตัวละคร · เล่นอัตโนมัติ</button>
           <button id="easeGuided" type="button">🔎 โฟกัสทีละบับเบิล (Spotlight)</button>
+          <button id="easePanels" type="button">อ่านทีละช่องภาพ</button>
+          <div class="series-options">
+            <strong>การอ่านเรื่องนี้</strong>
+            <label>คุณภาพคำแปล<select id="seriesQuality">
+              <option value="">ตามการตั้งค่าหลัก</option><option value="fast">แปลเร็ว</option>
+              <option value="balanced">อ่านธรรมชาติ</option><option value="quality">คุณภาพสูง</option>
+            </select></label>
+            <small>ใช้กับหน้าที่แปลครั้งถัดไป โหมดคุณภาพสูงอาจส่งตรวจซ้ำกับตัวแปลที่ตั้งไว้ไม่เกิน 2 กล่องต่อหน้า</small>
+            <label>งานภาพ<select id="artMode">
+              <option value="all">แสดงคำแปลทั้งหมด</option><option value="speech">เฉพาะบทพูด</option>
+              <option value="keep">คงเสียงต้นฉบับ</option><option value="labels">เสียงไทยข้างภาพ · แตะป้าย</option>
+            </select></label>
+            <label><input type="checkbox" id="seriesOled"> พื้นดำ OLED</label>
+            <p id="readingEstimate"></p><p id="pageIssues" role="status"></p>
+          </div>
           <p id="easeLive" role="status"></p>
           <label>ความเร็วพื้นฐาน<input id="easeSpeed" type="range" min="2" max="12"></label>
           <label>หยุดเลื่อนและเสียงเมื่อครบ<select id="easeTimer"><option value="0">ไม่ตั้งเวลา</option><option value="5">5 นาที</option><option value="15">15 นาที</option><option value="30">30 นาที</option><option value="60">60 นาที</option></select></label>
@@ -952,6 +967,16 @@
             <div id="studyThai"></div>
           </div>
           <div id="studyVariants"></div>
+          <div class="ease-pair"><button id="studyHide">ซ่อนคำแปลจุดนี้</button><button id="studyCast">ดูตัวละคร</button></div>
+          <details id="repair"><summary>แจ้งปัญหาและแก้คำแปล</summary>
+            <label>ปัญหา<select id="repairReason"><option>สำนวนแปลก</option><option>ความหมายผิด</option><option>ผิดคนพูด</option><option>อ่านตัวอักษรผิด</option><option>ล้นกรอบ</option><option>ชื่อผิด</option></select></label>
+            <label>ต้นฉบับ<input id="repairSource" maxlength="800"></label>
+            <label>ผู้พูด<input id="repairSpeaker" maxlength="60"></label>
+            <button id="repairSuggest">ขอคำแปลใหม่ตามบริบท</button>
+            <p id="repairBefore"></p>
+            <label>หลังแก้<textarea id="repairThai" rows="3" maxlength="800"></textarea></label>
+            <button class="primary" id="repairSave">บันทึกเฉพาะกล่องนี้</button>
+          </details>
           <button id="studyCompare">ส่งประโยคไปเทียบกับ Google Translate</button>
           <div id="studyCompared" role="status"></div>
           <button id="confirmSpeaker">ยืนยันหรือแก้ผู้พูด</button>
@@ -1633,7 +1658,7 @@
           <div id="edPortraitList"></div>
           <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
           <label>อารมณ์หรือสถานการณ์ <input id="edMood" class="text-input" maxlength="60" placeholder="เช่น โกรธ พูดประชด หรือถอนหายใจ"></label>
-          <label>น้ำเสียงที่ใช้กับคนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น แทนตัวว่าผม เรียกครูว่าอาจารย์ พูดสั้น เวลาตกใจชอบพูดว่าแย่แล้ว"></label>
+          <label>น้ำเสียงที่ใช้กับคนนี้ตั้งแต่ตอนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น แทนตัวว่าผม เรียกครูว่าอาจารย์ พูดสั้น เวลาตกใจชอบพูดว่าแย่แล้ว"></label>
           <button id="edRememberVoice" class="mini-btn" type="button">จำวิธีพูดของคู่นี้ในเรื่อง</button>
         </details>
         <div>

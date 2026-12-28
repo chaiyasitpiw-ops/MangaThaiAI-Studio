@@ -1,3 +1,5 @@
+import { stamp, scopedSeries, chapterNo } from './chronology.js';
+import { checkPages, readingStats, downloadBudget, artAction, soundLabel } from './reader-extras.js';
 import { renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
 import { toneIdeas } from './scene-effects.js';
 import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
@@ -304,6 +306,32 @@ export function createReaderEditor({
   wireReaderTools({state,history,repaintEditor,ensurePageImage,showToast,getVisiblePageIndex});
   const economy = () => getSettings().economy || navigator.connection?.saveData;
   const smallDevice = () => (navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 4) <= 4;
+  const quality = document.getElementById('seriesQuality');
+  const artMode = document.getElementById('artMode');
+  const oled = document.getElementById('seriesOled');
+  function savePrefs(patch) {
+    if (!state.series) return;
+    state.series.readerPrefs={...state.series.readerPrefs,...patch};
+    saveSeries(state.series).catch(()=>showToast('บันทึกการตั้งค่าเรื่องนี้ไม่ได้'));
+  }
+  quality.onchange=()=>savePrefs({translationMode:quality.value});
+  oled.onchange=()=>{
+    overlay.classList.toggle('oled',oled.checked);
+    savePrefs({oled:oled.checked});
+  };
+  artMode.onchange=()=>{
+    savePrefs({artMode:artMode.value});
+    repaintAllPaintedCanvases();
+  };
+  let offsetTimer;
+  function captureOffset() {
+    if (!state.chapter || !overlay.classList.contains('open') || modeSelect.value!=='webtoon') return;
+    const card=pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
+    if(!card) return;
+    const rect=card.getBoundingClientRect();
+    if(rect.height>0) state.chapter.pageOffset=Math.max(0,Math.min(1,(stageEl.getBoundingClientRect().top-rect.top)/rect.height));
+  }
+
   const comfort=installComfort({
     state,stage:stageEl,notify:showToast,getVisiblePageIndex,stepViewportPage,setReaderBarsVisible,
     openChapter,openBubbleEditor,jumpToPage,ensurePageImage,paintPageCanvas,stopScroll:stopAutoScroll,startScroll:startAutoScroll,
@@ -327,7 +355,8 @@ export function createReaderEditor({
       if (generation !== state.readerGeneration) return;
       if (!ch || ch.seriesId !== state.series.id) continue;
       showToast('กำลังแปล ' + ch.title + ' · เหลืออีก ' + remainingChapters.length + ' ตอน');
-      return openChapter(state.series, ch, { autoTranslateMissing: true, remaining: [...remainingChapters] });
+      const queuedDialogue=chapterNo(ch)==null && !ch.prevChapterUrl ? dialogueContext(state.pages.slice(-3)) : null;
+      return openChapter(state.series, ch, { queuedDialogue, autoTranslateMissing: true, remaining: [...remainingChapters] });
     }
   }
   let suppressScrollPageSyncUntil = 0;
@@ -867,7 +896,7 @@ export function createReaderEditor({
     syncReaderStyleUi();
     if (modalGenderSelect) modalGenderSelect.value = state.series?.speakerGender || s.speakerGender || 'auto';
     if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'สตูดิโอราตรี (Ink)';
-    const ff = s.fontFamily || 'mali';
+    const ff = fontSelect.value || s.fontFamily || 'mali';
     const fz = Number(s.fontSize) || 16;
     if (modalFontSelect) modalFontSelect.value = ff;
     if (modalFontSizeRange) modalFontSizeRange.value = String(fz);
@@ -1169,11 +1198,14 @@ export function createReaderEditor({
     if (pinningGeneration === generation) return;
     pinningGeneration = generation;
     try {
+      let budget=await downloadBudget(Infinity);
       for (const page of state.pages) {
         if (generation !== state.readerGeneration) return;
         if (page.imageBlob?.size) continue;
         const blob = page._runtimeBlob || (await fetchReaderImage(page.imageUrl, page.referer, getSettings().workerUrl, loadImageElement)).blob;
         if (generation !== state.readerGeneration) return;
+        if (blob.size>budget) throw new DOMException('พื้นที่ไม่พอ','QuotaExceededError');
+        budget-=blob.size;
         await pinPageImage(page.id, blob);
         page.imageBlob = blob;
         if (generation === state.readerGeneration) renderReaderStatusSheet();
@@ -1266,7 +1298,7 @@ export function createReaderEditor({
     const pages = await getPagesByChapter(chapter.id);
     if (generation !== state.readerGeneration) return;
 
-    const historyLines = await priorDialogue(chapter);
+    const historyLines = options.queuedDialogue ?? await priorDialogue(chapter);
     if (generation !== state.readerGeneration) return;
     priorContext = historyLines;
     for (const page of pages) {
@@ -1331,8 +1363,15 @@ export function createReaderEditor({
     brightnessVal.textContent = `${settings.brightness}%`;
     warmthInput.value = settings.warmth;
     warmthVal.textContent = `${settings.warmth}%`;
-    modeSelect.value = settings.readingMode;
-    fontSelect.value = settings.fontFamily;
+    const prefs=series.readerPrefs || {};
+    modeSelect.value = prefs.readingMode || settings.readingMode;
+    fontSelect.value = prefs.fontFamily || settings.fontFamily;
+    quality.value=prefs.translationMode || '';
+    artMode.value=prefs.artMode || 'all';
+    oled.checked=!!prefs.oled;
+    overlay.classList.toggle('oled',oled.checked);
+    document.getElementById('pageIssues').textContent=checkPages(pages,chapter);
+    clearTimeout(offsetTimer);
     applyVisualFilters();
     getChapterHost();
     syncEffectsFromSettings();
@@ -1370,7 +1409,16 @@ export function createReaderEditor({
       showToast('แตะคำแปลค้างไว้เพื่อดูต้นฉบับ ปล่อยนิ้วแล้วเลือก “แก้ตรงนี้” ได้', 4500);
       localStorage.setItem('hanru.peek.intro','1');
     }
-    if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
+    if (modeSelect.value==='webtoon' && requestedIdx===null && chapter.pageOffset>0) {
+      const target=pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
+      if(target) {
+        suppressScrollPageSyncUntil=Date.now()+800;
+        await paintPageCanvas(target.querySelector('canvas'),state.pages[state.currentPageIndex]);
+        if(generation!==state.readerGeneration) return;
+        target.scrollIntoView({block:'start'});
+        stageEl.scrollTop+=target.getBoundingClientRect().height*chapter.pageOffset;
+      }
+    } else if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
     else if (modeSelect.value === 'webtoon') {
       suppressScrollPageSyncUntil = Date.now() + 800;
       pagesEl.querySelector(`[data-page-index="${state.currentPageIndex}"]`)?.scrollIntoView({block:'start'});
@@ -1413,6 +1461,8 @@ export function createReaderEditor({
   }
 
   function closeReader() {
+    captureOffset();
+    clearTimeout(offsetTimer);
     cancelPageRequests();
     comfort.close();
     readerMore.open = false;
@@ -1758,6 +1808,7 @@ export function createReaderEditor({
 
   function updateSubtitle() {
     comfort.progress();
+    document.getElementById('readingEstimate').textContent=readingStats(state.pages,state.currentPageIndex,comfort.flow.pace(),needsTranslation);
     const info = summarizeChapterPages(state.pages, {
       translatingIds: state.translatingSet,
       activeIndex: state.activeTranslatingPageIndex,
@@ -1961,7 +2012,7 @@ export function createReaderEditor({
   function buildPageRenderSig(page, useOrig, settings, defaultFont, fontScale) {
     const revision = page.updatedAt || 0;
     const wmCount = (!useOrig && settings.eraseWatermarks !== false) ? (page.watermarks?.length || 0) : 0;
-    return `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}:${!!comfort.prefs.cleanArt}:${!!comfort.prefs.expressive}`;
+    return `${artMode.value}:${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}:${!!comfort.prefs.cleanArt}:${!!comfort.prefs.expressive}`;
   }
 
   async function paintPageCanvas(canvas, page, showOriginalOverride = null, forceRepaint = false) {
@@ -1982,7 +2033,6 @@ export function createReaderEditor({
 
     const paintToken = (canvas._paintToken = (canvas._paintToken || 0) + 1);
     const card = canvas.closest('.reader-page-card');
-    clearCanvasTiles(card);
     const oldFallback = card?.querySelector('.reader-fallback-img');
     if (oldFallback) oldFallback.remove();
     canvas.style.display = 'block';
@@ -2002,6 +2052,9 @@ export function createReaderEditor({
       if (card) pruneOffscreenCanvases(card, MAX_PAINTED_CANVASES);
       if (canvas._paintToken !== paintToken) return;
 
+      const anchorCard=modeSelect.value==='webtoon' && pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
+      const anchorTop=anchorCard && anchorCard.getBoundingClientRect().top;
+      clearCanvasTiles(card);
       const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
       const viewW = stageEl?.clientWidth || 420;
       const isUltraTall = img.naturalHeight > MAX_CANVAS_DIM && (img.naturalHeight / Math.max(1, img.naturalWidth)) > 4.5;
@@ -2027,6 +2080,10 @@ export function createReaderEditor({
             anchor.insertAdjacentElement('afterend', target);
             anchor = target;
           }
+          target.dataset.tileTop=String(sy/img.naturalHeight);
+          target.dataset.tileHeight=String(sh/img.naturalHeight);
+          if(t>0) target.addEventListener('click',event=>comfort.click(event,target,page,page.index,
+            ()=>setReaderBarsVisible(overlay.classList.contains('chrome-hidden'))));
           target.dataset.ratio = (renderW / dh).toFixed(5);
           target.style.aspectRatio = target.dataset.ratio;
           target.style.minHeight = '';
@@ -2048,7 +2105,9 @@ export function createReaderEditor({
             tctx.save();
             tctx.translate(0, -tileTop);
             for (const b of page.bubbles) {
-              if (b.hidden) continue;
+              const action=artAction(b,artMode.value);
+              if(action==='label') soundLabel(tctx,b,renderW,fullRenderH,page.bubbles,tileTop);
+              if(action!=='draw') continue;
               const by0 = (b.ymin / 1000) * fullRenderH;
               const by1 = (b.ymax / 1000) * fullRenderH;
               if (by1 >= tileTop - 20 && by0 <= tileBot + 20) {
@@ -2061,6 +2120,8 @@ export function createReaderEditor({
         canvas.dataset.painted = '1';
         canvas.dataset.bubblesSig = expectedSig;
       } else {
+        delete canvas.dataset.tileTop;
+        delete canvas.dataset.tileHeight;
         // HiDPI-aware render capped safely by MAX_CANVAS_DIM and MAX_CANVAS_PIXELS.
         const maxRenderW = Math.min(img.naturalWidth, Math.max(900, Math.round(viewW * dpr)));
         let scale = maxRenderW / img.naturalWidth;
@@ -2091,7 +2152,9 @@ export function createReaderEditor({
         }
         if (!useOrig && page.bubbles && page.bubbles.length) {
           for (const b of page.bubbles) {
-            if (!b.hidden) {
+            const action=artAction(b,artMode.value);
+            if(action==='label') soundLabel(ctx,b,canvas.width,canvas.height,page.bubbles);
+            if (action==='draw') {
               drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, comfort.prefs.expressive ? moodFont(b,defaultFont) : defaultFont, fontScale,comfort.prefs.restoreArt);
             }
           }
@@ -2099,6 +2162,10 @@ export function createReaderEditor({
         trimCanvas(canvas,comfort.prefs.trim && !useOrig);
         canvas.dataset.painted = '1';
         canvas.dataset.bubblesSig = expectedSig;
+      }
+      if(anchorCard && anchorCard.isConnected) {
+        const delta=anchorCard.getBoundingClientRect().top-anchorTop;
+        if(Math.abs(delta)>1) stageEl.scrollTop+=delta;
       }
     } catch {
       if (canvas._paintToken !== paintToken) return;
@@ -2247,7 +2314,7 @@ export function createReaderEditor({
       if (e.button !== 0 || state.showOriginal) return;
       const rect = canvas.getBoundingClientRect();
       const x = 1000 * (e.clientX - rect.left) / rect.width;
-      const y = 1000 * (e.clientY - rect.top) / rect.height;
+      const y = 1000 * (Number(canvas.dataset.tileTop || 0) + Number(canvas.dataset.tileHeight || 1)*(e.clientY - rect.top) / rect.height);
       const b = page.bubbles?.find(b => !b.hidden && x >= b.xmin && x <= b.xmax && y >= b.ymin && y <= b.ymax);
       if (!b) return;
       startPoint = {x:e.clientX,y:e.clientY};
@@ -2460,13 +2527,14 @@ export function createReaderEditor({
     const requestedStyle = styleKey();
     const samePage = () => generation === state.readerGeneration && state.pages[idx]?.id === page.id && state.translatingSet === translatingSet;
     const isCurrent = () => samePage() && requestedStyle === styleKey() && series.sourceLang === state.series?.sourceLang;
-    const { series, chapter } = state;
+    const chapter=state.chapter, series=scopedSeries(state.series,chapter);
     const translatingSet = state.translatingSet;
     if (translatingSet.has(page.id)) return false;
     if (!needsTranslation(page) && !force) return true;
     const rescuingLegacyZero = page.translated && needsTranslation(page);
 
-    const settings = getSettings();
+    const settings = {...getSettings()};
+    if (quality.value) settings.translationMode=quality.value;
     const statusEl = document.getElementById(`pgStatus_${idx}`);
     translatingSet.add(page.id);
     state.activeTranslatingPageIndex = idx;
@@ -2507,7 +2575,7 @@ export function createReaderEditor({
           signal:attemptController.signal,onProgress});
       }
       const [decodedImage, glossary, voices] = await Promise.race([
-        Promise.all([reuse ? null : ensurePageImage(page), getGlossary(series.id), getVoicePairs(series.id)]), stalled
+        Promise.all([reuse ? null : ensurePageImage(page), getGlossary(series.id), getVoicePairs(series.id,chapter)]), stalled
       ]);
       if (!isCurrent()) return false;
       const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
@@ -2626,12 +2694,12 @@ export function createReaderEditor({
       }
       preservePreviousReadings(result.bubbles, page.bubbles || []);
       for (const b of result.bubbles) b.manual ??= false;
-      const updated = { ...page, translatedStyle:requestedStyle, reviewEmpty:false, reviewUnavailable:Boolean(result.reviewUnavailable), updatedAt: Date.now(), bubbles: result.bubbles, watermarks: pageWatermarks, translationDraft: null, translated: true,
+      const updated = { ...page, translatedStyle:requestedStyle, reviewEmpty:false, reviewUnavailable:Boolean(result.reviewUnavailable), updatedAt: Date.now(), bubbles: result.bubbles, panels: result.panels?.length ? result.panels : page.panels, watermarks: pageWatermarks, translationDraft: null, translated: true,
         ocrVersion: CURRENT_OCR_VERSION,
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: verifiedBlank ? 'verified_blank' : result.translationFallback ? 'gtx_fallback' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
-      await rememberSpokenExamples(series.id, result.bubbles);
+      await rememberSpokenExamples(series.id, result.bubbles,chapter);
       if (!isCurrent()) return false;
       state.pageErrors.delete(page.id);
       Object.assign(page, updated, { imageBlob: page.imageBlob || updated.imageBlob });
@@ -2646,7 +2714,7 @@ export function createReaderEditor({
           }
         }
         if (auto.notes && auto.notes !== state.series?.autoNotes && state.series?.id === series.id) {
-          const savedSeries = await saveSeries({ ...state.series, autoNotes: auto.notes });
+          const savedSeries = await saveSeries({ ...state.series, notesFrom:stamp(chapter), autoNotes: auto.notes });
           if (state.series?.id === series.id) state.series = savedSeries;
         }
         if (isCurrent() && !state.series?.genreSuggested && getActiveTone() === 'natural') {
@@ -2963,7 +3031,7 @@ export function createReaderEditor({
     }
     history.reset(state.editingBubbles);
     state.selectedBubbleId = selectedId || state.editingBubbles[0]?.id || null;
-    [state.voices, state.editorTerms] = await Promise.all([getVoicePairs(state.series.id), getGlossary(state.series.id)]);
+    [state.voices, state.editorTerms] = await Promise.all([getVoicePairs(state.series.id,state.chapter), getGlossary(state.series.id)]);
     state.regionScanMode = false;
     portraitBtn.classList.remove('accent');
     delete edSpeakerVoice.dataset.key;
@@ -3214,7 +3282,7 @@ export function createReaderEditor({
         const src = page.imageBlob || page._runtimeBlob || page.imageUrl;
         const { retranslateRegionOffline } = await import('./translator-offline.js');
         const found = await retranslateRegionOffline(src, normRect, {
-          memory:storyMemory(state.series, settings.learnEdits), portraits:state.series.portraits,
+          memory:storyMemory(scopedSeries(state.series,state.chapter), settings.learnEdits), portraits:scopedSeries(state.series,state.chapter).portraits,
           sourceLang: state.series?.sourceLang || settings.sourceLang,
           sourceUrl: state.chapter?.sourceUrl || '',
           titleHint: `${state.series?.title || ''} ${state.chapter?.title || ''}`.trim(),
@@ -3290,6 +3358,7 @@ export function createReaderEditor({
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && overlay.classList.contains('open')) {
       state.currentPageIndex = getVisiblePageIndex();
+      captureOffset();
       saveReadingProgress().catch(() => {});
     }
   });
@@ -3302,9 +3371,16 @@ export function createReaderEditor({
     scrollSyncTimer = setTimeout(() => {
       if (generation !== state.readerGeneration || !overlay.classList.contains('open') || modeSelect.value !== 'webtoon') return;
       lastScrollSync = Date.now();
+      clearTimeout(offsetTimer);
+      offsetTimer=setTimeout(()=>{
+        if(generation!==state.readerGeneration) return;
+        captureOffset();
+        saveReadingProgress().catch(()=>{});
+      },650);
       const nextIdx = getVisiblePageIndex();
       if (nextIdx !== state.currentPageIndex) {
         state.currentPageIndex = nextIdx;
+        captureOffset();
         saveReadingProgress().catch(() => {});
         updateSubtitle();
       }
@@ -3713,13 +3789,14 @@ export function createReaderEditor({
   warmthInput.addEventListener('change', flushFilterSettings);
 
   modeSelect.addEventListener('change', () => {
-    saveSettings({ readingMode: modeSelect.value });
+    savePrefs({readingMode:modeSelect.value});
+    state.chapter.pageOffset=0;
     renderReaderView();
     onSettingsChanged?.();
   });
 
   fontSelect.addEventListener('change', () => {
-    saveSettings({ fontFamily: fontSelect.value });
+    savePrefs({fontFamily:fontSelect.value});
     repaintAllPaintedCanvases();
     syncModalFromSettings();
     onSettingsChanged?.();
@@ -3936,7 +4013,7 @@ export function createReaderEditor({
       const result = await restylePage(page,{
         sourceLang:series.sourceLang, titleHint:series.title, sourceUrl:state.chapter.sourceUrl,
         seriesTitle:series.title, tone:getActiveTone(), style:series.style, speakerGender:series.speakerGender,
-        memory:storyMemory(series,settings.learnEdits), glossary:await getGlossary(series.id),
+        memory:storyMemory(scopedSeries(series,state.chapter),settings.learnEdits), glossary:await getGlossary(series.id),
         voices:state.voices, workerUrl:settings.workerUrl, readingMode:modeSelect.value,
         prevContext:dialogueContext(state.pages.slice(Math.max(0,idx-3),idx)).slice(-8)
       },true);
@@ -3992,7 +4069,7 @@ export function createReaderEditor({
   modalFontSelect?.addEventListener('change', () => {
     const ff = modalFontSelect.value;
     fontSelect.value = ff;
-    saveSettings({ fontFamily: ff });
+    savePrefs({fontFamily:ff});
     const fz = Number(getSettings().fontSize) || 16;
     if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
     repaintAllPaintedCanvases();
@@ -4105,9 +4182,9 @@ export function createReaderEditor({
     await savePage({ ...page, imageBlob: page.imageUrl ? null : page.imageBlob },
       state.series.title+' · '+state.chapter.title+' หน้า '+(page.index+1));
     rememberPhrasing(oldBubbles,page.bubbles);
-    await rememberSpokenExamples(state.series.id, page.bubbles);
+    await rememberSpokenExamples(state.series.id, page.bubbles,state.chapter);
     if (getSettings().learnEdits) {
-      state.series = await saveSeries({...state.series,corrections:learnCorrections(state.series,oldBubbles,page.bubbles,state.voices,getActiveTone())});
+      state.series = await saveSeries({...state.series,corrections:learnCorrections(state.series,oldBubbles,page.bubbles,state.voices,getActiveTone(),state.chapter)});
     }
     await saveReadingProgress();
     edOverlay.classList.remove('open');
@@ -4263,7 +4340,7 @@ export function createReaderEditor({
     const portraits = (series.portraits || []).filter(p=>p.name!==name);
     if (jpeg) {
       if (portraits.length >= 6) return showToast('เก็บได้ 6 ตัวละครต่อเรื่อง ลบภาพเดิมก่อน');
-      portraits.unshift({name,jpeg});
+      portraits.unshift({name,jpeg,since:stamp(state.chapter)});
     }
     const saved = await saveSeries({...series, portraits});
     if (state.series?.id !== series.id) return;
@@ -4296,7 +4373,7 @@ export function createReaderEditor({
     const voice = edSpeakerVoice.value;
     const speakerVoices = (series.speakerVoices || []).filter(v => v.name !== name);
     const personality = edPersonality.value.trim();
-    if (voice !== 'auto' || personality) speakerVoices.unshift({name, voice, personality});
+    if (voice !== 'auto' || personality) speakerVoices.unshift({name, voice, personality,since:stamp(state.chapter)});
     button.disabled = true;
     try {
       const saved = await saveSeries({...series, speakerVoices});
@@ -4409,9 +4486,9 @@ export function createReaderEditor({
     if (!b?.speaker || !b.listener) return showToast('กรอกชื่อผู้พูดและผู้ฟังก่อน');
     const seriesId = state.series.id;
     try {
-      await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim());
-      if (state.series?.id === seriesId) state.voices = await getVoicePairs(seriesId);
-      showToast(edRegister.value.trim() ? 'จำวิธีพูดของคู่นี้ในเรื่องแล้ว' : 'ลบวิธีพูดของคู่นี้แล้ว');
+      await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim(),state.chapter);
+      if (state.series?.id === seriesId) state.voices = await getVoicePairs(seriesId,state.chapter);
+      showToast(edRegister.value.trim() ? 'จำวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว' : 'ลบวิธีพูดของคู่นี้แล้ว');
     } catch { showToast('บันทึกวิธีพูดไม่สำเร็จ'); }
   };
   document.getElementById('edTranslateSource').onclick = async event => {
@@ -4427,7 +4504,7 @@ export function createReaderEditor({
     context.push(sceneLine(b));
     const options = { sourceLang: inferLangFromUrl(state.chapter.sourceUrl || '', state.series.sourceLang || settings.sourceLang, state.series.title),
       tone: getActiveTone(), style: state.series?.style, speakerGender: state.series.speakerGender || settings.speakerGender, prevContext: context,
-      voices: pair, portraits:state.series.portraits, memory: storyMemory(state.series, settings.learnEdits), corrected: source };
+      voices: pair, portraits:scopedSeries(state.series,state.chapter).portraits, memory: storyMemory(scopedSeries(state.series,state.chapter), settings.learnEdits), corrected: source };
     button.disabled = true;
     try {
       options.glossary = await getGlossary(state.series.id);

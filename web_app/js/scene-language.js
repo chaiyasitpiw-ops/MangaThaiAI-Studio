@@ -118,10 +118,19 @@ export function nearbyContext(lines, start, end, history, voices, limit = 8) {
   ];
   const histKeep = Math.max(2, maxLines - around.length - 1);
   return [...history.slice(-histKeep), ...around,
-    'Read the whole exchange. Omit unclear pronouns. Preserve who did what, negation, timing and numbers. Render captions and sounds by function.'].slice(-maxLines);
+    'Read as one scene. Use concise spoken Thai, no added profanity. Omit unclear pronouns. Preserve who did what, negation, timing and numbers. Match SFX to action.'].slice(-maxLines);
 }
 
 export function readingOrder(bubbles, rtl) {
+  if (bubbles.length && bubbles.every(b=>b.panel)) {
+    const groups = new Map();
+    for(const b of bubbles) {
+      const key = JSON.stringify(b.panel);
+      if(!groups.has(key)) groups.set(key,{...b.panel, members:[]});
+      groups.get(key).members.push({...b,panel:null,sourceBubble:b});
+    }
+    return readingOrder([...groups.values()],rtl).flatMap(g=>readingOrder(g.members,rtl).map(m=>m.sourceBubble));
+  }
   const pending = [...bubbles].sort((a,b) => a.ymin - b.ymin);
   const ordered = [];
   for (let i = 0; i < pending.length;) {

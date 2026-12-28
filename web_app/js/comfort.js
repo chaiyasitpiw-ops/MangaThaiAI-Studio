@@ -95,6 +95,10 @@ export function installComfort(api) {
   for (const btn of panel.querySelectorAll('[data-ease-tab]')) btn.onclick = () => tab(btn.dataset.easeTab);
   el('openEase').onclick = el('easeMenu').onclick = () => show();
   el('easeClose').onclick = () => panel.close();
+  el('easePanels').onclick = () => {
+    panel.close();
+    guided.open(getVisiblePageIndex(),null,false,true);
+  };
   el('easeGuided').onclick = () => {
     panel.close();
     guided.open(getVisiblePageIndex());
@@ -210,13 +214,14 @@ export function installComfort(api) {
     const rect = canvas.getBoundingClientRect(),
       x = (e.clientX - rect.left) / rect.width,
       y = (e.clientY - rect.top) / rect.height;
+    const pageY=Number(canvas.dataset.tileTop || 0) + Number(canvas.dataset.tileHeight || 1)*y;
     const b = page.bubbles?.find(
-      (b) => !b.hidden && b.xmin <= x * 1000 && b.xmax >= x * 1000 && b.ymin <= y * 1000 && b.ymax >= y * 1000
+      (b) => !b.hidden && b.xmin <= x * 1000 && b.xmax >= x * 1000 && b.ymin <= pageY * 1000 && b.ymax >= pageY * 1000
     );
     const single = () => {
       tap = null;
       if (!canvas.isConnected || !overlay.classList.contains('open')) return;
-      if (b && prefs.bubbleTap && !state.showOriginal) return show('study', index, b);
+      if (b && (prefs.bubbleTap || b.peekOnly || el('artMode').value!=='all') && !state.showOriginal) return show('study', index, b);
       if (prefs.zones) {
         if (prefs.zones !== 'off' && (x < 0.31 || x > 0.69))
           return stepViewportPage((x < 0.31 ? -1 : 1) * (prefs.zones === 'right' ? -1 : 1));

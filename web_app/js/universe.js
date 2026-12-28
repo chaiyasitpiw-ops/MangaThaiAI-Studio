@@ -340,7 +340,9 @@ export function installUniverse(api, prefs, guided, study, save) {
     }
   }
   for (const b of dialog.querySelectorAll('[data-world]')) b.onclick = () => render(b.dataset.world);
-  el('openWorld').onclick = el('easeWorld').onclick = () => {
+  el('openWorld').onclick = el('easeWorld').onclick = () => openWorld();
+  el('studyCast').onclick=()=>openWorld(el('studyCast').dataset.name);
+  function openWorld(name) {
     const index = getVisiblePageIndex();
     if (!state.pages[index]) return notify('ยังไม่มีหน้าให้อ่าน');
     stopScroll();
@@ -351,7 +353,8 @@ export function installUniverse(api, prefs, guided, study, save) {
     el('worldPosition').textContent = locationLabel(here);
     dialog.dataset.theme = 'violet';
     dialog.showModal();
-    render('play');
+    if(name) selected=name;
+    render(name ? 'cast' : 'play');
   };
   return { progress, reset, blocked:()=>dialog.open };
 }

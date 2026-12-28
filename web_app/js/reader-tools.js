@@ -1,3 +1,4 @@
+import { stamp, prior, compareChapters } from './chronology.js';
 import { sceneLine } from './scene-language.js';
 import { getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
 import { download, exportBook } from './books.js';
@@ -59,15 +60,14 @@ export function layoutWarnings(bubbles) {
 export function dialogueContext(pages) {
   return pages
     .flatMap((p) => p.bubbles || [])
-    .filter((b) => b.thai)
+    .filter((b) => !b.hidden && b.thai)
     .slice(-8)
     .map((b) => [sceneLine(b), b.thai].filter(Boolean).join(' → ').slice(0, 140));
 }
 export async function priorDialogue(chapter) {
   const list = await getChaptersBySeries(chapter.seriesId);
   const previous =
-    list.find((c) => c.sourceUrl && c.sourceUrl === chapter.prevChapterUrl) ||
-    list.find((c) => c.createdAt < chapter.createdAt);
+    list.filter(c => prior(c,chapter)).sort(compareChapters).at(-1);
   return previous ? dialogueContext((await getPagesByChapter(previous.id)).slice(-3)) : [];
 }
 
@@ -95,16 +95,17 @@ export function storyMemory(series, learn) {
     [name, voice === 'male' ? 'ผม / ครับ' : voice === 'female' ? 'ฉัน / ค่ะ (คะ for questions)' : 'use context', personality || '']);
   const voices = profiles.length ? 'Explicit speaker preferences, only for the named speaker, never the listener. Override conflicting prior examples. Do not add particles unnecessarily: ' + JSON.stringify(profiles) : '';
   return [voices, series.autoNotes ? 'Auto story notes: ' + series.autoNotes : '', series.memory, edits.length && 'Prior edits as examples only, match speaker, listener and situation: ' +
-    JSON.stringify(edits)].filter(Boolean).join('\n').slice(0, 3000);
+    JSON.stringify(edits.map(({since,...edit})=>edit))].filter(Boolean).join('\n').slice(0, 3000);
 }
 
-export function learnCorrections(series, oldList, edits, voices = [], tone = series.tone) {
-  const history = new Map([...(series.corrections || [])].reverse().map(e => [correctionKey(e), e]));
+export function learnCorrections(series, oldList, edits, voices = [], tone = series.tone, chapter) {
+  const history = new Map([...(series.corrections || [])].reverse().map(e => [JSON.stringify([correctionKey(e), e.since?.id]), e]));
   for (const b of edits) {
     const old = oldList.find(x => x.id === b.id);
     const entry = contextOf(b, voices, tone);
     if (!old || !entry.source || old.thai === b.thai || !isValidTranslatedBubble(b)) continue;
-    const key = correctionKey(entry);
+    if (chapter) entry.since = stamp(chapter);
+    const key = JSON.stringify([correctionKey(entry),entry.since?.id]);
     history.delete(key);
     if (b.preferredTone) entry.preferredTone = b.preferredTone;
     history.set(key, { ...entry, target: b.thai.trim() });

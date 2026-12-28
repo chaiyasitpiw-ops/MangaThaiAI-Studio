@@ -178,7 +178,13 @@ export function wrapTextLines(ctx, text, maxWidth) {
 export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
   if (!Array.isArray(baseLines) || baseLines.length < 2) return baseLines;
   let best = baseLines;
-  for (const factor of [0.88, 0.78]) {
+  const score = lines => lines.reduce((sum,line,i) => {
+    const width = ctx.measureText(line).width / Math.max(1,maxWidth);
+    const boundary = i && /^(?:ค่ะ|ครับ|คะ|นะ|ๆ|[!?….,])/u.test(line.trimStart());
+    const dangling = i < lines.length - 1 && /(?:เพราะ|แต่|และ|ว่า|ที่จะ|ถ้า|หรือ)$/.test(line.trimEnd());
+    return sum + (1-width)**2 + (boundary ? 3 : 0) + (dangling ? 1 : 0);
+  },0);
+  for (const factor of [0.94, 0.88, 0.78]) {
     const candInfo = wrapTextLinesWithInfo(ctx, text, maxWidth * factor);
     const cand = candInfo.lines;
     if (
@@ -186,7 +192,7 @@ export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
       cand.length === baseLines.length &&
       cand.every((l) => ctx.measureText(l).width <= maxWidth)
     ) {
-      best = cand;
+      if (score(cand) < score(best)) best = cand;
     }
   }
   return best;

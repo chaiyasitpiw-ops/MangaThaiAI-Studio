@@ -1,3 +1,4 @@
+import { downloadBudget } from './reader-extras.js';
 import {
   allowPrefetch, clearTranslationCaches,
   getSettings,
@@ -33,11 +34,13 @@ const totals = (c) =>
   'เพิ่ม ' + c.added + ' ตอน · เติม ' + c.repaired + ' หน้า · รับการแก้ไข ' + c.edited + ' หน้า';
 
 export async function pinMissing(chapter, limit = Infinity, automatic = false) {
+  limit = await downloadBudget(limit);
   let saved = 0,
     bytes = 0;
   const pages = await getPagesByChapter(chapter.id);
   for (const p of pages) {
     if (p.imageBlob?.size || !/^https?:\/\//i.test(p.imageUrl)) continue;
+    if (bytes >= limit) throw Error('พื้นที่ว่างไม่พอสำหรับเก็บตอนนี้');
     if (automatic && !allowPrefetch()) throw Error('หยุดดาวน์โหลด · ตรวจไม่พบ Wi-Fi');
     const blob = await fetchImageAsBlob(p.imageUrl, p.referer || chapter.sourceUrl, getSettings().workerUrl);
     if (!blob?.size || bytes + blob.size > limit)

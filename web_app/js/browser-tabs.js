@@ -1,3 +1,4 @@
+import { scopedSeries } from './chronology.js';
 /**
  * Hanru — Interactive Multi-Tab All-Web Browser & Search
  */
@@ -1873,7 +1874,7 @@ export function createBrowserTabs({
       if (isStale()) return;
 
       const saved = await dbMod.findSavedChapter(tab.url).catch(() => null);
-      const profile = inShelf(saved?.series) ? saved.series : null;
+      const profile = inShelf(saved?.series) ? scopedSeries(saved.series,saved.chapter) : null;
       const previous = new Map();
       if (profile) {
         for (const page of await dbMod.getPagesByChapter(saved.chapter.id)) {
@@ -1884,7 +1885,7 @@ export function createBrowserTabs({
       let voices = [], memory = '';
       if (profile) {
         const tools = await import('./reader-tools.js');
-        voices = await dbMod.getVoicePairs(profile.id);
+        voices = await dbMod.getVoicePairs(profile.id, saved.chapter);
         memory = tools.storyMemory(profile, settings.learnEdits);
       }
       if (isStale()) return;
@@ -2005,6 +2006,7 @@ export function createBrowserTabs({
 
             const activeTone = profile?.tone || settings.tone || 'natural';
             const common = {
+              readingMode: profile?.readerPrefs?.readingMode || settings.readingMode,
               sourceLang: imgSourceLang, sourceUrl, titleHint: rawTitle || '',
               seriesTitle: profile?.title || rawTitle || '', style: profile?.style, tone: activeTone,
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
@@ -2032,7 +2034,7 @@ export function createBrowserTabs({
                 common.decodedImage = current.decodedImage;
                 if (!economy && !ahead && next) ahead = load(next).catch(() => null);
                 res = await queueMod.translateWithReview({
-                  src: current.blob, common, settings, isCurrent: () => !isStale()
+                  src: current.blob, common, settings:{...settings, translationMode:profile?.readerPrefs?.translationMode || settings.translationMode}, isCurrent: () => !isStale()
                 });
                 if (isStale()) return;
                 if (attempt || !res.draft?.missing?.length) break;

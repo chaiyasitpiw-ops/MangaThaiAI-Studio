@@ -1,3 +1,4 @@
+import { stamp, voiceHistory } from './chronology.js';
 /**
  * MangaThai X — Offline IndexedDB Storage Engine
  * Stores series, chapters, page blobs, editable bubbles, reading history, and glossaries
@@ -119,6 +120,8 @@ function seriesRecord(series) {
     review: String(series.review || '').slice(0,1200),
     favorite: Boolean(series.favorite),
     memory: series.memory || '',
+    readerPrefs: series.readerPrefs || {},
+    notesFrom: series.notesFrom,
     autoNotes: series.autoNotes || '',
     genreSuggested: Boolean(series.genreSuggested),
     recaps: series.recaps || [],
@@ -183,6 +186,7 @@ function chapterRecord(chapter) {
     translatedCount: chapter.translatedCount || 0,
     journal: chapter.journal || { visits: [], notes: [] },
     readAt: chapter.readAt || 0,
+    pageOffset: Math.max(0,Math.min(1,Number(chapter.pageOffset)||0)),
     lastPageIndex: chapter.lastPageIndex || 0,
     createdAt: chapter.createdAt || now,
     updatedAt: now
@@ -352,6 +356,7 @@ function pageRecord(page) {
     imageBlob: page.imageBlob || null,     // Blob (JPEG/PNG/WEBP)
     imageUrl: page.imageUrl || '',         // Fallback URL if remote
     referer: page.referer || '',
+    panels: page.panels || [],
     bubbles: page.bubbles || [],           // Array of editable bubble objects
     watermarks: Array.isArray(page.watermarks) ? page.watermarks : [],
     reviewEmpty: Boolean(page.reviewEmpty),
@@ -668,30 +673,28 @@ export async function getGlossary(seriesId = null) {
   return [...local, ...inherited].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-export async function getVoicePairs(seriesId) {
+export async function getVoicePairs(seriesId, chapter) {
   const all = await tx('glossary', 'readonly', s => s.index('seriesId').getAll(seriesId));
-  const manual = all.filter(row => row.kind === 'voice');
-  return [...manual, ...all.filter(row => row.kind === 'voiceSample' &&
-    !manual.some(p => p.speaker === row.speaker && p.listener === row.listener))];
+  return voiceHistory(all,chapter);
 }
 
-export async function rememberSpokenExamples(seriesId, bubbles) {
+export async function rememberSpokenExamples(seriesId, bubbles, chapter) {
   const known = name => typeof name === 'string' && name.trim() && !/^(unknown|null|speaker|listener|auto|ไม่ทราบ)$/i.test(name.trim());
   const examples = bubbles.filter(b => known(b.speaker) && known(b.listener) && b.speaker !== b.listener &&
     ['auto','speech',undefined].includes(b.role) && b.original && b.thai && !meaningChecks(b.original, b.thai).length);
   if (!examples.length) return;
   await tx('glossary', 'readwrite', store => {
     for (const { speaker, listener, thai, mood } of examples) store.put({
-      id: JSON.stringify(['voiceSample', seriesId, speaker, listener]), kind: 'voiceSample',
+      id: JSON.stringify(['voiceSample', seriesId, speaker, listener, chapter?.id]), since:stamp(chapter), kind: 'voiceSample',
       seriesId, speaker, listener, mood, sample: thai.slice(0, 100)
     });
   });
 }
 
-export async function saveVoicePair(seriesId, speaker, listener, register) {
-  const id = JSON.stringify(['voice', seriesId, speaker, listener]);
+export async function saveVoicePair(seriesId, speaker, listener, register, chapter) {
+  const id = JSON.stringify(['voice', seriesId, speaker, listener, ...(chapter ? [chapter.id] : [])]);
   return tx('glossary', 'readwrite', s => register
-    ? s.put({id, kind: 'voice', seriesId, speaker, listener, register})
+    ? s.put({id, since:stamp(chapter), kind: 'voice', seriesId, speaker, listener, register})
     : s.delete(id));
 }
 

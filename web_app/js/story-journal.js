@@ -1,3 +1,4 @@
+import { chapterNo, prior } from './chronology.js';
 import { transaction, result } from './vault.js';
 import { getChaptersBySeries, getPage } from './db.js';
 import { inShelf } from './private-space.js';
@@ -22,17 +23,12 @@ export function markVisited(ch, page) {
   });
 }
 
-function chapterNo(ch) {
-  const match = ch.title?.match(/(?:ตอน(?:ที่)?|chapter|ch\.?|^)\s*(\d+(?:\.\d+)?)/i);
-  return match ? Number(match[1]) : null;
-}
-
 export function beforeCurrent(ch, current) {
   if (ch.seriesId !== current.seriesId) return false;
   if (ch.id === current.id) return true;
   const n = chapterNo(ch), end = chapterNo(current);
   if (n !== null && end !== null) return n < end;
-  return ch.createdAt < current.createdAt;
+  return prior(ch,current);
 }
 
 const cleanName = name => /^(?:unknown|null|speaker|listener|auto|ไม่ทราบ)$/i.test(name?.trim()) ? '' : name?.trim() || '';

@@ -1,3 +1,4 @@
+import { downloadBudget } from './reader-extras.js';
 import {
   allowPrefetch, chapterSourceKey,
   findSavedChapter,
@@ -118,7 +119,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
             first.referer || target.sourceUrl,
             getSettings().workerUrl
           );
-          if (active() && blob?.size && blob.size < 16 * 1048576) await pinPageImage(first.id, blob);
+          if (blob?.size && blob.size < await downloadBudget(16 * 1048576) && active()) await pinPageImage(first.id, blob);
         } catch {} // Opening the chapter can still load this image on demand.
       }
     }
@@ -138,7 +139,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
       !prefs.continuous || !allowPrefetch() ||
       prepared ||
       state.chapter?.streamMode ||
-      state.pages.length - current > 3 ||
+      state.pages.length - current > Math.min(8,Math.max(2,Math.ceil(26000/average))) ||
       low() ||
       getSettings().economy ||
       navigator.connection?.saveData ||
@@ -206,6 +207,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
     go,
     progress,
     ahead,
+    pace: () => average,
     reachedEnd,
     cancel: () => {
       prepared = null;

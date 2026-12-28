@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {chromium,webkit}=require('playwright');
 (async()=>{
  const name=process.env.TEST_BROWSER||'chromium';
- const browser=await (name==='webkit'?webkit:chromium).launch(name==='webkit'?{}:{args:['--no-sandbox']});
+ const browser=await (name==='webkit'?webkit:chromium).launch(name==='webkit'?{}:{executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  try{
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
   try{

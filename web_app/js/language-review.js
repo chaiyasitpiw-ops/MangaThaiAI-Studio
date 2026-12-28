@@ -77,6 +77,15 @@ const agency = [
 ];
 export function languageWarnings(source, thai) {
   const notes = [];
+  const speech = '(?:บอก|กล่าว|พูด|คิด|อ้าง|ยืนยัน)';
+  if (/\b(?:did(?:n['’]t| not)|never|do(?:n['’]t| not))\s+(?:say|tell|think|claim|confirm)\b/i.test(source) &&
+      new RegExp(speech+'.{0,36}(?:ไม่|มิได้)').test(thai) && !new RegExp('(?:ไม่(?:ได้|เคย)?|มิได้)'+speech).test(thai))
+    notes.push('ตรวจตำแหน่งคำปฏิเสธ');
+  if (/\b(?:said|told|thought|claimed)\b.{1,40}\b(?:did not|didn['’]t|never|wasn['’]t)\b/i.test(source) &&
+      new RegExp('ไม่(?:ได้|เคย)?'+speech).test(thai)) notes.push('ตรวจตำแหน่งคำปฏิเสธ');
+  if (/\b(?:he|she) (?:saved|killed|kissed|betrayed|attacked) me\b/i.test(source) &&
+      /(?:ฉัน|ผม|ข้า|เรา)(?:ช่วย|ฆ่า|จูบ|หักหลัง|โจมตี)(?:เขา|เธอ)/.test(thai)) notes.push('ผู้กระทำและผู้รับการกระทำ');
+  if (/\b(?:yesterday|last night)\b/i.test(source) && /พรุ่งนี้|คืนพรุ่งนี้/.test(thai)) notes.push('เวลาขัดกัน');
   if (mismatchedNumbers(source, thai)) notes.push('จำนวนหรือตัวเลข');
   if (agency.some(([a,b]) => a.test(source) && b.test(thai))) notes.push('ผู้กระทำและผู้รับการกระทำ');
   if (/นะค่ะ|(?:ไหม|หรือเปล่า|เหรอ|อย่างไร|ยังไง)ค่ะ|ขอบคุณคะ(?=$|\s|[.!])/.test(thai)) notes.push('คะ / ค่ะ / นะคะ');

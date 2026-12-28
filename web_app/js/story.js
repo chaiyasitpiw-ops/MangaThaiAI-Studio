@@ -1,3 +1,4 @@
+import { stamp, prior, compareChapters, scopedSeries } from './chronology.js';
 import { getSettings, getSeries, saveSeries } from './db.js';
 
 import { layoutWarnings } from './reader-tools.js';
@@ -5,12 +6,13 @@ import { contextSize, storyNotesFocus, bracketTerms, genreTerms } from './genre-
 import { termInText } from './glossary-match.js';
 
 export function earlierRecaps(series, chapter) {
+  series = scopedSeries(series,chapter);
   const deep = contextSize(series?.tone, series?.style?.blend) > 8;
   const maxChapters = deep ? 5 : 3;
   const maxChars = deep ? 2200 : 1400;
   const recaps = (series.recaps || [])
-    .filter((c) => c.id !== chapter.id && c.createdAt <= chapter.createdAt)
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((c) => prior(c,chapter))
+    .sort((a, b) => compareChapters(b,a))
     .slice(0, maxChapters)
     .reverse()
     .map((c) => c.title + ' ' + c.summary)
@@ -103,16 +105,15 @@ export async function storeRecap(series, chapter, summary, warnings = [], notes 
   const recaps = (current.recaps || []).filter((r) => r.id !== chapter.id);
   if (summary.trim())
     recaps.push({
-      id: chapter.id,
-      title: chapter.title,
-      createdAt: chapter.createdAt,
+      ...stamp(chapter),
       summary: summary.trim().slice(0, 800),
       warnings
     });
   const autoNotes = notes ? String(notes).trim().slice(0, 600) : current.autoNotes || '';
-  const saved = await saveSeries({ ...current, recaps, autoNotes });
+  const saved = await saveSeries({ ...current, recaps, autoNotes, notesFrom: notes ? stamp(chapter) : current.notesFrom });
   series.recaps = saved.recaps;
   series.autoNotes = saved.autoNotes;
+  series.notesFrom = saved.notesFrom;
 }
 export function installRecap(state, notify) {
   const box = document.getElementById('storySummary');

@@ -823,3 +823,21 @@
     animation: none !important;
   }
 }
+#readerOverlay.oled, #readerOverlay.oled :is(.reader-stage,.reader-pages,.reader-page-card,.reader-bottom,.reader-top,.guided-stage) {
+  background:#000;
+}
+#ease .series-options, #ease #repair {
+  border:1px solid #35394a;
+  border-radius:14px;
+  padding:14px;
+  margin:12px 0;
+  background:#191d29;
+}
+#ease .series-options small { color:#c1c6d3; line-height:1.55; }
+#ease .series-options label, #ease #repair label { flex-wrap:wrap; }
+#ease .series-options select { max-width:100%; }
+#ease #repair :is(input,textarea,select) { width:100%; font:inherit; background:#10131a; color:inherit; padding:9px; border:1px solid #4c5262; border-radius:8px; }
+#ease #repair summary { cursor:pointer; }
+#ease #readingEstimate { color:#92e2cc; }
+#ease #pageIssues { color:#ffc28b; }
+#ease #pageIssues:empty { display:none; }

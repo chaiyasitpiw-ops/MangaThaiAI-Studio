@@ -1,3 +1,5 @@
+import { panelLines, detectPanels } from './panels.js';
+import { prior, compareChapters, scopedSeries } from './chronology.js';
 import { wrapTextLines } from './canvas-renderer.js';
 import { readingOrder, roles } from './scene-language.js';
 import { TONE_PRESETS } from './translation-style.js';
@@ -438,18 +440,25 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
   let renderedPageId = null;
 
   const isRtl = () => el('readerModeSelect')?.value === 'manga_rtl';
-  const bubblesOf = (idx) =>
-    readingOrder(
+  let panelMode=false;
+  const bubblesOf = (idx) => {
+    const page=state.pages?.[idx];
+    const lines=readingOrder(
       (state.pages?.[idx]?.bubbles || []).filter((b) => !b.hidden && (b.thai?.trim() || b.original?.trim())),
       isRtl()
     );
+    if (!panelMode || !page) return lines;
+    const panels=page.panels || [];
+    if(panels.length<2) return lines;
+    return panelLines(readingOrder(panels,isRtl()),lines);
+  };
 
   async function paintGuidedPage(idx, id) {
     const page = state.pages?.[idx];
     if (!page || !canvas) return false;
     if (renderedPageId === page.id && canvas.width > 0) return true;
     const readerCanvas = el('readerCanvas_' + idx);
-    if (readerCanvas && readerCanvas.dataset.painted === '1' && readerCanvas.width > 0 && readerCanvas.height > 0) {
+    if (readerCanvas && !readerCanvas.parentElement.querySelector('.reader-canvas-tile') && readerCanvas.dataset.painted === '1' && readerCanvas.width > 0 && readerCanvas.height > 0) {
       canvas.width = readerCanvas.width;
       canvas.height = readerCanvas.height;
       canvas.getContext('2d').drawImage(readerCanvas, 0, 0);
@@ -461,7 +470,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
       const img = await ensurePageImage?.(page);
       if (!img || id !== renderId) return false;
       const maxW = 1000;
-      const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+      const ratio = Math.min(1,maxW/img.naturalWidth,8000/img.naturalHeight);
       canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
       canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -507,7 +516,8 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     const cx = (((xMin + xMax) / 2) / 1000) * displayW;
     const cy = (((yMin + yMax) / 2) / 1000) * displayH;
 
-    const zoom = clamp(Math.min(stageW / (bw * 2.1), stageH / (bh * 2.3)), 1.15, 2.8);
+    const zoom = panelMode ? clamp(Math.min(stageW/bw,stageH/bh)*.96,1,5)
+      : clamp(Math.min(stageW / (bw * 2.1), stageH / (bh * 2.3)), 1.15, 2.8);
     const tx = stageW / 2 - cx * zoom;
     const ty = stageH / 2 - cy * zoom;
     wrap.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
@@ -518,6 +528,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     focusBox.style.height = (yMax - yMin) / 10 + '%';
 
     metaEl.textContent = `บับเบิล ${bubbleIndex + 1}/${list.length} · หน้า ${pageIndex + 1}/${state.pages.length}`;
+    if(panelMode && state.pages[pageIndex].panels?.length>1) metaEl.textContent=metaEl.textContent.replace('บับเบิล','ช่องภาพ');
     speakerEl.textContent = b.speaker?.trim() || 'บทพูด';
     const roleLabel = b.role && b.role !== 'auto' ? roles[b.role] || '' : '';
     roleBadge.textContent = [roleLabel, b.mood].filter(Boolean).join(' · ');
@@ -555,6 +566,16 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     const target = dir > 0 ? findNextTarget() : findPrevTarget();
     if (!target) return;
     if (target.p !== pageIndex) {
+      const page=state.pages[target.p];
+      if(panelMode && !page.panels?.length) {
+        const id=++renderId;
+        try {
+          const img=await ensurePageImage(page);
+          if(id!==renderId || !isOpenFlag) return;
+          page.panels=detectPanels(img,page.bubbles || [],isRtl());
+          if(dir<0) target.b=Math.max(0,bubblesOf(target.p).length-1);
+        } catch { if(id!==renderId || !isOpenFlag) return; }
+      }
       renderedPageId = null;
       jumpToPage?.(target.p);
     }
@@ -564,8 +585,20 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     await renderCurrent();
   }
 
-  async function open(startPageIdx = 0, startBubble = null, auto = false) {
+  async function open(startPageIdx = 0, startBubble = null, auto = false, byPanel = false) {
     if (!root) return false;
+    panelMode=byPanel;
+    if(panelMode) {
+      const page=state.pages[startPageIdx], gen=state.readerGeneration;
+      if(page && !page.panels?.length) {
+        try {
+          const img=await ensurePageImage(page);
+          if(gen!==state.readerGeneration) return false;
+          page.panels=detectPanels(img,page.bubbles || [],isRtl());
+        } catch { if(gen!==state.readerGeneration) return false; }
+      }
+      if(!(page?.panels?.length>1)) notify('ไม่พบร่องช่องภาพชัดเจน ใช้กรอบบทพูดแทน');
+    }
     stopScroll?.();
     stopDub?.();
 
@@ -673,9 +706,10 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
 
 export function buildRecapData(series, chapter, prevReadAt = 0, now = Date.now()) {
   const daysAway = prevReadAt > 0 ? Math.max(0, Math.floor((now - prevReadAt) / 86400000)) : 0;
+  series = scopedSeries(series || {}, chapter);
   const recentRecaps = (series?.recaps || [])
-    .filter((r) => r && r.id !== chapter?.id && r.summary?.trim())
-    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+    .filter((r) => r && (!chapter?.title && !chapter?.createdAt ? r.id !== chapter?.id : prior(r,chapter)) && r.summary?.trim())
+    .sort(compareChapters)
     .slice(-2);
 
   const charMap = new Map();
@@ -694,7 +728,7 @@ export function buildRecapData(series, chapter, prevReadAt = 0, now = Date.now()
   }
   const characters = [...charMap.values()].slice(0, 6);
   const autoNotes = String(series?.autoNotes || '').trim();
-  const memory = String(series?.memory || '').trim();
+  const memory = ''; // Free-form series notes can describe later events.
   const hasContent = Boolean(recentRecaps.length || characters.length || autoNotes || memory);
   const shouldAutoShow = Boolean(hasContent && daysAway >= 3);
 

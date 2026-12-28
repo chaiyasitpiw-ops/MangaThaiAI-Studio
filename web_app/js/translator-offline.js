@@ -1,3 +1,4 @@
+import { detectPanels } from './panels.js';
 /**
  * MangaThai X 3.0 — Smart Speech-Bubble OCR & Instant Thai Translator (Zero-Setup Default Engine)
  * Works 100% on-device with ZERO backend host and ZERO API key:
@@ -1084,7 +1085,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const preGlossary = applyGlossary(normalized, glossary);
   const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-  if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+  if (!meta.reviewOnly && slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
     if (meta.fallback) meta.fallback.used = true;
     return applyGlossary(slangHit, glossary);
   }
@@ -1102,7 +1103,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       return cached.thai;
     }
   }
-  const recentFree=getLiveFree(cacheKey,meta);
+  const recentFree=!meta.reviewOnly && getLiveFree(cacheKey,meta);
   if(recentFree){cacheHit();if(meta.fallback)meta.fallback.used=true;return recentFree;}
   const persisted = !meta.force && unwrapCachedTranslation(await getTxCache(cacheKey));
   if (persisted && isValidTranslatedBubble({original: normalized, thai: persisted.thai})) {
@@ -1135,6 +1136,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       if (json?.quotaFallback) markCloudQuotaExhausted();
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
       const isLlm = Boolean(json?.model && !json.model.startsWith('gtx') && !json?.fallback);
+      if (meta.reviewOnly && !isLlm) return '';
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
         const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm, speakerGender, normalized, meta.style);
         liveRoute.succeeded(cloudBase);
@@ -1154,6 +1156,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
     }
   }
 
+  if (meta.reviewOnly) return '';
   try {
     const gtxInput = preApplyTerms(gtxGlossaryText.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
@@ -1210,7 +1213,10 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
     const sfx = soundEffect(normalized) || (scene[position(i)]?.role === 'sfx' && koreanEffect(normalized));
     if (sfx) {
-      results[i] = sfx;
+      const line = scene[position(i)];
+      if (line && (!line.role || line.role === 'auto')) line.role='sfx';
+      const cue = scene.slice(Math.max(0,position(i)-2),position(i)+3).map(b=>b.original).join(' ');
+      results[i] = /^(?:ドン|쿵|轰)[ッ!！…]*$/u.test(normalized) && /爆発|폭발|爆炸|explosion/i.test(cue) ? 'ตูม!' : sfx;
       continue;
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
@@ -1514,6 +1520,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   };
 
   const img = options.decodedImage || await loadImageElement(srcOrBlob);
+  if (!options.reuseText && mode !== 'fast') meta.panelImage = img;
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
 
@@ -1880,6 +1887,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
   const unreadable = input.filter(b=>isEmptyOcrText(b.original) && b.xmax>b.xmin && b.ymax>b.ymin);
   input = input.filter((b) => !isEmptyOcrText(b.original));
+  const panels = detectPanels(meta.panelImage,[...input,...ready],meta.rtl);
   const scene = readingOrder([...input, ...ready], meta.rtl);
   const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
   const positions = outstanding.map(b => scene.indexOf(b));
@@ -1934,13 +1942,13 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       missing.push({ ...bubble, thai: '' });
     }
   }
-  ready.sort((a, b) => a.ymin - b.ymin || a.xmin - b.xmin);
+  ready.splice(0, ready.length, ...readingOrder(ready,meta.rtl));
   const safeWatermarks = [
     ...(Array.isArray(watermarks) ? watermarks : []),
     ...skippedWatermarks
   ];
   return {
-    bubbles: ready,
+    bubbles: ready, panels,
     resumeVersion: version,
     watermarks: safeWatermarks,
     width: imgW,

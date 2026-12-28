@@ -1,5 +1,6 @@
+import * as translationClient from './translator-offline.js';
 import { translatePageOffline } from './translator-offline.js';
-import { applySpeakerVoice } from './scene-language.js';
+import { applySpeakerVoice, assessLine, nearbyContext, readingOrder, sceneLine } from './scene-language.js';
 import { isValidTranslatedBubble, isCorruptedLegacyFallbackBubble } from './translation-reliability.js';
 
 function overlap(a, b) {
@@ -54,6 +55,36 @@ export function recoverMissingRegions(result, second) {
   result.draft = remaining.length ? {...result.draft,ready:result.bubbles,missing:remaining} : null;
 }
 
+// Limit additional model calls to flagged lines. Never overwrite the original draft.
+export async function reviewRiskyLines(result, common, isCurrent, translate=translationClient.translateSingleClient) {
+  if (!common.workerUrl || common.economy || result.draft || common.liveRead || !isCurrent()) return;
+  const scene=readingOrder(result.bubbles || [],common.readingMode==='manga_rtl');
+  let remaining=2;
+  for(const [i,b] of scene.entries()) {
+    if (!remaining || !isCurrent() || common.signal?.aborted) break;
+    if (b.manual || b.fallback || !b.original || !b.thai || b.role==='sfx' || b.aiSuggestion) continue;
+    const notes=assessLine(b,common,common.glossary).notes.filter(n=>n!=='OCR ไม่ชัด');
+    if (!notes.length) continue;
+    remaining--;
+    common.onProgress?.('ตรวจความหมายและสำนวน');
+    const context=nearbyContext(scene,i,i,common.prevContext || [],common.voices || []);
+    context.push(sceneLine(b),'Review Thai draft '+b.thai.slice(0,100)+' · '+notes.join(', ')+' · return corrected Thai only');
+    try {
+      const thai=await translate(b.original,common.sourceLang,common.tone,common.glossary || [],common.workerUrl,
+        context,{...common,force:true,reviewOnly:true});
+      if (!isCurrent()) break;
+      if (thai && thai!==b.thai && isValidTranslatedBubble({...b,thai}) &&
+          !assessLine({...b,thai},common,common.glossary).notes.some(n=>n!=='OCR ไม่ชัด')) {
+        b.aiSuggestion={source:b.original,before:b.thai,thai};
+      }
+    } catch (err) {
+      if (common.signal?.aborted) throw err;
+      result.reviewUnavailable=true;
+      break;
+    }
+  }
+}
+
 export async function translateWithReview({ src, common, settings, isCurrent }) {
   const mode = settings.translationMode || 'balanced';
   common = {...common, mode};
@@ -101,6 +132,7 @@ export async function translateWithReview({ src, common, settings, isCurrent }) 
 
   if (mode === 'quality' && isCurrent()) {
     for (const b of result.bubbles || []) if (!b.manual) b.thai = applySpeakerVoice(common,b);
+    await reviewRiskyLines(result,common,isCurrent);
   }
   return result;
 }

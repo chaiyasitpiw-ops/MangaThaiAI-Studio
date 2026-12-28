@@ -1,0 +1,63 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+  try {
+    const page=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(9500);
+    const url=process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
+    await page.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
+    await page.goto(url);
+    await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
+      const c=document.createElement('canvas');c.width=400;c.height=2400;
+      const ctx=c.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,400,2400);
+      ctx.fillStyle='#234';ctx.fillRect(0,0,400,1180);ctx.fillRect(0,1220,400,1180);
+      const imageBlob=await new Promise(resolve=>c.toBlob(resolve));
+      await db.saveSeries({id:'reader12',title:'ทดสอบ',lastReadAt:Date.now(),lastChapterId:'now'});
+      await db.saveChapter({id:'now',seriesId:'reader12',title:'ตอนที่ 10',pageCount:1,translatedCount:1});
+      await db.savePage({id:'line',chapterId:'now',index:0,imageBlob,translated:true,width:400,height:2400,ocrVersion:3,
+        bubbles:[{id:'b1',speaker:'มิน',listener:'เรน',original:'Thank you',thai:'ขอบคุณ',xmin:100,ymin:20,xmax:700,ymax:110}]});
+    });
+    await page.reload();
+    await page.click('#btnHeroResume');
+    await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+    await page.evaluate(()=>document.getElementById('openEase').click());
+    await page.selectOption('#seriesQuality','quality');
+    await page.selectOption('#artMode','labels');
+    await page.check('#seriesOled');
+    await page.click('#easePanels');
+    await page.waitForFunction(()=>document.getElementById('guidedMeta').innerText.includes('ช่องภาพ 1/2'));
+    await page.click('#guidedClose');
+    const study=async()=>{
+      await page.evaluate(()=>document.getElementById('openEase').click());
+      await page.click('[data-ease-tab="study"]');
+    };
+    await study();
+    await page.click('#repair summary');
+    await page.fill('#repairThai','ขอบใจนะ');
+    await page.click('#repairSave');
+    await page.waitForFunction(()=>document.getElementById('studyThai').innerText==='ขอบใจนะ');
+    await page.click('#studyHide');
+    await page.waitForSelector('#ease',{state:'hidden'});
+    await study();
+    assert.match(await page.innerText('#studyHide'),/แสดง/);
+    await page.click('#studyCast');
+    await page.waitForFunction(()=>document.getElementById('worldBody').innerText.includes('พบครั้งแรก'));
+    await page.evaluate(()=>document.querySelector('dialog[open]').close());
+    await page.evaluate(()=>document.getElementById('readerStage').scrollTop=850);
+    await page.waitForFunction(()=>document.getElementById("readerStage").scrollTop>750);
+    await page.evaluate(async()=>{const db=await import("./js/db.js"); for(let i=0;i<50;i++){if((await db.getChapter("now")).pageOffset>.25)return; await new Promise(r=>setTimeout(r,100));}throw Error("offset not saved");});
+    await page.reload();
+    await page.click('#btnHeroResume');
+    await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+    await page.waitForFunction(()=>document.getElementById('readerStage').scrollTop>750);
+    assert.deepEqual(await page.evaluate(()=>['seriesQuality','artMode','seriesOled'].map(id=>{const e=document.getElementById(id);return e.type==='checkbox'?e.checked:e.value;})),['quality','labels',true]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS v12 mobile reader settings, panel navigation, edits, art, cast and webtoon position');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1266,7 +1266,7 @@ function initSettingsUI() {
     document.getElementById('modeNotice').textContent = ({
       fast: 'ลดการตรวจซ้ำ ยังตรวจซ้ำหน้าว่าง',
       balanced: 'ตรวจภาพซ้ำเมื่ออ่านไม่ชัดหรือไม่พบข้อความ',
-      quality: 'ตรวจ OCR เพิ่มเมื่ออ่านไม่ชัด'
+      quality: 'ตรวจ OCR เพิ่มและขอคำแนะนำ AI เฉพาะจุดเสี่ยง สูงสุด 2 กล่องต่อหน้าเมื่อใช้ตัวแปลที่รองรับ'
     })[translationMode.value];
   };
   explainMode();
@@ -1730,14 +1730,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.2.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.0.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.2.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.0.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
