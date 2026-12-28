@@ -536,8 +536,9 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
       if (s.includes('translate.googleapis.com/translate_a/single')) {
         gtxCalled += 1;
         const decoded = decodeURIComponent(s);
-        let th = 'ตอนที่ 49\n[[[B]]]\nถัดไป';
-        if (!decoded.includes('[[[B]]]')) {
+        const marker = decoded.match(/\[\[\[\d+\]\]\]/)?.[0];
+        let th = marker ? `ตอนที่ 49\n${marker}\nถัดไป` : 'ตอนที่ 49';
+        if (!marker) {
           if (decoded.includes('Siguiente')) th = 'ถัดไป';
           else if (decoded.includes('Capítulo')) th = 'ตอนที่ 49';
         }
@@ -573,7 +574,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '8.6.0');
+  assert.equal(health.version, '11.2.0');
   assert.deepEqual(health.models, []);
   assert.equal(health.aiQuotaAvailable, false);
 

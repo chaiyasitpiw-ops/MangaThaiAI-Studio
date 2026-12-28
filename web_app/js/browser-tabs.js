@@ -6,6 +6,7 @@ import { adultLabel, globalScope, privateSpace, inShelf } from './private-space.
 import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
 import { getSettings, saveSettings } from './db.js';
 import { chapterBridge, validChapters, renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
+import { escapeHtml } from './dom-utils.js';
 
 const STORAGE_TABS_KEY = privateSpace ? 'hanru_private_tabs' : 'mangathai_x_browser_tabs_v1';
 const STORAGE_HISTORY_KEY = privateSpace ? 'hanru_private_history' : 'mangathai_x_browser_history_v1';
@@ -123,14 +124,6 @@ const QUICK_SITES = [
   { name: 'MangaDex', desc: 'คลังมังงะนานาชาติ', url: 'https://mangadex.org/', badge: 'MD', color: '#f97316' },
   { name: 'Webtoons', desc: 'การ์ตูนแนวตั้งทางการ', url: 'https://www.webtoons.com/', badge: 'WT', color: '#16a34a' }
 ];
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function makeId(prefix = 'tab') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -302,8 +295,6 @@ export function createBrowserTabs({
   const overlay = document.getElementById('browserOverlay');
   const progressBar = document.getElementById('browserProgressBar');
   const progressFill = document.getElementById('browserProgressFill');
-  const btnBack = document.getElementById('btnBrowserBack');
-  const btnForward = document.getElementById('btnBrowserForward');
   const addressForm = document.getElementById('browserAddressForm');
   const addressLock = overlay?.querySelector('.browser-lock');
   const addressInput = document.getElementById('browserAddressInput');
@@ -568,8 +559,6 @@ export function createBrowserTabs({
   function syncNavButtons(tab) {
     const canBack = Boolean(tab && tab.historyIndex > 0);
     const canForward = Boolean(tab && tab.historyIndex >= 0 && tab.historyIndex < tab.history.length - 1);
-    if (btnBack) btnBack.disabled = !canBack;
-    if (btnForward) btnForward.disabled = !canForward;
     if (btnBottomBack) btnBottomBack.disabled = !canBack;
     if (btnBottomForward) btnBottomForward.disabled = !canForward;
     if (btnReload) btnReload.disabled = !tab || tab.mode === 'home';
@@ -1019,12 +1008,22 @@ export function createBrowserTabs({
     });
   }
 
+  function disposeIframe(f) {
+    if (!f) return;
+    try { f.cancelLoad?.(); } catch {}
+    try {
+      f.removeAttribute('srcdoc');
+      f.src = 'about:blank';
+    } catch {}
+    f.remove();
+  }
+
   function pruneStaleIframes() {
     if (!webView) return;
     const frames = [...webView.querySelectorAll('iframe.browser-frame')];
     const validIds = new Set(state.tabs.filter((t) => t.mode === 'web').map((t) => t.id));
     for (const f of frames) {
-      if (!validIds.has(f.dataset.tabId)) f.remove();
+      if (!validIds.has(f.dataset.tabId)) disposeIframe(f);
     }
     const remaining = [...webView.querySelectorAll('iframe.browser-frame')];
     if (remaining.length <= MAX_MOUNTED_IFRAMES) return;
@@ -1034,7 +1033,7 @@ export function createBrowserTabs({
     const keepIds = new Set(byRecency.slice(0, MAX_MOUNTED_IFRAMES).map((t) => t.id));
     keepIds.add(state.activeTabId);
     for (const f of remaining) {
-      if (!keepIds.has(f.dataset.tabId)) f.remove();
+      if (!keepIds.has(f.dataset.tabId)) disposeIframe(f);
     }
   }
 
@@ -1437,7 +1436,7 @@ export function createBrowserTabs({
     const tab = state.tabs.find((t) => t.id === tabId);
     if (tab) cancelInPageTranslation(tab, { reset: true });
     const frame = webView?.querySelector(`iframe.browser-frame[data-tab-id="${CSS.escape(tabId)}"]`);
-    if (frame) frame.remove();
+    if (frame) disposeIframe(frame);
     const idx = state.tabs.findIndex((t) => t.id === tabId);
     if (idx < 0) return;
     state.tabs.splice(idx, 1);
@@ -1455,7 +1454,7 @@ export function createBrowserTabs({
 
   function closeAllTabs() {
     for (const t of state.tabs) cancelInPageTranslation(t, { reset: true });
-    webView?.querySelectorAll('iframe.browser-frame').forEach((f) => f.remove());
+    webView?.querySelectorAll('iframe.browser-frame').forEach((f) => disposeIframe(f));
     const fresh = createFreshTab();
     state.tabs = [fresh];
     state.activeTabId = fresh.id;
@@ -2247,8 +2246,6 @@ export function createBrowserTabs({
     setTimeout(hideSuggestions, 160);
   });
 
-  btnBack?.addEventListener('click', () => stepHistory(-1));
-  btnForward?.addEventListener('click', () => stepHistory(1));
   btnBottomBack?.addEventListener('click', () => stepHistory(-1));
   btnBottomForward?.addEventListener('click', () => stepHistory(1));
 

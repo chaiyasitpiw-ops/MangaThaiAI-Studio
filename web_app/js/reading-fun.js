@@ -1,6 +1,7 @@
 import { wrapTextLines } from './canvas-renderer.js';
 import { readingOrder, roles } from './scene-language.js';
 import { TONE_PRESETS } from './translation-style.js';
+import { downloadBlob } from './dom-utils.js';
 
 const el = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -96,12 +97,17 @@ export function captureSceneThumb(canvas, bubble) {
     const outW = Math.min(360, Math.max(120, Math.round(sw)));
     const outH = Math.max(80, Math.round((outW * sh) / sw));
     const scratch = document.createElement('canvas');
-    scratch.width = outW;
-    scratch.height = outH;
-    const ctx = scratch.getContext('2d');
-    if (!ctx) return '';
-    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, outW, outH);
-    return scratch.toDataURL('image/jpeg', 0.78);
+    try {
+      scratch.width = outW;
+      scratch.height = outH;
+      const ctx = scratch.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, outW, outH);
+      return scratch.toDataURL('image/jpeg', 0.78);
+    } finally {
+      scratch.width = 0;
+      scratch.height = 0;
+    }
   } catch {
     return '';
   }
@@ -328,17 +334,6 @@ export async function renderQuoteCard(canvasEl, entry, seriesTitle, options = {}
   ctx.textAlign = 'left';
 }
 
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
 let activeQuoteState = null;
 
 export function openQuoteCardModal(entry, seriesTitle, notify) {
@@ -364,6 +359,10 @@ export function openQuoteCardModal(entry, seriesTitle, notify) {
 
   if (!dialog.dataset.wired) {
     dialog.dataset.wired = '1';
+    dialog.addEventListener('close', () => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
     themeSelect?.addEventListener('change', draw);
     bilingualToggle?.addEventListener('change', draw);
     el('btnQuoteClose')?.addEventListener('click', () => dialog.close());
@@ -615,6 +614,10 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     isOpenFlag = false;
     root.hidden = true;
     renderedPageId = null;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
   if (root && !root.dataset.wired) {

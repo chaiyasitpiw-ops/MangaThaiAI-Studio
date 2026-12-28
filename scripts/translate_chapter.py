@@ -3,7 +3,7 @@ import io, json, os, re, unicodedata, time
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 import requests
-from PIL import Image
+from PIL import Image, ImageStat
 import pytesseract
 
 TESS = {'en': 'eng', 'ko': 'kor', 'ja': 'jpn', 'zh': 'chi_sim', 'ru': 'rus', 'es': 'spa', 'pt': 'por', 'vi': 'vie', 'id': 'ind', 'fr': 'fra', 'de': 'deu', 'auto': 'eng'}
@@ -14,6 +14,12 @@ if not re.fullmatch(r'[a-zA-Z0-9_-]{1,76}', job):
     raise ValueError('Invalid job ID')
 urls = json.loads(os.environ['IMAGES'])
 tess = TESS.get(lang, 'eng')
+if lang == 'ja':
+    try:
+        if 'jpn_vert' in pytesseract.get_languages(config=''):
+            tess = 'jpn+jpn_vert'
+    except Exception:
+        pass
 SL = 'zh-CN' if lang == 'zh' else lang if lang in TESS else 'auto'
 
 def good(t):
@@ -54,23 +60,30 @@ provider_pause = 0
 pause_lock = Lock()
 def translate_text(t):
     global provider_pause
-    if time.monotonic() < provider_pause:
-        return ''
-    try:
-        response = requests.get('https://translate.googleapis.com/translate_a/single',
-            params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
-        if response.status_code == 429:
-            try: delay = float(response.headers.get('Retry-After','10'))
-            except ValueError: delay = 10
-            with pause_lock:
-                provider_pause = max(provider_pause,time.monotonic()+max(1,min(30,delay)))
+    for attempt in range(2):
+        wait = provider_pause - time.monotonic()
+        if wait > 0:
+            time.sleep(max(0.0, min(30.0, wait)))
+        try:
+            response = requests.get('https://translate.googleapis.com/translate_a/single',
+                params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
+            if response.status_code == 429:
+                try: delay = float(response.headers.get('Retry-After','10'))
+                except ValueError: delay = 10
+                bounded = max(1.0, min(30.0, delay))
+                with pause_lock:
+                    provider_pause = max(provider_pause, time.monotonic() + bounded)
+                if attempt == 0:
+                    time.sleep(bounded)
+                    continue
+                return ''
+            response.raise_for_status()
+            value = ''.join(p[0] for p in response.json()[0] if p[0])
+            if valid_thai(value):
+                return value
             return ''
-        response.raise_for_status()
-        value = ''.join(p[0] for p in response.json()[0] if p[0])
-        if valid_thai(value):
-            return value
-    except (requests.RequestException, ValueError, TypeError, IndexError):
-        pass
+        except (requests.RequestException, ValueError, TypeError, IndexError):
+            return ''
     return ''
 
 
@@ -204,7 +217,7 @@ def translate_page(idx, previous=None):
             r.raise_for_status()
             img = Image.open(io.BytesIO(r.content)).convert('RGB')
             W, H = img.size
-            if min(W, H) >= 64 and all(lo == hi for lo, hi in img.getextrema()):
+            if min(W, H) >= 64 and (all(lo == hi for lo, hi in img.getextrema()) or all(s < 1.5 for s in ImageStat.Stat(img).stddev)):
                 return {'index': idx, 'ok': True, 'verifiedBlank': True, 'bubbles': [], 'missing': [], 'watermarks': []}
             scan, uncertain = ocr_image(img, sparse=previous is not None)
             # Do not declare non-uniform art to be blank merely because OCR found

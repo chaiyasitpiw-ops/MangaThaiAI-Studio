@@ -3,7 +3,6 @@ import { toneIdeas } from './scene-effects.js';
 import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
 import {installComfort} from './comfort.js';
 import {recordReading} from './reading-library.js';
-import {allowPrefetch} from './db.js';
 import {enhanceArt, moodFont, trimCanvas} from './reading-art.js';
 import {rememberPhrasing,phrasing} from './reading-study.js';
 import {logIssue} from './usage.js';
@@ -12,6 +11,8 @@ import { guideFor, suggestGenres } from './genre-guides.js';
 import { termInText, targetInThai } from './glossary-match.js';
 import { translateWithReview, restylePage } from './chapter-queue.js';
 import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
+import { downloadBlob } from './dom-utils.js';
+import { releaseOcrWorker } from './ocr-dispatch.js';
 /**
  * Hanru — Fullscreen MangaX Reader & Interactive Bubble Editor
  * Unlimited pages & unlimited chapters:
@@ -22,6 +23,7 @@ import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,l
  */
 
 import {
+  allowPrefetch,
   getChapter,
   getPagesByChapter,
   getChapterQueue,
@@ -43,6 +45,7 @@ import {
 } from './db.js';
 import {
   drawBubbleOnCanvas,
+  ensureBubbleFontLoaded,
   eraseWatermarksOnCanvas,
   loadImageElement,
   renderPageToBlob
@@ -66,17 +69,6 @@ import { alternatives } from './language-review.js';
 import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
-
-function triggerDownload(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -113,7 +105,7 @@ export function createReaderEditor({
   const IS_MOBILE_READER = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   const MAX_IMAGE_CACHE = IS_MOBILE_READER ? 3 : 5;
   const MAX_PAINTED_CANVASES = IS_MOBILE_READER ? 3 : 5;
-  const MAX_CANVAS_PIXELS = IS_MOBILE_READER ? 2400000 : 3500000;
+  const MAX_CANVAS_PIXELS = IS_MOBILE_READER ? 3600000 : 6000000;
   const MAX_CANVAS_DIM = IS_MOBILE_READER ? 4096 : 8192;
   let queueTicket = null;
   let queueStartRequested = false;
@@ -1213,15 +1205,37 @@ export function createReaderEditor({
     statusSheet.setAttribute('aria-hidden', 'true');
   }
 
+  function clearCanvasTiles(card) {
+    if (!card) return;
+    card.querySelectorAll('.reader-canvas-tile').forEach((tile) => {
+      tile.width = 0;
+      tile.height = 0;
+      tile.remove();
+    });
+  }
+
   function repaintAllPaintedCanvases() {
     if (!pagesEl) return;
     pagesEl.querySelectorAll('.reader-page-card').forEach((card) => {
       const idx = Number(card.dataset.pageIndex);
       const canvas = card.querySelector('canvas');
       if (canvas && canvas.dataset.painted === '1' && state.pages[idx]) {
-        paintPageCanvas(canvas, state.pages[idx]);
+        paintPageCanvas(canvas, state.pages[idx], null, true);
       }
     });
+  }
+
+  let fontRepaintTimer = null;
+  const scheduleFontRepaint = () => {
+    if (!overlay?.classList.contains('open')) return;
+    clearTimeout(fontRepaintTimer);
+    fontRepaintTimer = setTimeout(() => {
+      if (overlay?.classList.contains('open')) repaintAllPaintedCanvases();
+    }, 80);
+  };
+  if (typeof document !== 'undefined' && document.fonts) {
+    document.fonts.ready?.then(scheduleFontRepaint).catch(() => {});
+    document.fonts.addEventListener?.('loadingdone', scheduleFontRepaint);
   }
 
   // ─── OPEN / CLOSE READER ─────────────────────────────────────────────────
@@ -1433,6 +1447,7 @@ export function createReaderEditor({
     document.body.classList.remove('overlay-active');
     onOverlayVisibilityChanged?.();
     if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
+    pagesEl?.querySelectorAll('.reader-page-card').forEach((card) => clearCanvasTiles(card));
     pagesEl?.querySelectorAll('canvas').forEach((c) => {
       c._paintToken = (c._paintToken || 0) + 1;
       c.width = 0;
@@ -1444,6 +1459,8 @@ export function createReaderEditor({
     for (const p of state.pages) {
       if (p) delete p._runtimeBlob;
     }
+    releaseOcrWorker();
+    offlineTranslator.releaseTesseractWorker?.();
     saveReadingProgress().catch(() => {});
     onLibraryChanged?.();
   }
@@ -1916,27 +1933,23 @@ export function createReaderEditor({
     if (!pagesEl) return;
     const cards = Array.from(pagesEl.querySelectorAll('.reader-page-card'));
     const painted = [];
+    const stageRect = stageEl ? stageEl.getBoundingClientRect() : { top: 0, height: 844 };
+    const centerY = stageRect.top + stageRect.height / 2;
     for (const card of cards) {
       if (card === keepCard) continue;
       const c = card.querySelector('canvas');
       if (c && (c.width > 1 || c.height > 1) && c.dataset.painted === '1') {
-        painted.push({ card, canvas: c });
+        const ra = card.getBoundingClientRect();
+        painted.push({ card, canvas: c, dist: Math.abs((ra.top + ra.bottom) / 2 - centerY) });
       }
     }
     const limit = Math.max(0, maxPainted - (keepCard ? 1 : 0));
     if (painted.length <= limit) return;
-    const stageRect = stageEl ? stageEl.getBoundingClientRect() : { top: 0, height: 844 };
-    const centerY = stageRect.top + stageRect.height / 2;
-    painted.sort((a, b) => {
-      const ra = a.card.getBoundingClientRect();
-      const rb = b.card.getBoundingClientRect();
-      const da = Math.abs((ra.top + ra.bottom) / 2 - centerY);
-      const db = Math.abs((rb.top + rb.bottom) / 2 - centerY);
-      return db - da;
-    });
+    painted.sort((a, b) => b.dist - a.dist);
     const toDrop = painted.length - limit;
     for (let i = 0; i < toDrop; i++) {
       const c = painted[i].canvas;
+      clearCanvasTiles(painted[i].card);
       c._paintToken = (c._paintToken || 0) + 1;
       c.dataset.painted = '0';
       c.dataset.bubblesSig = '';
@@ -1951,13 +1964,14 @@ export function createReaderEditor({
     return `${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}:${!!comfort.prefs.cleanArt}:${!!comfort.prefs.expressive}`;
   }
 
-  async function paintPageCanvas(canvas, page, showOriginalOverride = null) {
+  async function paintPageCanvas(canvas, page, showOriginalOverride = null, forceRepaint = false) {
     const useOrig = showOriginalOverride !== null ? showOriginalOverride : state.showOriginal;
     const s = getSettings();
     const defaultFont = fontSelect.value || s.fontFamily || 'mali';
     const fontScale = (Number(s.fontSize) || 16) / 16;
     const expectedSig = buildPageRenderSig(page, useOrig, s, defaultFont, fontScale);
     if (
+      !forceRepaint &&
       showOriginalOverride === null &&
       canvas.dataset.painted === '1' &&
       canvas.dataset.bubblesSig === expectedSig &&
@@ -1968,59 +1982,124 @@ export function createReaderEditor({
 
     const paintToken = (canvas._paintToken = (canvas._paintToken || 0) + 1);
     const card = canvas.closest('.reader-page-card');
+    clearCanvasTiles(card);
     const oldFallback = card?.querySelector('.reader-fallback-img');
     if (oldFallback) oldFallback.remove();
     canvas.style.display = 'block';
     card?.classList.add('is-loading');
 
     try {
+      if (!useOrig && page.bubbles?.length) {
+        ensureBubbleFontLoaded(defaultFont, '700', 500).catch(() => {});
+      }
       const img = await ensurePageImage(page);
       if (canvas._paintToken !== paintToken) return;
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
         page.width = img.naturalWidth;
         page.height = img.naturalHeight;
       }
-      // iOS-safe: cap width 900px, single dimension <= MAX_CANVAS_DIM (4096 on mobile), and pixels <= MAX_CANVAS_PIXELS
-      const maxRenderW = Math.min(img.naturalWidth, 900);
-      let scale = maxRenderW / img.naturalWidth;
-      const longest = Math.max(img.naturalWidth, img.naturalHeight);
-      if (longest * scale > MAX_CANVAS_DIM) scale = MAX_CANVAS_DIM / longest;
-      const px = img.naturalWidth * scale * img.naturalHeight * scale;
-      if (px > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / px);
-      canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
-      canvas.style.aspectRatio = canvas.dataset.ratio;
-      canvas.style.minHeight = '';
 
       if (card) pruneOffscreenCanvases(card, MAX_PAINTED_CANVASES);
       if (canvas._paintToken !== paintToken) return;
-      canvas.width = Math.round(img.naturalWidth * scale);
-      canvas.height = Math.round(img.naturalHeight * scale);
 
-      let ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) {
-        pruneOffscreenCanvases(card, 0);
-        ctx = canvas.getContext('2d', { willReadFrequently: true });
-      }
-      if (!ctx) {
-        throw new Error('Canvas context unavailable');
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-      if (!useOrig && comfort.prefs.cleanArt) enhanceArt(ctx);
+      const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
+      const viewW = stageEl?.clientWidth || 420;
+      const isUltraTall = img.naturalHeight > MAX_CANVAS_DIM && (img.naturalHeight / Math.max(1, img.naturalWidth)) > 4.5;
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
-      if (eraseWm && (page.bubbles?.length || page.watermarks?.length)) {
-        eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
-      }
-      if (!useOrig && page.bubbles && page.bubbles.length) {
-        for (const b of page.bubbles) {
-          if (!b.hidden) {
-            drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, comfort.prefs.expressive ? moodFont(b,defaultFont) : defaultFont, fontScale,comfort.prefs.restoreArt);
+
+      if (isUltraTall) {
+        const tileSrcH = 2400;
+        const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 760 : 1000);
+        const tScale = maxTileW / img.naturalWidth;
+        const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
+        const totalTiles = Math.ceil(img.naturalHeight / tileSrcH);
+        const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
+        let anchor = canvas;
+        for (let t = 0; t < totalTiles; t++) {
+          const sy = t * tileSrcH;
+          const sh = Math.min(tileSrcH, img.naturalHeight - sy);
+          const dh = Math.max(1, Math.round(sh * tScale));
+          const target = t === 0 ? canvas : document.createElement('canvas');
+          if (t > 0) {
+            target.className = 'reader-canvas reader-canvas-tile';
+            target.style.display = 'block';
+            target.style.width = '100%';
+            anchor.insertAdjacentElement('afterend', target);
+            anchor = target;
+          }
+          target.dataset.ratio = (renderW / dh).toFixed(5);
+          target.style.aspectRatio = target.dataset.ratio;
+          target.style.minHeight = '';
+          target.width = renderW;
+          target.height = dh;
+          let tctx = target.getContext('2d', { willReadFrequently: true });
+          if (!tctx) throw new Error('Canvas context unavailable');
+          tctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, renderW, dh);
+          if (!useOrig && comfort.prefs.cleanArt) enhanceArt(tctx);
+          const tileTop = Math.round(sy * tScale);
+          const tileBot = tileTop + dh;
+          if (eraseWm && page.watermarks?.length) {
+            tctx.save();
+            tctx.translate(0, -tileTop);
+            eraseWatermarksOnCanvas(tctx, page.watermarks, renderW, fullRenderH);
+            tctx.restore();
+          }
+          if (!useOrig && page.bubbles?.length) {
+            tctx.save();
+            tctx.translate(0, -tileTop);
+            for (const b of page.bubbles) {
+              if (b.hidden) continue;
+              const by0 = (b.ymin / 1000) * fullRenderH;
+              const by1 = (b.ymax / 1000) * fullRenderH;
+              if (by1 >= tileTop - 20 && by0 <= tileBot + 20) {
+                drawBubbleOnCanvas(tctx, b, renderW, fullRenderH, comfort.prefs.expressive ? moodFont(b, defaultFont) : defaultFont, fontScale, comfort.prefs.restoreArt);
+              }
+            }
+            tctx.restore();
           }
         }
+        canvas.dataset.painted = '1';
+        canvas.dataset.bubblesSig = expectedSig;
+      } else {
+        // HiDPI-aware render capped safely by MAX_CANVAS_DIM and MAX_CANVAS_PIXELS.
+        const maxRenderW = Math.min(img.naturalWidth, Math.max(900, Math.round(viewW * dpr)));
+        let scale = maxRenderW / img.naturalWidth;
+        const longest = Math.max(img.naturalWidth, img.naturalHeight);
+        if (longest * scale > MAX_CANVAS_DIM) scale = MAX_CANVAS_DIM / longest;
+        const px = img.naturalWidth * scale * img.naturalHeight * scale;
+        if (px > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / px);
+        canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
+        canvas.style.aspectRatio = canvas.dataset.ratio;
+        canvas.style.minHeight = '';
+
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        let ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          pruneOffscreenCanvases(card, 0);
+          ctx = canvas.getContext('2d', { willReadFrequently: true });
+        }
+        if (!ctx) {
+          throw new Error('Canvas context unavailable');
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        if (!useOrig && comfort.prefs.cleanArt) enhanceArt(ctx);
+        if (eraseWm && (page.bubbles?.length || page.watermarks?.length)) {
+          eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
+        }
+        if (!useOrig && page.bubbles && page.bubbles.length) {
+          for (const b of page.bubbles) {
+            if (!b.hidden) {
+              drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, comfort.prefs.expressive ? moodFont(b,defaultFont) : defaultFont, fontScale,comfort.prefs.restoreArt);
+            }
+          }
+        }
+        trimCanvas(canvas,comfort.prefs.trim && !useOrig);
+        canvas.dataset.painted = '1';
+        canvas.dataset.bubblesSig = expectedSig;
       }
-      trimCanvas(canvas,comfort.prefs.trim && !useOrig);
-      canvas.dataset.painted = '1';
-      canvas.dataset.bubblesSig = expectedSig;
     } catch {
       if (canvas._paintToken !== paintToken) return;
       canvas.dataset.painted = '0';
@@ -2157,7 +2236,11 @@ export function createReaderEditor({
     });
 
     let holdTimer, startPoint, peek, blockClick = false;
-    const release = () => { clearTimeout(holdTimer); startPoint = null; peek?.remove(); peek = null; };
+    const release = () => {
+      clearTimeout(holdTimer);
+      startPoint = null;
+      if (peek) { peek.width = 0; peek.height = 0; peek.remove(); peek = null; }
+    };
     canvas.addEventListener('pointerdown', e => {
       release();
       blockClick = false;
@@ -2304,7 +2387,11 @@ export function createReaderEditor({
 
   async function renderReaderView() {
     if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
-    state._lazyList = [];
+    pagesEl.querySelectorAll('canvas').forEach((c) => {
+      c._paintToken = (c._paintToken || 0) + 1;
+      c.width = 0;
+      c.height = 0;
+    });
     const mode = modeSelect.value || 'webtoon';
     pagesEl.innerHTML = '';
 
@@ -2319,12 +2406,13 @@ export function createReaderEditor({
       ? [state.currentPageIndex]
       : state.pages.map((_, idx) => idx);
 
+    const frag = document.createDocumentFragment();
     for (const idx of indices) {
       const page = state.pages[idx];
       if (!page) continue;
-      const card = buildReaderPageCard(idx, page, isPaged, mode);
-      pagesEl.appendChild(card);
+      frag.appendChild(buildReaderPageCard(idx, page, isPaged, mode));
     }
+    pagesEl.appendChild(frag);
 
     renderEndNextCard(isPaged);
     updateSubtitle();
@@ -2892,10 +2980,12 @@ export function createReaderEditor({
     if (!page) return;
     const img = await ensurePageImage(page);
 
-    const maxW = Math.min(img.naturalWidth, 1200);
-    const scale = maxW / img.naturalWidth;
-    edCanvas.width = Math.round(img.naturalWidth * scale);
-    edCanvas.height = Math.round(img.naturalHeight * scale);
+    const maxEdPixels = IS_MOBILE_READER ? 8_000_000 : 16_000_000;
+    let scale = Math.min(1, 1200 / Math.max(1, img.naturalWidth), MAX_CANVAS_DIM / Math.max(1, img.naturalWidth, img.naturalHeight));
+    const projectedPx = img.naturalWidth * img.naturalHeight * scale * scale;
+    if (projectedPx > maxEdPixels) scale *= Math.sqrt(maxEdPixels / projectedPx);
+    edCanvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    edCanvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
 
     const ctx = edCanvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, edCanvas.width, edCanvas.height);
@@ -2988,6 +3078,7 @@ export function createReaderEditor({
     function onUp() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -2997,6 +3088,7 @@ export function createReaderEditor({
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   function syncInspector() {
@@ -3011,7 +3103,7 @@ export function createReaderEditor({
     edForm.style.display = 'flex';
     edOriginalText.style.display = 'block';
     edTitle.textContent = 'แก้บับเบิล • หน้า ' + (state.editingPageIndex+1) + (Number.isFinite(b.confidence) ? ' · OCR ' + Math.round(b.confidence*100)+'%' : '');
-    edOriginalText.value = b.original || '';
+    if (document.activeElement !== edOriginalText) edOriginalText.value = b.original || '';
     edRole.value = b.role || 'auto';
     edSpeaker.value = b.speaker || '';
     const profileKey = JSON.stringify([state.series.id,b.id,b.speaker]);
@@ -3038,7 +3130,7 @@ export function createReaderEditor({
       reviewSession = null;
       edReview.hidden = true;
     }
-    edText.value = b.thai || '';
+    if (document.activeElement !== edText) edText.value = b.thai || '';
     edShape.value = b.shape || 'ellipse';
     edFont.value = b.fontFamily || fontSelect.value || 'mali';
     edBg.value = b.bgColor || 'auto';
@@ -3073,6 +3165,7 @@ export function createReaderEditor({
     async function onUp() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       edMarquee.style.display = 'none';
       if (session !== state.editingBubbles || !edOverlay.classList.contains('open')) return;
       portraitBtn.classList.remove('accent');
@@ -3093,18 +3186,22 @@ export function createReaderEditor({
       if (portrait) {
         const series = state.series;
         if (!confirm('เก็บภาพที่เลือกของ ' + portrait + ' ในเรื่องนี้และไฟล์สำรองคลังหรือไม่?')) return;
+        const canvas = document.createElement('canvas');
         try {
           const img = await ensurePageImage(state.pages[state.editingPageIndex]);
           if (session !== state.editingBubbles || state.series !== series) return;
           const sw = img.naturalWidth * w / rect.width, sh = img.naturalHeight * h / rect.height;
           const scale = Math.min(1,192/Math.max(sw,sh));
-          const canvas = document.createElement('canvas');
           canvas.width = Math.max(1,Math.round(sw*scale));
           canvas.height = Math.max(1,Math.round(sh*scale));
           canvas.getContext('2d').drawImage(img, img.naturalWidth*normRect.xmin/1000,
             img.naturalHeight*normRect.ymin/1000, sw,sh,0,0,canvas.width,canvas.height);
           await storePortrait(series,portrait,canvas.toDataURL('image/jpeg',.82).split(',')[1]);
         } catch { showToast('เก็บภาพไม่สำเร็จ กรุณาตรวจภาพต้นฉบับ'); }
+        finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
         return;
       }
       const settings = getSettings();
@@ -3143,6 +3240,7 @@ export function createReaderEditor({
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   });
 
   // ─── EVENT WIRING ────────────────────────────────────────────────────────
@@ -3179,6 +3277,7 @@ export function createReaderEditor({
   overlay.addEventListener('focusout', scheduleBarHide);
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !overlay.classList.contains('open')) return;
+    if (edOverlay?.classList.contains('open')) return;
     if (settingsModal?.classList.contains('open')) { closeSettingsModal(); return; }
     if (effectsSheet?.classList.contains('open')) { closeEffectsSheet(); return; }
     if (statusSheet?.classList.contains('open')) { closeStatusSheet(); return; }
@@ -3211,7 +3310,7 @@ export function createReaderEditor({
       }
       syncStreamBar();
       repaintVisibleTranslatedPages();
-      pruneOffscreenCanvases(null, 5);
+      pruneOffscreenCanvases(null, MAX_PAINTED_CANVASES);
       prefetchNextPages(state.currentPageIndex, 2);
       if (state.realtimeScanActive) enqueueRealtimeWindow(state.currentPageIndex);
       if(comfort.prefs.continuous && modeSelect.value==='webtoon')comfort.flow.reachedEnd();
@@ -3577,28 +3676,41 @@ export function createReaderEditor({
     state.showOriginal = !state.showOriginal;
     applyVisualFilters();
     setDockButton(btnToggleOrig, state.showOriginal ? 'ดูแปลไทย' : 'ต้นฉบับ', state.showOriginal);
-    document.querySelectorAll('.reader-page-card').forEach((card) => {
-      const idx = Number(card.dataset.pageIndex);
-      const canvas = card.querySelector('canvas');
-      if (canvas && state.pages[idx]) paintPageCanvas(canvas, state.pages[idx]);
-    });
+    repaintAllPaintedCanvases();
   });
 
   btnDrawerToggle.addEventListener('click', () => drawer.classList.toggle('open'));
 
+  let filterSaveTimer = null;
+  const flushFilterSettings = () => {
+    if (filterSaveTimer) {
+      clearTimeout(filterSaveTimer);
+      filterSaveTimer = null;
+    }
+    saveSettings({
+      brightness: Number(brightnessInput.value),
+      warmth: Number(warmthInput.value)
+    });
+    onSettingsChanged?.();
+  };
+  const scheduleFilterSettings = () => {
+    if (filterSaveTimer) clearTimeout(filterSaveTimer);
+    filterSaveTimer = setTimeout(flushFilterSettings, 120);
+  };
+
   brightnessInput.addEventListener('input', () => {
     brightnessVal.textContent = `${brightnessInput.value}%`;
     applyVisualFilters();
-    saveSettings({ brightness: Number(brightnessInput.value) });
-    onSettingsChanged?.();
+    scheduleFilterSettings();
   });
+  brightnessInput.addEventListener('change', flushFilterSettings);
 
   warmthInput.addEventListener('input', () => {
     warmthVal.textContent = `${warmthInput.value}%`;
     applyVisualFilters();
-    saveSettings({ warmth: Number(warmthInput.value) });
-    onSettingsChanged?.();
+    scheduleFilterSettings();
   });
+  warmthInput.addEventListener('change', flushFilterSettings);
 
   modeSelect.addEventListener('change', () => {
     saveSettings({ readingMode: modeSelect.value });
@@ -3887,14 +3999,27 @@ export function createReaderEditor({
     onSettingsChanged?.();
   });
 
-  modalFontSizeRange?.addEventListener('input', () => {
+  let fontSizeTimer = null;
+  const applyFontSizeNow = () => {
+    if (fontSizeTimer) {
+      clearTimeout(fontSizeTimer);
+      fontSizeTimer = null;
+    }
     const fz = Math.max(13, Math.min(22, Number(modalFontSizeRange.value) || 16));
     const ff = getSettings().fontFamily || fontSelect.value || 'mali';
     saveSettings({ fontSize: fz });
     if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
     repaintAllPaintedCanvases();
     onSettingsChanged?.();
+  };
+  modalFontSizeRange?.addEventListener('input', () => {
+    const fz = Math.max(13, Math.min(22, Number(modalFontSizeRange.value) || 16));
+    const ff = getSettings().fontFamily || fontSelect.value || 'mali';
+    if (modalFontMeta) modalFontMeta.textContent = `${fz} · ${FONT_LABELS[ff] || ff}`;
+    if (fontSizeTimer) clearTimeout(fontSizeTimer);
+    fontSizeTimer = setTimeout(applyFontSizeNow, 120);
   });
+  modalFontSizeRange?.addEventListener('change', applyFontSizeNow);
 
   modalHideBarsToggle?.addEventListener('change', () => {
     const checked = Boolean(modalHideBarsToggle.checked);
@@ -3933,8 +4058,23 @@ export function createReaderEditor({
 
   // ─── INTERACTIVE BUBBLE EDITOR EVENTS ────────────────────────────────────
 
+  let edRepaintTimer = null;
+  let edRepaintRaf = 0;
+  let edHistoryTimer = null;
+  function clearEditorTimers() {
+    if (edRepaintTimer) { clearTimeout(edRepaintTimer); edRepaintTimer = null; }
+    if (edRepaintRaf) { cancelAnimationFrame(edRepaintRaf); edRepaintRaf = 0; }
+    if (edHistoryTimer) { clearTimeout(edHistoryTimer); edHistoryTimer = null; }
+  }
+  function releaseEditorCanvas() {
+    clearEditorTimers();
+    edCanvas.width = 0;
+    edCanvas.height = 0;
+  }
+
   document.getElementById('btnEditorCancel').addEventListener('click', () => {
     edOverlay.classList.remove('open');
+    releaseEditorCanvas();
     scheduleBarHide();
     scheduleQueueResume();
   });
@@ -3971,6 +4111,7 @@ export function createReaderEditor({
     }
     await saveReadingProgress();
     edOverlay.classList.remove('open');
+    releaseEditorCanvas();
     scheduleBarHide();
     const canvas = document.getElementById(`readerCanvas_${state.editingPageIndex}`);
     if (canvas) await paintPageCanvas(canvas, page);
@@ -4038,7 +4179,7 @@ export function createReaderEditor({
       watermarks: page.watermarks || [],
       eraseWatermarks: s.eraseWatermarks !== false
     });
-    triggerDownload(blob, `mangathai_page_${state.editingPageIndex + 1}.png`);
+    downloadBlob(blob, `mangathai_page_${state.editingPageIndex + 1}.png`);
     showToast('บันทึกรูป PNG เรียบร้อย!');
   });
 
@@ -4306,7 +4447,27 @@ export function createReaderEditor({
     if (event.isTrusted) delete b.preferredTone;
     b.thai = edText.value;
     updateMeaning(b);
-    repaintEditor();
+    if (edRepaintTimer) clearTimeout(edRepaintTimer);
+    if (edRepaintRaf) { cancelAnimationFrame(edRepaintRaf); edRepaintRaf = 0; }
+    edRepaintTimer = setTimeout(() => {
+      edRepaintTimer = null;
+      edRepaintRaf = requestAnimationFrame(() => {
+        edRepaintRaf = 0;
+        if (edOverlay.classList.contains('open')) repaintEditor(false);
+      });
+    }, 100);
+    if (edHistoryTimer) clearTimeout(edHistoryTimer);
+    edHistoryTimer = setTimeout(() => {
+      edHistoryTimer = null;
+      if (edOverlay.classList.contains('open')) history.record(state.editingBubbles);
+    }, 450);
+  });
+  edText.addEventListener('blur', () => {
+    if (edHistoryTimer) {
+      clearTimeout(edHistoryTimer);
+      edHistoryTimer = null;
+      history.record(state.editingBubbles);
+    }
   });
 
   edShape.addEventListener('change', () => {

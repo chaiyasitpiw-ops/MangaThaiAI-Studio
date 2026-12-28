@@ -28,7 +28,7 @@ export function segmentThaiWords(text) {
   if (!text) return [];
   const rawTokens = thaiSegmenter
     ? Array.from(thaiSegmenter.segment(text), (s) => s.segment)
-    : text.split(/(\s+)/).filter(Boolean);
+    : text.match(/\s+|[\u0E40-\u0E44]?[\u0E01-\u0E2E][\u0E30-\u0E3A\u0E45-\u0E4E]*|[^\s\u0E00-\u0E7F]+|./gu) || [];
 
   const out = [];
   let pendingPrefix = '';
@@ -707,13 +707,41 @@ export function fitThaiText(ctx, text, weight, font, width, height, upper, noSpl
   let high = Math.max(1, Math.min(Number.isFinite(upper) ? upper : 12, height / ratio));
   const first = measure(high);
   if (first.fits) return first;
-  let best = measure(1);
+  const floor = Math.max(1, Math.min(high, height >= 18 ? 8 : 6));
+  let best = measure(floor);
+  if (!best.fits && floor > 1) {
+    let low = 1;
+    let hi = floor;
+    let fallbackBest = measure(1);
+    for (let pass = 0; pass < 5 && hi - low > 0.25; pass++) {
+      const mid = (low + hi) / 2;
+      const cand = measure(mid);
+      if (cand.fits) { fallbackBest = cand; low = mid; }
+      else hi = mid;
+    }
+    return fallbackBest;
+  }
   for (let pass = 0; pass < 8 && high - best.size > .15; pass++) {
     const next = measure((best.size + high) / 2);
     if (next.fits) best = next;
     else high = next.size;
   }
   return best;
+}
+
+export async function ensureBubbleFontLoaded(fontKey = 'mali', weight = '700', timeoutMs = 800) {
+  if (typeof document === 'undefined' || !document.fonts?.load) return false;
+  const preset = FONT_PRESETS[fontKey] || FONT_PRESETS.mali;
+  const effWeight = (fontKey === 'itim' || fontKey === 'sriracha') ? '400' : String(weight || '700');
+  try {
+    await Promise.race([
+      document.fonts.load(`${effWeight} 20px ${preset.css}`, 'กขคง'),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -759,7 +787,7 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
 
   const fontKey = bubble.fontFamily || defaultFont || 'mali';
   const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
-  const fontWeight = bubble.bold === false ? '600' : '700';
+  const fontWeight = (fontKey === 'itim' || fontKey === 'sriracha') ? '400' : (bubble.bold === false ? '600' : '700');
   const scaleFactor = Math.max(0.75, Math.min(1.45, Number(fontScale) || 1));
   const text = (bubble.thai || bubble.text || '').trim();
 
@@ -889,15 +917,48 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       const lineErased = (canLineErase && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
         ? eraseBubbleLinesSafely(ctx, bubble, imgW, imgH)
         : null;
-      const restored = restoreArt && !lineErased && !isManual && !bubble.eraseLines?.length &&
-        restoreInk(ctx,x,y,w,h);
-      if(restored) {
-        shape='seamless';
+      let restored = false;
+      if (restoreArt && !lineErased && !isManual) {
+        if (bubble.eraseLines?.length) {
+          let hits = 0;
+          for (const el of bubble.eraseLines) {
+            const lx = Math.max(0, Math.floor((el.xmin / 1000) * imgW) - 2);
+            const ly = Math.max(0, Math.floor((el.ymin / 1000) * imgH) - 2);
+            const lw = Math.min(imgW - lx, Math.ceil(((el.xmax - el.xmin) / 1000) * imgW) + 4);
+            const lh = Math.min(imgH - ly, Math.ceil(((el.ymax - el.ymin) / 1000) * imgH) + 4);
+            if (restoreInk(ctx, lx, ly, lw, lh)) hits++;
+          }
+          restored = hits > 0;
+        } else {
+          restored = restoreInk(ctx, x, y, w, h);
+        }
+      }
+      if (restored) {
+        shape = 'seamless';
       } else if (lineErased) {
         realAvgLum = lineErased.avgLum;
       } else if (!isManual && bubble.eraseLines?.length) {
-        // A failed line safety check must not trigger an even wider erase.
-        shape = 'transparent';
+        // Try tight per-line seamless erase (clipped strictly to each text box + 2px pad) before giving up.
+        let lumSum = 0;
+        let erasedLines = 0;
+        for (const el of bubble.eraseLines) {
+          const lx = Math.max(0, Math.floor((el.xmin / 1000) * imgW) - 2);
+          const ly = Math.max(0, Math.floor((el.ymin / 1000) * imgH) - 2);
+          const lw = Math.min(imgW - lx, Math.ceil(((el.xmax - el.xmin) / 1000) * imgW) + 4);
+          const lh = Math.min(imgH - ly, Math.ceil(((el.ymax - el.ymin) / 1000) * imgH) + 4);
+          if (lw < 6 || lh < 6) continue;
+          const res = eraseRegionSeamlessly(ctx, lx, ly, lw, lh, imgW, imgH, 'seamless');
+          if (res) {
+            lumSum += res.avgLum;
+            erasedLines++;
+          }
+        }
+        if (erasedLines > 0) {
+          realAvgLum = lumSum / erasedLines;
+          shape = 'seamless';
+        } else {
+          shape = 'transparent';
+        }
       } else {
         const eraseMode = shape === 'ellipse' ? 'ellipse' : shape === 'rounded' ? 'rounded' : 'seamless';
         const erased = eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, eraseMode);
@@ -1155,6 +1216,7 @@ export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
  * Render an entire manga page with all bubbles baked into a PNG/JPEG Blob (for sharing or CBZ export).
  */
 export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
+  const isMobile = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   const {
     defaultFont = 'mali',
     fontScale = 1,
@@ -1162,13 +1224,16 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     quality = 0.92,
     watermarks = [],
     eraseWatermarks = true,
-    maxPixels = (typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) ? 12_000_000 : 24_000_000
+    maxPixels = isMobile ? 12_000_000 : 24_000_000,
+    maxDim = isMobile ? 4096 : 16384
   } = options;
   const img = options.decodedImage || await loadImageElement(srcOrBlob);
   const srcW = Math.max(1, img.naturalWidth);
   const srcH = Math.max(1, img.naturalHeight);
   const totalPx = srcW * srcH;
-  const scale = (maxPixels > 0 && totalPx > maxPixels) ? Math.sqrt(maxPixels / totalPx) : 1;
+  let scale = (maxPixels > 0 && totalPx > maxPixels) ? Math.sqrt(maxPixels / totalPx) : 1;
+  const longest = Math.max(srcW, srcH);
+  if (maxDim > 0 && longest * scale > maxDim) scale = Math.min(scale, maxDim / longest);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(srcW * scale));
   canvas.height = Math.max(1, Math.round(srcH * scale));
@@ -1205,6 +1270,11 @@ export async function createThumbnailDataUrl(srcOrBlob, maxW = 360) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', 0.8);
+  try {
+    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }

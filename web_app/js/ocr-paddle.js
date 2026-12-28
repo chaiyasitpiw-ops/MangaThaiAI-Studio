@@ -285,7 +285,10 @@ async function getRecSession(langKey, onProgress, workerUrl = '', detector) {
   if (recLoadPromise && currentRecLang === key) return recLoadPromise;
 
   const entry = OCR_MODEL_REGISTRY[key];
-  currentRecLang = key;
+  const targetLang = key;
+  currentRecLang = targetLang;
+  const loadToken = Symbol(targetLang);
+  getRecSession._token = loadToken;
   recLoadPromise = (async () => {
     const ort = await loadOrtRuntime();
     if (currentRecSession) {
@@ -297,6 +300,10 @@ async function getRecSession(langKey, onProgress, workerUrl = '', detector) {
     const [[recBuf, dictText]] = await Promise.all([recognitionFiles(entry, onProgress, workerUrl), detector]);
     onProgress?.(`เตรียมโมเดลอ่านภาษา (${entry.label})...`);
     const sess = await ort.InferenceSession.create(new Uint8Array(recBuf), { executionProviders: ['wasm'] });
+    if (getRecSession._token !== loadToken || currentRecLang !== targetLang) {
+      try { await sess.release?.(); } catch {}
+      throw Object.assign(new Error('OCR language switched'), { code: 'OCR_CANCELLED' });
+    }
 
     const dictLines = String(dictText || '').replace(/\r/g, '').split('\n');
     while (dictLines.length && dictLines[dictLines.length - 1] === '') dictLines.pop();
@@ -327,12 +334,18 @@ async function getRecSession(langKey, onProgress, workerUrl = '', detector) {
     const chars = [''].concat(dictLines);
     if (recClasses === chars.length + 1) chars.push(' ');
 
+    if (getRecSession._token !== loadToken || currentRecLang !== targetLang) {
+      try { await sess.release?.(); } catch {}
+      throw Object.assign(new Error('OCR language switched'), { code: 'OCR_CANCELLED' });
+    }
     currentRecSession = sess;
     currentRecMeta = { recH, recClasses, chars };
     return { session: sess, meta: currentRecMeta };
   })().catch((err) => {
-    currentRecLang = null;
-    recLoadPromise = null;
+    if (getRecSession._token === loadToken) {
+      currentRecLang = null;
+      recLoadPromise = null;
+    }
     throw err;
   });
 
@@ -787,6 +800,7 @@ function findEnclosedBubbleContours(sliceCanvas) {
   const chromaArr = new Uint8Array(total);
   const whiteMask = new Uint8Array(total);
   const darkMask = new Uint8Array(total);
+  const pastelMask = new Uint8Array(total);
 
   for (let i = 0; i < total; i++) {
     const r = data[i * 4];
@@ -798,6 +812,7 @@ function findEnclosedBubbleContours(sliceCanvas) {
     chromaArr[i] = chroma;
     if (l >= 225 && chroma <= 32) whiteMask[i] = 1;
     if (l <= 55 && chroma <= 50) darkMask[i] = 1;
+    if (l >= 180 && l < 225 && chroma <= 90) pastelMask[i] = 1;
   }
 
   function scanMask(mask, isDark) {
@@ -976,7 +991,20 @@ function findEnclosedBubbleContours(sliceCanvas) {
     return contours;
   }
 
-  return [...scanMask(whiteMask, false), ...scanMask(darkMask, true)];
+  const baseContours = [...scanMask(whiteMask, false), ...scanMask(darkMask, true)];
+  const pastelContours = scanMask(pastelMask, false).filter((pc) => {
+    const pArea = Math.max(1, (pc.x1 - pc.x0) * (pc.y1 - pc.y0));
+    return !baseContours.some((bc) => {
+      const ix0 = Math.max(pc.x0, bc.x0);
+      const iy0 = Math.max(pc.y0, bc.y0);
+      const ix1 = Math.min(pc.x1, bc.x1);
+      const iy1 = Math.min(pc.y1, bc.y1);
+      if (ix1 <= ix0 || iy1 <= iy0) return false;
+      const bArea = Math.max(1, (bc.x1 - bc.x0) * (bc.y1 - bc.y0));
+      return ((ix1 - ix0) * (iy1 - iy0)) / Math.min(pArea, bArea) >= 0.5;
+    });
+  });
+  return [...baseContours, ...pastelContours];
 }
 
 // ─── PIXEL BACKDROP SAMPLING & DIVIDER GUARD ────────────────────────────────
@@ -1134,6 +1162,7 @@ export function mergeSplitDetBoxes(boxes, options = {}) {
       if (cur.contourIdx !== next.contourIdx) continue;
       const hA = Math.max(1, cur.y1 - cur.y0);
       const wA = Math.max(1, cur.x1 - cur.x0);
+      if (hA > wA * 1.45 || hB > wB * 1.45) continue;
       if (Math.max(hA, hB) / Math.max(1, Math.min(hA, hB)) > 1.38) continue;
 
       const vertOverlap = Math.min(cur.y1, next.y1) - Math.max(cur.y0, next.y0);
@@ -1299,10 +1328,35 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
     imgW = 720,
     imgH = 2500,
     contours = [],
-    imgData = null
+    imgData = null,
+    langKey = '',
+    rtl = false
   } = options;
 
   if (!Array.isArray(lines) || !lines.length) return [];
+
+  const isCjkLang = ['jp', 'ja', 'cn', 'zh'].includes(langKey);
+  const useRtlFor = (arr) => {
+    if (rtl) return true;
+    if (!isCjkLang || !arr || arr.length < 2) return false;
+    const vertCount = arr.filter((l) => (l.y1 - l.y0) > Math.max(1, l.x1 - l.x0) * 1.35).length;
+    return vertCount * 2 >= arr.length;
+  };
+  const sortLinesFor = (arr) => {
+    const rightToLeft = useRtlFor(arr);
+    return (a, b) => {
+      if (rightToLeft) {
+        const horizGap = Math.abs((a.x0 + a.x1) / 2 - (b.x0 + b.x1) / 2);
+        const minW = Math.min(a.x1 - a.x0, b.x1 - b.x0);
+        if (horizGap > minW * 0.45) return b.x1 - a.x1;
+        return a.y0 - b.y0;
+      }
+      const dy = a.y0 - b.y0;
+      const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
+      if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
+      return dy;
+    };
+  };
 
   // Enrich backdrop lum when imgData is available
   const enriched = lines.map((l) => {
@@ -1385,12 +1439,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
   // Emit Stage 1 enclosed bubble groups (splitting compound multi-lobe speech bubbles)
   for (const [cIdx, group] of bubbleBuckets.entries()) {
     const c = contours[cIdx];
-    const sorted = [...group].sort((a, b) => {
-      const dy = a.y0 - b.y0;
-      const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
-      if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
-      return dy;
-    });
+    const sorted = [...group].sort(sortLinesFor(group));
 
     const isSameLobe = (a, b) => {
       const hA = Math.max(1, a.y1 - a.y0);
@@ -1429,12 +1478,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
           }
         }
       }
-      members.sort((a, b) => {
-        const dy = a.y0 - b.y0;
-        const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
-        if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
-        return dy;
-      });
+      members.sort(sortLinesFor(members));
       rawLobes.push(members);
     }
 
@@ -1591,12 +1635,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
   }
 
   for (const g of vGroups) {
-    g.lines.sort((a, b) => {
-      const dy = a.y0 - b.y0;
-      const minH = Math.min(a.y1 - a.y0, b.y1 - b.y0);
-      if (Math.abs(dy) < minH * 0.45) return a.x0 - b.x0;
-      return dy;
-    });
+    g.lines.sort(sortLinesFor(g.lines));
     const text = g.lines.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim();
     const avgLineH = g.lines.reduce((s, l) => s + (l.y1 - l.y0), 0) / g.lines.length;
     const bd = imgData
@@ -1889,6 +1928,66 @@ export function verticalGlyphCount(w,h,lang) {
   return Math.min(28, Math.round(h/w));
 }
 
+function findVerticalGlyphSegments(sliceCanvas, sx0, sy0, cw, ch, fallbackCount) {
+  const probe = makeCanvas();
+  probe.width = Math.max(1, cw);
+  probe.height = Math.max(1, ch);
+  try {
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+    if (!pctx) return null;
+    pctx.drawImage(sliceCanvas, sx0, sy0, cw, ch, 0, 0, cw, ch);
+    const data = pctx.getImageData(0, 0, cw, ch).data;
+    // Estimate background luminance from outer column borders
+    let bgSum = 0, bgCnt = 0;
+    for (let y = 0; y < ch; y += 2) {
+      for (const x of [0, cw - 1]) {
+        const i = (y * cw + x) * 4;
+        bgSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        bgCnt++;
+      }
+    }
+    const bgLum = bgCnt ? bgSum / bgCnt : 255;
+    const isInkRow = new Uint8Array(ch);
+    for (let y = 0; y < ch; y++) {
+      let ink = 0;
+      const off = y * cw * 4;
+      for (let x = 1; x < cw - 1; x++) {
+        const i = off + x * 4;
+        const l = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        if (Math.abs(l - bgLum) > 48) ink++;
+      }
+      if (ink >= Math.max(2, cw * 0.08)) isInkRow[y] = 1;
+    }
+    const rawSegs = [];
+    let y = 0;
+    while (y < ch) {
+      while (y < ch && !isInkRow[y]) y++;
+      if (y >= ch) break;
+      const start = y;
+      while (y < ch && isInkRow[y]) y++;
+      const end = y;
+      if (end - start >= 3) rawSegs.push([Math.max(0, start - 1), Math.min(ch, end + 1)]);
+    }
+    // Merge very thin fragments (e.g. horizontal strokes in a single kanji) when gap is tiny
+    const merged = [];
+    for (const seg of rawSegs) {
+      const prev = merged[merged.length - 1];
+      if (prev && (seg[0] - prev[1] <= Math.max(2, cw * 0.08)) && (seg[1] - prev[0] <= cw * 1.35)) {
+        prev[1] = seg[1];
+      } else {
+        merged.push([seg[0], seg[1]]);
+      }
+    }
+    if (merged.length >= 2 && merged.length <= Math.max(28, fallbackCount * 2)) return merged;
+    return null;
+  } catch {
+    return null;
+  } finally {
+    probe.width = 0;
+    probe.height = 0;
+  }
+}
+
 async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straight = false, enhance = false) {
   const ort = globalThis.ort;
   const { session, meta } = recBundle;
@@ -1902,11 +2001,15 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
   const cw = Math.max(4, sx1 - sx0);
   const ch = Math.max(4, sy1 - sy0);
 
-  const glyphs = enhance ? verticalGlyphCount(cw,ch,langKey) : 0;
-  const rotateVertical = glyphs || (!straight && ['jp','ja','cn','zh'].includes(langKey) && ch > cw * 1.45 && ch > 50);
-  const isTilted = Boolean(!straight && !rotateVertical && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
-  const effW = rotateVertical ? ch : isTilted ? Math.max(8, box.obbW + 4) : cw;
-  const effH = rotateVertical ? cw : isTilted ? Math.max(6, box.obbH + 4) : ch;
+  const isCjkVert = !straight && ['jp','ja','cn','zh'].includes(langKey) && ch > cw * 1.55 && ch > 48;
+  const fallbackGlyphs = isCjkVert ? verticalGlyphCount(cw, ch, langKey) : 0;
+  const useUprightSlice = isCjkVert && !enhance && fallbackGlyphs > 0;
+  const rotateVertical = isCjkVert && enhance;
+  const vertSegs = useUprightSlice ? findVerticalGlyphSegments(sliceCanvas, sx0, sy0, cw, ch, fallbackGlyphs) : null;
+  const glyphs = useUprightSlice ? (vertSegs ? vertSegs.length : fallbackGlyphs) : 0;
+  const isTilted = Boolean(!straight && !isCjkVert && box.angle && Math.abs(box.angle) >= 0.075 && box.obbW > 0 && box.obbH > 0);
+  const effW = useUprightSlice ? glyphs * Math.max(cw, Math.round(ch / Math.max(1, glyphs))) : rotateVertical ? ch : isTilted ? Math.max(8, box.obbW + 4) : cw;
+  const effH = useUprightSlice ? Math.max(cw, 12) : rotateVertical ? cw : isTilted ? Math.max(6, box.obbH + 4) : ch;
   const targetH = meta.recH;
   const targetW = Math.max(16, Math.min(1024, Math.ceil(effW * (targetH / effH))));
 
@@ -1920,12 +2023,21 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
       throw Object.assign(new Error('Canvas context unavailable'), { code: 'OCR_RETRYABLE' });
     }
 
-    if (glyphs) {
+    if (useUprightSlice && glyphs > 0) {
       // Upright CJK columns read top-to-bottom. Reassemble into a horizontal
-      // strip for the line recognizer without turning the characters sideways.
-      for (let i=0;i<glyphs;i++) {
-        ctx.drawImage(sliceCanvas,sx0,sy0+i*ch/glyphs,cw,ch/glyphs,
-          Math.round(i*targetW/glyphs),0,Math.ceil(targetW/glyphs),targetH);
+      // strip on Pass 1 using natural blank gaps when found, without turning glyphs sideways.
+      const slotW = targetW / glyphs;
+      if (vertSegs) {
+        for (let i = 0; i < glyphs; i++) {
+          const [gy0, gy1] = vertSegs[i];
+          ctx.drawImage(sliceCanvas, sx0, sy0 + gy0, cw, Math.max(1, gy1 - gy0),
+            Math.round(i * slotW), 0, Math.ceil(slotW), targetH);
+        }
+      } else {
+        for (let i = 0; i < glyphs; i++) {
+          ctx.drawImage(sliceCanvas, sx0, sy0 + i * ch / glyphs, cw, ch / glyphs,
+            Math.round(i * slotW), 0, Math.ceil(slotW), targetH);
+        }
       }
     } else if (rotateVertical) {
       ctx.translate(targetW / 2, targetH / 2);
@@ -2138,9 +2250,18 @@ export function normalizePageGroups(pageGroups, imgW, imgH) {
  * Full-page on-device PaddleOCR recognition + MangaX line-to-bubble grouping.
  * Returns normalized 0..1000 regions ready for contextual page-batch translation.
  */
+function isConstrainedOcrDevice() {
+  const nav = globalThis.navigator;
+  if (!nav) return false;
+  if (nav.deviceMemory <= 2 || nav.connection?.saveData) return true;
+  const ua = String(nav.userAgent || '');
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  return nav.deviceMemory == null && /Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua);
+}
+
 export async function preparePaddleModels({langKey = 'en', workerUrl = '', onProgress = null} = {}) {
   const detector = getDetSession(onProgress, workerUrl);
-  if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
+  if (isConstrainedOcrDevice()) await detector;
   return Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
 }
 export async function recognizePageWithPaddle(img, options = {}) {
@@ -2154,6 +2275,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
   let retryBudget = options.mode === 'quality' ? 24 : options.mode === 'fast' ? 0 : 8;
   const pageWatermarks = [];
   let detectedText = false;
+  let hasVerticalBoxes = false;
+  let confSum = 0;
+  let confCount = 0;
 
   for (let sIdx = 0; sIdx < slices.length; sIdx++) {
     if (sIdx > 0) await yieldToMain();
@@ -2192,6 +2316,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
       for (let boxIdx = 0; boxIdx < detBoxes.length; boxIdx++) {
         if (boxIdx > 0 && boxIdx % 2 === 0) await yieldToMain();
         const box = detBoxes[boxIdx];
+        if ((box.y1 - box.y0) > Math.max(1, box.x1 - box.x0) * 1.55 && (box.y1 - box.y0) > 48) {
+          hasVerticalBoxes = true;
+        }
         let rec = await recognizeBoxOnSlice(sc, box, recBundle, langKey);
         const cx = (box.x0 + box.x1) / 2;
         const cy = (box.y0 + box.y1) / 2;
@@ -2208,6 +2335,8 @@ export async function recognizePageWithPaddle(img, options = {}) {
               (!vertical || alternative.text.length >= Math.min(2,rec.text.length))) rec = alternative;
         }
         if (!rec.text) continue;
+        confSum += rec.conf || 0;
+        confCount++;
         rawLines.push({
           x0: box.x0,
           y0: box.y0,
@@ -2235,7 +2364,9 @@ export async function recognizePageWithPaddle(img, options = {}) {
       imgW,
       imgH: h,
       contours,
-      imgData: sliceImgData
+      imgData: sliceImgData,
+      langKey,
+      rtl: Boolean(options.rtl)
     });
 
     const sliceWms = extractWatermarkRegions(rawLines, imgW, h, grouped);
@@ -2335,10 +2466,11 @@ export async function recognizePageWithPaddle(img, options = {}) {
     .filter((w) => w.xmax > w.xmin + 2 && w.ymax > w.ymin + 2);
 
   const regions = resolveBubbleCollisions(normalized);
+  const avgConf = confCount ? confSum / confCount : 0;
   if (detectedText && !regions.length && !watermarks.length) {
-    throw Object.assign(new Error('พบข้อความแต่ยังอ่านไม่ออก'), { code: 'OCR_RETRYABLE' });
+    throw Object.assign(new Error('พบข้อความแต่ยังอ่านไม่ออก'), { code: 'OCR_RETRYABLE', detectedText: true, hasVerticalBoxes });
   }
-  return { regions, watermarks, width: imgW, height: imgH };
+  return { regions, watermarks, width: imgW, height: imgH, detectedText, avgConf, hasVerticalBoxes };
 }
 
 /**
@@ -2347,7 +2479,7 @@ export async function recognizePageWithPaddle(img, options = {}) {
 export async function recognizeRegionWithPaddle(sliceCanvas, options = {}) {
   const { langKey = 'en', workerUrl = '', onProgress = null } = options;
   const detector = getDetSession(onProgress, workerUrl);
-  if (globalThis.navigator?.deviceMemory <= 2 || globalThis.navigator?.connection?.saveData) await detector;
+  if (isConstrainedOcrDevice()) await detector;
   const [detSession, recBundle] = await Promise.all([detector, getRecSession(langKey, onProgress, workerUrl, detector)]);
 
   const cw = sliceCanvas.width;

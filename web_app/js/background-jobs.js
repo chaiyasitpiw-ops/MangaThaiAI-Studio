@@ -14,7 +14,10 @@ const b64 = b => {
   for (let i=0; i<a.length; i+=8192) encoded += String.fromCharCode(...a.subarray(i,i+8192));
   return btoa(encoded);
 };
-const decodeUrl = s => bytes(s.replace(/-/g, '+').replace(/_/g, '/'));
+const decodeUrl = s => {
+  const b = s.replace(/-/g, '+').replace(/_/g, '/');
+  return bytes(b + '='.repeat((4 - (b.length % 4)) % 4));
+};
 const headers = token => ({ Authorization: 'Bearer '+token, Accept:'application/vnd.github+json' });
 export function pendingJob(chapterId) {
   try { return JSON.parse(localStorage.getItem(prefix + chapterId)); } catch { return null; }
@@ -182,7 +185,7 @@ async function mergeResult(ticket,result) {
       const byId = new Map(all.result.map(p=>[p.id,p]));
       for (const entry of plan) {
         const p = byId.get(entry.page.id);
-        if (!p || !requiresPageTranslation(p) || p.updatedAt !== entry.page.updatedAt) continue;
+        if (!p || !requiresPageTranslation(p)) continue;
         const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
         if (raw.length !== 1) continue;
         const merged = mergeCloudPageResult(p,raw[0],localize);

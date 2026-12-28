@@ -6,7 +6,7 @@ import {
   getSeries,
   getChapter,
   getChaptersBySeries,
-  getPagesByChapter,
+  forEachPageByChapter,
   saveSeries,
   saveChapter
 } from './db.js';
@@ -166,11 +166,12 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
       if (!query) return;
       for (const series of (await getAllSeries()).filter(inShelf)) {
         for (const chapter of await getChaptersBySeries(series.id)) {
-          for (const page of await getPagesByChapter(chapter.id)) {
+          let limitReached = false;
+          await forEachPageByChapter(chapter.id, (page) => {
             const hit = page.bubbles.find((b) =>
               [b.original, b.thai, b.speaker, b.listener].some((text) => text?.toLowerCase().includes(query))
             );
-            if (!hit) continue;
+            if (!hit) return;
             result(
               output,
               series.title +
@@ -192,9 +193,11 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
             );
             if (output.childElementCount >= 100) {
               output.append('แสดง 100 หน้าแรก');
-              return;
+              limitReached = true;
+              return false;
             }
-          }
+          });
+          if (limitReached) return;
         }
       }
       if (!output.childElementCount) output.textContent = 'ไม่พบบทพูด';
@@ -269,7 +272,10 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     let size = 0;
     for (const ch of list) {
       if (active !== series) return;
-      for (const p of await getPagesByChapter(ch.id)) size += p.imageBlob?.size || 0;
+      await forEachPageByChapter(ch.id, (p) => {
+        if (active !== series) return false;
+        size += p.imageBlob?.size || 0;
+      });
     }
     if (active === series)
       el('seriesSpace').textContent =

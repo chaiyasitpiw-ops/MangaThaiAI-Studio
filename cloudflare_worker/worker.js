@@ -14,10 +14,10 @@ import { applyGlossary } from '../web_app/js/slang.js';
  */
 
 const BLOCKED_KEYWORDS = [
-  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
-  'pixel', 'tracker', 'facebook', 'twitter', '/covers/', 'thumb',
-  'casino', 'slot', 'bet', 'gamble', 'ufabet', 'pgslot', 'bk8',
-  '1xbet', 'sponsor', 'promo', 'affiliate', 'popup', 'donate',
+  '/ad_', '/ads/', '/ads/general/', 'advert',
+  'tracker', 'facebook', 'twitter', '/covers/',
+  'casino', 'gamble', 'ufabet', 'pgslot', 'bk8',
+  '1xbet', 'sponsor', 'affiliate', 'popup', 'donate',
   'patreon', 'discord', 'watermark', 'credit_page', 'favicon',
   '.svg', 'placeholder', 'loading', 'emoji',
   'whos.amung.us', '/widget/', 'histats', 'statcounter', 'analytics',
@@ -25,13 +25,17 @@ const BLOCKED_KEYWORDS = [
   'blank.gif', 'spacer'
 ];
 
+const BLOCKED_WORD_RE = /(?:^|[\/._?&=-])(?:avatar|icon|logo|banner|thumb|slot|bet|pixel|promo)\d*(?:[\/._?&=]|$)/i;
+
 const COVER_BLOCKED_KEYWORDS = [
-  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
-  'pixel', 'tracker', 'facebook', 'twitter', 'favicon', '.svg', 'placeholder',
+  '/ad_', '/ads/', '/ads/general/', 'advert',
+  'tracker', 'facebook', 'twitter', 'favicon', '.svg', 'placeholder',
   'loading', 'emoji', 'whos.amung.us', '/widget/', 'histats', 'statcounter',
   'analytics', 'doubleclick', 'googlesyndication', 'mc.yandex', 'gravatar',
   'blank.gif', 'spacer'
 ];
+
+const COVER_BLOCKED_WORD_RE = /(?:^|[\/._?&=-])(?:avatar|icon|logo|banner|pixel)\d*(?:[\/._?&=]|$)/i;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -52,14 +56,14 @@ function jsonResponse(data, status = 200) {
 function isValidMangaImage(url) {
   const lower = url.toLowerCase();
   if (!/^https?:\/\//i.test(lower)) return false;
-  if (BLOCKED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
+  if (BLOCKED_KEYWORDS.some((kw) => lower.includes(kw)) || BLOCKED_WORD_RE.test(lower)) return false;
   return /\.(jpg|jpeg|png|webp|avif)(\?.*)?$/i.test(lower) || /format=(webp|jpg|jpeg|png)/i.test(lower);
 }
 
 function isValidCoverImage(url) {
   const lower = url.toLowerCase();
   if (!/^https?:\/\//i.test(lower)) return false;
-  if (COVER_BLOCKED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
+  if (COVER_BLOCKED_KEYWORDS.some((kw) => lower.includes(kw)) || COVER_BLOCKED_WORD_RE.test(lower)) return false;
   return true;
 }
 
@@ -153,27 +157,37 @@ function extractBalancedTagScopes(html, openTagRe) {
   return scopes;
 }
 
+function baseDomainForHost(host) {
+  const parts = String(host || '').toLowerCase().split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const lastTwo = parts.slice(-2).join('.');
+  if (/^(?:co|com|net|org|ne|ac)\.(?:uk|jp|kr|br|au|th|in|sg|tw|hk)$/.test(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
 function filterDominantHost(images) {
   if (images.length < 5) return images;
   const counts = new Map();
   for (const url of images) {
     try {
-      const host = new URL(url).hostname.toLowerCase();
-      counts.set(host, (counts.get(host) || 0) + 1);
+      const domain = baseDomainForHost(new URL(url).hostname);
+      counts.set(domain, (counts.get(domain) || 0) + 1);
     } catch {}
   }
   if (counts.size <= 1) return images;
-  let topHost = '';
+  let topDomain = '';
   let topCount = 0;
-  for (const [host, count] of counts.entries()) {
+  for (const [domain, count] of counts.entries()) {
     if (count > topCount) {
-      topHost = host;
+      topDomain = domain;
       topCount = count;
     }
   }
   if (topCount >= 5 && topCount / images.length >= 0.6) {
     return images.filter((url) => {
-      try { return new URL(url).hostname.toLowerCase() === topHost; }
+      try { return baseDomainForHost(new URL(url).hostname) === topDomain; }
       catch { return false; }
     });
   }
@@ -299,9 +313,9 @@ function detectNextPrevUrls(html, pageUrl, primaryImageUrls = []) {
       if (pageHost && aHost !== pageHost) continue;
       if (aUrl.pathname === '/' && !aUrl.search) continue;
       if (/\b(?:back|home|index|gallery|list|menu|return|parent)\b/i.test(`${a.label} ${aUrl.pathname}`)) continue;
-      let wrapsPrimary = true;
+      let wrapsPrimary = false;
       const imgMatch = a.innerHtml.match(/\b(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/i);
-      if (imgMatch && !primarySet.has(resolveUrl(decodeHtmlEntities(imgMatch[1]), pageUrl))) {
+      if (imgMatch && primarySet.has(resolveUrl(decodeHtmlEntities(imgMatch[1]), pageUrl))) {
         wrapsPrimary = true;
       }
       if (wrapsPrimary) {
@@ -800,10 +814,48 @@ function parseJsonStringArray(rawText, expectedLen) {
   return arr.map((x) => String(x ?? '').trim());
 }
 
+function makeWorkerBatchMarker(items) {
+  let id = 987654321;
+  while (items.some((text) => String(text || '').includes(String(id)))) id++;
+  return `[[[${id}]]]`;
+}
+
+function splitWorkerBatch(raw, marker, expectedLen) {
+  const digits = String(marker || '').match(/\d+/)?.[0];
+  if (!digits) return null;
+  const re = new RegExp(`\\[\\[\\[\\s*${digits}\\s*\\]\\]\\]`, 'g');
+  const parts = String(raw || '').split(re).map((p) => cleanGtxScriptLeaks(p));
+  if (parts.length !== expectedLen) return null;
+  return parts;
+}
+
+function chunkItemsForGtx(entries, maxEncodedChars = 3400, maxItems = 20) {
+  const chunks = [];
+  let cur = [];
+  let curEnc = 0;
+  for (const entry of entries) {
+    const enc = encodeURIComponent(entry.text).length + 36;
+    if (cur.length > 0 && (cur.length >= maxItems || curEnc + enc > maxEncodedChars)) {
+      chunks.push(cur);
+      cur = [];
+      curEnc = 0;
+    }
+    cur.push(entry);
+    curEnc += enc;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
 async function translateGtxSingle(text, sl, tl) {
   const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
   const res = await fetch(gtxUrl, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000) });
-  if (!res.ok) throw new Error(`gtx ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(`gtx ${res.status}`);
+    err.status = res.status;
+    err.retryAfter = res.headers?.get?.('Retry-After') || '';
+    throw err;
+  }
   const json = await res.json();
   const raw = Array.isArray(json?.[0])
     ? json[0].map((seg) => seg?.[0] || '').join('').trim()
@@ -919,40 +971,81 @@ async function handleTranslateItems(body, env) {
   const sl = String(body.sl || 'auto').trim() || 'auto';
   const tl = String(body.tl || 'th').trim() || 'th';
   if (body.webPageText === true) {
-    const SEP = '\n[[[B]]]\n';
-    const nonEmptyIdx = [];
-    const nonEmptyTexts = [];
+    const entries = [];
     items.forEach((txt, i) => {
-      if (txt) {
-        nonEmptyIdx.push(i);
-        nonEmptyTexts.push(txt);
-      }
+      if (txt) entries.push({ origIdx: i, text: txt });
     });
-    const outArr = items.slice();
-    if (!nonEmptyTexts.length) {
+    const outArr = new Array(items.length).fill('');
+    if (!entries.length) {
       return jsonResponse({ translations: outArr, model: 'gtx-web' });
     }
-    if (nonEmptyTexts.length > 1) {
-      try {
-        const batchOut = await translateGtxSingle(nonEmptyTexts.join(SEP), sl, tl);
-        const parts = batchOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((p) => cleanGtxScriptLeaks(p));
-        if (parts.length === nonEmptyTexts.length && parts.every((p) => p.length > 0)) {
-          nonEmptyIdx.forEach((origIdx, k) => { outArr[origIdx] = parts[k]; });
-          return jsonResponse({ translations: outArr, model: 'gtx-web' });
-        }
-      } catch {}
-    }
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(6, nonEmptyIdx.length) }, async () => {
-      while (cursor < nonEmptyIdx.length) {
-        const origIdx = nonEmptyIdx[cursor++];
-        try {
-          const tx = await translateGtxSingle(items[origIdx], sl, tl);
-          if (tx && tx.trim()) outArr[origIdx] = tx.trim();
-        } catch {}
+    const isLinguistic = (s) => /[A-Za-z가-힣ぁ-ヿ一-龯\u0400-\u04ff]/.test(String(s || ''));
+    const hasThaiLocal = (s) => /[\u0E00-\u0E7F]/.test(String(s || ''));
+    const isValidPart = (src, out) => {
+      const clean = String(out || '').trim();
+      if (!clean) return false;
+      return !isLinguistic(src) || hasThaiLocal(clean);
+    };
+    let rateLimited = false;
+    let retryAfter = '';
+    const recordErr = (err) => {
+      if (err?.status === 429) {
+        rateLimited = true;
+        if (err.retryAfter && !retryAfter) retryAfter = String(err.retryAfter);
       }
-    });
-    await Promise.all(workers);
+    };
+    const remaining = [];
+    const chunks = chunkItemsForGtx(entries, 3400, 20);
+    for (const chunk of chunks) {
+      if (chunk.length === 1) {
+        remaining.push(chunk[0]);
+        continue;
+      }
+      const marker = makeWorkerBatchMarker(chunk.map((c) => c.text));
+      try {
+        const batchOut = await translateGtxSingle(chunk.map((c) => c.text).join(`\n${marker}\n`), sl, tl);
+        const parts = splitWorkerBatch(batchOut, marker, chunk.length);
+        if (parts) {
+          chunk.forEach((entry, k) => {
+            if (isValidPart(entry.text, parts[k])) outArr[entry.origIdx] = parts[k];
+            else remaining.push(entry);
+          });
+          continue;
+        }
+      } catch (err) {
+        recordErr(err);
+        if (err?.status === 429) {
+          remaining.push(...chunk);
+          break;
+        }
+      }
+      remaining.push(...chunk);
+    }
+    if (remaining.length && !rateLimited) {
+      const capped = remaining.slice(0, 40);
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(6, capped.length) }, async () => {
+        while (cursor < capped.length && !rateLimited) {
+          const entry = capped[cursor++];
+          try {
+            const tx = await translateGtxSingle(entry.text, sl, tl);
+            if (isValidPart(entry.text, tx)) outArr[entry.origIdx] = tx.trim();
+          } catch (err) {
+            recordErr(err);
+          }
+        }
+      });
+      await Promise.all(workers);
+    }
+    const succeeded = entries.some((entry) => Boolean(outArr[entry.origIdx]));
+    if (!succeeded) {
+      if (rateLimited) {
+        const headers = { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS };
+        if (retryAfter) headers['Retry-After'] = retryAfter;
+        return new Response(JSON.stringify({ error: 'GTX rate limited' }), { status: 429, headers });
+      }
+      return jsonResponse({ error: 'translation failed' }, 502);
+    }
     return jsonResponse({ translations: outArr, model: 'gtx-web' });
   }
   const joinedForCtx = items.join('\n');
@@ -1045,39 +1138,63 @@ async function handleTranslateItems(body, env) {
     return preApplyTerms(txt, terms);
   };
   try {
-    const SEP = '\n[[[B]]]\n';
-    const nonEmptyIdx = [];
-    const nonEmptyTexts = [];
+    const entries = [];
     items.forEach((txt, i) => {
-      if (txt) {
-        nonEmptyIdx.push(i);
-        nonEmptyTexts.push(prepareGtx(txt));
-      }
+      if (txt) entries.push({ origIdx: i, text: prepareGtx(txt) });
     });
     const outArr = new Array(items.length).fill('');
-    if (nonEmptyTexts.length > 1) {
+    let rateLimited = false;
+    let retryAfter = '';
+    const recordErr = (err) => {
+      if (err?.status === 429) {
+        rateLimited = true;
+        if (err.retryAfter && !retryAfter) retryAfter = String(err.retryAfter);
+      }
+    };
+    const remaining = [];
+    const chunks = chunkItemsForGtx(entries, 3400, 20);
+    for (const chunk of chunks) {
+      if (chunk.length === 1) {
+        remaining.push(chunk[0]);
+        continue;
+      }
+      const marker = makeWorkerBatchMarker(chunk.map((c) => c.text));
       try {
-        const batchOut = await translateGtxSingle(nonEmptyTexts.join(SEP), sl, tl);
-        const parts = batchOut.split(/\[\[\[\s*B\s*\]\]\]/i).map((p) => cleanGtxScriptLeaks(p));
-        if (parts.length === nonEmptyTexts.length && parts.every(hasThai)) {
-          nonEmptyIdx.forEach((origIdx, k) => { outArr[origIdx] = finishGtx(items[origIdx], parts[k]); });
-          return jsonResponse({
-            translations: outArr,
-            fallback: true,
-            quotaFallback: quotaHit,
-            model: 'gtx',
-            ...(aiErrors.length ? { aiErrors } : {})
+        const batchOut = await translateGtxSingle(chunk.map((c) => c.text).join(`\n${marker}\n`), sl, tl);
+        const parts = splitWorkerBatch(batchOut, marker, chunk.length);
+        if (parts) {
+          chunk.forEach((entry, k) => {
+            if (hasThai(parts[k])) outArr[entry.origIdx] = finishGtx(items[entry.origIdx], parts[k]);
+            else remaining.push(entry);
           });
+          continue;
         }
-      } catch {}
+      } catch (err) {
+        recordErr(err);
+        if (err?.status === 429) {
+          remaining.push(...chunk);
+          break;
+        }
+      }
+      remaining.push(...chunk);
     }
-    await Promise.all(nonEmptyIdx.map(async (origIdx) => {
-      try {
-        const raw = await translateGtxSingle(prepareGtx(items[origIdx]), sl, tl);
-        outArr[origIdx] = finishGtx(items[origIdx], raw);
-      } catch {}
-    }));
-    if (nonEmptyIdx.some((i) => hasThai(outArr[i]))) {
+    if (remaining.length && !rateLimited) {
+      const capped = remaining.slice(0, 40);
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(6, capped.length) }, async () => {
+        while (cursor < capped.length && !rateLimited) {
+          const entry = capped[cursor++];
+          try {
+            const raw = await translateGtxSingle(entry.text, sl, tl);
+            outArr[entry.origIdx] = finishGtx(items[entry.origIdx], raw);
+          } catch (err) {
+            recordErr(err);
+          }
+        }
+      });
+      await Promise.all(workers);
+    }
+    if (entries.some((e) => hasThai(outArr[e.origIdx]))) {
       return jsonResponse({
         translations: outArr,
         fallback: true,
@@ -1087,6 +1204,11 @@ async function handleTranslateItems(body, env) {
       });
     }
     if (quotaHit) return quotaExceededResponse();
+    if (rateLimited) {
+      const headers = { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS };
+      if (retryAfter) headers['Retry-After'] = retryAfter;
+      return new Response(JSON.stringify({ error: 'GTX rate limited', ...(aiErrors.length ? { aiErrors } : {}) }), { status: 429, headers });
+    }
     return jsonResponse({ error: 'translation failed', ...(aiErrors.length ? { aiErrors } : {}) }, 502);
   } catch (e) {
     if (quotaHit) return quotaExceededResponse();
@@ -2267,7 +2389,7 @@ function rewriteHtmlForBrowse(html, finalUrl, workerOrigin) {
       });
     }
     let hasRealSrc = false;
-    newAttrs = newAttrs.replace(/(\bsrc\s*=\s*)(["'])([^"']*)\2/i, (m, pre, q, val) => {
+    newAttrs = newAttrs.replace(/((?:^|[\s<])src\s*=\s*)(["'])([^"']*)\2/i, (m, pre, q, val) => {
       const isDummy = !val || /^data:/i.test(val) || /(?:blank\.gif|spacer|placeholder|loading)/i.test(val);
       if (isDummy && lazyProxied) {
         hasRealSrc = true;
@@ -2445,7 +2567,8 @@ async function handleBrowse(reqUrl) {
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
         'Accept-Language': 'th-TH,th;q=0.9,ko-KR,ko;q=0.8,ja-JP,ja;q=0.7,es;q=0.7,en-US;q=0.6'
       },
-      redirect: 'follow'
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000)
     });
     if (res.status === 403 || res.status === 406 || res.status === 429 || res.status === 503) {
       try {
@@ -2455,10 +2578,14 @@ async function handleBrowse(reqUrl) {
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/*,*/*;q=0.8',
             'Accept-Language': 'th-TH,th;q=0.9,en-US;q=0.8,en;q=0.7'
           },
-          redirect: 'follow'
+          redirect: 'follow',
+          signal: AbortSignal.timeout(20000)
         });
         if (retryRes.ok || (retryRes.status !== 403 && retryRes.status !== 406 && retryRes.status !== 429 && retryRes.status !== 503)) {
+          res.body?.cancel?.().catch(() => {});
           res = retryRes;
+        } else {
+          retryRes.body?.cancel?.().catch(() => {});
         }
       } catch {}
     }
@@ -2515,7 +2642,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '8.6.0',
+        version: '11.2.0',
         localizationVersion: '9.1.1',
         aiQuotaAvailable: Boolean(env.AI) && isAiQuotaAvailable(),
         models: env.AI ? TRANSLATION_AI_MODELS.map((m) => m.id) : []
@@ -2595,10 +2722,12 @@ export default {
           const chapterId = mdMatch[1];
           const [metaRes, atHomeRes] = await Promise.all([
             fetch(`https://api.mangadex.org/chapter/${chapterId}?includes[]=manga`, {
-              headers: { 'User-Agent': 'MangaThaiX/3.0' }
+              headers: { 'User-Agent': 'MangaThaiX/3.0' },
+              signal: AbortSignal.timeout(15000)
             }),
             fetch(`https://api.mangadex.org/at-home/server/${chapterId}`, {
-              headers: { 'User-Agent': 'MangaThaiX/3.0' }
+              headers: { 'User-Agent': 'MangaThaiX/3.0' },
+              signal: AbortSignal.timeout(15000)
             })
           ]);
           if (!atHomeRes.ok) return jsonResponse({ error: `MangaDex HTTP ${atHomeRes.status}` }, 502);
@@ -2626,7 +2755,8 @@ export default {
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'ko-KR,ko;q=0.9,ja-JP,ja;q=0.8,en-US;q=0.7,es;q=0.7,th;q=0.6'
           },
-          redirect: 'follow'
+          redirect: 'follow',
+          signal: AbortSignal.timeout(20000)
         });
 
         if (!res.ok) {
@@ -2711,6 +2841,7 @@ export default {
             if (attempt === 0 && !(imgRes.status >= 500 || ((imgRes.status === 401 || imgRes.status === 403) && referer) || /text\/html/i.test(ctype))) {
               break;
             }
+            if (attempt === 0) imgRes.body?.cancel?.().catch(() => {});
           } catch (e) {
             lastErr = e;
           }

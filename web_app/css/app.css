@@ -105,39 +105,12 @@ button {
   min-width: 0;
 }
 
-.brand-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  padding: 2px;
-  background: linear-gradient(135deg, #38bdf8, #a855f7);
-  flex-shrink: 0;
-  box-shadow: 0 3px 14px rgba(168, 85, 247, 0.35);
-}
-
-.brand-icon {
-  width: 100%;
-  height: 100%;
-  border-radius: 8px;
-  object-fit: cover;
-  display: block;
-}
-
 .brand-title {
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
   white-space: nowrap;
-}
-
-.brand-sub {
-  font-size: 10.5px;
-  color: var(--text-muted);
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .top-actions {
@@ -165,17 +138,6 @@ button {
 .engine-chip:hover {
   background: var(--surface-2);
   color: var(--text);
-}
-
-.engine-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--success);
-}
-
-.engine-dot.warn {
-  background: var(--warning);
 }
 
 .icon-btn {
@@ -281,13 +243,6 @@ button {
   line-height: 1.45;
 }
 
-.quick-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 10px;
-}
-
 .field-label {
   display: block;
   font-size: 11px;
@@ -360,42 +315,6 @@ button {
 }
 
 /* ─── Action Strip (Import / Camera / Demo) ─────────────────────────────── */
-
-.action-strip {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.action-tile {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-  transition: background 0.15s ease, transform 0.12s ease;
-}
-
-.action-tile:hover {
-  background: var(--surface-hover);
-}
-
-.action-tile:active {
-  transform: scale(0.97);
-}
-
-.action-tile small {
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--text-muted);
-}
 
 /* ─── Continue Reading Horizontal Rail (MangaX Home) ────────────────────── */
 
@@ -1196,22 +1115,6 @@ body.overlay-active .bottom-nav {
 
 /* ─── Link-Only Quick Pills, Notice Box & Unlimited Reader Progress ─────── */
 
-.quick-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.quick-links-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
 .link-pill {
   padding: 6px 11px;
   border-radius: 999px;
@@ -1599,17 +1502,6 @@ body.overlay-active .bottom-nav {
 
 /* ─── Bubble Editor Original Preview & Reader Next Button ───────────────── */
 
-.ed-original-preview {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 11.5px;
-  color: #cbd5e1;
-  line-height: 1.4;
-  word-break: break-word;
-}
-
 .next-chapter-auto-btn {
   width: 100%;
   margin-top: 8px;
@@ -1791,12 +1683,6 @@ body.overlay-active .bottom-nav {
   padding: 4px 8px 4px 12px;
 }
 
-.host-lock {
-  font-size: 11px;
-  color: #94a3b8;
-  flex-shrink: 0;
-}
-
 .host-domain {
   flex: 1;
   min-width: 0;
@@ -1974,16 +1860,6 @@ body.overlay-active .bottom-nav {
   font-size: 11.5px;
   color: #94a3b8;
   line-height: 1.35;
-}
-
-.effect-run-pill {
-  padding: 6px 14px;
-  border-radius: 10px;
-  background: #9370db;
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 700;
-  flex-shrink: 0;
 }
 
 .effect-right-controls {
@@ -3586,11 +3462,6 @@ body.overlay-active .bottom-nav {
   transition: background 0.16s ease, border-color 0.16s ease;
 }
 
-.reader-dock-btn .rd-ico {
-  font-size: 14px;
-  line-height: 1;
-}
-
 .reader-dock-btn .rd-lbl {
   font-size: 10px;
   font-weight: 600;
@@ -4231,10 +4102,6 @@ body.overlay-active .bottom-nav {
   z-index: 2;
 }
 
-.reader-overlay.seamless-mode .reader-page-loader {
-  inset: 0;
-}
-
 .reader-page-card.is-loading .reader-page-loader {
   display: flex;
 }
@@ -4452,7 +4319,6 @@ body.overlay-active .bottom-nav {
 
 
 
-.home-input-label { display: block; margin-bottom: 8px; font-weight: 600; }
 .home-engine-status { display: grid; gap: 3px; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
 #btnOpenInBrowser[hidden], #btnStatusPauseRetry[hidden] { display: none; }
 
@@ -4473,7 +4339,7 @@ body.overlay-active .bottom-nav {
 .reader-peek { position: absolute; pointer-events: none; }
 .hero-play-btn { width: auto; min-width: 5.5rem; padding-inline: 0.7rem; gap: 0.3rem; border-radius: 2rem; }
 #homeQuickLinks summary { cursor: pointer; }
-.peek-edit { position: fixed; z-index: 110; padding: 8px 14px; background: #182437; color: white; }
+.peek-edit { position: fixed; z-index: 125; padding: 8px 14px; background: #182437; color: white; }
 #btnOpenInBrowser[hidden] { display: none; }
 
 /* Library and reader tools */

@@ -17,29 +17,34 @@ const MANGADEX_CHAPTER_RE = /mangadex\.org\/chapter\/([0-9a-f-]{36})/i;
 const DIRECT_IMG_RE = /\.(jpg|jpeg|png|webp|gif|avif)(\?.*)?$/i;
 
 const BLOCKED_KEYWORDS = [
-  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
-  'pixel', 'tracker', 'facebook', 'twitter', '/covers/', 'thumb',
-  'casino', 'slot', 'bet', 'gamble', 'ufabet', 'pgslot', 'bk8',
-  '1xbet', 'sponsor', 'promo', 'affiliate', 'popup', 'donate',
+  '/ad_', '/ads/', '/ads/general/', 'advert',
+  'pixel', 'tracker', 'facebook', 'twitter', '/covers/',
+  'casino', 'gamble', 'ufabet', 'pgslot', 'bk8',
+  '1xbet', 'sponsor', 'affiliate', 'donate',
   'patreon', 'discord', 'watermark', 'credit_page', 'favicon',
-  '.svg', 'placeholder', 'loading', 'emoji', 'bg_transparency',
+  '.svg', 'placeholder', 'loading', 'bg_transparency',
   'gravatar', 'blank.gif', 'spacer',
   'whos.amung.us', '/widget/', 'histats', 'statcounter', 'analytics',
   'doubleclick', 'googlesyndication', 'mc.yandex'
 ];
 
+const BLOCKED_WORD_RE = /(?:^|[\/._?&=-])(?:avatar|icon|logo|banner|thumb|slot|bet|promo|popup|emoji)\d*(?:[\/._?&=]|$)/i;
+
 const COVER_BLOCKED_KEYWORDS = [
-  'avatar', 'icon', 'logo', 'banner', '/ad_', '/ads/', '/ads/general/', 'advert',
+  '/ad_', '/ads/', '/ads/general/', 'advert',
   'pixel', 'tracker', 'facebook', 'twitter', 'favicon', '.svg', 'placeholder',
-  'loading', 'emoji', 'whos.amung.us', '/widget/', 'histats', 'statcounter',
+  'loading', 'whos.amung.us', '/widget/', 'histats', 'statcounter',
   'analytics', 'doubleclick', 'googlesyndication', 'mc.yandex', 'gravatar',
   'blank.gif', 'spacer'
 ];
+
+const COVER_BLOCKED_WORD_RE = /(?:^|[\/._?&=-])(?:avatar|icon|logo|banner|emoji)\d*(?:[\/._?&=]|$)/i;
 
 function isValidMangaImage(url) {
   if (!url || !/^https?:\/\//i.test(url)) return false;
   const lower = url.toLowerCase();
   if (BLOCKED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
+  if (BLOCKED_WORD_RE.test(lower)) return false;
   return (
     /\.(jpg|jpeg|png|webp|avif)(\?.*)?$/i.test(lower) ||
     /[?&](format|type)=(webp|jpg|jpeg|png|q90)/i.test(lower)
@@ -49,7 +54,7 @@ function isValidMangaImage(url) {
 function isValidCoverImage(url) {
   if (!url || !/^https?:\/\//i.test(url)) return false;
   const lower = url.toLowerCase();
-  return !COVER_BLOCKED_KEYWORDS.some((kw) => lower.includes(kw));
+  return !COVER_BLOCKED_KEYWORDS.some((kw) => lower.includes(kw)) && !COVER_BLOCKED_WORD_RE.test(lower);
 }
 
 function resolveUrl(raw, baseUrl) {
@@ -60,27 +65,38 @@ function resolveUrl(raw, baseUrl) {
   }
 }
 
+function baseDomainForHost(host) {
+  const clean = String(host || '').toLowerCase().replace(/\.$/, '');
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const tail2 = parts.slice(-2).join('.');
+  if (/^(?:co|com|net|org|gov|ac|edu)\.[a-z]{2}$/i.test(tail2) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return tail2;
+}
+
 function filterDominantHost(images) {
   if (images.length < 5) return images;
   const counts = new Map();
   for (const url of images) {
     try {
-      const host = new URL(url).hostname.toLowerCase();
-      counts.set(host, (counts.get(host) || 0) + 1);
+      const domain = baseDomainForHost(new URL(url).hostname);
+      counts.set(domain, (counts.get(domain) || 0) + 1);
     } catch {}
   }
   if (counts.size <= 1) return images;
-  let topHost = '';
+  let topDomain = '';
   let topCount = 0;
-  for (const [host, count] of counts.entries()) {
+  for (const [domain, count] of counts.entries()) {
     if (count > topCount) {
-      topHost = host;
+      topDomain = domain;
       topCount = count;
     }
   }
   if (topCount >= 5 && topCount / images.length >= 0.6) {
     return images.filter((url) => {
-      try { return new URL(url).hostname.toLowerCase() === topHost; }
+      try { return baseDomainForHost(new URL(url).hostname) === topDomain; }
       catch { return false; }
     });
   }
@@ -215,7 +231,7 @@ function detectNextPrevUrls(doc, pageUrl, primaryImageUrls = []) {
       const label = `${a.textContent || ''} ${a.getAttribute('title') || ''} ${aUrl.pathname}`;
       if (/\b(?:back|home|index|gallery|list|menu|return|parent)\b/i.test(label)) continue;
 
-      let wrapsPrimary = true;
+      let wrapsPrimary = false;
       for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
         const val = im.getAttribute(attr);
         if (val && primarySet.has(resolveUrl(val, pageUrl))) {
@@ -522,11 +538,12 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   };
   const cleanWorker = (workerUrl || '').trim().replace(/\/+$/, '');
   let workerUnavailable = false;
+  let firstBlockedErr = null;
   if (cleanWorker) {
     try {
       const data = await fetchWithTimeout(`${cleanWorker}/extract?url=${encodeURIComponent(url)}`, {}, 12000, async res => {
         const payload = await res.json().catch(() => ({}));
-        if (res.status === 401 || res.status === 403 || /HTTP (401|403)|cloudflare|challenge/i.test(payload?.error || '')) {
+        if (res.status === 401 || res.status === 403 || res.status === 503 || /HTTP (401|403|503)|cloudflare|challenge/i.test(payload?.error || '')) {
           const err = new Error('เว็บต้นทางไม่อนุญาตให้นำเข้าลิงก์อัตโนมัติ เปิดตอนใน Safari ตามปกติแล้วลองใช้ “ส่งเข้า Hanru” จากแท็บตั้งค่า');
           err.isCorsOrCloudflare = true;
           throw err;
@@ -537,8 +554,8 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
       const images = uniqueChapterImageUrls(Array.isArray(data.images) ? data.images : []);
       if (images.length) return importResult({ ...data, images });
     } catch (error) {
-      if (error?.isCorsOrCloudflare) throw error;
-      workerUnavailable = true;
+      if (error?.isCorsOrCloudflare) firstBlockedErr ||= error;
+      else workerUnavailable = true;
     }
   }
 
@@ -566,7 +583,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
     });
     if (extracted?.images.length) return importResult(extracted);
   } catch (err) {
-    if (err?.isCorsOrCloudflare) throw err;
+    if (err?.isCorsOrCloudflare) firstBlockedErr ||= err;
   }
 
   // Layer 3A: Direct MangaDex Public API
@@ -627,6 +644,7 @@ export async function fetchMangaFromUrl(rawInput, workerUrl = '') {
   }
 
   // Layer 4: Clear guidance for protected/JS-only sites
+  if (firstBlockedErr) throw firstBlockedErr;
   const fallbackErr = new Error(
     (workerUnavailable ? 'เซิร์ฟเวอร์นำเข้าไม่ตอบ และวิธีสำรองยังโหลดภาพไม่ได้' : 'ยังดึงภาพจากลิงก์นี้ไม่ได้') +
     '\nลองเปิดตอนใน Safari จนเห็นรูป แล้วใช้ “ส่งเข้า Hanru” จากแท็บตั้งค่า เว็บที่จำกัดการเข้าถึงบางแห่งอาจยังนำเข้าไม่ได้'

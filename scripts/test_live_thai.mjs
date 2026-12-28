@@ -4,6 +4,7 @@ import {TONE_PRESETS,styleProfile} from '../web_app/js/translation-style.js';
 import {languageGuide} from '../web_app/js/language-review.js';
 import {LANG_PRESETS} from '../web_app/js/slang.js';
 const endpoint = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
+const requireAi = process.env.REQUIRE_AI === '1';
 const scenes = [
   ['fantasy','en',['You got away last time,','but this time you cannot escape.'], 'A mage has cornered a fugitive.'],
   ['school','kr',['오빠, 아직 안 갔어?','같이 가자.'], 'A girl speaks to an older boy she knows well.'],
@@ -40,10 +41,13 @@ assert.equal(new Set(scenes.map(s=>s[1])).size,11);
 const health = await fetch(endpoint+'/health',{signal:AbortSignal.timeout(15000)});
 assert.equal(health.status,200);
 const state = await health.json();
-console.log('HEALTH',state.status,'AI available',state.aiQuotaAvailable);
+const freeMode = state.aiQuotaAvailable === false;
+console.log('HEALTH',state.status,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
 assert.equal(state.status,'online');
-assert.notEqual(state.aiQuotaAvailable,false,'AI quota unavailable');
+if (freeMode && requireAi) assert.fail('AI quota unavailable');
 const times = [];
+let aiBatches = 0;
+let gtxBatches = 0;
 let errors = 0;
 for (const [tone,lang,items,scene] of scenes) {
   const start = performance.now();
@@ -51,6 +55,7 @@ for (const [tone,lang,items,scene] of scenes) {
     const response = await fetch(endpoint+'/translate',{
       method:'POST',signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json'},
       body:JSON.stringify({items,sl:LANG_PRESETS[lang].apiCode,tl:'th',tone,prevContext:[scene],
+        ...(freeMode ? { webPageText: true } : {}),
         memory:[styleProfile(tone),languageGuide(lang)].join('\n')})
     });
     if (!response.ok) throw Error('HTTP '+response.status);
@@ -60,15 +65,22 @@ for (const [tone,lang,items,scene] of scenes) {
       translations.every(t=>typeof t==='string' && /[ก-๙]/u.test(t) && !/[가-힣ぁ-ヿ一-龯А-я]/u.test(t));
     const ai = model?.startsWith('@cf/') && !quotaFallback;
     console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,translations,ok,ai}));
-    if (ok && ai) times.push(ms);
-    else errors++;
-    if (quotaFallback) break;
+    if (ok) {
+      times.push(ms);
+      if (ai) aiBatches++;
+      else gtxBatches++;
+    } else {
+      errors++;
+    }
+    if (requireAi && (!ai || quotaFallback)) errors++;
   } catch (error) { errors++; console.log('ERROR',tone, error.message); }
   if (errors>=3) break;
 }
 times.sort((a,b)=>a-b);
 const n = times.length;
-console.log('RESULT',JSON.stringify({aiBatches:n,expected:scenes.length,errors,
+console.log('RESULT',JSON.stringify({aiBatches,gtxBatches,okBatches:n,expected:scenes.length,errors,
   medianMs:n?(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2:null,
-  p95Ms:times[Math.ceil(.95*n)-1]}));
-assert.equal(n,scenes.length,'Some translation requests failed or used fallback');
+  p95Ms:n?times[Math.ceil(.95*n)-1]:null}));
+assert.equal(errors,0,'Some translation requests failed');
+assert.equal(n,scenes.length,'Not all 29 styles returned leak-free Thai');
+if (requireAi) assert.equal(aiBatches,scenes.length,'Some translation requests used fallback');

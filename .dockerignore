@@ -9,3 +9,6 @@ cloudflared.exe
 test_*.png
 test_*.py
 debug_*.py
+node_modules/
+android/
+ios/

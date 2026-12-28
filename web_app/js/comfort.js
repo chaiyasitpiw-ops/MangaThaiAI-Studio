@@ -67,6 +67,7 @@ export function installComfort(api) {
     overlay.classList.toggle('ease-minimal', !!prefs.minimal);
     el('easeHud').hidden = !prefs.minimal;
     el('dubRateText').textContent = prefs.dubRate + '×';
+    syncFontDragListener();
     applyVisualFilters();
     progress();
   }
@@ -248,20 +249,27 @@ export function installComfort(api) {
     },
     { passive: true }
   );
-  stage.addEventListener(
-    'touchmove',
-    (e) => {
-      if (!touch?.font || e.touches.length !== 2) return;
-      const [a, b] = e.touches;
-      if (Math.abs(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) - touch.gap) > 35) {
-        touch = null;
-        return;
-      }
-      if (e.cancelable) e.preventDefault();
-      touch.size = clamp(Math.round(touch.font + (touch.y - (a.clientY + b.clientY) / 2) / 18), 13, 22);
-    },
-    { passive: false }
-  );
+  let fontDragBound = false;
+  function onFontDragMove(e) {
+    if (!touch?.font || e.touches.length !== 2) return;
+    const [a, b] = e.touches;
+    if (Math.abs(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) - touch.gap) > 35) {
+      touch = null;
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
+    touch.size = clamp(Math.round(touch.font + (touch.y - (a.clientY + b.clientY) / 2) / 18), 13, 22);
+  }
+  function syncFontDragListener() {
+    if (prefs.fontDrag && !fontDragBound) {
+      stage.addEventListener('touchmove', onFontDragMove, { passive: false });
+      fontDragBound = true;
+    } else if (!prefs.fontDrag && fontDragBound) {
+      stage.removeEventListener('touchmove', onFontDragMove);
+      fontDragBound = false;
+    }
+  }
+  syncFontDragListener();
   stage.addEventListener('touchend', (e) => {
     const t = touch;
     touch = null;

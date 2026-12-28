@@ -6,6 +6,7 @@ import {
   getAllSeries,
   getChaptersBySeries,
   getPagesByChapter,
+  forEachPageByChapter,
   pinPageImage
 } from './db.js';
 import { clearImageCache, fetchImageAsBlob } from './url-fetcher.js';
@@ -83,20 +84,34 @@ export async function inspectLibrary(repair = false) {
           failed++;
         }
       }
-      const pages = await getPagesByChapter(c.id);
-      if (
-        (repair ? c.pageCount > pages.length : c.pageCount !== pages.length) ||
-        pages.some((p, i) => p.index !== i) ||
-        (!repair && c.translatedCount !== pages.filter((p) => p.translated).length)
-      )
-        issues.push(series.title + ' · ' + c.title);
-      total += pages.length;
-      for (const p of pages) {
-        if (p.translated) translated++;
+      let chapterPages = 0;
+      let chapterTranslated = 0;
+      const seenIndices = new Set();
+      let indexInvalid = false;
+      await forEachPageByChapter(c.id, (p) => {
+        chapterPages++;
+        if (Number.isInteger(p.index) && p.index >= 0) seenIndices.add(p.index);
+        else indexInvalid = true;
+        if (p.translated) {
+          chapterTranslated++;
+          translated++;
+        }
         if (!p.imageBlob?.size) remote++;
         images += p.imageBlob?.size || 0;
         text += new Blob([JSON.stringify([p.bubbles, p.translationDraft])]).size;
+      });
+      if (!indexInvalid) {
+        for (let i = 0; i < chapterPages; i++) {
+          if (!seenIndices.has(i)) { indexInvalid = true; break; }
+        }
       }
+      if (
+        (repair ? c.pageCount > chapterPages : c.pageCount !== chapterPages) ||
+        indexInvalid ||
+        (!repair && c.translatedCount !== chapterTranslated)
+      )
+        issues.push(series.title + ' · ' + c.title);
+      total += chapterPages;
     }
   }
   const cache = await transaction(['ocrCache', 'txCache'], 'readonly', async (s) => {

@@ -10,6 +10,27 @@ on:
       - web_app/js/source-languages.js
       - web_app/js/slang.js
       - scripts/test_genre_localization.mjs
+      - scripts/test_translation_profiles.mjs
+      - scripts/test_past_contrast.mjs
+      - scripts/test_model_timeout.mjs
+      - scripts/test_translation_speed.mjs
+      - scripts/test_v11_2_improvements.mjs
+      - .github/workflows/deploy_worker.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - cloudflare_worker/**
+      - web_app/js/translation-style.js
+      - web_app/js/genre-guides.js
+      - web_app/js/glossary-match.js
+      - web_app/js/source-languages.js
+      - web_app/js/slang.js
+      - scripts/test_genre_localization.mjs
+      - scripts/test_translation_profiles.mjs
+      - scripts/test_past_contrast.mjs
+      - scripts/test_model_timeout.mjs
+      - scripts/test_translation_speed.mjs
+      - scripts/test_v11_2_improvements.mjs
       - .github/workflows/deploy_worker.yml
   workflow_dispatch:
 permissions:
@@ -19,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   worker:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,6 +57,7 @@ jobs:
           node scripts/test_past_contrast.mjs
           node scripts/test_model_timeout.mjs
           node scripts/test_translation_speed.mjs
+          node scripts/test_v11_2_improvements.mjs
       - name: Build Worker
         run: |
           npm install --prefix "$RUNNER_TEMP/worker" wrangler@4.177.0
@@ -50,7 +72,7 @@ jobs:
             echo "::warning::Worker built only. Set CLOUDFLARE_API_TOKEN and rerun this workflow to deploy."
           fi
       - name: Deploy translation Worker
-        if: steps.configured.outputs.ready == 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.configured.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: '203ac4edb262ccd65fa861a093641121'

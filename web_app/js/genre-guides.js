@@ -34,6 +34,7 @@ export const GENRE_GUIDES = {
       T('공작님|公爵|Duke', 'ดยุก'), T('백작|伯爵', 'เคานต์'), T('후작|侯爵|Marquis', 'มาร์ควิส'),
       T('성기사|聖騎士|圣骑士|Paladin', 'อัศวินศักดิ์สิทธิ์'), T('마왕|魔王|Demon King', 'จอมมาร'), T('용사|勇者', 'ผู้กล้า')],
     forbid: [CHINESE_IN_WEST],
+    polish: [[/마탑|Magic Tower/iu, /หอคอยเวทมนตร์/gu, 'หอเวท'], [/공작님|Duke/iu, /ท่านดยุค/gu, 'ท่านดยุก']],
     detect: /기사단|마법사|마탑|마나|영지|공작님|백작|騎士|魔法使い|魔導|魔塔|骑士|魔法师|knights?\b|wizard|mage\b|\bmana\b|\bduke\b/iu,
     lockTerms: true
   },
@@ -76,6 +77,7 @@ export const GENRE_GUIDES = {
       ['冒険者ギルドへようこそ！', 'ยินดีต้อนรับสู่กิลด์นักผจญภัย!', 'ยินดีต้อนรับสู่สมาคมนักเสี่ยงภัย!']],
     terms: [T('이세계|異世界|异世界', 'ต่างโลก'), T('전생|転生', 'เกิดใหม่/กลับชาติมาเกิด'), T('소환|召喚|召唤', 'อัญเชิญ'),
       T('모험가|冒険者|冒险者|Adventurer', 'นักผจญภัย'), T('길드|ギルド|Guild', 'กิลด์'), T('용사|勇者', 'ผู้กล้า'), T('마왕|魔王', 'จอมมาร')],
+    polish: [[/길드|ギルド|guild/iu, /สมาคมนักผจญภัย|สมาคมนักเสี่ยงภัย/gu, 'กิลด์นักผจญภัย']],
     detect: /이세계|異世界|异世界|転生|召喚|冒険者|모험가|another world|isekai|reincarnat|summoned/iu
   },
   game: {
@@ -99,7 +101,11 @@ export const GENRE_GUIDES = {
       T('레이드|レイド|Raid', 'เรด'), T('각성자|覚醒者|觉醒者|Awakened', 'ผู้ตื่นรู้/ผู้ตื่นพลัง'), T('길드|ギルド|Guild', 'กิลด์'),
       T('마정석|魔石|Mana Crystal|Magic Stone', 'คริสตัลมานา/หินมานา'), T('헌터 협회|Hunter Association', 'สมาคมฮันเตอร์')],
     forbid: [ARCHAIC_IN_MODERN],
-    polish: [[/헌터|hunter/iu, /นักล่า(?=แรงก์|ระดับ|\s|$)/gu, 'ฮันเตอร์'], [/[SABCDE]급/u, /ระดับ ?(?:เอส|S)(?![ก-๙])/gu, 'แรงก์ S']],
+    polish: [
+      [/헌터|hunter/iu, /นักล่า(?=แรงก์|ระดับ|\s|$)/gu, 'ฮันเตอร์'],
+      [/[SABCDE]급/u, /ระดับ ?เอส(?![ก-๙])/gu, 'แรงก์ S'],
+      [/[SABCDE]급/u, /ระดับ ?([SABCDE])(?![ก-๙])/gu, 'แรงก์ $1']
+    ],
     detect: /헌터|게이트|각성자|던전 브레이크|레이드|ハンター|ゲート|猎人|獵人|\bhunters?\b|dungeon break|awakened/iu,
     lockTerms: true
   },
@@ -120,6 +126,7 @@ export const GENRE_GUIDES = {
       ['先輩、待ってください！', 'รุ่นพี่ รอก่อนสิ!', 'เซมไป กรุณารอด้วย!']],
     terms: [T('선배|先輩|前辈|Senpai', 'รุ่นพี่'), T('후배|後輩|后辈|Kouhai', 'รุ่นน้อง'), T('학생회장|生徒会長|学生会长', 'ประธานนักเรียน'),
       T('동아리|部活|社团|社團', 'ชมรม'), T('담임|担任|班主任', 'ครูประจำชั้น'), T('반장|学級委員|班长', 'หัวหน้าห้อง')],
+    polish: [[/先輩|선배|senpai/iu, /เซมไป|ซอนแบ/gu, 'รุ่นพี่']],
     detect: /선배|후배|반장|학생회|동아리|先輩|後輩|部活|生徒会|学校|학교|教室|교실|senpai|homeroom|班主任/iu
   },
   shojo: {
@@ -146,6 +153,7 @@ export const GENRE_GUIDES = {
     focus: 'Dark fantasy. Restrained, heavy diction. Preserve menace that is in the source; never add gore, threats or profanity.',
     examples: [['The curse is still here. Even after all these years.', 'คำสาปยังอยู่… แม้ผ่านมาหลายปีแล้วก็ตาม', 'คำสาปบ้าๆ นี่ยังอยู่ ไอ้เวรเอ๊ย']],
     terms: [T('저주|呪い|诅咒|詛咒|Curse', 'คำสาป'), T('악마|悪魔|恶魔|惡魔|Demon', 'ปีศาจ/อสูร')],
+    polish: [[/저주|呪い|curse/iu, /คำสาปแช่ง/gu, 'คำสาป']],
     detect: /저주|呪い|诅咒|詛咒|\bcursed?\b|demons?\b|악마|悪魔|恶魔|corpse|시체|死体|尸体/iu
   },
   horror: {
@@ -163,6 +171,7 @@ export const GENRE_GUIDES = {
     examples: [['Вы ведь не забыли? Он мог солгать.', 'คุณคงไม่ลืมใช่ไหม เขาอาจโกหกก็ได้', 'คุณลืมแล้ว เขาโกหก'],
       ['犯行時刻は午後9時15分だ。', 'เวลาก่อเหตุคือ 21:15 น.', 'เกิดเหตุตอนสามทุ่ม']],
     terms: [T('범인|犯人|凶手|Culprit', 'คนร้าย'), T('알리바이|アリバイ|不在场证明|不在場證明|Alibi', 'ข้อแก้ตัว/พยานที่อยู่/อาลิบาย'), T('탐정|探偵|侦探|偵探|Detective', 'นักสืบ')],
+    polish: [[/アリバイ|알리바이|alibi/iu, /ข้อแก้ตัวที่อยู่/gu, 'พยานที่อยู่']],
     timeCheck: true, context: 14, notes: 'clues, suspects, alibis and exact times'
   },
   scifi: {
@@ -170,6 +179,7 @@ export const GENRE_GUIDES = {
     examples: [['Engine failure. Oxygen remaining: 12 minutes.', 'เครื่องยนต์ขัดข้อง ออกซิเจนเหลือ 12 นาที', 'เครื่องยนต์ล้มเหลว ออกซิเจนที่ยังคงเหลืออยู่สิบสองนาที']],
     terms: [T('워프|ワープ|Warp|跃迁|躍遷', 'วาร์ป'), T('우주선|宇宙船|飞船|飛船|Spaceship|Starship', 'ยานอวกาศ'), T('안드로이드|アンドロイド|Android', 'แอนดรอยด์')],
     keepTokens: /\b[A-Z]{1,4}-?\d{1,4}[A-Z]?\b|\bMK-?[IVX]+\b/gu,
+    polish: [[/engine failure/iu, /เครื่องยนต์ล้มเหลว/gu, 'เครื่องยนต์ขัดข้อง']],
     detect: /우주선|spaceship|starship|\bwarp\b|宇宙船|飞船|飛船|android|안드로이드|アンドロイド|cyborg|사이보그|plasma|레이저|レーザー|reactor/iu
   },
   daily: {
@@ -182,6 +192,7 @@ export const GENRE_GUIDES = {
       ['나리, 큰일 났습니다!', 'นายท่าน เกิดเรื่องใหญ่แล้ว!', 'คุณผู้ชาย มีปัญหาใหญ่ครับ!']],
     terms: [T('나리|旦那様|老爷|老爺', 'นายท่าน'), T('양반|両班', 'ขุนนาง'), T('사또', 'ท่านเจ้าเมือง')],
     forbid: [PERIOD_LOAN],
+    polish: [[/나리|旦那様|老爺|老爷/u, /คุณผู้ชาย/gu, 'นายท่าน']],
     detect: /조선|Joseon|江戸|大名|藩主|대감|나리|사또|양반|samurai|武士|旦那様/iu
   },
   regression: {
@@ -190,6 +201,7 @@ export const GENRE_GUIDES = {
       ['前世，他害死了我全家。', 'ชาติก่อน เขาฆ่าครอบครัวข้าทั้งหมด', 'ในชาติที่แล้วเขาอาจทำร้ายครอบครัว']],
     terms: [T('회귀|回帰|重生|回歸', 'ย้อนเวลา/เกิดใหม่/ย้อนกลับมา'), T('회귀자|回帰者', 'ผู้ย้อนเวลา'), T('전생|前世', 'ชาติก่อน/ชาติที่แล้ว'),
       T('이번 생|今生|今世', 'ชาตินี้'), T('복수|復讐|复仇|復仇', 'แก้แค้น/ล้างแค้น')],
+    polish: [[/이번 생|今生|今世/u, /ในชีวิตนี้/gu, 'ชาตินี้'], [/전생|前世/u, /ชีวิตก่อน|ชีวิตที่แล้ว/gu, 'ชาติก่อน']],
     detect: /회귀|回帰|重生|前世|이번 생|今生|regress|second life|back in time|タイムリープ|やり直/iu,
     context: 12, notes: 'what happened in the previous timeline versus the current one', lockTerms: true
   },
@@ -200,6 +212,7 @@ export const GENRE_GUIDES = {
     terms: [T('악녀|悪役令嬢|恶女|惡女|恶毒女配|Villainess', 'นางร้าย'), T('영애|令嬢|Young Lady', 'คุณหนู'), T('공녀', 'คุณหนู/ท่านหญิง'),
       T('황태자|皇太子|Crown Prince', 'องค์รัชทายาท/รัชทายาท'), T('원작|原作', 'ต้นฉบับ'), T('여주인공|ヒロイン|女主', 'นางเอก'),
       T('파혼|婚約破棄|退婚', 'ถอนหมั้น'), T('약혼자|婚約者|未婚夫|未婚妻|Fiancé', 'คู่หมั้น')],
+    polish: [[/파혼|婚約破棄|退婚/u, /ยกเลิกการหมั้น|ทำลายการหมั้น/gu, 'ถอนหมั้น'], [/악녀|悪役令嬢|villainess/iu, /ผู้หญิงชั่วร้าย|หญิงชั่วร้าย/gu, 'นางร้าย']],
     detect: /악녀|悪役令嬢|恶女|惡女|恶毒女配|영애|令嬢|공녀|婚約破棄|파혼|villainess|원작|ヒロイン/iu,
     context: 10, notes: 'original-novel plot versus changes, and how each pair addresses each other'
   },
@@ -208,6 +221,7 @@ export const GENRE_GUIDES = {
     examples: [['전반전 종료 2분 전, 슛!', 'อีก 2 นาทีหมดครึ่งแรก ยิง!', 'สองนาทีก่อนครึ่งแรกจบ ยิงประตู!'], ['ナイスパス！', 'ส่งสวย!', 'การส่งที่ดี!']],
     terms: [T('전반전|前半戦|上半场', 'ครึ่งแรก'), T('후반전|後半戦|下半场', 'ครึ่งหลัง'), T('연장전|延長戦|加时赛', 'ต่อเวลา'),
       T('감독님|監督|教练|教練|Coach', 'โค้ช'), T('주장|キャプテン|队长|Captain', 'กัปตัน'), T('에이스|エース|王牌|Ace', 'เอซ/ตัวเก่ง'), T('슛|シュート|射门|射門', 'ยิง/ชู้ต')],
+    polish: [[/ナイスパス|nice pass/iu, /การส่งที่ดี/gu, 'ส่งสวย']],
     detect: /슛|전반전|후반전|シュート|前半戦|後半戦|射门|射門|投篮|投籃|touchdown|offside|home ?run|free throw|penalty kick|홈런|ホームラン|インターハイ|전국대회/iu,
     notes: 'score, opponents and each player\'s position'
   },
@@ -217,6 +231,7 @@ export const GENRE_GUIDES = {
       ['社長がお呼びです。', 'ท่านประธานเรียกพบ', 'ประธานบริษัทกำลังเรียกคุณ']],
     terms: [T('사장님|社長|总经理|總經理|CEO', 'ท่านประธาน/ประธาน'), T('부장님|部長|部长', 'ผู้จัดการ/ผู้จัดการฝ่าย'), T('팀장님|チーム長|组长', 'หัวหน้าทีม'),
       T('과장님|課長|科长', 'หัวหน้าแผนก/หัวหน้า'), T('야근|残業|加班', 'โอที/ทำงานล่วงเวลา'), T('신입|新入社員|新人', 'พนักงานใหม่/เด็กใหม่'), T('인턴|インターン|实习生', 'เด็กฝึกงาน')],
+    polish: [[/야근|残業|加班|overtime/iu, /ทำงานกลางคืน/gu, 'ทำโอที']],
     detect: /부장님|과장님|팀장님|대리님|사장님|야근|部長|課長|社長|残業|总经理|加班|overtime|intern/iu
   },
   cooking: {
@@ -234,6 +249,7 @@ export const GENRE_GUIDES = {
       T('중령|中佐|中校', 'พันโท'), T('대령|大佐|上校', 'พันเอก'), T('장군|将軍|將軍|将军|General', 'นายพล/แม่ทัพ'), T('사령관|司令官|司令', 'ผู้บัญชาการ'),
       T('소대|小隊|排', 'หมวด'), T('중대|中隊|连|連', 'กองร้อย'), T('대대|大隊|营|營', 'กองพัน'), T('저격수|狙撃手|狙击手|Sniper', 'พลซุ่มยิง/สไนเปอร์'),
       T('Roger|Copy that|了解|알겠다 오버', 'รับทราบ', { check: false })],
+    polish: [[/\broger(?: that)?\b|\bcopy that\b/iu, /โรเจอร์(?: นั่น)?/gu, 'รับทราบ']],
     detect: /소대|중대|대위|중위|소령|사령관|小隊|中隊|大尉|中尉|司令官|少佐|连长|營長|营长|sergeant|lieutenant|platoon|\broger\b|저격/iu,
     notes: 'units, ranks and positions'
   },
@@ -244,6 +260,7 @@ export const GENRE_GUIDES = {
     terms: [T('수술|手術|手术|Surgery', 'ผ่าตัด'), T('응급실|救急|急诊|急診|Emergency Room', 'ห้องฉุกเฉิน'), T('레지던트|研修医|住院医', 'แพทย์ประจำบ้าน/เรสซิเดนต์'),
       T('간호사|看護師|护士|護士|Nurse', 'พยาบาล'), T('심정지|心停止|心脏骤停|Cardiac Arrest', 'หัวใจหยุดเต้น'), T('바이탈|バイタル|Vitals', 'สัญญาณชีพ'),
       T('혈압|血圧|血压|Blood Pressure', 'ความดัน')],
+    polish: [[/심정지|心停止|cardiac arrest/iu, /การหยุดของหัวใจ|หยุดหัวใจ/gu, 'หัวใจหยุดเต้น']],
     detect: /수술|응급실|레지던트|간호사|심정지|혈압|手術|救急|研修医|看護師|心停止|血圧|手术|急诊|护士|心脏骤停|心臟驟停|血压|surgery|scalpel|\bCPR\b|바이탈|cardiac/iu,
     notes: 'patients, diagnoses and attending doctors'
   },

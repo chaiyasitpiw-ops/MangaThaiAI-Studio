@@ -3,9 +3,17 @@ name: Build Android APK (Hanru)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,6 +29,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Run unit checks
+        run: |
+          node scripts/test_genre_localization.mjs
+          node scripts/test_translation_speed.mjs
+          node scripts/test_translation_profiles.mjs
+          node scripts/test_hardening.mjs
+          node scripts/test_v11_2_improvements.mjs
+
       - name: Install Capacitor dependencies
         run: npm install
 
@@ -29,8 +45,26 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Inject version from package.json
+        run: |
+          node -e "
+            import('node:fs').then(fs => {
+              const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+              const [maj, min, pat] = String(pkg.version).split('.').map(n => parseInt(n, 10) || 0);
+              const code = maj * 10000 + min * 100 + pat;
+              const gradlePath = 'android/app/build.gradle';
+              let gradle = fs.readFileSync(gradlePath, 'utf8');
+              gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode ' + code);
+              gradle = gradle.replace(/versionName\s+\"[^\"]*\"/, 'versionName \"' + pkg.version + '\"');
+              fs.writeFileSync(gradlePath, gradle);
+              console.log('Set Android version:', pkg.version, '(' + code + ')');
+            });
+          "
+
       - name: Apply Hanru launcher icons
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick
           res=android/app/src/main/res
           for spec in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
             dir="$res/mipmap-${spec%:*}"
@@ -47,7 +81,7 @@ jobs:
           </adaptive-icon>
           XML
           cp "$res/mipmap-anydpi-v26/ic_launcher.xml" "$res/mipmap-anydpi-v26/ic_launcher_round.xml"
-          echo '<resources><color name="hanru_background">#190740</color></resources>' > "$res/values/hanru_colors.xml"
+          echo '<resources><color name="hanru_background">#0d0f14</color></resources>' > "$res/values/hanru_colors.xml"
 
       - name: Build Debug APK
         working-directory: android

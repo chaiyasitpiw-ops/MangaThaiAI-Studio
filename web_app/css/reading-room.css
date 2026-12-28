@@ -1,4 +1,4 @@
-/* Hanru v11.1.2 — Obsidian Ink editorial studio, warm lantern gold, warm washi paper & illustrated home scenes. */
+/* Hanru v11.2.0 — Obsidian Ink editorial studio, warm lantern gold, warm washi paper & illustrated home scenes. */
 :root {
   color-scheme: dark;
   --bg: #0d0f14;
@@ -9,7 +9,7 @@
   --surface-glass: rgba(15, 18, 26, 0.88);
   --text: #f7f3eb;
   --text-muted: #a4a8b8;
-  --text-subtle: #767b8e;
+  --text-subtle: #9096ab;
   --border: rgba(255, 248, 235, 0.09);
   --border-subtle: rgba(255, 248, 235, 0.06);
   --border-strong: rgba(255, 248, 235, 0.18);
@@ -41,16 +41,16 @@
   --surface-glass: rgba(255, 253, 248, 0.92);
   --text: #17181d;
   --text-muted: #5b5e6c;
-  --text-subtle: #7f8394;
+  --text-subtle: #595d6e;
   --border: rgba(23, 24, 29, 0.1);
   --border-subtle: rgba(23, 24, 29, 0.06);
   --border-strong: rgba(23, 24, 29, 0.2);
-  --accent: #c45814;
+  --accent: #a8470a;
   --accent-2: #9f4209;
-  --accent-hover: #a7460b;
-  --accent-cyan: #c45814;
-  --accent-soft: rgba(196, 88, 20, 0.1);
-  --btn-primary-bg: linear-gradient(135deg, #cf6218 0%, #a8460b 100%);
+  --accent-hover: #8c3906;
+  --accent-cyan: #a8470a;
+  --accent-soft: rgba(168, 71, 10, 0.1);
+  --btn-primary-bg: linear-gradient(135deg, #b84d0c 0%, #943b06 100%);
   --btn-primary-bg-hover: linear-gradient(135deg, #dc6d22 0%, #b85012 100%);
   --btn-primary-text: #ffffff;
   --toast-bg: #1a1c24;
@@ -1159,7 +1159,7 @@ body { overflow-x: clip; }
 .nav-dot, #leavePrivate, .private-space #privateEntry { display: none; }
 .private-space #leavePrivate { display: inline-flex; }
 .changing-shelf body { visibility: hidden; }
-button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, summary:focus-visible, .pill-select:focus-visible, .mx-sub-select:focus-visible, .mx-inline-select:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Harmonize Browser overlay with Obsidian Ink / Warm Washi Paper identity */
 .browser-overlay {
@@ -2706,4 +2706,7 @@ body:has(.mx-modal-overlay.open) .toast.show {
   background: var(--g-surface-2);
   color: var(--g-text);
   border: 1px solid var(--g-border);
+}
+@media (max-width: 768px) {
+  .text-input, .browser-address-input { font-size: 16px; }
 }

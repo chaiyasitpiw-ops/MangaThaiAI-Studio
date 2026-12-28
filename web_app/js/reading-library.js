@@ -1,6 +1,6 @@
 import {getSettings, getSeries, getChapter} from './db.js';
 import {inShelf, privateSpace} from './private-space.js';
-import {pendingJob, startBackground, backgroundStatus} from './background-jobs.js';
+import {pendingJob, startBackground, backgroundStatus, collectBackground} from './background-jobs.js';
 import {inferLangFromUrl} from './translator-offline.js';
 import {cloudStyle} from './translation-style.js';
 import {pinMissing} from './library-care.js';
@@ -279,10 +279,26 @@ async function run(download) {
   busy=true;
   el('queueSend').disabled=el('queuePin').disabled=true;
   el('queueBooks').inert=el('queueLimit').disabled=true;
+  const HANDSHAKE_WAVE = 8;
   const group=[];
+  const waveIds=[];
   let count=0;
   try {
     for (const {chapter,series} of queue) {
+      if (!download && queue.length > HANDSHAKE_WAVE && waveIds.length >= HANDSHAKE_WAVE) {
+        const deadline = Date.now() + 180000;
+        while (Date.now() < deadline) {
+          out.textContent = `รอยืนยันการส่งคิวชุดก่อน (${waveIds.length} ตอน)...`;
+          await collectBackground().catch(() => {});
+          const stillPending = waveIds.filter((id) => {
+            const job = pendingJob(id);
+            return job && job.phase !== 'submitted';
+          });
+          if (!stillPending.length) break;
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+        }
+        waveIds.length = 0;
+      }
       out.textContent=`กำลัง${download?'ดาวน์โหลด':'ส่งงาน'} ${count+1}/${queue.length} · อย่าเพิ่งปิดแอป`;
       const current=await getSeries(series.id), c=await getChapter(chapter.id);
       if (!current || !inShelf(current) || c?.seriesId!==series.id) throw Error('รายการในคลังเปลี่ยนไป');
@@ -294,6 +310,7 @@ async function run(download) {
         const ticket=await startBackground(c,[],lang,last && settings.backgroundNotify,()=>{},
           cloudStyle(current,current.tone),last?[...group]:undefined);
         group.push({id:ticket.id,total:ticket.pages.length});
+        waveIds.push(c.id);
       }
       count++;
       updateJobs();

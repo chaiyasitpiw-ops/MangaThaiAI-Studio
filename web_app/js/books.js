@@ -2,6 +2,7 @@ import { privateSpace } from './private-space.js';
 import { openDB, getPagesByChapter, getSettings } from './db.js';
 import { renderPageToBlob, createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { fetchImageAsBlob } from './url-fetcher.js';
+import { downloadBlob } from './dom-utils.js';
 
 const tables = ['series', 'chapters', 'pages', 'glossary'];
 const limit = 192 * 1024 * 1024;
@@ -11,11 +12,7 @@ function check(ok, message = 'ไฟล์ไม่สมบูรณ์หร�
 }
 
 export function download(blob, name) {
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  downloadBlob(blob, name, 60000);
 }
 
 // One transaction prevents partial imports and never overwrites an existing project.

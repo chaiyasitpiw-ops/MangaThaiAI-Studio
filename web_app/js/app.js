@@ -46,6 +46,8 @@ import {
 } from './translation-reliability.js';
 import { adultLabel, allowedTone, changeShelf, globalScope, inShelf, privateSeries, privateSpace, separateHistory } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
+import { escapeHtml } from './dom-utils.js';
+import { installModalA11y } from './modal-a11y.js';
 
 const SAMPLE_MANGADEX_URL = 'https://mangadex.org/chapter/680a62dc-3dab-494c-8dea-dfa07e3a1d42';
 
@@ -1405,14 +1407,6 @@ async function refreshWorkerHealth() {
   }
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 // ─── WIRE GLOBAL EVENTS & BOOTSTRAP ──────────────────────────────────────────
 
 document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -1736,14 +1730,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.2)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.2.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.2)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.2.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
@@ -1784,6 +1778,7 @@ document.getElementById('libraryGlossary').onclick = () => switchTab('glossary')
 document.getElementById('backFromGlossary').onclick = () => switchTab('library');
 async function boot() {
   installScenery();
+  installModalA11y();
   if (privateSpace) {
     for (const id of ['homeToneSelect','modalToneSelect']) document.getElementById(id).add(new Option('18+ · สำหรับผู้ใหญ่','adult_18'));
     document.getElementById('roomTitle').textContent = 'ชั้นส่วนตัว';
@@ -1804,7 +1799,7 @@ async function boot() {
 boot();
 
 // Global safety net: never let a stray error freeze the UI
-window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); e.preventDefault(); });
+window.addEventListener('unhandledrejection', (e) => { console.warn('unhandled', e.reason); });
 window.addEventListener('error', (e) => console.warn('error', e.message));
 
 installCare({notify:showToast,refresh:()=>Promise.all([refreshHomeAndLibrary(),refreshGlossary(),refreshStorageInfo()])});
@@ -1818,7 +1813,7 @@ async function openNotificationChapter(id) {
 }
 const pollJobs = () => collectBackground().catch(() => {});
 pollJobs();
-setInterval(pollJobs,20000);
+setInterval(() => { if (!document.hidden) pollJobs(); }, 20000);
 window.addEventListener('hanru-job-message', e => showToast(e.detail.message,6000));
 window.addEventListener('online',pollJobs);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollJobs(); });

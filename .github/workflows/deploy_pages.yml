@@ -5,11 +5,56 @@ on:
     branches: ["main"]
     paths:
       - "web_app/**"
+      - "cloudflare_worker/worker.js"
       - "scripts/test_studio.cjs"
+      - "scripts/test_home.cjs"
+      - "scripts/test_translation_pipeline.cjs"
       - "scripts/test_comfort.cjs"
       - "scripts/test_translation_speed.mjs"
       - "scripts/test_translation_profiles.mjs"
       - "scripts/test_genre_localization.mjs"
+      - "scripts/test_v11_2_improvements.mjs"
+      - "scripts/eval_5lang_localization.mjs"
+      - "scripts/test_mobile_upgrade.cjs"
+      - "scripts/test_reader_reliability.cjs"
+      - "scripts/test_background_reader.cjs"
+      - "scripts/private_job_test_helpers.cjs"
+      - "scripts/test_private_cloud.py"
+      - "scripts/test_hardening.mjs"
+      - "scripts/test_live_speed.mjs"
+      - "scripts/test_live_reading.cjs"
+      - "scripts/test_live_pipeline.cjs"
+      - "scripts/test_iphone_read_speed.cjs"
+      - "scripts/test_clear_history.cjs"
+      - "scripts/test_private_recovery.cjs"
+      - "scripts/test_short_ocr.py"
+      - "scripts/test_free_chapter.py"
+      - "scripts/translate_chapter.py"
+      - "scripts/test_hanru_push.py"
+      - "scripts/hanru_job.py"
+      - ".github/workflows/translate_chapter.yml"
+      - ".github/workflows/hanru_notify.yml"
+      - "scripts/test_private_shelf.cjs"
+      - "scripts/test_library_care.cjs"
+      - "scripts/test_library_care_ui.cjs"
+      - "scripts/test_browser_and_stream.cjs"
+      - "scripts/test_reading_library.cjs"
+      - "scripts/test_reading_fun.cjs"
+      - "scripts/test_universe.cjs"
+      - ".github/workflows/deploy_pages.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "web_app/**"
+      - "cloudflare_worker/worker.js"
+      - "scripts/test_studio.cjs"
+      - "scripts/test_home.cjs"
+      - "scripts/test_translation_pipeline.cjs"
+      - "scripts/test_comfort.cjs"
+      - "scripts/test_translation_speed.mjs"
+      - "scripts/test_translation_profiles.mjs"
+      - "scripts/test_genre_localization.mjs"
+      - "scripts/test_v11_2_improvements.mjs"
       - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
@@ -61,7 +106,7 @@ jobs:
           - browser: chromium
             runner: ubuntu-24.04
           - browser: webkit
-            runner: macos-15-intel
+            runner: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -75,6 +120,7 @@ jobs:
           node scripts/test_translation_profiles.mjs
           node scripts/test_hardening.mjs
           node scripts/test_live_speed.mjs
+          node scripts/test_v11_2_improvements.mjs
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7
@@ -115,6 +161,8 @@ jobs:
           node scripts/test_iphone_read_speed.cjs
           node scripts/test_clear_history.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
+            node scripts/test_home.cjs
+            node scripts/test_translation_pipeline.cjs
             node scripts/test_reader_reliability.cjs
             node scripts/test_live_reading.cjs
             node scripts/test_live_pipeline.cjs
@@ -129,13 +177,14 @@ jobs:
             node scripts/test_universe.cjs
             sudo apt-get update -qq
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
-            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3 pytesseract pillow requests
+            python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3 pytesseract==0.3.13 pillow==11.1.0 requests==2.32.3
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_hanru_push.py
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_private_cloud.py
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_free_chapter.py
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_short_ocr.py
           fi
   deploy:
+    if: github.event_name != 'pull_request'
     needs: verify
     environment:
       name: github-pages
@@ -162,14 +211,19 @@ jobs:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
           python3 - <<'PY'
-          import hashlib, os, pathlib, time, urllib.request
+          import hashlib, os, pathlib, re, time, urllib.request
           base = os.environ['PAGE_URL'].rstrip('/') + '/'
-          for name in ['sw.js', 'index.html', 'js/app.js', 'js/library-care.js', 'js/reader-editor.js', 'js/db.js',
-                       'css/universe.css', 'js/universe.js', 'js/chapter-picker.js', 'js/scene-effects.js', 'js/story-journal.js',
-                       'css/comfort.css', 'js/comfort.js', 'js/reading-fun.js', 'js/reading-flow.js', 'js/reading-study.js', 'js/reading-art.js',
-                       'js/translation-reliability.js', 'js/translator-offline.js', 'js/canvas-renderer.js',
-                       'js/background-jobs.js', 'js/cloud-actions.js', 'js/reading-library.js', 'js/library-tools.js',
-                       'js/genre-guides.js', 'js/chapter-queue.js', 'js/story.js', 'js/reader-tools.js']:
+          sw_text = pathlib.Path('web_app/sw.js').read_text(encoding='utf-8')
+          block = re.search(r'const CORE_ASSETS\s*=\s*\[(.*?)\];', sw_text, re.S)
+          if not block:
+              raise SystemExit('Could not parse CORE_ASSETS from web_app/sw.js')
+          names = ['sw.js']
+          for match in re.findall(r"""['"](\./[^'"]*)['"]""", block.group(1)):
+              rel = match[2:]
+              if rel:
+                  names.append(rel)
+          names = list(dict.fromkeys(names))
+          for name in names:
               expected = (pathlib.Path('web_app') / name).read_bytes()
               for attempt in range(8):
                   try:

@@ -22,6 +22,10 @@ async function main() {
           stats.ocr--;
           return {regions:[{id:'b'+n,xmin:10,xmax:400,ymin:10,ymax:200,confidence:0.96,original:'Read this sentence '+n}]};
         }
+        export function warmOcrWorker() {}
+        export async function releaseOcrWorker() {}
+        export function workerLanguage() { return null; }
+        export async function scanRegion() { return []; }
       `});
       if (process.env.BENCH_ROOT) {
         const body = await readFile(path.join(process.env.BENCH_ROOT,'js',file));

@@ -228,18 +228,24 @@ export async function mapLimited(items, limit, mapper) {
   return results;
 }
 
-export function splitTranslationBatches(texts, maxItems = 6, maxChars = 950) {
+export function splitTranslationBatches(texts, maxItems = 6, maxChars = 950, maxEncodedBytes = 0) {
   const batches = [];
   let current = [];
   let chars = 0;
+  let encBytes = 0;
+  const encCap = maxEncodedBytes > 0 ? maxEncodedBytes : Math.max(2400, Math.round(maxChars * 2.5));
   for (const [index, text] of texts.entries()) {
-    if (current.length && (current.length >= maxItems || chars + text.length > maxChars)) {
+    const str = String(text || '');
+    const enc = encodeURIComponent(str).length + 36;
+    if (current.length && (current.length >= maxItems || chars + str.length > maxChars || encBytes + enc > encCap)) {
       batches.push(current);
       current = [];
       chars = 0;
+      encBytes = 0;
     }
     current.push({ index, text });
-    chars += text.length;
+    chars += str.length;
+    encBytes += enc;
   }
   if (current.length) batches.push(current);
   return batches;

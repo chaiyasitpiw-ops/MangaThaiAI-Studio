@@ -9,33 +9,38 @@ export function trimCanvas(canvas, enabled) {
   const thumb = document.createElement('canvas');
   thumb.width = Math.min(240, canvas.width);
   thumb.height = Math.min(640, canvas.height);
-  const { width: w, height: h } = thumb;
-  const ctx = thumb.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(canvas, 0, 0, w, h);
-  const px = ctx.getImageData(0, 0, w, h).data;
-  function edge(start, along, inward, length, depth) {
-    const white = px[start * 4] > 128;
-    for (let d = 0; d < depth; d++) {
-      for (let i = 0; i < length; i++) {
-        const j = 4 * (start + along * i + inward * d);
-        if (white ? Math.min(px[j], px[j + 1], px[j + 2]) < 245 : Math.max(px[j], px[j + 1], px[j + 2]) > 10)
-          return Math.max(0, d - 2);
+  try {
+    const { width: w, height: h } = thumb;
+    const ctx = thumb.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(canvas, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    function edge(start, along, inward, length, depth) {
+      const white = px[start * 4] > 128;
+      for (let d = 0; d < depth; d++) {
+        for (let i = 0; i < length; i++) {
+          const j = 4 * (start + along * i + inward * d);
+          if (white ? Math.min(px[j], px[j + 1], px[j + 2]) < 245 : Math.max(px[j], px[j + 1], px[j + 2]) > 10)
+            return Math.max(0, d - 2);
+        }
       }
+      return 0;
     }
-    return 0;
+    const left = edge(0, w, 1, h, w * 0.19),
+      right = edge(w - 1, w, -1, h, w * 0.19);
+    const top = edge(0, 1, w, w, h * 0.15),
+      bottom = edge((h - 1) * w, 1, -w, w, h * 0.15);
+    if (!(left || right || top || bottom)) return;
+    const scale = w / (w - left - right),
+      ratio = (100 * scale * canvas.height) / (canvas.width * h);
+    card.classList.add('ease-cropped');
+    canvas.style.width = 100 * scale + '%';
+    canvas.style.margin = [-top * ratio + '%', 0, -bottom * ratio + '%', (-100 * scale * left) / w + '%'].join(
+      ' '
+    );
+  } finally {
+    thumb.width = 0;
+    thumb.height = 0;
   }
-  const left = edge(0, w, 1, h, w * 0.19),
-    right = edge(w - 1, w, -1, h, w * 0.19);
-  const top = edge(0, 1, w, w, h * 0.15),
-    bottom = edge((h - 1) * w, 1, -w, w, h * 0.15);
-  if (!(left || right || top || bottom)) return;
-  const scale = w / (w - left - right),
-    ratio = (100 * scale * canvas.height) / (canvas.width * h);
-  card.classList.add('ease-cropped');
-  canvas.style.width = 100 * scale + '%';
-  canvas.style.margin = [-top * ratio + '%', 0, -bottom * ratio + '%', (-100 * scale * left) / w + '%'].join(
-    ' '
-  );
 }
 
 // Within a detector's text box, restore only isolated ink components. Ink connected
@@ -85,12 +90,10 @@ export function restoreInk(ctx, x, y, width, height) {
       b = Math.max(b, col);
       c = Math.min(c, row);
       d = Math.max(d, row);
-      for (const t of [j - w, j + w, j - 1, j + 1]) {
-        if (ink[t] === 1) {
-          ink[t] = 2;
-          stack[end++] = t;
-        }
-      }
+      if (row > 0 && ink[j - w] === 1) { ink[j - w] = 2; stack[end++] = j - w; }
+      if (row < h - 1 && ink[j + w] === 1) { ink[j + w] = 2; stack[end++] = j + w; }
+      if (col > 0 && ink[j - 1] === 1) { ink[j - 1] = 2; stack[end++] = j - 1; }
+      if (col < w - 1 && ink[j + 1] === 1) { ink[j + 1] = 2; stack[end++] = j + 1; }
     }
     if (
       a < 2 ||
@@ -103,18 +106,21 @@ export function restoreInk(ctx, x, y, width, height) {
     )
       continue;
     for (let k = 0; k < end; k++) {
-      const j = stack[k];
-      for (const t of [j, j - 1, j + 1, j - w, j + w])
-        if (!mask[t]) {
-          mask[t] = 1;
-          count++;
-        }
+      const j = stack[k],
+        col = j % w,
+        row = Math.floor(j / w);
+      if (!mask[j]) { mask[j] = 1; count++; }
+      if (col > 0 && !mask[j - 1]) { mask[j - 1] = 1; count++; }
+      if (col < w - 1 && !mask[j + 1]) { mask[j + 1] = 1; count++; }
+      if (row > 0 && !mask[j - w]) { mask[j - w] = 1; count++; }
+      if (row < h - 1 && !mask[j + w]) { mask[j + w] = 1; count++; }
     }
   }
   if (count < 6 || count > size * 0.55) return false;
   // Blend the nearest clean samples on both axes, preferring the shorter span.
   for (let i = 0; i < size; i++) {
     if (!mask[i]) continue;
+    const col = i % w;
     let best = Infinity,
       from,
       to,
@@ -122,15 +128,22 @@ export function restoreInk(ctx, x, y, width, height) {
     for (const stride of [1, w]) {
       let a = 1,
         b = 1;
-      while (mask[i - stride * a]) a++;
-      while (mask[i + stride * b]) b++;
+      if (stride === 1) {
+        while (col - a >= 0 && mask[i - a]) a++;
+        while (col + b < w && mask[i + b]) b++;
+        if (col - a < 0 || col + b >= w) continue;
+      } else {
+        while (i - stride * a >= 0 && mask[i - stride * a]) a++;
+        while (i + stride * b < size && mask[i + stride * b]) b++;
+        if (i - stride * a < 0 || i + stride * b >= size) continue;
+      }
       if (a + b >= best || ink[i - stride * a] || ink[i + stride * b]) continue;
       best = a + b;
       from = i - stride * a;
       to = i + stride * b;
       ratio = a / best;
     }
-    if (!from && from !== 0) continue;
+    if (from === undefined) continue;
     for (let k = 0; k < 3; k++) p[i * 4 + k] = p[from * 4 + k] * (1 - ratio) + p[to * 4 + k] * ratio;
   }
   ctx.putImageData(pixels, Math.floor(x), Math.floor(y));

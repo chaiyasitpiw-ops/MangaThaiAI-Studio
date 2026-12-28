@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import random
 import re
 import sys
 import subprocess
@@ -24,16 +25,24 @@ def api(method, name, data=None):
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.load(resp)
+            payload = json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 404 and method == 'GET':
             return None
         raise
+    if method == 'GET' and isinstance(payload, dict) and not payload.get('content') and payload.get('git_url'):
+        blob_req = urllib.request.Request(payload['git_url'], headers=headers, method='GET')
+        with urllib.request.urlopen(blob_req, timeout=30) as blob_resp:
+            blob_payload = json.load(blob_resp)
+            if isinstance(blob_payload, dict) and blob_payload.get('content'):
+                payload = {**payload, 'content': blob_payload['content']}
+    return payload
 
 
 def publish(name, obj):
     body = base64.b64encode(json.dumps(obj, ensure_ascii=False).encode()).decode()
-    for attempt in range(5):
+    retryable = (409, 422, 500, 502, 503, 504)
+    for attempt in range(10):
         old = api('GET', name)
         data = dict(branch='results', message='Hanru job update', content=body)
         if old:
@@ -42,9 +51,9 @@ def publish(name, obj):
             api('PUT', name, data)
             return
         except urllib.error.HTTPError as exc:
-            if exc.code != 409 or attempt == 4:
+            if exc.code not in retryable or attempt == 9:
                 raise
-            time.sleep(attempt + 1)
+            time.sleep(min(12.0, (attempt + 1) * random.uniform(0.6, 1.4)))
 
 
 def create_channel(job):
@@ -58,11 +67,18 @@ def create_channel(job):
 
 def wait_for_file(path, seconds):
     deadline = time.monotonic() + seconds
+    intervals = (10, 15, 20, 30)
+    step = 0
     while time.monotonic() < deadline:
         row = api('GET', path)
         if row:
             return row
-        time.sleep(8)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        delay = intervals[min(step, len(intervals) - 1)]
+        step += 1
+        time.sleep(max(0.1, min(delay, remaining)))
 
 
 def send(job):
@@ -144,11 +160,14 @@ def deliver(job, private, info):
     vapid = ec.derive_private_key(int.from_bytes(d, 'big'), ec.SECP256R1())
     pem = vapid.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
     import tempfile
+    repo = os.getenv('GITHUB_REPOSITORY', '')
+    owner = repo.split('/')[0] if '/' in repo else ''
+    vapid_sub = f'https://{owner}.github.io' if owner else 'https://chaiyasitpiw-ops.github.io'
     with tempfile.NamedTemporaryFile() as f:
         f.write(pem)
         f.flush()
         webpush(subscription_info=sub, data=json.dumps({'job': job, 'done': info['done'], 'total': info['total'], **({'chapters': info['chapters']} if 'chapters' in info else {}), 'chapter': str(secret.get('chapterId',''))[:128]}),
-                vapid_private_key=f.name, vapid_claims={'sub': 'https://chaiyasitpiw-ops.github.io'}, ttl=86400, timeout=15)
+                vapid_private_key=f.name, vapid_claims={'sub': vapid_sub}, ttl=86400, timeout=15)
 
 
 def group_counts(current, group):
@@ -159,7 +178,7 @@ def group_counts(current, group):
         raise ValueError('Invalid group')
     total = current['total'] + sum(int(item['total']) for item in group)
     done = current['done']
-    deadline = time.monotonic() + 85 * 60
+    deadline = time.monotonic() + 35 * 60
     for item in group:
         receipt = wait_for_file('totals/' + item['id'] + '.json', max(1, deadline - time.monotonic()))
         if receipt:
@@ -199,7 +218,7 @@ def main():
             payload = read_job(job, keyfile)
             jobfile.write_text(json.dumps({'resultKey':payload['resultKey'],'total':len(payload['images'])}))
             env = dict(os.environ, IMAGES=json.dumps(payload['images']), REFERER=payload.get('referer',''), LANG_KEY=payload.get('lang','en'))
-            subprocess.run([sys.executable, 'scripts/translate_chapter.py'], env=env, check=True, timeout=80*60)
+            subprocess.run([sys.executable, 'scripts/translate_chapter.py'], env=env, check=True, timeout=70*60)
         except Exception:
             raise SystemExit('Encrypted translation could not complete') from None
         return

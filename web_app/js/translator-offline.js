@@ -23,7 +23,7 @@ import { contextSize, genreTerms, preApplyTerms, soundEffect } from './genre-gui
 import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
 import {cacheHit} from './usage.js';
-import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache } from './db.js';
+import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache, setTxCacheBatch } from './db.js';
 import * as ocrDispatch from './ocr-dispatch.js';
 const {scanPage} = ocrDispatch;
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
@@ -36,6 +36,15 @@ let cachedLang = null;
 
 export function loadedTesseractLanguage() {
   return cachedWorker ? cachedLang : null;
+}
+
+export async function releaseTesseractWorker() {
+  const w = cachedWorker;
+  cachedWorker = null;
+  cachedLang = null;
+  if (w) {
+    try { await w.terminate(); } catch {}
+  }
 }
 
 function loadTesseractScript() {
@@ -769,6 +778,31 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
 
   const imgData = ctx.getImageData(0, 0, out.width, out.height);
   const d = imgData.data;
+  const applyAdaptiveContrast = (sampleIndices) => {
+    let sum = 0;
+    let sumSq = 0;
+    const count = sampleIndices.length;
+    for (let k = 0; k < count; k++) {
+      const idx = sampleIndices[k];
+      let v = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+      if (region.isDark) v = 255 - v;
+      sum += v;
+      sumSq += v * v;
+    }
+    const mean = count ? sum / count : 135;
+    const std = count ? Math.sqrt(Math.max(0, sumSq / count - mean * mean)) : 50;
+    const gain = Math.max(1.1, Math.min(2.6, 75 / Math.max(18, std)));
+    const pivot = Math.max(70, Math.min(200, mean));
+    const target = Math.max(128, Math.min(175, pivot));
+    for (let k = 0; k < count; k++) {
+      const idx = sampleIndices[k];
+      let v = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+      if (region.isDark) v = 255 - v;
+      v = Math.max(0, Math.min(255, Math.round((v - pivot) * gain + target)));
+      d[idx] = d[idx + 1] = d[idx + 2] = v;
+    }
+  };
+  const insideIndices = [];
   if (region.insideMask && region.mw > 0 && region.mh > 0) {
     const outW = out.width;
     for (let py = 0; py < dh; py++) {
@@ -781,21 +815,14 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
           d[idx + 1] = 255;
           d[idx + 2] = 255;
         } else {
-          let v = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-          if (region.isDark) v = 255 - v;
-          v = Math.max(0, Math.min(255, Math.round((v - 135) * 1.9 + 145)));
-          d[idx] = d[idx + 1] = d[idx + 2] = v;
+          insideIndices.push(idx);
         }
       }
     }
   } else {
-    for (let i = 0; i < d.length; i += 4) {
-      let v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      if (region.isDark) v = 255 - v;
-      v = Math.max(0, Math.min(255, Math.round((v - 135) * 1.9 + 145)));
-      d[i] = d[i + 1] = d[i + 2] = v;
-    }
+    for (let i = 0; i < d.length; i += 4) insideIndices.push(i);
   }
+  applyAdaptiveContrast(insideIndices);
   ctx.putImageData(imgData, 0, 0);
   out._ocrCropMeta = { upscale, pad };
   return out;
@@ -866,6 +893,15 @@ function needsThaiOutput(src) {
   return true;
 }
 
+function unwrapCachedTranslation(entry) {
+  if (!entry) return { thai: '', free: false };
+  if (typeof entry === 'string') return { thai: entry, free: false };
+  if (typeof entry === 'object' && typeof entry.thai === 'string') {
+    return { thai: entry.thai, free: Boolean(entry.free) };
+  }
+  return { thai: '', free: false };
+}
+
 function rememberTranslation(key, value) {
   if (!key || !value) return;
   if (translationCache.size >= MAX_TRANSLATION_CACHE) {
@@ -878,6 +914,24 @@ function rememberTranslation(key, value) {
 function setTranslationCache(key, value) {
   rememberTranslation(key, value);
   setTxCache(key, value).catch(() => {});
+}
+
+function setFreeTranslationCache(key, thai) {
+  if (!key || !thai) return;
+  const entry = { thai, free: true };
+  rememberTranslation(key, entry);
+  setTxCache(key, entry).catch(() => {});
+}
+
+function setFreeTranslationCacheBatch(items) {
+  const entries = [];
+  for (const item of items) {
+    if (!item?.key || !item?.thai) continue;
+    const entry = { thai: item.thai, free: true };
+    rememberTranslation(item.key, entry);
+    entries.push({ key: item.key, value: entry });
+  }
+  if (entries.length) setTxCacheBatch(entries).catch(() => {});
 }
 
 function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
@@ -1028,8 +1082,12 @@ function workerContext(lines, memory, limit = 8) {
 export async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
   const normalized = normalizeSourceForLang(text, sourceLang);
   const preGlossary = applyGlossary(normalized, glossary);
+  const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-  if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) return applyGlossary(slangHit, glossary);
+  if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+    if (meta.fallback) meta.fallback.used = true;
+    return applyGlossary(slangHit, glossary);
+  }
   if (!navigator.onLine) return preGlossary;
 
   const compactGlossary = getCompactGlossary(glossary);
@@ -1037,15 +1095,20 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const ctxLimit = contextSize(tone, meta.style?.blend);
   const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-ctxLimit)]);
   if (!meta.force && translationCache.has(cacheKey)) {
-    const cached = translationCache.get(cacheKey);
-    if (isValidTranslatedBubble({original: normalized, thai: cached})) {cacheHit();return cached;}
+    const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
+    if (isValidTranslatedBubble({original: normalized, thai: cached.thai})) {
+      if (cached.free && meta.fallback) meta.fallback.used = true;
+      cacheHit();
+      return cached.thai;
+    }
   }
   const recentFree=getLiveFree(cacheKey,meta);
   if(recentFree){cacheHit();if(meta.fallback)meta.fallback.used=true;return recentFree;}
-  const persisted = !meta.force && await getTxCache(cacheKey);
-  if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
-    rememberTranslation(cacheKey, persisted);
-    cacheHit(); return persisted;
+  const persisted = !meta.force && unwrapCachedTranslation(await getTxCache(cacheKey));
+  if (persisted && isValidTranslatedBubble({original: normalized, thai: persisted.thai})) {
+    rememberTranslation(cacheKey, persisted.free ? { thai: persisted.thai, free: true } : persisted.thai);
+    if (persisted.free && meta.fallback) meta.fallback.used = true;
+    cacheHit(); return persisted.thai;
   }
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
@@ -1057,10 +1120,10 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         method: 'POST', signal:meta.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: [preApplyTerms(preGlossary.slice(0,800),genreTerms(tone,meta.style,normalized,glossary))],
+          items: [preApplyTerms(gtxGlossaryText.slice(0,800),genreTerms(tone,meta.style,normalized,glossary))],
           webPageText: true, sl: gtxSl,
           tl: 'th',
-          tone, style:styleOptions(meta.style),
+          tone, style: styleOptions(meta.style),
           speakerGender,
           glossary: compactGlossary,
           seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
@@ -1073,10 +1136,14 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
       const isLlm = Boolean(json?.model && !json.model.startsWith('gtx') && !json?.fallback);
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
-        const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm, 'auto', normalized, meta.style);
+        const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm, speakerGender, normalized, meta.style);
         liveRoute.succeeded(cloudBase);
         if (isLlm) setTranslationCache(cacheKey, out);
-        else {if(meta.fallback)meta.fallback.used=true;putLiveFree(cacheKey,out,normalized,meta);}
+        else {
+          if (meta.fallback) meta.fallback.used = true;
+          putLiveFree(cacheKey, out, normalized, meta);
+          if (isValidTranslatedBubble({original: normalized, thai: out})) setFreeTranslationCache(cacheKey, out);
+        }
         return out;
       }
     } catch (err) {
@@ -1088,15 +1155,16 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   }
 
   try {
-    const gtxInput = preApplyTerms(preGlossary.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
+    const gtxInput = preApplyTerms(gtxGlossaryText.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
     const json = await fetchJsonWithTimeout(gtxUrl,{signal:meta.signal});
     if (Array.isArray(json?.[0])) {
       const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
       if (isValidTranslatedBubble({original: normalized, thai: translated})) {
-        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false, 'auto', normalized, meta.style);
+        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false, speakerGender, normalized, meta.style);
         if (meta.fallback) meta.fallback.used = true;
-        putLiveFree(cacheKey,out,normalized,meta);
+        putLiveFree(cacheKey, out, normalized, meta);
+        setFreeTranslationCache(cacheKey, out);
         return out;
       }
     }
@@ -1134,6 +1202,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   for (let i = 0; i < texts.length; i++) {
     const normalized = normalizeSourceForLang(texts[i], sourceLang);
     const preGlossary = applyGlossary(normalized, glossary);
+    const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
     const exact = exactTerm(glossary, normalized);
     if (exact && /[ก-๙]/.test(exact.target)) {
       results[i] = exact.target;
@@ -1145,7 +1214,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       continue;
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-    if (slangHit && (!cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+    if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
       meta.fallback.used = true;
       meta.fallbackSet?.add(i);
       results[i] = applyGlossary(slangHit, glossary);
@@ -1153,29 +1222,31 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
     const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
     if (!meta.force && translationCache.has(cacheKey)) {
-      const cached = translationCache.get(cacheKey);
-      if (isValidTranslatedBubble({original: normalized, thai: cached})) {
-        cacheHit(); results[i] = cached;
+      const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
+      if (isValidTranslatedBubble({original: normalized, thai: cached.thai})) {
+        if (cached.free) { meta.fallback.used = true; meta.fallbackSet?.add(i); }
+        cacheHit(); results[i] = cached.thai;
         continue;
       }
     }
     const recentFree=getLiveFree(cacheKey,meta);
     if(recentFree){cacheHit();meta.fallback.used=true;meta.fallbackSet?.add(i);results[i]=recentFree;continue;}
-    lookups.push({ i, cacheKey, normalized, preGlossary });
+    lookups.push({ i, cacheKey, normalized, preGlossary, gtxGlossaryText });
   }
   const hits = meta.force ? [] : await getCachedLines(lookups.map(item => item.cacheKey));
-  for (const [offset, { i, cacheKey, normalized, preGlossary }] of lookups.entries()) {
-    const persisted = hits[offset];
-    if (isValidTranslatedBubble({original: normalized, thai: persisted})) {
-      rememberTranslation(cacheKey, persisted);
-      cacheHit(); results[i] = persisted;
+  for (const [offset, { i, cacheKey, normalized, preGlossary, gtxGlossaryText }] of lookups.entries()) {
+    const persisted = unwrapCachedTranslation(hits[offset]);
+    if (isValidTranslatedBubble({original: normalized, thai: persisted.thai})) {
+      rememberTranslation(cacheKey, persisted.free ? { thai: persisted.thai, free: true } : persisted.thai);
+      if (persisted.free) { meta.fallback.used = true; meta.fallbackSet?.add(i); }
+      cacheHit(); results[i] = persisted.thai;
       continue;
     }
     if (!navigator.onLine) {
       results[i] = preGlossary;
     } else {
       pendingIndices.push(i);
-      pendingTexts.push(preGlossary);
+      pendingTexts.push(gtxGlossaryText);
       pendingCacheKeys.push(cacheKey);
     }
   }
@@ -1185,7 +1256,6 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
-  const SEP = '\n[[[B]]]\n';
   const thaiText = (text) => typeof text === 'string' && /[\u0E00-\u0E7F]/.test(text);
   const cleanThaiText = (text) => thaiText(text) && !hasSourceScriptLeak(text, sourceLang);
   const parse = (text, length) => {
@@ -1197,7 +1267,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   // 1. Try MangaX Whole-Page Contextual JSON Array via Cloudflare Worker
   const remainingAfterAi = [];
   if (cloudBase && isCloudQuotaAvailable() && liveRoute.available(cloudBase,meta.liveRead)) {
-    const aiGroups = splitTranslationBatches(pendingTexts, meta.liveRead && !meta.economy ? 8 : 20, meta.liveRead && !meta.economy ? 1400 : 3200);
+    const aiGroups = splitTranslationBatches(pendingTexts, meta.liveRead && !meta.economy ? 8 : 20, meta.liveRead && !meta.economy ? 1400 : 3200, 3400);
     await mapLimited(aiGroups, meta.economy ? 1 : 2, async (group) => {
       if(!liveRoute.available(cloudBase,meta.liveRead)){remainingAfterAi.push(...group);return;}
       let parts = null;
@@ -1207,10 +1277,10 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           method: 'POST', signal:meta.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            items: group.map(g=>preApplyTerms(g.text,genreTerms(tone,meta.style,g.text,glossary))),
+            items: group.map(g=>preApplyTerms(g.text,genreTerms(tone,meta.style,texts[pendingIndices[g.index]],glossary))),
             webPageText: true, sl: gtxSl,
             tl: 'th',
-            tone, style:styleOptions(meta.style),
+            tone, style: styleOptions(meta.style),
             speakerGender,
             glossary: compactGlossary,
             seriesTitle: (meta?.seriesTitle || '').slice(0, 140),
@@ -1221,16 +1291,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
         }, liveRoute.timeout(meta.liveRead));
         if (result?.quotaFallback) markCloudQuotaExhausted();
         isLlm = Boolean(result?.model && !result.model.startsWith('gtx') && !result?.fallback);
-        if (
-          Array.isArray(result?.translations) &&
-          result.translations.length === group.length &&
-          result.translations.every((t, i) =>
-            typeof t === 'string' &&
-            (t.trim()
-              ? !hasSourceScriptLeak(t, sourceLang) && (needsThaiOutput(group[i].text) ? thaiText(t) : true)
-              : isLlm)
-          )
-        ) {
+        if (Array.isArray(result?.translations) && result.translations.length === group.length) {
           parts = result.translations;
         } else if (typeof result?.translated === 'string') {
           parts = parse(result.translated, group.length);
@@ -1242,22 +1303,41 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
         if (isQuotaError(err)) markCloudQuotaExhausted();
       }
       if (parts) {
-        liveRoute.succeeded(cloudBase);
-        if (!isLlm) meta.fallback.used = true;
-        group.forEach(({ index }, i) => {
-          const origIdx = pendingIndices[index];
-          const rawPart = String(parts[i] || '').trim();
+        const freeBatch = [];
+        let accepted = 0;
+        group.forEach((entry, i) => {
+          const origIdx = pendingIndices[entry.index];
+          const rawPart = String(parts[i] ?? '').trim();
+          const validPart = rawPart
+            ? !hasSourceScriptLeak(rawPart, sourceLang) && (needsThaiOutput(entry.text) ? thaiText(rawPart) : true)
+            : isLlm;
+          if (!validPart) {
+            remainingAfterAi.push(entry);
+            return;
+          }
+          accepted++;
           if (!rawPart && isLlm) {
             results[origIdx] = '__WM_SKIP__';
             return;
           }
           if (!isLlm) meta.fallbackSet?.add(origIdx);
-          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm, 'auto', texts[origIdx], meta.style);
+          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm, speakerGender, texts[origIdx], meta.style);
           results[origIdx] = polished;
-          if (isLlm && isValidTranslatedBubble({original: texts[origIdx], thai: polished})) setTranslationCache(pendingCacheKeys[index], polished);
-          else if(!isLlm) putLiveFree(pendingCacheKeys[index],polished,texts[origIdx],meta);
+          if (isLlm && isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
+            setTranslationCache(pendingCacheKeys[entry.index], polished);
+          } else if (!isLlm) {
+            putLiveFree(pendingCacheKeys[entry.index], polished, texts[origIdx], meta);
+            if (isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
+              freeBatch.push({ key: pendingCacheKeys[entry.index], thai: polished });
+            }
+          }
         });
-        await meta.checkpoint?.(results);
+        if (accepted > 0) {
+          liveRoute.succeeded(cloudBase);
+          if (!isLlm) meta.fallback.used = true;
+          if (freeBatch.length) setFreeTranslationCacheBatch(freeBatch);
+          await meta.checkpoint?.(results);
+        }
       } else {
         remainingAfterAi.push(...group);
       }
@@ -1273,7 +1353,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   // 2. Client-side Google GTX batch fallback -> per-item fallback
   const fallback = [];
   const remTexts = remainingAfterAi.map((g) => g.text);
-  await mapLimited(splitTranslationBatches(remTexts), meta.economy ? 1 : 2, async (group) => {
+  await mapLimited(splitTranslationBatches(remTexts, 6, 950, 2400), meta.economy ? 1 : 2, async (group) => {
     if (group.length === 1) {
       fallback.push(remainingAfterAi[group[0].index]);
       return;
@@ -1297,13 +1377,18 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       fallback.push(...origItems);
       return;
     }
+    const freeBatch = [];
     origItems.forEach(({ index }, i) => {
       const origIdx = pendingIndices[index];
       meta.fallbackSet?.add(origIdx);
-      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false, 'auto', texts[origIdx], meta.style);
+      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false, speakerGender, texts[origIdx], meta.style);
       results[origIdx] = polished;
-      putLiveFree(pendingCacheKeys[index],polished,texts[origIdx],meta);
+      putLiveFree(pendingCacheKeys[index], polished, texts[origIdx], meta);
+      if (isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
+        freeBatch.push({ key: pendingCacheKeys[index], thai: polished });
+      }
     });
+    if (freeBatch.length) setFreeTranslationCacheBatch(freeBatch);
     await meta.checkpoint?.(results);
   });
 
@@ -1312,11 +1397,15 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
     const origIdx = pendingIndices[index];
     meta.fallbackSet?.add(origIdx);
-    if (!fallbackRequests.has(text)) {
-      fallbackRequests.set(text, translateSingleClient(text, sourceLang, tone, glossary, '', prevContext, meta));
+    const srcText = texts[origIdx];
+    if (!fallbackRequests.has(srcText)) {
+      fallbackRequests.set(srcText, translateSingleClient(srcText, sourceLang, tone, glossary, '', prevContext, meta));
     }
-    results[origIdx] = await fallbackRequests.get(text);
-    putLiveFree(pendingCacheKeys[index],results[origIdx],texts[origIdx],meta);
+    results[origIdx] = await fallbackRequests.get(srcText);
+    putLiveFree(pendingCacheKeys[index], results[origIdx], srcText, meta);
+    if (isValidTranslatedBubble({original: srcText, thai: results[origIdx]})) {
+      setFreeTranslationCache(pendingCacheKeys[index], results[origIdx]);
+    }
     await meta.checkpoint?.(results);
   });
 
@@ -1358,7 +1447,11 @@ async function prepareNextImage(nextImage, langKey, workerUrl, mode, signal) {
   const work = (async () => {
     const cached = key && await getOcrCache(key);
     if (cached?.regions?.length || cached?.watermarks?.length) return cached;
-    return scanInOrder(img,{langKey,workerUrl,mode,shouldRun:()=>!signal?.aborted});
+    const scanned = await scanInOrder(img,{langKey,workerUrl,mode,shouldRun:()=>!signal?.aborted});
+    if (key && scanned && (scanned.regions?.length || scanned.watermarks?.length)) {
+      setOcrCache(key, { regions: scanned.regions, watermarks: scanned.watermarks }).catch(() => {});
+    }
+    return scanned;
   })();
   prepared.set(img, {langKey, workerUrl, mode, work});
   // A speculative failure leaves the normal page retry policy in control.
@@ -1485,10 +1578,39 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     try {
       if (reuse) onProgress?.('กำลังอ่านข้อความที่เตรียมไว้...');
       const scanned = reuse && await ahead.work.catch(() => null);
-      const paddleRes = scanned || await scanInOrder(img, {
-        langKey, workerUrl: cloudBase, mode: options.detailedScan ? 'quality' : mode,
-        detailedScan: options.detailedScan, onProgress
-      });
+      let activeLangKey = langKey;
+      let paddleRes;
+      try {
+        paddleRes = scanned || await scanInOrder(img, {
+          langKey: activeLangKey, workerUrl: cloudBase, mode: options.detailedScan ? 'quality' : mode,
+          detailedScan: options.detailedScan, rtl: meta.rtl, onProgress
+        });
+      } catch (scanErr) {
+        if (meta.autoLang && activeLangKey === 'en' && scanErr?.detectedText && !options.signal?.aborted) {
+          const retryLang = scanErr.hasVerticalBoxes ? 'jp' : 'kr';
+          onProgress?.(`ตรวจพบอักษรต่างภาษา กำลังลองอ่านแบบ ${retryLang.toUpperCase()}...`);
+          activeLangKey = retryLang;
+          paddleRes = await scanInOrder(img, {
+            langKey: retryLang, workerUrl: cloudBase, mode: options.detailedScan ? 'quality' : mode,
+            detailedScan: options.detailedScan, rtl: retryLang === 'jp' || meta.rtl, onProgress
+          });
+        } else {
+          throw scanErr;
+        }
+      }
+      if (meta.autoLang && activeLangKey === 'en' && paddleRes?.detectedText &&
+          ((!paddleRes.regions?.length) || (Number(paddleRes.avgConf || 0) > 0 && Number(paddleRes.avgConf) < 0.55))) {
+        const retryLang = paddleRes.hasVerticalBoxes ? 'jp' : 'kr';
+        const alt = await scanInOrder(img, {
+          langKey: retryLang, workerUrl: cloudBase, mode: options.detailedScan ? 'quality' : mode,
+          detailedScan: options.detailedScan, rtl: retryLang === 'jp' || meta.rtl, onProgress
+        }).catch(() => null);
+        if (alt && (alt.regions?.length || 0) > 0 &&
+            (!paddleRes.regions?.length || Number(alt.avgConf || 0) > Number(paddleRes.avgConf || 0) + 0.08)) {
+          activeLangKey = retryLang;
+          paddleRes = alt;
+        }
+      }
       const regions = (paddleRes?.regions || []).filter((r) => !isEmptyOcrText(r.original));
       const watermarks = Array.isArray(paddleRes?.watermarks) ? paddleRes.watermarks : [];
       if (imageHashKey && (regions.length || watermarks.length)) {
@@ -1501,7 +1623,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       return finishThaiBubbles(
         regions.map((r) => ({ ...r, thai: '' })),
         [],
-        { imgW, imgH, langKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress }
+        { imgW, imgH, langKey: activeLangKey, tone, glossary, cloudBase, prevContext, meta, version, watermarks, onProgress }
       );
     } catch (err) {
       if (err.status || ['NETWORK_UNAVAILABLE','TIMEOUT'].includes(err.code)) throw err;
@@ -1582,7 +1704,9 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   onProgress?.('จับบอลลูน...');
   const detectedRegions = [];
-  const sliceCanvases = [];
+  const watermarks = [];
+  const hits = [];
+  let uncertainText = false;
 
   const isBetterRegion = (a, b) => {
     if (Boolean(a.clippedEdge) !== Boolean(b.clippedEdge)) return !a.clippedEdge;
@@ -1592,120 +1716,123 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     return a.area > b.area;
   };
 
-  for (let sIdx = 0; sIdx < slices.length; sIdx++) {
-    const { y, h } = slices[sIdx];
-    const canvas = document.createElement('canvas');
-    canvas.width = imgW;
-    canvas.height = h;
-    canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
-    sliceCanvases.push(canvas);
-
-    const regions = detectSpeechBubbles(canvas);
-    for (const r of regions) {
-      const fullY0 = y + r.y0;
-      const fullY1 = y + r.y1;
-      const area = Math.max(1, (r.x1 - r.x0) * (fullY1 - fullY0));
-      const priority = r.priority ?? 2;
-      const clippedEdge = (y > 0 && r.y0 <= 6) || (y + h < imgH && r.y1 >= h - 6);
-      const candidate = { ...r, sliceIdx: sIdx, fullY0, fullY1, area, priority, clippedEdge };
-
-      const matchIndices = [];
-      for (let i = 0; i < detectedRegions.length; i++) {
-        const prev = detectedRegions[i];
-        const ix0 = Math.max(candidate.x0, prev.x0);
-        const iy0 = Math.max(candidate.fullY0, prev.fullY0);
-        const ix1 = Math.min(candidate.x1, prev.x1);
-        const iy1 = Math.min(candidate.fullY1, prev.fullY1);
-        if (ix1 > ix0 && iy1 > iy0) {
-          const interArea = (ix1 - ix0) * (iy1 - iy0);
-          if (interArea / Math.min(candidate.area, prev.area) >= 0.40) matchIndices.push(i);
-        }
-      }
-
-      if (matchIndices.length === 0) {
-        detectedRegions.push(candidate);
-      } else if (matchIndices.every((idx) => isBetterRegion(candidate, detectedRegions[idx]))) {
-        detectedRegions[matchIndices[0]] = candidate;
-        for (let k = matchIndices.length - 1; k >= 1; k--) {
-          detectedRegions.splice(matchIndices[k], 1);
-        }
-      }
-    }
-  }
-
-  const freeSlices = () => sliceCanvases.forEach((c) => { c.width = 0; c.height = 0; });
-  const watermarks = [];
-  const hits = new Array(detectedRegions.length);
-  let uncertainText = false;
-
   try {
     const worker = await getWorker(tessLang, onProgress);
-    for (let i = 0; i < detectedRegions.length; i++) {
-      onProgress?.(`อ่านบอลลูน ${i + 1}/${detectedRegions.length}...`);
-      const reg = detectedRegions[i];
-      const cropCanvas = prepareBubbleCropForOcr(sliceCanvases[reg.sliceIdx], reg, false);
-      const { upscale = 1, pad = 16 } = cropCanvas._ocrCropMeta || {};
-      let data;
+    for (let sIdx = 0; sIdx < slices.length; sIdx++) {
+      const { y, h } = slices[sIdx];
+      const canvas = document.createElement('canvas');
+      canvas.width = imgW;
+      canvas.height = h;
       try {
-        ({ data } = await worker.recognize(cropCanvas));
-      } catch {
-        try { await cachedWorker?.terminate(); } catch {}
-        cachedWorker = null;
-        throw Object.assign(new Error('ตัวอ่านหยุดก่อนตรวจครบหน้า'), { code: 'OCR_RETRYABLE' });
+        canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, y, imgW, h, 0, 0, imgW, h);
+        const regions = detectSpeechBubbles(canvas);
+        const sliceRegions = [];
+        for (const r of regions) {
+          const fullY0 = y + r.y0;
+          const fullY1 = y + r.y1;
+          const area = Math.max(1, (r.x1 - r.x0) * (fullY1 - fullY0));
+          const priority = r.priority ?? 2;
+          const clippedEdge = (y > 0 && r.y0 <= 6) || (y + h < imgH && r.y1 >= h - 6);
+          const candidate = { ...r, sliceIdx: sIdx, fullY0, fullY1, area, priority, clippedEdge };
+
+          const matchIndices = [];
+          for (let i = 0; i < detectedRegions.length; i++) {
+            const prev = detectedRegions[i];
+            const ix0 = Math.max(candidate.x0, prev.x0);
+            const iy0 = Math.max(candidate.fullY0, prev.fullY0);
+            const ix1 = Math.min(candidate.x1, prev.x1);
+            const iy1 = Math.min(candidate.fullY1, prev.fullY1);
+            if (ix1 > ix0 && iy1 > iy0) {
+              const interArea = (ix1 - ix0) * (iy1 - iy0);
+              if (interArea / Math.min(candidate.area, prev.area) >= 0.40) matchIndices.push(i);
+            }
+          }
+
+          if (matchIndices.length === 0) {
+            detectedRegions.push(candidate);
+            sliceRegions.push(candidate);
+          } else if (matchIndices.every((idx) => isBetterRegion(candidate, detectedRegions[idx]))) {
+            const replaced = matchIndices.map((idx) => detectedRegions[idx]);
+            detectedRegions[matchIndices[0]] = candidate;
+            for (let k = matchIndices.length - 1; k >= 1; k--) {
+              detectedRegions.splice(matchIndices[k], 1);
+            }
+            for (let k = hits.length - 1; k >= 0; k--) {
+              if (hits[k] && replaced.includes(hits[k].reg)) hits.splice(k, 1);
+            }
+            sliceRegions.push(candidate);
+          }
+        }
+
+        for (let i = 0; i < sliceRegions.length; i++) {
+          onProgress?.(`อ่านบอลลูนช่วง ${sIdx + 1}/${slices.length} (${i + 1}/${sliceRegions.length})...`);
+          const reg = sliceRegions[i];
+          const cropCanvas = prepareBubbleCropForOcr(canvas, reg, false);
+          const { upscale = 1, pad = 16 } = cropCanvas._ocrCropMeta || {};
+          let data;
+          try {
+            ({ data } = await worker.recognize(cropCanvas));
+          } catch {
+            try { await cachedWorker?.terminate(); } catch {}
+            cachedWorker = null;
+            throw Object.assign(new Error('ตัวอ่านหยุดก่อนตรวจครบหน้า'), { code: 'OCR_RETRYABLE' });
+          } finally {
+            cropCanvas.width = 0;
+            cropCanvas.height = 0;
+          }
+          const extracted = extractTesseractRegionHit(reg, data, imgW, imgH, upscale, pad);
+          if (extracted.watermark) watermarks.push(extracted.watermark);
+          else if (extracted.hit) hits.push(extracted.hit);
+        }
+
+        // Balloon crops exclude captions printed directly on artwork and many site stamps.
+        const { data } = await worker.recognize(canvas, options.detailedScan ? { tessedit_pageseg_mode: '11' } : {});
+        if (!Array.isArray(data.lines) || (!data.lines.length && data.text?.trim())) uncertainText = true;
+        for (const line of data.lines || []) {
+          if (!line.bbox || line.confidence < 55) {
+            if (/[\p{L}\p{N}]/u.test(line.text || '')) uncertainText = true;
+            continue;
+          }
+          const { x0, x1, y0, y1 } = line.bbox;
+          const fullY0 = y0 + y;
+          const fullY1 = y1 + y;
+          const cx = (x0 + x1) / 2, cy = (fullY0 + fullY1) / 2;
+          if (isWatermarkText(line.text)) {
+            watermarks.push({ xmin: x0 * 1000 / imgW, xmax: x1 * 1000 / imgW,
+              ymin: fullY0 * 1000 / imgH, ymax: fullY1 * 1000 / imgH, text: line.text });
+            continue;
+          }
+          if (hits.some((hit) => hit && cx >= hit.reg.x0 && cx <= hit.reg.x1 &&
+              cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
+          const text = cleanAndValidateOcrText(line.text);
+          if (!text && !isEmptyOcrText(line.text)) uncertainText = true;
+          if (!text) continue;
+          const lw = x1 - x0;
+          const lh = y1 - y0;
+          const compact = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '');
+          if ((lw > imgW * 0.48 && lh > imgW * 0.22) || (lh > imgW * 0.16 && compact.length <= 6)) continue;
+          if (compact.length <= 2 && line.confidence < 74) {
+            uncertainText = true;
+            continue;
+          }
+          if (isSuspiciousKoreanNoise(text, line.confidence)) continue;
+          hits.push({
+            reg: {
+              x0, x1, fullY0, fullY1, shape: 'transparent',
+              eraseLines: [{ x0, y0: fullY0, x1, y1: fullY1 }]
+            },
+            confidence: line.confidence / 100,
+            text,
+            thai: ''
+          });
+        }
       } finally {
-        cropCanvas.width = 0;
-        cropCanvas.height = 0;
-      }
-      const extracted = extractTesseractRegionHit(reg, data, imgW, imgH, upscale, pad);
-      if (extracted.watermark) watermarks.push(extracted.watermark);
-      else if (extracted.hit) hits[i] = extracted.hit;
-    }
-    // Balloon crops exclude captions printed directly on artwork and many site stamps.
-    for (let i = 0; i < slices.length; i++) {
-      const {data} = await worker.recognize(sliceCanvases[i],
-        options.detailedScan ? { tessedit_pageseg_mode: '11' } : {});
-      if (!Array.isArray(data.lines) || (!data.lines.length && data.text?.trim())) uncertainText = true;
-      for (const line of data.lines || []) {
-        if (!line.bbox || line.confidence < 55) {
-          if (/[\p{L}\p{N}]/u.test(line.text || '')) uncertainText = true;
-          continue;
-        }
-        const {x0, x1, y0, y1} = line.bbox;
-        const fullY0 = y0 + slices[i].y;
-        const fullY1 = y1 + slices[i].y;
-        const cx = (x0 + x1) / 2, cy = (fullY0 + fullY1) / 2;
-        if (isWatermarkText(line.text)) {
-          watermarks.push({xmin: x0 * 1000 / imgW, xmax: x1 * 1000 / imgW,
-            ymin: fullY0 * 1000 / imgH, ymax: fullY1 * 1000 / imgH, text: line.text});
-          continue;
-        }
-        if (hits.some(hit => hit && cx >= hit.reg.x0 && cx <= hit.reg.x1 &&
-            cy >= hit.reg.fullY0 && cy <= hit.reg.fullY1)) continue;
-        const text = cleanAndValidateOcrText(line.text);
-        if (!text && !isEmptyOcrText(line.text)) uncertainText = true;
-        if (!text) continue;
-        const lw = x1 - x0;
-        const lh = y1 - y0;
-        const compact = text.replace(/[\s.,!?'"~…·\-:;()¡¿]/g, '');
-        if ((lw > imgW * 0.48 && lh > imgW * 0.22) || (lh > imgW * 0.16 && compact.length <= 6)) continue;
-        if (compact.length <= 2 && line.confidence < 74) {
-          uncertainText = true;
-          continue;
-        }
-        if (isSuspiciousKoreanNoise(text, line.confidence)) continue;
-        hits.push({
-          reg: {
-            x0, x1, fullY0, fullY1, shape: 'transparent',
-            eraseLines: [{ x0, y0: fullY0, x1, y1: fullY1 }]
-          },
-          confidence: line.confidence / 100,
-          text,
-          thai: ''
-        });
+        canvas.width = 0;
+        canvas.height = 0;
       }
     }
-  } finally {
-    freeSlices();
+  } catch (err) {
+    throw err;
   }
 
   const ocrHits = hits.filter(Boolean);
@@ -1867,7 +1994,8 @@ export async function retranslateRegionOffline(srcOrBlob, normRect, options = {}
   try {
     if (ocrEngine !== 'tesseract') {
       try {
-        const paddleText = await recognizeRegionWithPaddle(sliceCanvas, { langKey, workerUrl: cloudBase });
+        const regionFn = ocrDispatch.scanRegion || recognizeRegionWithPaddle;
+        const paddleText = await scanQueue.then(() => regionFn(sliceCanvas, { langKey, workerUrl: cloudBase }));
         cleaned = cleanAndValidateOcrText(paddleText || '');
       } catch (err) {
         console.warn('PaddleOCR region fallback:', err?.message || err);

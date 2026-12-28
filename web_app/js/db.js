@@ -9,7 +9,7 @@ import { CURRENT_OCR_VERSION, isCompleteImageTranslation } from './translation-r
 import { applySavedName, meaningChecks } from './scene-language.js';
 
 const DB_NAME = 'MangaThaiX_DB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise = null;
 
@@ -19,15 +19,22 @@ export function openDB() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
+      const upgradeTx = e.target.transaction;
       if (!db.objectStoreNames.contains('vault')) db.createObjectStore('vault',{keyPath:'id'});
       if (!db.objectStoreNames.contains('series')) {
         const s = db.createObjectStore('series', { keyPath: 'id' });
         s.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
+      let chaptersStore;
       if (!db.objectStoreNames.contains('chapters')) {
-        const c = db.createObjectStore('chapters', { keyPath: 'id' });
-        c.createIndex('seriesId', 'seriesId', { unique: false });
-        c.createIndex('updatedAt', 'updatedAt', { unique: false });
+        chaptersStore = db.createObjectStore('chapters', { keyPath: 'id' });
+        chaptersStore.createIndex('seriesId', 'seriesId', { unique: false });
+        chaptersStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+      } else {
+        chaptersStore = upgradeTx.objectStore('chapters');
+      }
+      if (!chaptersStore.indexNames.contains('importKey')) {
+        chaptersStore.createIndex('importKey', 'importKey', { unique: false });
       }
       if (!db.objectStoreNames.contains('pages')) {
         const p = db.createObjectStore('pages', { keyPath: 'id' });
@@ -220,7 +227,13 @@ function matchingChapter(chapters, key) {
 }
 
 export async function findSavedChapter(raw) {
-  const ch = matchingChapter(await tx('chapters', 'readonly', s => s.getAll()), chapterSourceKey(raw));
+  const key = chapterSourceKey(raw);
+  if (!key) return null;
+  let hits = await tx('chapters', 'readonly', (s) => s.index('importKey').getAll(key));
+  let ch = hits && hits.length ? matchingChapter(hits, key) : null;
+  if (!ch) {
+    ch = matchingChapter(await tx('chapters', 'readonly', (s) => s.getAll()), key);
+  }
   if (!ch) return null;
   const series = await getSeries(ch.seriesId);
   return series && { series, chapter: ch };
@@ -296,6 +309,32 @@ export async function getPagesByChapter(chapterId) {
       resolve(list);
     };
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function forEachPageByChapter(chapterId, fn) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('pages', 'readonly');
+    const idx = transaction.objectStore('pages').index('chapterId');
+    const req = idx.openCursor(chapterId);
+    let stopped = false;
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor || stopped) return resolve();
+      try {
+        if (fn(cursor.value) === false) {
+          stopped = true;
+          return resolve();
+        }
+      } catch (err) {
+        stopped = true;
+        return reject(err);
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+    transaction.onerror = () => reject(transaction.error);
   });
 }
 
@@ -523,6 +562,50 @@ export async function setTxCache(key, value) {
   return setCacheEntry('txCache', key, value, 3000);
 }
 
+export async function setTxCacheBatch(entries, maxEntries = 3000) {
+  const valid = (Array.isArray(entries) ? entries : []).filter((e) => e && e.key && e.value !== undefined);
+  if (!valid.length || typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openDB();
+    const writeOnce = () => new Promise((resolve, reject) => {
+      const transaction = db.transaction('txCache', 'readwrite');
+      const store = transaction.objectStore('txCache');
+      const now = Date.now();
+      for (const { key, value } of valid) {
+        store.put({ key, value, updatedAt: now });
+      }
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        const excess = (countReq.result || 0) - maxEntries;
+        if (excess > 0) {
+          const idx = store.index('updatedAt');
+          let removed = 0;
+          const cursorReq = idx.openCursor();
+          cursorReq.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (cursor && removed < excess) {
+              store.delete(cursor.primaryKey);
+              removed++;
+              cursor.continue();
+            }
+          };
+        }
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
+    });
+    try {
+      await writeOnce();
+    } catch (err) {
+      if (err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || ''))) {
+        await pruneHalfCaches(db);
+        await writeOnce().catch(() => {});
+      }
+    }
+  } catch {}
+}
+
 export async function getCachedTranslationCount() {
   if (typeof indexedDB === 'undefined') return 0;
   try {
@@ -561,11 +644,28 @@ export async function clearTranslationCaches() {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 export async function getGlossary(seriesId = null) {
-  const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(g => g.kind !== 'voice' && g.kind !== 'voiceSample');
-  if (seriesId === null) return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return (all || [])
-    .filter((g) => g.seriesId === seriesId || (g.seriesId === globalScope && !all.some(local => local.seriesId === seriesId && local.source === g.source)))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const isTerm = (g) => g.kind !== 'voice' && g.kind !== 'voiceSample';
+  if (seriesId === null) {
+    const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(isTerm);
+    return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  const db = await openDB();
+  const [localRows, globalRows] = await new Promise((resolve, reject) => {
+    const transaction = db.transaction('glossary', 'readonly');
+    const idx = transaction.objectStore('glossary').index('seriesId');
+    const localReq = idx.getAll(seriesId);
+    const globalReq = seriesId === globalScope ? null : idx.getAll(globalScope);
+    let localRes = [];
+    let globalRes = [];
+    localReq.onsuccess = () => { localRes = localReq.result || []; };
+    if (globalReq) globalReq.onsuccess = () => { globalRes = globalReq.result || []; };
+    transaction.oncomplete = () => resolve([localRes, globalRes]);
+    transaction.onerror = () => reject(transaction.error);
+  });
+  const local = localRows.filter(isTerm);
+  const localSources = new Set(local.map((g) => g.source));
+  const inherited = globalRows.filter((g) => isTerm(g) && !localSources.has(g.source));
+  return [...local, ...inherited].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 export async function getVoicePairs(seriesId) {

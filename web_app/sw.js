@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v11.1.2
-const CACHE_NAME = 'hanru-v11.1.2';
+// Hanru — Offline-First Service Worker v11.2.0
+const CACHE_NAME = 'hanru-v11.2.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,8 @@ const CORE_ASSETS = [
   './js/comfort.js',
   './css/universe.css',
   './js/universe.js',
+  './js/dom-utils.js',
+  './js/modal-a11y.js',
   './js/scene-effects.js',
   './js/story-journal.js',
   './js/reading-fun.js',
@@ -37,10 +39,6 @@ const CORE_ASSETS = [
   './js/reader-tools.js',
   './js/ocr-dispatch.js',
   './js/ocr-worker.js',
-  './vendor/fflate.js',
-  './vendor/pdf.js',
-  './vendor/pdf.worker.js',
-  './vendor/pdf-lib.js',
   './js/background-jobs.js',
   './js/library-backup.js',
   './js/glossary-match.js',
@@ -66,83 +64,52 @@ const CORE_ASSETS = [
   './assets/demo_page_1.jpg'
 ];
 
-const assetUrls = CORE_ASSETS.map(asset => new URL(asset, self.registration.scope).href);
-const shellUrl = new URL('index.html', self.registration.scope).href;
+// Heavy import/export vendor bundles are cached on first use instead of blocking install.
+const LAZY_VENDOR_ASSETS = [
+  './vendor/fflate.js',
+  './vendor/pdf.js',
+  './vendor/pdf.worker.js',
+  './vendor/pdf-lib.js'
+];
 
-// Keep the small application bundle in a single committed IndexedDB record.
-// An offline launch can then load every module from the same installed build.
-let shellDatabase;
-let installedAssets;
-function openShellDatabase() {
-  if (!shellDatabase) shellDatabase = new Promise((resolve, reject) => {
-    const request = indexedDB.open('hanru-app-shell', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('releases');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  return shellDatabase;
-}
+const normalizeAssetUrl = (u) => {
+  const parsed = new URL(u, self.registration.scope);
+  return parsed.origin + parsed.pathname;
+};
 
-async function loadInstalledAssets() {
-  if (!installedAssets) {
-    const db = await openShellDatabase();
-    installedAssets = await new Promise((resolve, reject) => {
-      const request = db.transaction('releases').objectStore('releases').get(CACHE_NAME);
-      request.onsuccess = () => resolve(request.result?.assets);
-      request.onerror = () => reject(request.error);
-    });
-  }
-  return installedAssets;
-}
+const coreAssetSet = new Set(CORE_ASSETS.map(normalizeAssetUrl));
+const lazyVendorSet = new Set(LAZY_VENDOR_ASSETS.map(normalizeAssetUrl));
+const scopePath = new URL(self.registration.scope).pathname;
+const shellUrl = normalizeAssetUrl('index.html');
 
-self.addEventListener('install', event => {
+self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const assets = {};
-    await Promise.all(assetUrls.map(async url => {
-      const response = await fetch(url, { cache: 'reload' });
-      if (!response.ok) throw new Error('Missing app asset: ' + url);
-      const headers = new Headers(response.headers);
-      headers.delete('content-encoding');
-      headers.delete('content-length');
-      assets[url] = { headers: [...headers], body: await response.arrayBuffer() };
-    }));
-    const db = await openShellDatabase();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('releases', 'readwrite');
-      tx.objectStore('releases').put({ assets, installedAt: Date.now() }, CACHE_NAME);
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error);
-    });
+    const cache = await caches.open(CACHE_NAME);
+    const urls = [...coreAssetSet];
+    const BATCH_SIZE = 6;
+    for (let i = 0; i < urls.length; i += BATCH_SIZE) {
+      const batch = urls.slice(i, i + BATCH_SIZE);
+      await Promise.all(batch.map(async (assetUrl) => {
+        const response = await fetch(assetUrl, { cache: 'reload' });
+        if (!response.ok) throw new Error('Missing app asset: ' + assetUrl);
+        await cache.put(assetUrl, response);
+      }));
+    }
     await self.skipWaiting();
   })());
 });
 
-async function pruneOlderShells() {
-  const db = await openShellDatabase();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction('releases', 'readwrite');
-    const store = tx.objectStore('releases');
-    const current = store.get(CACHE_NAME);
-    current.onsuccess = () => {
-      if (!current.result) return;
-      const records = store.openCursor();
-      records.onsuccess = () => {
-        const cursor = records.result;
-        if (!cursor) return;
-        if (cursor.value.installedAt < current.result.installedAt) cursor.delete();
-        cursor.continue();
-      };
-    };
-    tx.oncomplete = resolve;
-    tx.onabort = () => reject(tx.error);
-  });
-}
-
-self.addEventListener('activate', event => {
+self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k)).map(k => caches.delete(k)));
-    await pruneOlderShells();
+    await Promise.all(
+      keys
+        .filter((k) => k !== CACHE_NAME && /^(hanru|mangathai-x)-v/.test(k))
+        .map((k) => caches.delete(k))
+    );
+    try {
+      indexedDB.deleteDatabase('hanru-app-shell');
+    } catch {}
     await self.clients.claim();
   })());
 });
@@ -152,17 +119,37 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+  const normalized = url.origin + url.pathname;
 
-  // Serve the shell and modules from the same installed release, even on cold offline launches.
-  const isShell = req.mode === 'navigate' &&
-    (url.pathname === new URL(self.registration.scope).pathname || url.pathname === new URL(shellUrl).pathname);
-  if (isShell || assetUrls.includes(url.href)) {
+  // Serve the shell and core modules from CacheStorage by normalized pathname.
+  const isShell = req.mode === 'navigate' && (url.pathname === scopePath || normalized === shellUrl);
+  if (isShell || coreAssetSet.has(normalized)) {
     event.respondWith((async () => {
-      const key = isShell ? shellUrl : url.href;
-      const assets = await loadInstalledAssets();
-      const asset = assets?.[key];
-      if (!asset) return fetch(req);
-      return new Response(asset.body, { headers: asset.headers });
+      const key = isShell ? shellUrl : normalized;
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(key);
+        if (cached) return cached;
+      } catch {}
+      return fetch(req);
+    })());
+    return;
+  }
+
+  if (lazyVendorSet.has(normalized)) {
+    event.respondWith((async () => {
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(normalized);
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res && res.ok) {
+          cache.put(normalized, res.clone()).catch(() => {});
+        }
+        return res;
+      } catch {
+        return fetch(req);
+      }
     })());
     return;
   }
@@ -190,18 +177,23 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('cdn.jsdelivr.net');
 
   if (isCdn) {
-    event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-          }
-          return res;
-        }).catch(() => cached || Response.error());
-      })
-    );
+    event.respondWith((async () => {
+      let cached;
+      try {
+        cached = await caches.match(req);
+      } catch {}
+      if (cached) return cached;
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+      } catch {
+        return cached || Response.error();
+      }
+    })());
     return;
   }
 
@@ -211,35 +203,48 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(async () => (await caches.match(req)) || Response.error())
+        .catch(async () => {
+          try {
+            return (await caches.match(req)) || Response.error();
+          } catch {
+            return Response.error();
+          }
+        })
     );
   }
 });
 
-self.addEventListener('push', event => {
+self.addEventListener('push', (event) => {
   let d = {};
   try { d = event.data.json(); } catch {}
   const done = Number(d.done) || 0, total = Number(d.total) || 0;
   const complete = total > 0 && done === total;
   event.waitUntil(self.registration.showNotification(complete ? 'Hanru แปลเสร็จแล้ว' : done ? 'Hanru แปลได้บางหน้า' : 'Hanru ยังแปลไม่สำเร็จ', {
-    body: (d.chapters ? `รวม ${Number(d.chapters)} ตอน · ` : '') + `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`, icon: './assets/hanru-192.png',
-    tag: 'hanru-'+d.job, data: {chapter: String(d.chapter || '')}
+    body: (d.chapters ? `รวม ${Number(d.chapters)} ตอน · ` : '') + `แปลได้ ${done}/${total} หน้า · แตะเพื่อเปิดตอน`,
+    icon: './assets/hanru-192.png',
+    tag: 'hanru-' + (d.job || 'done'),
+    data: { chapter: String(d.chapter || '') }
   }));
 });
-self.addEventListener('notificationclick', event => {
+
+self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const chapter = event.notification.data?.chapter || '';
   const url = new URL('./', self.registration.scope);
-  if (chapter) url.searchParams.set('hanruChapter',chapter);
-  else url.searchParams.set('hanruLibrary','1');
+  if (chapter) url.searchParams.set('hanruChapter', chapter);
+  else url.searchParams.set('hanruLibrary', '1');
   event.waitUntil((async () => {
-    const wins = await self.clients.matchAll({type:'window'});
-    const win = wins.find(w => w.url.startsWith(self.registration.scope));
-    if (win) { await win.focus(); win.postMessage({type:chapter?'hanru-open':'hanru-library',chapter}); }
-    else await self.clients.openWindow(url.href);
+    const wins = await self.clients.matchAll({ type: 'window' });
+    const win = wins.find((w) => w.url.startsWith(self.registration.scope));
+    if (win) {
+      await win.focus();
+      win.postMessage({ type: chapter ? 'hanru-open' : 'hanru-library', chapter });
+    } else {
+      await self.clients.openWindow(url.href);
+    }
   })());
 });

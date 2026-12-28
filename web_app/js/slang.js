@@ -271,17 +271,13 @@ const SHARED_SMOOTH_RULES = [
 const RPG_ACTION_RULES = [
   [/ภารกิจ(ย่อย|หลัก)?/g, 'เควสต์$1'],
   [/ทักษะ/g, 'สกิล'],
-  [/ระดับตำนาน/g, 'ระดับตำนาน'],
   [/ผู้เล่น/g, 'เพลเยอร์'],
   [/สมาคม/g, 'กิลด์'],
   [/หัวหน้ามอนสเตอร์/g, 'บอส'],
   [/ความเสียหาย/g, 'ดาเมจ'],
   [/พลังเวทมนตร์/g, 'มานา'],
-  [/ดันเจี้ยน/g, 'ดันเจี้ยน'],
   [/รายการไอเท็ม/g, 'ไอเทม'],
-  [/ไอเท็ม/g, 'ไอเทม'],
-  [/เลเวลอัพ/g, 'เลเวลอัป'],
-  [/ช่างตีเหล็ก/g, 'ช่างตีเหล็ก']
+  [/ไอเท็ม/g, 'ไอเทม']
 ];
 
 export const NATURAL_THAI_RULES = [
@@ -289,8 +285,9 @@ export const NATURAL_THAI_RULES = [
   ...RPG_ACTION_RULES
 ];
 
-export function applyGlossary(text, glossaryList = []) {
+export function applyGlossary(text, glossaryList = [], options = {}) {
   if (!text || !glossaryList.length) return text;
+  const preserveKoParticles = Boolean(options?.preserveKoreanParticles);
   let out = String(text);
   for (const g of glossaryList) {
     if (!g?.source || !g?.target) continue;
@@ -301,8 +298,10 @@ export function applyGlossary(text, glossaryList = []) {
       const right = /[a-z0-9\u00c0-\u024f]$/i.test(alias) ? '(?![a-z0-9\\u00c0-\\u024f])' : '';
       const re = new RegExp(left + escaped + right, 'gi');
       if (/[가-힣]/u.test(alias) && !/(?:님|은|는|이|가|을|를|야|아|이는|이가|한테|에게)$/u.test(alias)) {
-        out = out.replace(new RegExp(escaped + '(?:님(?=[^가-힣]|$)|이는|이가|이도|은|는|이|가|을|를|야|아)?', 'gu'), (m) =>
-          m.endsWith('님') && alias.length >= 2 ? 'คุณ' + target : target);
+        out = out.replace(new RegExp(escaped + '(님(?=[^가-힣]|$)|이는|이가|이도|은|는|이|가|을|를|야|아)?', 'gu'), (m, particle = '') => {
+          if (particle === '님' && alias.length >= 2) return 'คุณ' + target;
+          return preserveKoParticles && particle ? target + particle : target;
+        });
       } else {
         out = out.replace(re, () => target);
       }
