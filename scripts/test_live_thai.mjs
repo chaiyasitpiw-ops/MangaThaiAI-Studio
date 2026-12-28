@@ -1,5 +1,7 @@
 // Public, synthetic dialogue only. One request per style, bounded to conserve Workers AI usage.
 import assert from 'node:assert/strict';
+import { retryAfterSeconds } from '../web_app/js/translation-reliability.js';
+import { setTimeout as wait } from 'node:timers/promises';
 import {TONE_PRESETS,styleProfile} from '../web_app/js/translation-style.js';
 import {languageGuide} from '../web_app/js/language-review.js';
 import {LANG_PRESETS} from '../web_app/js/slang.js';
@@ -42,7 +44,7 @@ const health = await fetch(endpoint+'/health',{signal:AbortSignal.timeout(15000)
 assert.equal(health.status,200);
 const state = await health.json();
 const freeMode = state.aiQuotaAvailable === false;
-console.log('HEALTH',state.status,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
+console.log('HEALTH',state.status,state.version,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
 assert.equal(state.status,'online');
 if (freeMode && requireAi) assert.fail('AI quota unavailable');
 const times = [];
@@ -52,12 +54,21 @@ let errors = 0;
 for (const [tone,lang,items,scene] of scenes) {
   const start = performance.now();
   try {
-    const response = await fetch(endpoint+'/translate',{
+    const request = () => fetch(endpoint+'/translate',{
       method:'POST',signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json'},
       body:JSON.stringify({items,sl:LANG_PRESETS[lang].apiCode,tl:'th',tone,prevContext:[scene],
         ...(freeMode ? { webPageText: true } : {}),
         memory:[styleProfile(tone),languageGuide(lang)].join('\n')})
     });
+    let response = await request();
+    if (response.status===429) {
+      const delay=retryAfterSeconds(response.headers.get('retry-after')) || 15;
+      if (delay<=90) {
+        console.log('Waiting for rate limit',tone,delay);
+        await wait(delay*1000);
+        response=await request();
+      }
+    }
     if (!response.ok) throw Error('HTTP '+response.status);
     const {translations,model,quotaFallback} = await response.json();
     const ms = Math.round(performance.now()-start);

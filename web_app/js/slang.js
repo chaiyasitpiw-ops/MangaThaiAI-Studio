@@ -1,6 +1,6 @@
 import { applySpeakerVoice } from './scene-language.js';
 import { termSources, simplifyHan } from './glossary-match.js';
-import { genrePolish } from './genre-guides.js';
+import { genrePolish, fallbackDialogue } from './genre-guides.js';
 export { TONE_PRESETS } from './translation-style.js';
 
 export const FONT_PRESETS = {
@@ -347,7 +347,7 @@ export function maleizeThai(text, speakerGender = 'auto') {
 
 export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto', source = '', style = {}) {
   const polished = polishThaiDialogueInner(text, tone, isLlmOutput);
-  const genreFixed = source ? genrePolish(tone, style, source, polished) : polished;
+  const genreFixed = source ? (isLlmOutput ? genrePolish : fallbackDialogue)(tone, style, source, polished) : polished;
   return maleizeThai(genreFixed, speakerGender);
 }
 

@@ -239,7 +239,9 @@ export const GENRE_GUIDES = {
     examples: [['この出汁、深みがある…！', 'น้ำซุปนี้รสลึกล้ำมาก…!', 'น้ำสต็อกนี้มีความลึก!'], ['불맛이 살아있어!', 'กลิ่นกระทะชัดมาก!', 'รสชาติไฟยังมีชีวิตอยู่!']],
     terms: [T('셰프|シェフ|主厨|主廚|Chef', 'เชฟ'), T('레시피|レシピ|食谱|食譜|Recipe', 'สูตร'), T('육수|出汁|高汤|高湯', 'น้ำซุป/น้ำสต็อก'),
       T('불맛|鍋気', 'กลิ่นกระทะ'), T('우마미|旨味|鲜味|Umami', 'อูมามิ')],
-    polish: [[/불맛/u, /รสชาติไฟ/gu, 'กลิ่นกระทะ']],
+    polish: [[/불맛/u, /รสชาติไฟ/gu, 'กลิ่นกระทะ'],
+      [/深み|depth of flavou?r/iu, /มีความลึก/gu, 'รสลุ่มลึก'],
+      [/火加減|불 조절/u, /ความร้อนที่สมบูรณ์แบบ/gu, 'คุมไฟได้พอดีเลย']],
     detect: /요리|레시피|셰프|料理|レシピ|シェフ|厨师|廚師|菜谱|recipe|\bchef\b|seasoning/iu
   },
   military: {
@@ -249,7 +251,10 @@ export const GENRE_GUIDES = {
       T('중령|中佐|中校', 'พันโท'), T('대령|大佐|上校', 'พันเอก'), T('장군|将軍|將軍|将军|General', 'นายพล/แม่ทัพ'), T('사령관|司令官|司令', 'ผู้บัญชาการ'),
       T('소대|小隊|排', 'หมวด'), T('중대|中隊|连|連', 'กองร้อย'), T('대대|大隊|营|營', 'กองพัน'), T('저격수|狙撃手|狙击手|Sniper', 'พลซุ่มยิง/สไนเปอร์'),
       T('Roger|Copy that|了解|알겠다 오버', 'รับทราบ', { check: false })],
-    polish: [[/\broger(?: that)?\b|\bcopy that\b/iu, /โรเจอร์(?: นั่น)?/gu, 'รับทราบ']],
+    polish: [
+      [/^(?:roger(?: that)?|copy that)[.!]?(?:\s+over[.!]?)?$/iu, /^โรเจอร์(?:\s*นั่น(?:แหละ)?)?\.?/u, 'รับทราบ'],
+      [/(?:^|[.!?]\s+)over[.!]?$/iu, /(?:^|[.!\s]+)(?:เกิน|จบ|โอเวอร์)[.!]?$/u, ' เปลี่ยน']
+    ],
     detect: /소대|중대|대위|중위|소령|사령관|小隊|中隊|大尉|中尉|司令官|少佐|连长|營長|营长|sergeant|lieutenant|platoon|\broger\b|저격/iu,
     notes: 'units, ranks and positions'
   },
@@ -401,7 +406,21 @@ export function genrePolish(tone, style = {}, source = '', thai = '') {
       if (!when || when.test(source)) out = out.replace(pattern, replacement);
     }
   }
-  return out;
+  return out.trim();
+}
+
+// Conservative fallback repairs require both a matching source and an identifiable mistranslation.
+export function fallbackDialogue(tone, style, source, raw) {
+  let text=genrePolish(tone,style,source,raw);
+  if (/아직\s*안\s*갔(?:어|어요|니|냐)\s*[?？]/u.test(source)) {
+    text=text.replace(/^(พี่|รุ่นพี่)(?:ครับ|ค่ะ|คะ)?\s*ไปแล้วเหรอ[?？]?$/u,'$1 ยังไม่ไปอีกเหรอ?');
+  }
+  if (/^kak\s*[,!]/iu.test(source)) text=text.replace(/^ซิส(?=[\s,!])/u,'พี่');
+  if (/^¿?me tomas el pelo[?！!]?$/iu.test(source)) text=text.replace(/คุณล้อเล่นฉันเหรอ/u,'ล้อฉันเล่นรึไง');
+  if (/\b(?:cannot|can't) escape\b/iu.test(source)) text=text.replace(/ไม่สามารถหลบหนีได้/gu,'หนีไม่พ้น');
+  if (/^好きです[。!！]?$/u.test(source) && ['shojo','bl','gl'].includes(tone))
+    text=text.replace(/^ฉันชอบมัน[.]?$/u,'ฉันชอบนะ');
+  return text;
 }
 
 // Before a context-free fallback translator, swap known terms for their Thai form.

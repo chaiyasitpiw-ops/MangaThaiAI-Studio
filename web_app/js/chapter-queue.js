@@ -62,7 +62,7 @@ export async function reviewRiskyLines(result, common, isCurrent, translate=tran
   let remaining=2;
   for(const [i,b] of scene.entries()) {
     if (!remaining || !isCurrent() || common.signal?.aborted) break;
-    if (b.manual || b.fallback || !b.original || !b.thai || b.role==='sfx' || b.aiSuggestion) continue;
+    if (b.manual || (b.fallback && !result.reviewAvailable) || !b.original || !b.thai || b.role==='sfx' || b.aiSuggestion) continue;
     const notes=assessLine(b,common,common.glossary).notes.filter(n=>n!=='OCR ไม่ชัด');
     if (!notes.length) continue;
     remaining--;

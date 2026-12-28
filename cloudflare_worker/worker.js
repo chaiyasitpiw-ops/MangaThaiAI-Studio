@@ -1,6 +1,6 @@
 import { TONE_PRESETS, styleProfile } from '../web_app/js/translation-style.js';
 import { relevantTerms } from '../web_app/js/glossary-match.js';
-import { genrePolish, genreTerms, preApplyTerms, contextSize } from '../web_app/js/genre-guides.js';
+import { genrePolish, fallbackDialogue, genreTerms, preApplyTerms, contextSize } from '../web_app/js/genre-guides.js';
 import { buildLanguagePrompt, resolveLangKey } from '../web_app/js/source-languages.js';
 import { applyGlossary } from '../web_app/js/slang.js';
 /**
@@ -1048,7 +1048,9 @@ async function handleTranslateItems(body, env) {
       }
       return jsonResponse({ error: 'translation failed' }, 502);
     }
-    return jsonResponse({ translations: outArr, model: 'gtx-web' });
+    const localized = tl==='th' && body.tone
+      ? outArr.map((text,i)=>text && fallbackDialogue(body.tone,body.style,items[i],text)) : outArr;
+    return jsonResponse({ translations:localized, model:'gtx-web', reviewAvailable:Boolean(env.AI) && isAiQuotaAvailable() });
   }
   const joinedForCtx = items.join('\n');
   const toneKey = Object.hasOwn(TONE_PRESETS, String(body.tone || 'natural').trim().toLowerCase())
@@ -1132,7 +1134,7 @@ async function handleTranslateItems(body, env) {
   const glossaryList = Array.isArray(body.glossary) ? body.glossary : [];
   const finishGtx = (src, raw) => {
     const c = cleanThaiOutput(applyGlossary(raw, glossaryList));
-    const g = genrePolish(toneKey, body.style, src, c);
+    const g = fallbackDialogue(toneKey, body.style, src, c);
     return toneKey === 'adult_18' ? polishAdult18Output(src, g) : g;
   };
   const prepareGtx = (txt) => {
@@ -2644,7 +2646,7 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.0.0',
+        version: '12.0.1',
         localizationVersion: '9.1.1',
         aiQuotaAvailable: Boolean(env.AI) && isAiQuotaAvailable(),
         models: env.AI ? TRANSLATION_AI_MODELS.map((m) => m.id) : []

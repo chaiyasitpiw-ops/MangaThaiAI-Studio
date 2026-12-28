@@ -1122,7 +1122,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: [preApplyTerms(gtxGlossaryText.slice(0,800),genreTerms(tone,meta.style,normalized,glossary))],
-          webPageText: true, sl: gtxSl,
+          webPageText: !meta.reviewOnly, sl: gtxSl,
           tl: 'th',
           tone, style: styleOptions(meta.style),
           speakerGender,
@@ -1295,6 +1295,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory, ctxLimit)
           })
         }, liveRoute.timeout(meta.liveRead));
+        if (result?.reviewAvailable && meta.fallback) meta.fallback.reviewAvailable=true;
         if (result?.quotaFallback) markCloudQuotaExhausted();
         isLlm = Boolean(result?.model && !result.model.startsWith('gtx') && !result?.fallback);
         if (Array.isArray(result?.translations) && result.translations.length === group.length) {
@@ -1953,6 +1954,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     watermarks: safeWatermarks,
     width: imgW,
     height: imgH,
+    reviewAvailable:meta.fallback.reviewAvailable,
     translationFallback: meta.fallback.used,
     draft: missing.length ? { version, profile:meta.profile, missing, ready, watermarks: safeWatermarks } : null
   };

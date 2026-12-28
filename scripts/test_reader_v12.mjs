@@ -41,3 +41,9 @@ assert.match(readingStats([0,0,1,0],0,10000,Boolean),/ต่อ 1 หน้า/)
 Object.defineProperty(globalThis,'navigator',{value:{storage:{estimate:async()=>({quota:80000,usage:50000})}},configurable:true});
 assert.equal(await downloadBudget(Infinity),0);
 console.log('PASS v12 chronology, voice history, limited review, panels, storage and reading status');
+
+import { fallbackDialogue } from '../web_app/js/genre-guides.js';
+assert.equal(fallbackDialogue('military',{},'Roger that.','โรเจอร์นั่นแหละ'),'รับทราบ');
+assert.equal(fallbackDialogue('military',{},'Roger entered.','โรเจอร์เข้ามา'),'โรเจอร์เข้ามา');
+assert.equal(fallbackDialogue('military',{},'Ready. Over.','พร้อมแล้ว. เกิน.'),'พร้อมแล้ว เปลี่ยน');
+assert.equal(fallbackDialogue('school',{},'오빠, 아직 안 갔어?','พี่ครับ ไปแล้วเหรอ?'),'พี่ ยังไม่ไปอีกเหรอ?');
