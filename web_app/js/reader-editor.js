@@ -232,6 +232,7 @@ export function createReaderEditor({
 
   const effectsSheet = document.getElementById('readerEffectsSheet');
   const effectsBackdrop = document.getElementById('readerEffectsBackdrop');
+  const btnCloseEffectsSheet = document.getElementById('btnCloseReaderEffectsSheet');
   const btnEffectsTabSite = document.getElementById('btnEffectsTabSite');
   const btnEffectsTabAll = document.getElementById('btnEffectsTabAll');
   const effectsListSite = document.getElementById('effectsListSite');
@@ -832,6 +833,7 @@ export function createReaderEditor({
   }
 
   function openEffectsSheet() {
+    document.getElementById('toast')?.classList.remove('show');
     drawer?.classList.remove('open');
     closeSettingsModal();
     closeStatusSheet();
@@ -858,9 +860,9 @@ export function createReaderEditor({
   };
 
   const THEME_LABELS = {
-    dark: 'Midnight',
-    oled: 'OLED ดำสนิท',
-    paper: 'Paper โทนสว่าง'
+    dark: 'สตูดิโอราตรี (Ink)',
+    oled: 'มืดสนิท (OLED)',
+    paper: 'กระดาษวาชิ (Paper)'
   };
 
   async function syncModalFromSettings() {
@@ -872,7 +874,7 @@ export function createReaderEditor({
     }
     syncReaderStyleUi();
     if (modalGenderSelect) modalGenderSelect.value = state.series?.speakerGender || s.speakerGender || 'auto';
-    if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'Midnight';
+    if (modalThemeLabel) modalThemeLabel.textContent = THEME_LABELS[s.theme] || 'สตูดิโอราตรี (Ink)';
     const ff = s.fontFamily || 'mali';
     const fz = Number(s.fontSize) || 16;
     if (modalFontSelect) modalFontSelect.value = ff;
@@ -903,6 +905,7 @@ export function createReaderEditor({
   }
 
   function openSettingsModal() {
+    document.getElementById('toast')?.classList.remove('show');
     if (scope) {
       scope.value = 'page';
       scope.dispatchEvent(new Event('change'));
@@ -1192,6 +1195,7 @@ export function createReaderEditor({
   });
 
   function openStatusSheet() {
+    document.getElementById('toast')?.classList.remove('show');
     refreshRecap();
     drawer?.classList.remove('open');
     closeEffectsSheet();
@@ -3174,8 +3178,12 @@ export function createReaderEditor({
   overlay.addEventListener('click', scheduleBarHide, true);
   overlay.addEventListener('focusout', scheduleBarHide);
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && overlay.classList.contains('open') &&
-        overlay.classList.contains('chrome-hidden')) setReaderBarsVisible(true);
+    if (event.key !== 'Escape' || !overlay.classList.contains('open')) return;
+    if (settingsModal?.classList.contains('open')) { closeSettingsModal(); return; }
+    if (effectsSheet?.classList.contains('open')) { closeEffectsSheet(); return; }
+    if (statusSheet?.classList.contains('open')) { closeStatusSheet(); return; }
+    if (drawer?.classList.contains('open')) { drawer.classList.remove('open'); return; }
+    if (overlay.classList.contains('chrome-hidden')) setReaderBarsVisible(true);
   });
 
   btnClose.addEventListener('click', closeReader);
@@ -3663,6 +3671,7 @@ export function createReaderEditor({
   // ─── EFFECTS BOTTOM SHEET ────────────────────────────────────────────────
 
   effectsBackdrop?.addEventListener('click', closeEffectsSheet);
+  btnCloseEffectsSheet?.addEventListener('click', closeEffectsSheet);
 
   function setEffectsTab(tab) {
     const isAll = tab === 'all';

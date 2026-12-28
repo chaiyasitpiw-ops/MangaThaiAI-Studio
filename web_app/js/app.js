@@ -358,12 +358,50 @@ function applyTheme(theme) {
   }
 }
 
+const FONT_CHIP_LABELS = {
+  mali: 'Mali',
+  kanit: 'Kanit',
+  chakrapetch: 'Chakra Petch',
+  sriracha: 'Sriracha',
+  itim: 'Itim'
+};
+
+function renderFontQuickChips(activeFont = getSettings().fontFamily) {
+  const host = document.getElementById('fontQuickChips');
+  if (!host) return;
+  const activeKey = FONT_STACKS[activeFont] ? activeFont : 'mali';
+  host.innerHTML = '';
+  for (const [key, label] of Object.entries(FONT_CHIP_LABELS)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `font-quick-chip${key === activeKey ? ' active' : ''}`;
+    btn.dataset.fontChoice = key;
+    btn.style.fontFamily = FONT_STACKS[key];
+    btn.setAttribute('aria-pressed', String(key === activeKey));
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      saveSettings({ fontFamily: key });
+      const sel = document.getElementById('setFontSelect');
+      if (sel) sel.value = key;
+      syncFontPreview(key);
+      readerEditor.syncFromSettings?.();
+    });
+    host.appendChild(btn);
+  }
+}
+
 function syncFontPreview(fontKey) {
   const el = document.getElementById('fontPreviewSample');
-  if (!el) return;
   const key = FONT_STACKS[fontKey] ? fontKey : 'mali';
-  el.style.fontFamily = FONT_STACKS[key];
-  el.dataset.font = key;
+  if (el) {
+    el.style.fontFamily = FONT_STACKS[key];
+    el.dataset.font = key;
+  }
+  document.querySelectorAll('#fontQuickChips [data-font-choice]').forEach((btn) => {
+    const isSelected = btn.dataset.fontChoice === key;
+    btn.classList.toggle('active', isSelected);
+    btn.setAttribute('aria-pressed', String(isSelected));
+  });
 }
 
 function getSafeToneKey(tone) {
@@ -505,6 +543,8 @@ function resetLibraryFilters() {
   librarySearchQuery = '';
   const searchEl = document.getElementById('librarySearchInput');
   if (searchEl) searchEl.value = '';
+  const clearBtn = document.getElementById('btnClearLibrarySearch');
+  if (clearBtn) clearBtn.hidden = true;
 }
 
 document.getElementById('readingFilter').onchange=()=>renderLibraryView(latestLibrarySnapshot);
@@ -638,7 +678,7 @@ function renderLibraryView(snapshot,limit=48) {
           <div class="archive-actions">
             <button type="button" class="btn btn-primary btn-sm" data-act="read">เปิดอ่าน</button>
             ${!st.isComplete && st.total > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-act="translate">⚡ แปลต่อ</button>' : ''}
-            <button type="button" class="btn btn-ghost btn-sm" data-act="series" title="ดูทุกตอนของเรื่องนี้">⋯</button>
+            <button type="button" class="btn btn-secondary btn-sm archive-more-btn" data-act="series" title="ดูทุกตอนของเรื่องนี้" aria-label="จัดการเรื่อง">⋯</button>
           </div>
         </div>`;
 
@@ -1187,6 +1227,7 @@ function initSettingsUI() {
 
   document.getElementById('setWorkerUrl').value = s.workerUrl;
   document.getElementById('setFontSelect').value = s.fontFamily;
+  renderFontQuickChips(s.fontFamily);
   syncFontPreview(s.fontFamily);
   document.getElementById('setReadingMode').value = s.readingMode;
   document.getElementById('setAutoAhead').checked = s.autoTranslateAhead;
@@ -1386,9 +1427,17 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
 
 document.getElementById('engineStatusChip').addEventListener('click', () => {
   switchTab('settings');
-  const settings = document.querySelector('details.advanced-settings');
-  settings.open = true;
-  settings.scrollIntoView({ block: 'start' });
+  const toneSection = document.getElementById('setGrpTone');
+  if (toneSection) toneSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.querySelectorAll('.settings-jump-nav [data-settings-jump]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const targetId = btn.dataset.settingsJump;
+    const target = targetId && document.getElementById(targetId);
+    if (!target) return;
+    if (targetId === 'setGrpAdvanced' && target.tagName === 'DETAILS') target.open = true;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 });
 document.getElementById('btnGoSettingsFromTip')?.addEventListener('click', () => switchTab('settings'));
 document.getElementById('btnHomeSeeAll').addEventListener('click', () => switchTab('library'));
@@ -1426,12 +1475,22 @@ homeInput.addEventListener('focus', showShelfMatches);
 
 function syncHomeAction() {
   showShelfMatches();
-  const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
+  const val = homeInput?.value || '';
+  const clearBtn = document.getElementById('btnClearHomeUrl');
+  if (clearBtn) clearBtn.hidden = !val;
+  const kind = classifyOmniboxInput(val).kind;
   const btn = document.getElementById('btnFetchUrl');
   btn.disabled = chapterLoadPending || kind === 'empty';
   btn.textContent = { empty: 'ค้นหา', search: 'ค้นหา', browse: 'เปิดเว็บไซต์', chapter: 'แปลตอนนี้' }[kind];
   document.getElementById('btnOpenInBrowser').hidden = kind !== 'chapter';
 }
+
+document.getElementById('btnClearHomeUrl')?.addEventListener('click', () => {
+  if (!homeInput) return;
+  homeInput.value = '';
+  syncHomeAction();
+  homeInput.focus();
+});
 
 document.getElementById('homeUrlInput').addEventListener('input', event=>{
   syncHomeAction();
@@ -1510,7 +1569,42 @@ document.getElementById('libraryFilterPills')?.addEventListener('click', (e) => 
 
 document.getElementById('librarySearchInput')?.addEventListener('input', (e) => {
   librarySearchQuery = e.target.value || '';
+  const clearBtn = document.getElementById('btnClearLibrarySearch');
+  if (clearBtn) clearBtn.hidden = !librarySearchQuery;
   renderLibraryView(latestLibrarySnapshot);
+});
+
+document.getElementById('btnClearLibrarySearch')?.addEventListener('click', () => {
+  const input = document.getElementById('librarySearchInput');
+  librarySearchQuery = '';
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  const clearBtn = document.getElementById('btnClearLibrarySearch');
+  if (clearBtn) clearBtn.hidden = true;
+  renderLibraryView(latestLibrarySnapshot);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const seriesModal = document.getElementById('seriesModal');
+    if (seriesModal?.classList.contains('open')) {
+      seriesModal.classList.remove('open');
+    }
+    return;
+  }
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+  if (document.body.classList.contains('overlay-active') || document.querySelector('.modal-backdrop.open')) return;
+  if (document.getElementById('viewHome')?.classList.contains('active')) {
+    e.preventDefault();
+    document.getElementById('homeUrlInput')?.focus();
+  } else if (document.getElementById('viewLibrary')?.classList.contains('active')) {
+    e.preventDefault();
+    document.getElementById('librarySearchInput')?.focus();
+  }
 });
 
 document.getElementById('btnSeriesAddLink').addEventListener('click', () => {
@@ -1642,14 +1736,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.1)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.1)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

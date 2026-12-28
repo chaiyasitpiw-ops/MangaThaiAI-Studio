@@ -96,6 +96,7 @@
             <div class="url-box-shell">
               <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
               <input id="homeUrlInput" aria-label="ค้นหาชื่อเรื่องหรือวางลิงก์" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
+              <button id="btnClearHomeUrl" type="button" class="input-clear-btn" aria-label="ล้างคำค้นหาหรือลิงก์" title="ล้างข้อความ" hidden>✕</button>
               <button id="btnPasteUrl" aria-label="วางจากคลิปบอร์ด" class="paste-pill-btn" title="วางจากคลิปบอร์ด"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z"/></svg><span>วาง</span></button>
               <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">ค้นหา</button>
             </div>
@@ -329,7 +330,11 @@
           </div>
           <select class="select-input library-status-select" id="readingFilter" aria-label="สถานะการอ่าน"><option value="">ทุกสถานะการอ่าน</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select>
         </div>
-        <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง ชื่อตอน หรือหมวดหมู่...">
+        <div class="search-field-wrap">
+          <svg class="search-field-ico" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="librarySearchInput" type="search" class="text-input library-search-input" placeholder="ค้นหาชื่อเรื่อง ชื่อตอน หรือหมวดหมู่...">
+          <button id="btnClearLibrarySearch" type="button" class="input-clear-btn" aria-label="ล้างคำค้นหา" title="ล้างคำค้นหา" hidden>✕</button>
+        </div>
         <div id="libraryFilterPills" class="library-filter-pills">
           <button type="button" class="lib-filter-pill active" data-lib-filter="all">ทั้งหมด <span class="pill-cnt" data-cnt="all">0</span></button>
           <button type="button" class="lib-filter-pill" data-lib-filter="done">✅ แปลครบ <span class="pill-cnt" data-cnt="done">0</span></button>
@@ -356,17 +361,17 @@
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/></svg>
               คลังคำแปล
             </span>
-            <span class="utility-row-arrow" aria-hidden="true">→</span>
+            <span class="utility-row-arrow" aria-hidden="true">›</span>
           </button>
           <details class="studio-tools">
-            <summary>ค้นหาบทพูดทุกตอน</summary>
+            <summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/></svg>ค้นหาบทพูดทุกตอน</span></summary>
             <form id="searchDialog" class="studio-row">
               <input id="dialogQuery" type="search" class="text-input" placeholder="บทพูด ต้นฉบับ หรือชื่อตัวละคร" required>
               <button class="btn btn-secondary btn-sm">ค้นหา</button>
             </form>
             <div id="dialogResults" class="studio-results" aria-live="polite"></div>
           </details>
-          <details class="studio-tools"><summary>ปฏิทินตอนใหม่และประวัติอ่าน</summary>
+          <details class="studio-tools"><summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>ปฏิทินตอนใหม่และประวัติอ่าน</span></summary>
             <div id="readingInsightsPanel" class="insights-panel">
               <div class="insight-stats">
                 <div class="insight-tile"><span>ต่อเนื่อง</span><strong id="insightStreak">0 วัน</strong></div>
@@ -386,7 +391,7 @@
             <p id="readingHistoryStatus" role="status">ลบเฉพาะประวัติและสถิติอ่าน วันที่เพิ่มตอนและหน้าอ่านค้างยังอยู่</p>
           </details>
           <details class="studio-tools">
-            <summary>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</summary>
+            <summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>นำเข้าหนังสือ · ซิงก์ตำแหน่งอ่าน</span></summary>
             <div class="studio-row">
               <label class="btn btn-primary btn-sm">เพิ่มหนังสือ<input id="bookFile" type="file" hidden multiple accept=".zip,.cbz,.pdf,.jpg,.jpeg,.png,.avif,.webp"></label>
             </div>
@@ -399,7 +404,7 @@
             <button class="btn btn-secondary btn-sm" id="syncProgress">ซิงก์ตอนนี้</button>
           </details>
           <details class="studio-tools" id="aheadQueue">
-            <summary>แปลล่วงหน้าหลายเรื่อง · เก็บตอนที่ยังไม่อ่าน</summary>
+            <summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7l9 5 9-5-9-5ZM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>แปลล่วงหน้าหลายเรื่อง · เก็บตอนที่ยังไม่อ่าน</span></summary>
             <p>เลือกจากตอนที่เพิ่มไว้ในคลัง เริ่มที่ตอนอ่านล่าสุดของแต่ละเรื่อง สลับเรื่องละตอน</p>
             <div id="queueBooks"></div>
             <label>จำนวนตอนรวมสูงสุด <select class="select-input" id="queueLimit"><option>5</option><option>10</option><option>20</option></select></label>
@@ -412,7 +417,7 @@
             <p id="queueProgress" role="status" hidden></p>
             <p id="queueResult" role="status"></p>
           </details>
-          <details class="panel"><summary>สำรองและกู้คืนคลัง</summary>
+          <details class="panel"><summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>สำรองและกู้คืนคลัง</span></summary>
             <div class="care">
             <p>สำรองเฉพาะชั้นที่เปิดอยู่ เก็บรหัสผ่านแยกจากไฟล์ หากลืมจะกู้ไฟล์ที่เข้ารหัสไม่ได้</p>
             <label>รหัสผ่านไฟล์ (เว้นว่างเพื่อส่งออกแบบไม่เข้ารหัส)
@@ -434,7 +439,7 @@
             </details>
             </div>
           </details>
-          <details class="panel" id="carePanel"><summary>สุขภาพคลัง · พื้นที่ · ถังขยะ</summary>
+          <details class="panel" id="carePanel"><summary><span class="tool-summary-main"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 7-6-14-3 7H2"/></svg>สุขภาพคลัง · พื้นที่ · ถังขยะ</span></summary>
             <div class="care">
               <progress id="usedBar" max="100" value="0"></progress>
               <p id="careStats" role="status"></p>
@@ -491,8 +496,16 @@
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <section id="viewSettings" class="tab-view">
       <h1 class="screen-title">ตั้งค่า</h1>
+      <nav class="settings-jump-nav" aria-label="ทางลัดหัวข้อตั้งค่า">
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpTheme">ธีม</button>
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpTone">แนวคำแปล</button>
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpReading">การอ่าน/ฟอนต์</button>
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpStorage">พื้นที่จัดเก็บ</button>
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpPrivacy">ความเป็นส่วนตัว</button>
+        <button type="button" class="settings-jump-pill" data-settings-jump="setGrpAdvanced">ขั้นสูง</button>
+      </nav>
 
-      <div class="setting-group-title">ธีมการแสดงผล</div>
+      <div id="setGrpTheme" class="setting-group-title">ธีมการแสดงผล</div>
       <div class="panel">
         <div id="settingsThemePicker" class="theme-picker-grid" role="radiogroup" aria-label="เลือกธีมการแสดงผล">
           <button type="button" class="theme-choice-card" data-theme-choice="dark" role="radio" aria-checked="false" aria-pressed="false">
@@ -513,7 +526,7 @@
         </div>
       </div>
 
-      <div class="setting-group-title">แนวคำแปลและภาษา</div>
+      <div id="setGrpTone" class="setting-group-title">แนวคำแปลและภาษา</div>
       <div class="panel">
         <div class="field-label">แนวคำแปลภาษาไทย (แตะเพื่อเปลี่ยนและดูตัวอย่างประโยค)</div>
         <div id="activeTonePreview" class="active-tone-preview"></div>
@@ -566,7 +579,7 @@
         </div>
       </div>
 
-      <div class="setting-group-title">การอ่านและฟอนต์ภาษาไทย</div>
+      <div id="setGrpReading" class="setting-group-title">การอ่านและฟอนต์ภาษาไทย</div>
       <div class="panel">
         <div class="setting-row">
           <div class="setting-info">
@@ -581,6 +594,7 @@
             <option value="itim">Itim (อ่านสบายตา)</option>
           </select>
         </div>
+        <div id="fontQuickChips" class="font-quick-chips" role="group" aria-label="เลือกฟอนต์ด่วน"></div>
         <div id="fontPreviewSample" class="font-preview-sample" data-font="mali">“พร้อมลุยกันหรือยัง? ไปต่อตอนถัดไปเลย!”</div>
 
         <div class="setting-row">
@@ -604,7 +618,7 @@
         </div>
       </div>
 
-      <div class="setting-group-title">พื้นที่จัดเก็บ & เพิ่มลงหน้าจอ iPhone</div>
+      <div id="setGrpStorage" class="setting-group-title">พื้นที่จัดเก็บ & เพิ่มลงหน้าจอ iPhone</div>
       <div class="panel">
         <div class="help-box" style="margin-top:0; margin-bottom:12px;">
           <b>📱 iPhone / iPad:</b> เปิดลิงก์นี้ใน <b>Safari</b> → แตะปุ่มแชร์ด้านล่าง → เลือก <b>"เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)"</b> → กดเพิ่ม จะได้ไอคอนเหมือนแอพจริงทันที
@@ -626,13 +640,13 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v11.1.0</span>
+            <span id="appVersionText">Hanru v11.1.1</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
       </div>
 
-      <div class="setting-group-title">ความเป็นส่วนตัวและงานเบื้องหลัง</div>
+      <div id="setGrpPrivacy" class="setting-group-title">ความเป็นส่วนตัวและงานเบื้องหลัง</div>
       <div class="panel">
         <div class="setting-row">
           <div class="setting-info"><strong>ประวัติการเข้าเว็บและค้นหา</strong><span>ลบ URL และคำค้นหาในชั้นปัจจุบันบนเครื่องนี้ แท็บที่เปิดอยู่ยังคงอยู่</span></div>
@@ -668,16 +682,32 @@
       </details>
 
       <div class="panel studio-tools" id="backgroundSettings">
-        <strong>แปลต่อเมื่อปิดแอป · ฟรี</strong>
-        <p>สำหรับตอนจากลิงก์เว็บเท่านั้น รอข้อความ “ปิดแอปได้” ก่อนออก หากต้องการแจ้งเตือนให้เปิดสิทธิ์ด้านล่าง บน iPhone ให้เปิดจากหน้าจอโฮม</p>
-        <label><input type="checkbox" id="autoBackground"> ใช้การแปลเบื้องหลังเมื่อกดแปลทั้งตอนในชั้นนี้</label><br>
-        <label><input type="checkbox" id="backgroundNotify"> แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</label>
-        <p>ลิงก์และผลแปลในสาขา results เข้ารหัส กุญแจอยู่บนเครื่องเดิม แต่ GitHub Actions และ Google Translate ยังประมวลผลข้อมูล ห้ามส่งข้อมูลส่วนตัวหรือลิงก์ลับ</p>
-        <label for="setGhToken" class="field-label">GitHub Token สำหรับ <span id="backgroundRepo"></span> (สิทธิ์ Actions write และ Contents read)</label>
-        <input id="setGhToken" autocomplete="off" type="password" class="text-input" placeholder="github_pat_...">
+        <div class="bg-settings-head">
+          <strong>แปลต่อเมื่อปิดแอป · ฟรี</strong>
+          <p>สำหรับตอนจากลิงก์เว็บเท่านั้น รอข้อความ “ปิดแอปได้” ก่อนออก หากต้องการแจ้งเตือนให้เปิดสิทธิ์ด้านล่าง บน iPhone ให้เปิดจากหน้าจอโฮม</p>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <label for="autoBackground"><strong>ใช้การแปลเบื้องหลังอัตโนมัติ</strong></label>
+            <span>เมื่อกดแปลทั้งตอนในชั้นนี้</span>
+          </div>
+          <input type="checkbox" id="autoBackground" class="toggle-switch">
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <label for="backgroundNotify"><strong>แจ้งเตือนเมื่อแปลเบื้องหลังเสร็จ</strong></label>
+            <span>ส่งแจ้งเตือนเข้าเครื่องเมื่อจบงาน</span>
+          </div>
+          <input type="checkbox" id="backgroundNotify" class="toggle-switch">
+        </div>
+        <p class="bg-settings-note">ลิงก์และผลแปลในสาขา results เข้ารหัส กุญแจอยู่บนเครื่องเดิม แต่ GitHub Actions และ Google Translate ยังประมวลผลข้อมูล ห้ามส่งข้อมูลส่วนตัวหรือลิงก์ลับ</p>
+        <div class="bg-token-field">
+          <label for="setGhToken" class="field-label">GitHub Token สำหรับ <span id="backgroundRepo"></span> (สิทธิ์ Actions write และ Contents read)</label>
+          <input id="setGhToken" autocomplete="off" type="password" class="text-input" placeholder="github_pat_...">
+        </div>
       </div>
 
-      <details class="panel advanced-settings">
+      <details id="setGrpAdvanced" class="panel advanced-settings">
         <summary class="advanced-settings-summary">ตั้งค่าขั้นสูง (OCR / Worker / บุ๊กมาร์ก Safari)</summary>
         <div class="advanced-settings-body">
           <div class="studio-tools">
@@ -1080,8 +1110,13 @@
       <div class="effects-sheet" role="dialog" aria-label="เอฟเฟกต์">
         <div class="sheet-grabber"></div>
         <div class="effects-head">
-          <h2>เอฟเฟกต์</h2>
-          <div id="effectsDomainLabel" class="effects-domain">Hanru</div>
+          <div class="effects-head-row">
+            <div class="effects-head-text">
+              <h2>เอฟเฟกต์</h2>
+              <div id="effectsDomainLabel" class="effects-domain">Hanru</div>
+            </div>
+            <button id="btnCloseReaderEffectsSheet" class="icon-btn effects-close-btn" type="button" aria-label="ปิดเอฟเฟกต์">✕</button>
+          </div>
           <div class="effects-tabs">
             <button id="btnEffectsTabSite" class="effects-tab active" type="button">เว็บนี้</button>
             <button id="btnEffectsTabAll" class="effects-tab" type="button">โหมดสำเร็จรูป</button>
@@ -1090,7 +1125,7 @@
 
         <div id="effectsListSite" class="effects-list">
           <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">⊘</div>
+            <div class="effect-ico effect-ico-purple" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.7 5.7l12.6 12.6"/></svg></div>
             <div class="effect-body">
               <div class="effect-title-row">
                 <strong>ซ่อนแถบคั่นหน้า</strong>
@@ -1105,7 +1140,7 @@
           </div>
 
           <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">⇅</div>
+            <div class="effect-ico effect-ico-purple" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15l5 5 5-5M7 9l5-5 5 5"/></svg></div>
             <div class="effect-body">
               <div class="effect-title-row">
                 <strong>เลื่อนอัตโนมัติ</strong>
@@ -1114,7 +1149,7 @@
               <p>เปิด-ปิด · เลื่อนหน้าทีละหน้าเรื่อยๆ หรือไหลต่อเนื่องอัตโนมัติ</p>
             </div>
             <div class="effect-right-controls">
-              <button id="effAutoScrollConfigBtn" class="effect-gear-btn" type="button" title="ปรับโหมดและความเร็ว">🎛️</button>
+              <button id="effAutoScrollConfigBtn" class="effect-gear-btn" type="button" title="ปรับโหมดและความเร็ว" aria-label="ปรับโหมดและความเร็ว"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8m5 0h3M4 17h3m5 0h8M12 5h5v4h-5zM7 15h5v4H7z"/></svg></button>
               <label class="mx-switch" aria-label="เลื่อนอัตโนมัติ">
                 <input id="effAutoScrollToggle" type="checkbox">
                 <span class="mx-slider"></span>
@@ -1135,7 +1170,7 @@
           </div>
 
           <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">👆</div>
+            <div class="effect-ico effect-ico-purple" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M6 19h12"/></svg></div>
             <div class="effect-body">
               <div class="effect-title-row">
                 <strong>แตะเพื่อเลื่อนหน้า</strong>
@@ -1150,7 +1185,7 @@
           </div>
 
           <div class="effect-row">
-            <div class="effect-ico effect-ico-purple">🧼</div>
+            <div class="effect-ico effect-ico-purple" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7L19 17z"/></svg></div>
             <div class="effect-body">
               <div class="effect-title-row">
                 <strong>ลบโลโก้/ลายน้ำเว็บอัตโนมัติ</strong>
@@ -1235,9 +1270,12 @@
     <div id="readerSettingsModal" class="mx-modal-overlay" aria-hidden="true">
       <div id="readerSettingsModalBackdrop" class="sheet-backdrop"></div>
       <div class="mx-settings-modal-shell">
-        <button id="btnCloseReaderSettingsModal" class="mx-modal-close-btn" type="button" aria-label="ปิดตั้งค่า">✕</button>
         <div class="mx-modal-gradient-border">
           <div class="mx-modal-surface" role="dialog" aria-label="ตั้งค่าตัวอ่าน">
+            <div class="mx-modal-header">
+              <h3 class="mx-modal-title">ตั้งค่าการแปลและการแสดงผล</h3>
+              <button id="btnCloseReaderSettingsModal" class="mx-modal-close-btn" type="button" aria-label="ปิดตั้งค่า">✕</button>
+            </div>
             <div class="mx-sec-title">การแปล</div>
 
             <div class="mx-card">
@@ -1287,41 +1325,45 @@
                 <span class="mx-chev">›</span>
               </div>
 
-              <div class="mx-group-row" style="align-items:flex-start;">
-                <div class="mx-row-ico mx-ico-cyan" style="margin-top:2px;">🎨</div>
-                <div class="mx-group-text">
-                  <strong>แนวคำแปล (สไตล์ภาษาไทย)</strong>
-                  <select id="modalToneSelect" class="mx-sub-select" aria-label="แนวคำแปล">
-                  <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
-                  <option value="shonen">⚔️ แอ็กชัน</option>
-                  <option value="fantasy">🪄 จอมเวทตะวันตก</option>
-                  <option value="wuxia">🗡️ กำลังภายใน</option>
-                  <option value="xianxia">☁️ เทพเซียน</option>
-                  <option value="isekai">🌀 ต่างโลก</option>
-                  <option value="game">🎮 เกม / ระบบ</option>
-                  <option value="hunter">🏹 ฮันเตอร์</option>
-                  <option value="court">👑 ราชสำนัก</option>
-                  <option value="school">🎓 โรงเรียน</option>
-                  <option value="shojo">🌸 โรแมนซ์</option>
-                  <option value="drama">🎭 ดราม่า</option>
-                  <option value="comedy">😂 ตลก</option>
-                  <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
-                  <option value="horror">🕯️ สยองขวัญ</option>
-                  <option value="mystery">🔎 สืบสวน</option>
-                  <option value="scifi">🚀 ไซไฟ</option>
-                  <option value="daily">🍵 ชีวิตประจำวัน</option>
-                  <option value="historical">🏮 ย้อนยุค</option>
-                  <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
-                  <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
-                  <option value="sports">⚽ กีฬา</option>
-                  <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
-                  <option value="cooking">🍳 ทำอาหาร</option>
-                  <option value="military">🪖 ทหาร / สงคราม</option>
-                  <option value="medical">🩺 การแพทย์</option>
-                  <option value="bl">💙 BL (ชายรักชาย)</option>
-                  <option value="gl">💗 GL (หญิงรักหญิง)</option>
-                  <option value="polite">✨ สุภาพ</option>
-                </select>
+              <div class="mx-group-row is-stacked">
+                <div class="mx-group-head">
+                  <div class="mx-row-ico mx-ico-cyan" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
+                  <div class="mx-group-text">
+                    <strong>แนวคำแปล (สไตล์ภาษาไทย)</strong>
+                    <select id="modalToneSelect" class="mx-sub-select" aria-label="แนวคำแปล">
+                      <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
+                      <option value="shonen">⚔️ แอ็กชัน</option>
+                      <option value="fantasy">🪄 จอมเวทตะวันตก</option>
+                      <option value="wuxia">🗡️ กำลังภายใน</option>
+                      <option value="xianxia">☁️ เทพเซียน</option>
+                      <option value="isekai">🌀 ต่างโลก</option>
+                      <option value="game">🎮 เกม / ระบบ</option>
+                      <option value="hunter">🏹 ฮันเตอร์</option>
+                      <option value="court">👑 ราชสำนัก</option>
+                      <option value="school">🎓 โรงเรียน</option>
+                      <option value="shojo">🌸 โรแมนซ์</option>
+                      <option value="drama">🎭 ดราม่า</option>
+                      <option value="comedy">😂 ตลก</option>
+                      <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
+                      <option value="horror">🕯️ สยองขวัญ</option>
+                      <option value="mystery">🔎 สืบสวน</option>
+                      <option value="scifi">🚀 ไซไฟ</option>
+                      <option value="daily">🍵 ชีวิตประจำวัน</option>
+                      <option value="historical">🏮 ย้อนยุค</option>
+                      <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
+                      <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
+                      <option value="sports">⚽ กีฬา</option>
+                      <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
+                      <option value="cooking">🍳 ทำอาหาร</option>
+                      <option value="military">🪖 ทหาร / สงคราม</option>
+                      <option value="medical">🩺 การแพทย์</option>
+                      <option value="bl">💙 BL (ชายรักชาย)</option>
+                      <option value="gl">💗 GL (หญิงรักหญิง)</option>
+                      <option value="polite">✨ สุภาพ</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="mx-tone-body">
                   <div id="modalToneChips" class="modal-tone-chips" role="radiogroup" aria-label="เลือกแนวคำแปล"></div>
                   <div id="modalToneSample" class="modal-tone-sample">ตัวอย่าง: "เฮ้ย สายแล้วนะ รีบไปกันเถอะ เดี๋ยวไม่ทัน!"</div>
                   <div id="genreSuggestionBar" class="status-verdict-sub" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(243,178,76,0.14);align-items:center;gap:8px;flex-wrap:wrap;" role="status" aria-live="polite">
@@ -1447,7 +1489,7 @@
   <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหา Google และอ่านเว็บ">
     <div class="browser-topbar">
       <form id="browserAddressForm" class="browser-address-form">
-        <span class="browser-lock">🔎</span>
+        <span class="browser-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
         <input id="browserAddressInput" type="text" class="browser-address-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาใน Google หรือพิมพ์ URL...">
       </form>
       <select id="browserShield" hidden aria-label="กรองโฆษณาในเว็บนี้" title="กรองโฆษณาในเว็บนี้" style="width:3.3rem;min-width:0;padding:5px 2px;border-radius:10px;background:var(--bg,#202331);color:inherit">
@@ -1456,8 +1498,8 @@
         <option value="reader">📖 อ่านมังงะ</option>
         <option value="off">⚪ ปิดตัวกรองเพิ่ม</option>
       </select>
-      <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ">↻</button>
-      <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์">✕</button>
+      <button id="btnBrowserReload" type="button" class="browser-icon-btn" title="โหลดซ้ำ" aria-label="โหลดซ้ำ"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+      <button id="btnBrowserClose" type="button" class="browser-icon-btn" title="ปิดเบราว์เซอร์" aria-label="ปิดเบราว์เซอร์"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div id="browserSuggestList" class="browser-suggest-list" style="display:none;" role="listbox"></div>
     <div id="browserProgressBar" class="browser-progress"><div id="browserProgressFill" class="browser-progress-fill"></div></div>
@@ -1484,17 +1526,17 @@
 
     <div class="browser-bottom-bar">
       <div style="display:flex; gap:6px; align-items:center;">
-        <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ">◀</button>
-        <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า">▶</button>
-        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรก Google">🏠</button>
+        <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ" aria-label="ย้อนกลับ"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
+        <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า" aria-label="ไปข้างหน้า"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
+        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรก Google" aria-label="หน้าแรก Google"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
       </div>
       <div class="browser-translate-group">
-        <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled>🎯</button>
+        <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/></svg></button>
         <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลทั้งหน้า</button>
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
-        <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด">🗂️ <span id="browserTabCount">1</span></button>
-        <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่">+</button>
+        <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด" aria-label="ดูแท็บทั้งหมด"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5V3h13v13h-2M3 8h13v13H3z"/></svg><span id="browserTabCount">1</span></button>
+        <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่" aria-label="เปิดแท็บใหม่"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
     </div>
   </div>
@@ -1535,6 +1577,7 @@
       <button id="btnEdDownloadPng" class="mini-btn">⬇️ บันทึกรูป PNG</button>
     </div>
 
+    <div class="editor-main">
     <div class="editor-workspace">
       <div id="editorStageBox" class="editor-stage-box">
         <canvas id="editorCanvas" class="editor-stage-canvas"></canvas>
@@ -1627,6 +1670,7 @@
           </div>
         </div>
       </div>
+    </div>
     </div>
   </div>
 
