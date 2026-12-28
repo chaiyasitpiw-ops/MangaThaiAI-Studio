@@ -84,6 +84,11 @@ on:
       - "scripts/test_universe.cjs"
       - ".github/workflows/deploy_pages.yml"
   workflow_dispatch:
+    inputs:
+      macos_webkit:
+        description: Run WebKit on macOS instead of Linux
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -106,7 +111,7 @@ jobs:
           - browser: chromium
             runner: ubuntu-24.04
           - browser: webkit
-            runner: macos-15-intel
+            runner: ${{ inputs.macos_webkit && 'macos-15' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
