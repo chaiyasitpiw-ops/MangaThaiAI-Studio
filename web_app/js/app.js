@@ -1,3 +1,4 @@
+import { installScenery, installShelfSearch } from './home.js';
 import {readingLibrary, clearReadingHistory} from './reading-library.js';
 import {sceneTagLabel, openQuoteCardModal} from './reading-fun.js';
 import {suggestGenre} from './reading-flow.js';
@@ -736,6 +737,8 @@ async function refreshHomeAndLibrary() {
   const chaptersBySeriesId = new Map(chaptersEntries);
   const snapshot = buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId);
   latestLibrarySnapshot = snapshot;
+  if (document.activeElement === homeInput) showShelfMatches();
+  else renderShelfMatches();
   readingLibrary(seriesList,chaptersBySeriesId,readerEditor);
 
   const quickLinksEl = document.getElementById('homeQuickLinks');
@@ -749,11 +752,17 @@ async function refreshHomeAndLibrary() {
     if (offlineCard) offlineCard.style.display = 'none';
     rail.innerHTML = `
       <div class="empty-state" style="width:100%;">
-        <h3>ชั้นหนังสือยังว่างอยู่</h3>
-        <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
-        <div class="empty-actions">
-          <button type="button" class="btn btn-primary btn-sm" data-empty-act="demo">อ่านตอนตัวอย่าง</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-empty-act="browser">เปิดเบราว์เซอร์ค้นหา</button>
+        <img src="./assets/shelf-cat.webp" width="224" height="112" alt="">
+        <div>
+          <h3>ชั้นหนังสือยังว่างอยู่</h3>
+          <p>เรื่องที่คุณเปิดอ่านจะเก็บไว้ที่นี่</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-empty-act="demo">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3v18l14-9Z"/></svg>
+              อ่านตอนตัวอย่าง
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-empty-act="browser">ค้นหามังงะ</button>
+          </div>
         </div>
       </div>`;
     rail.querySelector('[data-empty-act="demo"]')?.addEventListener('click', () => {
@@ -831,10 +840,7 @@ async function refreshHomeAndLibrary() {
       <div class="cover-title">${escapeHtml(ser.title)}</div>
       <div class="cover-meta">แปลครบ ${summary.doneChapters}/${summary.totalChapters} ตอน</div>
     `;
-    card.addEventListener('click', () => {
-      if (activeCh) readerEditor.openChapter(ser, activeCh);
-      else openSeriesModal(ser);
-    });
+    card.addEventListener('click', () => openShelfItem(item));
     rail.appendChild(card);
   }
 
@@ -1405,7 +1411,21 @@ document.getElementById('btnToggleTheme').addEventListener('click', () => {
   readerEditor.syncFromSettings?.();
 });
 
+function openShelfItem({series, activeChapter}) {
+  if (activeChapter) readerEditor.openChapter(series, activeChapter);
+  else openSeriesModal(series);
+}
+
+const homeInput = document.getElementById('homeUrlInput');
+const renderShelfMatches = installShelfSearch(openShelfItem);
+function showShelfMatches() {
+  const action = classifyOmniboxInput(homeInput.value);
+  renderShelfMatches(action.kind === 'search' ? action.query : '', latestLibrarySnapshot?.seriesItems);
+}
+homeInput.addEventListener('focus', showShelfMatches);
+
 function syncHomeAction() {
+  showShelfMatches();
   const kind = classifyOmniboxInput(document.getElementById('homeUrlInput').value).kind;
   const btn = document.getElementById('btnFetchUrl');
   btn.disabled = chapterLoadPending || kind === 'empty';
@@ -1424,6 +1444,7 @@ function handleHomeOmniboxSubmit() {
   const raw = input?.value || '';
   const cls = classifyOmniboxInput(raw);
   if (chapterLoadPending || cls.kind === 'empty') return;
+  renderShelfMatches();
   if (cls.kind === 'search') {
     browserTabs?.openSearch(cls.query);
     return;
@@ -1441,7 +1462,7 @@ document.getElementById('btnOpenInBrowser')?.addEventListener('click', () => {
   browserTabs?.openOmnibox(raw, { forceBrowse: true });
 });
 document.getElementById('homeUrlInput').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleHomeOmniboxSubmit();
+  if (!e.isComposing && e.key === 'Enter') handleHomeOmniboxSubmit();
 });
 
 document.getElementById('btnPasteUrl').addEventListener('click', async () => {
@@ -1621,14 +1642,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.0.6)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.0.6)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v11.1.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
@@ -1668,6 +1689,7 @@ window.addEventListener('storage', e=>{ if(e.key==='hanru.shelfRevision') change
 document.getElementById('libraryGlossary').onclick = () => switchTab('glossary');
 document.getElementById('backFromGlossary').onclick = () => switchTab('library');
 async function boot() {
+  installScenery();
   if (privateSpace) {
     for (const id of ['homeToneSelect','modalToneSelect']) document.getElementById(id).add(new Option('18+ · สำหรับผู้ใหญ่','adult_18'));
     document.getElementById('roomTitle').textContent = 'ชั้นส่วนตัว';

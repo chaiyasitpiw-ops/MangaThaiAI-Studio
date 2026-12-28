@@ -26,14 +26,38 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">
-          <img src="./assets/hanru-192.png" alt="Hanru" class="brand-icon">
-        </div>
-        <div>
-          <span class="brand-title">Hanru</span>
-
-        </div>
+        <svg class="brand-mark" aria-hidden="true" viewBox="0 0 42 40" fill="currentColor">
+          <path d="M1 8q10 0 18 7v22Q11 31 1 31zm40 0q-10 0-18 7v22q8-6 18-6z"/>
+          <path d="M8 3q8 1 13 8 5-7 13-8v3q-7 1-13 7Q15 7 8 6z"/>
+          <path fill="var(--bg)" d="m7 14 4 1v5l3 1v-5l3 1v13l-3-1v-5l-3-1v5l-4-1zm28 0-4 1v5l-3 1v-5l-3 1v13l3-1v-5l3-1v5l4-1z"/>
+        </svg>
+        <span class="brand-title">Hanru</span>
       </div>
+      <nav class="bottom-nav" aria-label="เมนูหลัก">
+        <div class="bottom-nav-inner">
+          <button class="nav-item active" data-tab="home">
+            <span class="nav-dot"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+            <span>หน้าแรก</span>
+          </button>
+          <button class="nav-item" data-tab="browser">
+            <span class="nav-dot"></span>
+            <span id="navBrowserTabBadge" class="nav-tab-badge">1</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+            <span>เบราว์เซอร์</span>
+          </button>
+          <button class="nav-item" data-tab="library">
+            <span class="nav-dot"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>คลังของฉัน</span>
+          </button>
+          <button class="nav-item" data-tab="settings">
+            <span class="nav-dot"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>ตั้งค่า</span>
+          </button>
+        </div>
+      </nav>
       <div class="top-actions"><button type="button" id="leavePrivate" class="quiet-action">กลับหน้าทั่วไป</button>
         <button id="engineStatusChip" aria-label="ตั้งค่าการแปล" class="engine-chip" title="ตั้งค่าการแปล">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12m5 0h1M3 17h1m5 0h12M15 5h5v4h-5zM4 15h5v4H4z"/></svg>
@@ -63,125 +87,134 @@
     <!-- TAB 1: HOME (MangaX Hero + Link Translator + Offline Shelf)        -->
     <!-- ═══════════════════════════════════════════════════════════════════ -->
     <main id="viewHome" class="tab-view active">
-      <section class="room-mast">
-        <h1 id="roomTitle" hidden>ห้องอ่านของฉัน</h1>
-        <div class="wordmark">Hanru</div>
-        <p>ค้นหามังงะ อ่านและแปลเป็นภาษาไทย</p>
-      </section>
-      <!-- MangaX Glowing Translate Action Card -->
-      <section class="panel translate-card" aria-label="ค้นหาหรือวางลิงก์เพื่อแปลมังงะ">
-        <div class="url-box-shell">
-          <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="homeUrlInput" aria-label="ค้นหาชื่อเรื่องหรือวางลิงก์" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
-          <button id="btnPasteUrl" aria-label="วางจากคลิปบอร์ด" class="paste-pill-btn" title="วางจากคลิปบอร์ด"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z"/></svg><span>วาง</span></button>
-          <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">ค้นหา</button>
-        </div>
+      <section class="room-mast" aria-labelledby="roomTitle">
+        <span id="roomTitle" hidden>ห้องอ่านของฉัน</span>
+        <div class="room-copy">
+          <h1>อ่านมังงะ <span>แปลไทย<svg aria-hidden="true" viewBox="0 0 200 16" preserveAspectRatio="none"><path fill="currentColor" d="M1 12Q62 -5 199 5L170 7 184 9Q90 6 7 16L22 12Z"/></svg></span></h1>
+          <p>มังงะ มังฮวา และเว็บตูนที่คุณชอบ ในภาษาไทย</p>
+          <div class="translate-card">
+            <div class="url-box-shell">
+              <svg class="url-link-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="homeUrlInput" aria-label="ค้นหาชื่อเรื่องหรือวางลิงก์" type="text" class="url-box-input" autocomplete="off" autocapitalize="off" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์">
+              <button id="btnPasteUrl" aria-label="วางจากคลิปบอร์ด" class="paste-pill-btn" title="วางจากคลิปบอร์ด"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z"/></svg><span>วาง</span></button>
+              <button id="btnFetchUrl" disabled type="button" class="btn-translate-cta">ค้นหา</button>
+            </div>
 
-        <div class="mangax-action-bar">
-          <details class="translation-options"><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M9 3v3m3 0c-1 6-5 10-9 12M5 10l6 6m1 5 5-12 5 12m-8-4h6"/></svg>ภาษาและสำนวน</summary><div class="mangax-pills-group">
-            <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
-              <option value="auto">AUTO → TH</option>
-              <option value="kr">KR → TH</option>
-              <option value="jp">JP → TH</option>
-              <option value="en">EN → TH</option>
-              <option value="es">ES → TH</option>
-              <option value="pt">PT → TH</option>
-              <option value="id">ID → TH</option>
-              <option value="vi">VI → TH</option>
-              <option value="fr">FR → TH</option>
-              <option value="de">DE → TH</option>
-              <option value="cn">CN → TH</option>
-              <option value="ru">RU → TH</option>
-            </select>
-            <select id="homeToneSelect" class="pill-select" aria-label="แนวคำแปล">
-                  <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
-                  <option value="shonen">⚔️ แอ็กชัน</option>
-                  <option value="fantasy">🪄 จอมเวทตะวันตก</option>
-                  <option value="wuxia">🗡️ กำลังภายใน</option>
-                  <option value="xianxia">☁️ เทพเซียน</option>
-                  <option value="isekai">🌀 ต่างโลก</option>
-                  <option value="game">🎮 เกม / ระบบ</option>
-                  <option value="hunter">🏹 ฮันเตอร์</option>
-                  <option value="court">👑 ราชสำนัก</option>
-                  <option value="school">🎓 โรงเรียน</option>
-                  <option value="shojo">🌸 โรแมนซ์</option>
-                  <option value="drama">🎭 ดราม่า</option>
-                  <option value="comedy">😂 ตลก</option>
-                  <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
-                  <option value="horror">🕯️ สยองขวัญ</option>
-                  <option value="mystery">🔎 สืบสวน</option>
-                  <option value="scifi">🚀 ไซไฟ</option>
-                  <option value="daily">🍵 ชีวิตประจำวัน</option>
-                  <option value="historical">🏮 ย้อนยุค</option>
-                  <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
-                  <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
-                  <option value="sports">⚽ กีฬา</option>
-                  <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
-                  <option value="cooking">🍳 ทำอาหาร</option>
-                  <option value="military">🪖 ทหาร / สงคราม</option>
-                  <option value="medical">🩺 การแพทย์</option>
-                  <option value="bl">💙 BL (ชายรักชาย)</option>
-                  <option value="gl">💗 GL (หญิงรักหญิง)</option>
-                  <option value="polite">✨ สุภาพ</option>
+            <div id="shelfMatches" hidden role="group" aria-label="ผลลัพธ์จากชั้นหนังสือ"></div>
+            <div class="mangax-action-bar">
+              <details class="translation-options"><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M9 3v3m3 0c-1 6-5 10-9 12M5 10l6 6m1 5 5-12 5 12m-8-4h6"/></svg>ภาษาและสำนวน</summary><div class="mangax-pills-group">
+                <select id="homeLangSelect" class="pill-select" aria-label="ภาษาต้นฉบับ">
+                  <option value="auto">AUTO → TH</option>
+                  <option value="kr">KR → TH</option>
+                  <option value="jp">JP → TH</option>
+                  <option value="en">EN → TH</option>
+                  <option value="es">ES → TH</option>
+                  <option value="pt">PT → TH</option>
+                  <option value="id">ID → TH</option>
+                  <option value="vi">VI → TH</option>
+                  <option value="fr">FR → TH</option>
+                  <option value="de">DE → TH</option>
+                  <option value="cn">CN → TH</option>
+                  <option value="ru">RU → TH</option>
                 </select>
-          </div>
-          </details>
-          <div id="homeQuickLinks">
-            <details>
-              <summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>ทดลองอ่าน</summary>
-              <button id="btnOpenDemo" class="link-pill" type="button">อ่านตอนตัวอย่าง</button>
-              <button id="btnTryMangaDex" class="link-pill">MangaDex (19 หน้า)</button>
-            </details>
-          </div>
-        </div>
-        <div class="mangax-cta-pair">
-          <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
-            เปิดในเบราว์เซอร์
-          </button>
-        </div>
+                <select id="homeToneSelect" class="pill-select" aria-label="แนวคำแปล">
+                      <option value="natural">💬 ธรรมชาติ / เว็บตูน</option>
+                      <option value="shonen">⚔️ แอ็กชัน</option>
+                      <option value="fantasy">🪄 จอมเวทตะวันตก</option>
+                      <option value="wuxia">🗡️ กำลังภายใน</option>
+                      <option value="xianxia">☁️ เทพเซียน</option>
+                      <option value="isekai">🌀 ต่างโลก</option>
+                      <option value="game">🎮 เกม / ระบบ</option>
+                      <option value="hunter">🏹 ฮันเตอร์</option>
+                      <option value="court">👑 ราชสำนัก</option>
+                      <option value="school">🎓 โรงเรียน</option>
+                      <option value="shojo">🌸 โรแมนซ์</option>
+                      <option value="drama">🎭 ดราม่า</option>
+                      <option value="comedy">😂 ตลก</option>
+                      <option value="seinen">🌑 ดาร์กแฟนตาซี</option>
+                      <option value="horror">🕯️ สยองขวัญ</option>
+                      <option value="mystery">🔎 สืบสวน</option>
+                      <option value="scifi">🚀 ไซไฟ</option>
+                      <option value="daily">🍵 ชีวิตประจำวัน</option>
+                      <option value="historical">🏮 ย้อนยุค</option>
+                      <option value="regression">⏳ ย้อนเวลา / แก้แค้น</option>
+                      <option value="villainess">🌹 นางร้าย / โอโตเมะ</option>
+                      <option value="sports">⚽ กีฬา</option>
+                      <option value="office">💼 ออฟฟิศ / ธุรกิจ</option>
+                      <option value="cooking">🍳 ทำอาหาร</option>
+                      <option value="military">🪖 ทหาร / สงคราม</option>
+                      <option value="medical">🩺 การแพทย์</option>
+                      <option value="bl">💙 BL (ชายรักชาย)</option>
+                      <option value="gl">💗 GL (หญิงรักหญิง)</option>
+                      <option value="polite">✨ สุภาพ</option>
+                    </select>
+              </div>
+              </details>
+              <div id="homeQuickLinks">
+                <details>
+                  <summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>ทดลองอ่าน</summary>
+                  <button id="btnOpenDemo" class="link-pill" type="button">อ่านตอนตัวอย่าง</button>
+                  <button id="btnTryMangaDex" class="link-pill">MangaDex (19 หน้า)</button>
+                </details>
+              </div>
+            </div>
+            <div class="mangax-cta-pair">
+              <button id="btnOpenInBrowser" hidden type="button" class="btn-browse-cta" title="เปิดเบราว์เซอร์ในแอป / ค้นหาหลายแท็บ">
+                เปิดในเบราว์เซอร์
+              </button>
+            </div>
 
-        <div class="home-quick-grid" aria-label="ทางลัด">
-          <button id="btnHomeQuickBrowser" type="button" class="quick-hub-tile">
-            <span class="quick-hub-ico" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-            </span>
-            <span class="quick-hub-text">
-              <strong>เบราว์เซอร์</strong>
-              <small>ค้นหาเว็บมังงะ</small>
-            </span>
-          </button>
-          <button id="btnHomeQuickImport" type="button" class="quick-hub-tile">
-            <span class="quick-hub-ico" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-            </span>
-            <span class="quick-hub-text">
-              <strong>นำเข้าไฟล์</strong>
-              <small>CBZ · PDF · รูป</small>
-            </span>
-          </button>
-          <button id="btnHomeQuickDemo" type="button" class="quick-hub-tile">
-            <span class="quick-hub-ico" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
-            </span>
-            <span class="quick-hub-text">
-              <strong>ลองอ่าน</strong>
-              <small>ตอนตัวอย่าง</small>
-            </span>
-          </button>
-          <button id="btnHomeQuickLibrary" type="button" class="quick-hub-tile">
-            <span class="quick-hub-ico" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            </span>
-            <span class="quick-hub-text">
-              <strong>คลังของฉัน</strong>
-              <small>ตอนที่บันทึก</small>
-            </span>
-          </button>
+            <div class="home-engine-status" role="status"><span id="homeOcrStatus"></span><span id="homeTranslationStatus"></span></div>
+            <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
+          </div>
         </div>
-
-        <div class="home-engine-status" role="status"><span id="homeOcrStatus"></span><span id="homeTranslationStatus"></span></div>
-        <div id="urlErrorNotice" class="notice-box" style="display:none;"></div>
+        <div class="scenery" role="group" aria-label="เปลี่ยนฉากห้องอ่าน">
+          <button type="button" aria-label="ฉากก่อนหน้า"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+          <span aria-live="polite" class="scene-name"></span>
+          <button type="button" data-scene="sunset" aria-label="ตะวันลับฟ้า" aria-pressed="true"></button>
+          <button type="button" data-scene="moonlight" aria-label="คืนจันทร์เต็มดวง" aria-pressed="false"></button>
+          <button type="button" data-scene="comic" aria-label="สีสันในเมือง" aria-pressed="false"></button>
+          <button type="button" aria-label="ฉากถัดไป"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
       </section>
+      <div class="home-quick-grid" aria-label="ทางลัด">
+        <button id="btnHomeQuickBrowser" type="button" class="quick-hub-tile">
+          <span class="quick-hub-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          </span>
+          <span class="quick-hub-text">
+            <strong>เบราว์เซอร์</strong>
+            <small>ค้นหาเว็บมังงะ</small>
+          </span>
+        </button>
+        <button id="btnHomeQuickImport" type="button" class="quick-hub-tile">
+          <span class="quick-hub-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0L7 8m5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          </span>
+          <span class="quick-hub-text">
+            <strong>นำเข้าไฟล์</strong>
+            <small>CBZ · PDF · รูปภาพ</small>
+          </span>
+        </button>
+        <button id="btnHomeQuickDemo" type="button" class="quick-hub-tile">
+          <span class="quick-hub-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+          </span>
+          <span class="quick-hub-text">
+            <strong>ทดลองอ่าน</strong>
+            <small>ตอนตัวอย่าง</small>
+          </span>
+        </button>
+        <button id="btnHomeQuickLibrary" type="button" class="quick-hub-tile">
+          <span class="quick-hub-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </span>
+          <span class="quick-hub-text">
+            <strong>คลังของฉัน</strong>
+            <small>ตอนที่บันทึก</small>
+          </span>
+        </button>
+      </div>
 
       <p id="backgroundNotice" role="status" hidden></p>
       <p id="queueActive" class="studio-tools" role="status" hidden></p>
@@ -251,7 +284,7 @@
       <section class="studio-tools" hidden><strong>น่าอ่านจากแนวที่คุณชอบ</strong><div id="personalPicks" class="studio-results"></div></section>
       <!-- My Shelf Horizontal Rail -->
       <div class="section-head">
-        <h2 class="section-title"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8 4v16M12 7v13m4-15 5 14"/></svg>บนชั้นหนังสือ</h2>
+        <h2 class="section-title"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M8 4v16M12 7v13m4-15 5 14"/></svg>ชั้นหนังสือของฉัน</h2>
         <button class="section-link" id="btnHomeSeeAll">ดูคลังทั้งหมด <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       <div id="recentCoverRail" class="cover-rail"></div>
@@ -593,7 +626,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v11.0.6</span>
+            <span id="appVersionText">Hanru v11.1.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -681,32 +714,6 @@
     </section>
   </div>
 
-  <!-- Floating Glassmorphic Bottom Tab Bar (MangaX Dock) -->
-  <nav class="bottom-nav" aria-label="เมนูหลัก">
-    <div class="bottom-nav-inner">
-      <button class="nav-item active" data-tab="home">
-        <span class="nav-dot"></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-        <span>หน้าแรก</span>
-      </button>
-      <button class="nav-item" data-tab="browser">
-        <span class="nav-dot"></span>
-        <span id="navBrowserTabBadge" class="nav-tab-badge">1</span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-        <span>เบราว์เซอร์</span>
-      </button>
-      <button class="nav-item" data-tab="library">
-        <span class="nav-dot"></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span>คลังของฉัน</span>
-      </button>
-      <button class="nav-item" data-tab="settings">
-        <span class="nav-dot"></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span>ตั้งค่า</span>
-      </button>
-    </div>
-  </nav>
 
   <!-- ═══════════════════════════════════════════════════════════════════ -->
   <!-- SERIES DETAIL MODAL (Chapters + Rename + Delete)                    -->

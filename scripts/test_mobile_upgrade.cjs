@@ -9,7 +9,7 @@ async function main() {
   const previous = process.env.PREVIOUS_WEB_APP;
   assert.ok(previous, 'PREVIOUS_WEB_APP must point to the previously deployed web_app');
   let root = previous;
-  const mime = { '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
+  const mime = { '.woff': 'font/woff', '.html': 'text/html', '.js': 'application/javascript', '.json': 'application/json',
     '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.css': 'text/css' };
   let successes = 0;
   let issue = 'quota';
