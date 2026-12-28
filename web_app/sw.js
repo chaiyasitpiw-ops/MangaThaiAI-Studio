@@ -85,9 +85,62 @@ const lazyVendorSet = new Set(LAZY_VENDOR_ASSETS.map(normalizeAssetUrl));
 const scopePath = new URL(self.registration.scope).pathname;
 const shellUrl = normalizeAssetUrl('index.html');
 
+// WebKit can lose CacheStorage entries between service-worker sessions. Keep
+// a versioned, per-file copy of just the app shell, independent of reader data.
+const webkitStorage = /AppleWebKit/i.test(self.navigator.userAgent) &&
+  !/(?:Chrome|Chromium|Edg)\//i.test(self.navigator.userAgent);
+let offlineFiles;
+function openOfflineFiles() {
+  if (!offlineFiles) offlineFiles = new Promise((resolve,reject) => {
+    const request = indexedDB.open('hanru-offline-files',1);
+    request.onupgradeneeded = () => request.result.createObjectStore('files');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }).catch(err => { offlineFiles = null; throw err; });
+  return offlineFiles;
+}
+
+async function saveOfflineFiles(entries) {
+  const db = await openOfflineFiles();
+  await new Promise((resolve,reject) => {
+    const tx = db.transaction('files','readwrite');
+    const files = tx.objectStore('files');
+    for (const [url,entry] of entries) files.put(entry,[CACHE_NAME,url]);
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function readOfflineFile(key) {
+  const db = await openOfflineFiles();
+  const entry = await new Promise((resolve,reject) => {
+    const req = db.transaction('files').objectStore('files').get([CACHE_NAME,key]);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  if (entry) return new Response(entry.body,{headers:entry.headers});
+}
+
+async function pruneOfflineFiles() {
+  const db = await openOfflineFiles();
+  await new Promise((resolve,reject) => {
+    const tx = db.transaction('files','readwrite');
+    const cursor = tx.objectStore('files').openKeyCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      if (row.key[0]!==CACHE_NAME) tx.objectStore('files').delete(row.key);
+      row.continue();
+    };
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const cache = await caches.open(CACHE_NAME);
+    const cache = webkitStorage ? null : await caches.open(CACHE_NAME);
+    const offline = [];
     const urls = [...coreAssetSet];
     const BATCH_SIZE = 6;
     for (let i = 0; i < urls.length; i += BATCH_SIZE) {
@@ -95,9 +148,17 @@ self.addEventListener('install', (event) => {
       await Promise.all(batch.map(async (assetUrl) => {
         const response = await fetch(assetUrl, { cache: 'reload' });
         if (!response.ok) throw new Error('Missing app asset: ' + assetUrl);
-        await cache.put(assetUrl, response);
+        if (webkitStorage) {
+          const headers = new Headers(response.headers);
+          headers.delete('content-encoding');
+          headers.delete('content-length');
+          offline.push([assetUrl,{headers:[...headers],body:await response.arrayBuffer()}]);
+        } else {
+          await cache.put(assetUrl,response);
+        }
       }));
     }
+    if (webkitStorage) await saveOfflineFiles(offline);
     await self.skipWaiting();
   })());
 });
@@ -113,6 +174,7 @@ self.addEventListener('activate', (event) => {
     try {
       indexedDB.deleteDatabase('hanru-app-shell');
     } catch {}
+    if (webkitStorage) await pruneOfflineFiles().catch(()=>{});
     await self.clients.claim();
   })());
 });
@@ -130,8 +192,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const key = isShell ? shellUrl : normalized;
       try {
-        const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(key);
+        const cached = webkitStorage ? await readOfflineFile(key) :
+          await (await caches.open(CACHE_NAME)).match(key);
         if (cached) return cached;
       } catch {}
       return fetch(req);
