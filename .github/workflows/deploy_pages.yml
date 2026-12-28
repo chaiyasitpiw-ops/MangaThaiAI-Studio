@@ -106,7 +106,7 @@ jobs:
           - browser: chromium
             runner: ubuntu-24.04
           - browser: webkit
-            runner: macos-15
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -121,6 +121,7 @@ jobs:
           node scripts/test_hardening.mjs
           node scripts/test_live_speed.mjs
           node scripts/test_v11_2_improvements.mjs
+          node scripts/test_reader_v12.mjs
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7
@@ -175,6 +176,7 @@ jobs:
             node scripts/test_reading_library.cjs
             node scripts/test_reading_fun.cjs
             node scripts/test_universe.cjs
+            node scripts/test_reader_v12.cjs
             sudo apt-get update -qq
             sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-rus fonts-dejavu-core
             python3 -m pip install --target "$RUNNER_TEMP/hanru-push" pywebpush==2.0.3 pytesseract==0.3.13 pillow==11.1.0 requests==2.32.3
