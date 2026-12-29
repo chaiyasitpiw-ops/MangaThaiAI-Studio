@@ -16,9 +16,9 @@ concurrency:
   group: hanru-dialogue-qa
   cancel-in-progress: true
 jobs:
-  live:
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,20 +26,37 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Public comic link
-        run: node scripts/qa_link.mjs
-      - name: Compare terms of address and meaning across 11 languages
-        run: node scripts/qa_dialogue.mjs
+      - run: node scripts/qa_dialogue.mjs
+  comic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: node scripts/qa_link.mjs
       - name: OCR one public comic page per available language
-        if: always() && !cancelled()
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-{jpn,kor,chi-sim,spa,por,fra,deu,rus,ind,vie}
-          python3 -m pip install --target "$RUNNER_TEMP/qa" pytesseract==0.3.13 pillow==11.1.0 requests==2.32.3
-          PYTHONPATH="$RUNNER_TEMP/qa" python3 scripts/qa_comic.py
-      - name: Translate the detected dialogue
-        if: always() && !cancelled() && hashFiles('results/public.json') != ''
-        run: node scripts/qa_dialogue.mjs site
-      - name: Check 11 languages and 29 styles
-        if: always() && !cancelled()
-        run: node scripts/test_live_thai.mjs
+          python3 -m pip install --only-binary=:all: pytesseract==0.3.13 pillow==11.1.0 requests==2.32.3
+          python3 scripts/qa_comic.py
+      - run: node scripts/qa_dialogue.mjs site
+  styles:
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/qa_dialogue.mjs styles

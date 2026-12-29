@@ -1,6 +1,6 @@
 // Read-only evaluation on public data. No chapter uploads, account access or private library data.
 import {translatePageOffline} from '../web_app/js/translator-offline.js';
-import {LANG_PRESETS} from '../web_app/js/slang.js';
+import {LANG_PRESETS,TONE_PRESETS} from '../web_app/js/slang.js';
 import {assessLine} from '../web_app/js/scene-language.js';
 import {setTimeout as wait} from 'node:timers/promises';
 import {readFileSync} from 'node:fs';
@@ -28,16 +28,12 @@ let models=new Set(), codes=[];
 globalThis.fetch=async(url,opt)=>{
   const response=await realFetch(url,opt);
   codes.push(response.status);
-  if (response.status===429) {
-    const headers=new Headers(response.headers);
-    if (!headers.get('Retry-After')) headers.set('Retry-After','30');
-    return new Response(response.body,{status:429,headers});
-  }
+  if (String(url).startsWith('https://translate.googleapis.com/')) models.add('client-gtx');
   if (url===workerUrl+'/translate') {
     const body=JSON.parse(opt.body);
     assert.equal(body.webPageText,true);
-    const result=await response.clone().json();
-    models.add(result.model);
+    const result=await response.clone().json().catch(()=>({}));
+    if(result.model) models.add(result.model);
   }
   return response;
 };
@@ -65,12 +61,23 @@ async function evaluate(lang,items,kind='DIALOGUE',tone='natural'){
   await wait(1800);
   return output.filter(x=>x[1]).length;
 }
-if(process.argv[2]==='site'){
+if(process.argv[2]==='styles'){
+ const scenes=JSON.parse(readFileSync('scripts/qa_styles.json','utf8'));
+ assert.deepEqual(scenes.map(s=>s[0]).sort(),Object.keys(TONE_PRESETS).sort());
+ let total=0;
+ for (const [tone,lang,items] of scenes) total+=await evaluate(lang,items,'STYLE',tone);
+ console.log('STYLES',total,scenes.length);
+ assert.equal(total,scenes.length*2);
+}else if(process.argv[2]==='site'){
  const site=JSON.parse(readFileSync('results/public.json','utf8'));
  for (const {lang,items} of site) if(items.length) await evaluate(lang,items,'COMIC','fantasy');
 }else{
  let total=0;
- for (const [lang,items] of Object.entries(rows)) total+=await evaluate(lang,items);
+ for (const [lang,items] of Object.entries(rows)) {
+   try { total+=await evaluate(lang,items); }
+   catch(e){console.log('FAILED',lang,codes,e.message); if(e.status===429) break;}
+ }
+
  console.log('COVERAGE',total,'of',55);
  assert.equal(total,55);
 }
