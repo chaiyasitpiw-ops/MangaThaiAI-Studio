@@ -157,3 +157,30 @@ assert.equal(ruleSuggestion(old,{tone:'comedy'})?.thai,'ล้อฉันเล
 assert.equal(ruleSuggestion({...old,manual:true},{tone:'comedy'}),undefined);
 assert.equal(old.thai,'คุณดึงขาฉันเหรอ?');
 console.log('PASS',tested,'recorded language/genre pairs, meaning checks, safety of repeated edits');
+
+// Similar looking clauses must not switch purpose, count or register.
+for (const [tone,source,raw,expected] of [
+  ['xianxia','We are short of 14 spirit stones.','หินวิญญาณหายไป 14 ก้อน','ยังขาดศิลาวิญญาณอีก 14 ก้อน'],
+  ['xianxia','14 spirit stones were stolen.','ศิลาวิญญาณ 14 ก้อนหายไป'],
+  ['xianxia','We are short of 14 spirit stones.','ศิลาวิญญาณ 4 ก้อนหายไป'],
+  ['xianxia','We are short of 3 stones and 7 spirit stones.','ศิลาวิญญาณ 7 ก้อนหายไป'],
+  ['military','Wait for further orders.','รอรับออเดอร์','รอคำสั่ง'],
+  ['military','Wait for the food order.','รอรับออเดอร์'],
+  ['daily','Wait for orders.','รอรับออเดอร์'],
+  ['mystery','There might be 4 keys.','อาจมี4ปุ่ม','อาจมีกุญแจ 4 ดอก'],
+  ['mystery','There might be 4 keyboard keys.','อาจมี4ปุ่ม'],
+  ['mystery','어쩌면 열쇠가 3개일지도 몰라.','บางทีอาจมีสามปุ่ม','อาจมีกุญแจสามดอก'],
+  ['comedy','You must be joking!','คุณต้องล้อเล่นผม!','ล้อผมเล่นใช่ไหมเนี่ย!'],
+  ['natural','I said, “You must be joking!”','“คุณต้องล้อเล่นฉัน!”'],
+  ['medical',"The fever hasn't dropped yet.",'ไข้ไม่ลด','ไข้ยังไม่ลด'],
+  ['drama','Wait…','รอก่อน','รอก่อน…'],
+  ['sports',"Don't give up yet!",'อย่ายอมแพ้!','อย่าเพิ่งยอมแพ้!'],
+  ['sports',"Don't give up!",'อย่ายอมแพ้!'],
+  ['school','Teacher, I have 4 questions.','อาจารย์ ผมมีคำถาม 4 ข้อ'],
+  ['historical','The prince arrived.','เจ้าชายมาถึงแล้ว'],
+  ['adult_18','I said nothing.','ฉันไม่ได้พูดอะไร']
+]){
+  const edit=t=>polishThaiDialogue(t,tone,false,'auto',source);
+  assert.equal(edit(raw),expected??raw,source);
+  assert.equal(edit(edit(raw)),edit(raw),source+' (second pass)');
+}
