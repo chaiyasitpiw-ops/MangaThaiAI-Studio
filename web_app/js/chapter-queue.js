@@ -1,3 +1,4 @@
+import { ruleSuggestion, checkCandidate } from './local-review.js';
 import * as translationClient from './translator-offline.js';
 import { translatePageOffline } from './translator-offline.js';
 import { applySpeakerVoice, assessLine, nearbyContext, readingOrder, sceneLine } from './scene-language.js';
@@ -57,14 +58,21 @@ export function recoverMissingRegions(result, second) {
 
 // Limit additional model calls to flagged lines. Never overwrite the original draft.
 export async function reviewRiskyLines(result, common, isCurrent, translate=translationClient.translateSingleClient) {
-  if (!common.workerUrl || common.economy || result.draft || common.liveRead || !isCurrent()) return;
+  if (result.draft || !isCurrent()) return;
+  const remote=common.workerUrl && !common.economy && !common.liveRead;
   const scene=readingOrder(result.bubbles || [],common.readingMode==='manga_rtl');
   let remaining=2;
   for(const [i,b] of scene.entries()) {
-    if (!remaining || !isCurrent() || common.signal?.aborted) break;
-    if (b.manual || (b.fallback && !result.reviewAvailable) || !b.original || !b.thai || b.role==='sfx' || b.aiSuggestion) continue;
+    if (!isCurrent() || common.signal?.aborted) break;
+    if (b.manual || b.hidden || !b.original || !b.thai || b.role==='sfx' || b.aiSuggestion ||
+        (b.confidence!=null && b.confidence<.72)) continue;
     const notes=assessLine(b,common,common.glossary).notes.filter(n=>n!=='OCR ไม่ชัด');
     if (!notes.length) continue;
+    if (!remote || (b.fallback && !result.reviewAvailable) || !remaining) {
+      const suggestion=ruleSuggestion(b,common,common.glossary);
+      if (suggestion) b.ruleSuggestion=suggestion;
+      continue;
+    }
     remaining--;
     common.onProgress?.('ตรวจความหมายและสำนวน');
     const context=nearbyContext(scene,i,i,common.prevContext || [],common.voices || []);
@@ -73,14 +81,17 @@ export async function reviewRiskyLines(result, common, isCurrent, translate=tran
       const thai=await translate(b.original,common.sourceLang,common.tone,common.glossary || [],common.workerUrl,
         context,{...common,force:true,reviewOnly:true});
       if (!isCurrent()) break;
-      if (thai && thai!==b.thai && isValidTranslatedBubble({...b,thai}) &&
-          !assessLine({...b,thai},common,common.glossary).notes.some(n=>n!=='OCR ไม่ชัด')) {
-        b.aiSuggestion={source:b.original,before:b.thai,thai};
+      if (checkCandidate(b,thai,common,common.glossary)) {
+        b.aiSuggestion={source:b.original,before:b.thai,thai,provider:'worker'};
       }
     } catch (err) {
       if (common.signal?.aborted) throw err;
       result.reviewUnavailable=true;
-      break;
+      remaining=0;
+    }
+    if (!b.aiSuggestion) {
+      const suggestion=ruleSuggestion(b,common,common.glossary);
+      if (suggestion) b.ruleSuggestion=suggestion;
     }
   }
 }
@@ -142,7 +153,7 @@ export async function restylePage(page, common, preview = false) {
   const all = [...(page.bubbles || []), ...(page.translationDraft?.missing || [])];
   const fixed = b => !preview && (b.manual || (b.manual == null && b.previousThai) || !b.original?.trim()) && isValidTranslatedBubble(b);
   const ready = all.filter(fixed).map(b=>({...b, manual:true}));
-  const pending = all.filter(b=>!fixed(b) && b.original?.trim()).map(b=>({...b, thai:'', fallback:false, aiSuggestion:null}));
+  const pending = all.filter(b=>!fixed(b) && b.original?.trim()).map(b=>({...b, thai:'', fallback:false, aiSuggestion:null, ruleSuggestion:null}));
   if (preview) pending.splice(3);
   if (!pending.length) {
     if (preview) throw Error('ยังไม่มีข้อความต้นฉบับ ลองแปลหน้านี้ก่อน');

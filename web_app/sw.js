@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v12.0.1
-const CACHE_NAME = 'hanru-v12.0.1';
+// Hanru — Offline-First Service Worker v12.1.0
+const CACHE_NAME = 'hanru-v12.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -51,6 +51,7 @@ const CORE_ASSETS = [
   './js/translation-style.js',
   './js/scene-language.js',
   './js/language-review.js',
+  './js/local-review.js',
   './js/canvas-renderer.js',
   './js/cloud-actions.js',
   './js/translation-reliability.js',
@@ -136,6 +137,22 @@ async function pruneOfflineFiles() {
     tx.onabort = () => reject(tx.error);
   });
 }
+
+self.addEventListener('message', event => {
+  const port=event.ports?.[0];
+  if (event.data!=='check-core' || !port) return;
+  event.waitUntil((async()=>{
+    try {
+      const cache=webkitStorage ? null : await caches.open(CACHE_NAME);
+      let ready=0;
+      for (const key of coreAssetSet) {
+        const response=webkitStorage ? await readOfflineFile(key) : await cache.match(key);
+        if (response?.ok) ready++;
+      }
+      port.postMessage({ready,total:coreAssetSet.size,version:CACHE_NAME});
+    } catch { port.postMessage(null); }
+  })());
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {

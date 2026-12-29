@@ -53,7 +53,7 @@ function numericThai(token) {
   }
   return String(total + (digit ?? 0));
 }
-const numbers = s => (s.replace(/[๐-๙]/g, d => String(d.charCodeAt(0)-0x0e50))
+const numbers = s => (s.normalize('NFKC').replace(/[๐-๙]/g, d => String(d.charCodeAt(0)-0x0e50))
   .replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1').match(/\d+(?:\.\d+)?/g) || []).sort();
 const written = new RegExp('(?:' + numeral.source + ')+', 'g');
 const english = 'zero one two three four five six seven eight nine ten'.split(' ');
@@ -86,6 +86,15 @@ export function languageWarnings(source, thai) {
   if (/\b(?:he|she) (?:saved|killed|kissed|betrayed|attacked) me\b/i.test(source) &&
       /(?:ฉัน|ผม|ข้า|เรา)(?:ช่วย|ฆ่า|จูบ|หักหลัง|โจมตี)(?:เขา|เธอ)/.test(thai)) notes.push('ผู้กระทำและผู้รับการกระทำ');
   if (/\b(?:yesterday|last night)\b/i.test(source) && /พรุ่งนี้|คืนพรุ่งนี้/.test(thai)) notes.push('เวลาขัดกัน');
+  if (/ยัง/.test(thai) && /(?:ยัง|ไป|มา|กลับ|เสร็จ|จบ|ถึง)แล้ว/.test(thai) && !/ยังไม่|ยังไม่ได้/.test(thai) &&
+      /まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)|还没|還沒|not yet|(?:have|has)(?:n['’]t| not).*yet/iu.test(source))
+    notes.push('ตรวจว่าเหตุการณ์เกิดขึ้นแล้วหรือยัง');
+  if (/^(?:do not|don['’]t|never)\s+(?:go|run|touch|move|open|enter|let)\b|^(?:行くな|触るな|動くな|가지 마|만지지 마|别动|別動)/iu.test(source.trim())
+      && !/อย่า|ห้าม|ไม่|หยุด|งด|มิให้/.test(thai)) notes.push('คำสั่งห้ามอาจหายไป');
+  const time=s=>s.normalize('NFKC').replace(/[๐-๙]/g,d=>String(d.charCodeAt(0)-0x0e50)).match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g);
+  const clocks=time(source), targets=time(thai);
+  if (clocks?.length && targets?.length && clocks.map(x=>x.padStart(5,'0')).join()!==targets.map(x=>x.padStart(5,'0')).join())
+    notes.push('ลำดับเวลาเปลี่ยน');
   if (mismatchedNumbers(source, thai)) notes.push('จำนวนหรือตัวเลข');
   if (agency.some(([a,b]) => a.test(source) && b.test(thai))) notes.push('ผู้กระทำและผู้รับการกระทำ');
   if (/นะค่ะ|(?:ไหม|หรือเปล่า|เหรอ|อย่างไร|ยังไง)ค่ะ|ขอบคุณคะ(?=$|\s|[.!])/.test(thai)) notes.push('คะ / ค่ะ / นะคะ');

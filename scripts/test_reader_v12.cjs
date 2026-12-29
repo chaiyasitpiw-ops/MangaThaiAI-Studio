@@ -1,9 +1,18 @@
-const {chromium}=require('playwright');
+const {chromium,webkit}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
-  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+  const apple=process.env.TEST_BROWSER==='webkit';
+  const browser=apple?null:await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+  const options={viewport:{width:375,height:812},isMobile:true,hasTouch:true,serviceWorkers:'block'};
+  const ctx=apple ? await webkit.launchPersistentContext('',options) : await browser.newContext(options);
   try {
-    const page=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+    const page=await ctx.newPage();
+    await page.addInitScript(()=>{
+      Object.defineProperty(globalThis,'Translator',{configurable:true,value:{
+        availability:async pair=>pair.sourceLanguage==='en' && pair.targetLanguage==='th'?'available':'unavailable',
+        create:async()=>({translate:async text=>text==='Thank you'?'ขอบคุณมาก':'',destroy(){window.released=true;}})
+      }});
+    });
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(9500);
@@ -18,7 +27,7 @@ const assert=require('node:assert/strict');
       ctx.fillStyle='#fff';ctx.fillRect(0,0,400,2400);
       ctx.fillStyle='#234';ctx.fillRect(0,0,400,1180);ctx.fillRect(0,1220,400,1180);
       const imageBlob=await new Promise(resolve=>c.toBlob(resolve));
-      await db.saveSeries({id:'reader12',title:'ทดสอบ',lastReadAt:Date.now(),lastChapterId:'now'});
+      await db.saveSeries({id:'reader12',sourceLang:'en',title:'ทดสอบ',lastReadAt:Date.now(),lastChapterId:'now'});
       await db.saveChapter({id:'now',seriesId:'reader12',title:'ตอนที่ 10',pageCount:1,translatedCount:1});
       await db.savePage({id:'line',chapterId:'now',index:0,imageBlob,translated:true,width:400,height:2400,ocrVersion:3,
         bubbles:[{id:'b1',speaker:'มิน',listener:'เรน',original:'Thank you',thai:'ขอบคุณ',xmin:100,ymin:20,xmax:700,ymax:110}]});
@@ -39,6 +48,10 @@ const assert=require('node:assert/strict');
     };
     await study();
     await page.click('#repair summary');
+    await page.click('#repairDevice');
+    await page.waitForFunction(()=>document.getElementById('repairThai').value==='ขอบคุณมาก' && window.released);
+    assert.equal(await page.innerText('#studyThai'),'ขอบคุณ');
+    assert.equal(await page.evaluate(async()=>(await (await import('./js/db.js')).getPagesByChapter('now'))[0].bubbles[0].thai),'ขอบคุณ');
     await page.fill('#repairThai','ขอบใจนะ');
     await page.click('#repairSave');
     await page.waitForFunction(()=>document.getElementById('studyThai').innerText==='ขอบใจนะ');
@@ -59,5 +72,5 @@ const assert=require('node:assert/strict');
     assert.deepEqual(await page.evaluate(()=>['seriesQuality','artMode','seriesOled'].map(id=>{const e=document.getElementById(id);return e.type==='checkbox'?e.checked:e.value;})),['quality','labels',true]);
     assert.deepEqual(errors,[]);
     console.log('PASS v12 mobile reader settings, panel navigation, edits, art, cast and webtoon position');
-  } finally { await browser.close(); }
+  } finally { await ctx.close(); await browser?.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

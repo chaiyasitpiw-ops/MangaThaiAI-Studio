@@ -17,7 +17,9 @@ try {
     const res = await worker.fetch(new Request('https://worker.test/health'), {});
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.version, '12.0.1');
+    assert.equal(data.version, '12.1.0');
+    assert.equal(data.aiConfigured, false);
+    assert.equal(data.aiQuotaAvailable, false);
   }
 
   // 2. Worker numeric batch marker, rejection of corrupted marker [[[ข]]], CJK chunking & HTTP 429 propagation
@@ -285,7 +287,7 @@ try {
   // 10. sw.js CORE_ASSETS completeness, version, CacheStorage migration, and dead asset removal
   {
     const sw = fs.readFileSync(path.resolve('web_app/sw.js'), 'utf8');
-    assert.ok(sw.includes("const CACHE_NAME = 'hanru-v12.0.1';"));
+    assert.ok(sw.includes("const CACHE_NAME = 'hanru-v12.1.0';"));
     assert.ok(!sw.includes('openShellDatabase'), 'Legacy monolithic IDB shell store should be removed');
     assert.ok(sw.includes("indexedDB.deleteDatabase('hanru-app-shell')"));
     assert.ok(sw.includes('./js/dom-utils.js'));
@@ -297,7 +299,7 @@ try {
     assert.ok(!fs.existsSync(path.resolve('web_app/assets/reading-desk.webp')), 'Dead asset reading-desk.webp should be deleted');
   }
 
-  console.log('PASS: v11.2.0 improvements (Worker markers/chunking/429/keywords/browse, slang, partial batch recovery, vertical OCR, restoreInk bounds, URL fallback, SW v12.0.1)');
+  console.log('PASS: v11.2.0 improvements (Worker markers/chunking/429/keywords/browse, slang, partial batch recovery, vertical OCR, restoreInk bounds, URL fallback, SW v12.1.0)');
 } finally {
   globalThis.fetch = origFetch;
   if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);

@@ -415,6 +415,13 @@ export function fallbackDialogue(tone, style, source, raw) {
   if (/아직\s*안\s*갔(?:어|어요|니|냐)\s*[?？]/u.test(source)) {
     text=text.replace(/^(พี่|รุ่นพี่)(?:ครับ|ค่ะ|คะ)?\s*ไปแล้วเหรอ[?？]?$/u,'$1 ยังไม่ไปอีกเหรอ?');
   }
+  if (/^솔직(?:하게|히)\s*(?:말해|얘기해)\s*(?:줘|주세요|봐)?[.!?。！]?$/u.test(source.trim())) {
+    const polite=source.includes('주세요');
+    text=text.replace(/^(?:กรุณา|โปรด)(?:ซื่อสัตย์|พูดอย่างซื่อสัตย์)[.!]?$/u,polite?'ช่วยบอกตามตรงหน่อยนะ':'บอกมาตรง ๆ เถอะ');
+  }
+  if (/^(?:형|오빠|누나|언니)[, ]+\s*나(?:를)?\s*좋아해\s*[?？]$/u.test(source.trim())) {
+    text=text.replace(/^พี่(?:ชาย|สาว)\s*คุณชอบ(ฉัน|ผม|เรา)ไหม[?？]?$/u,'พี่ชอบ$1ไหม?');
+  }
   if (/^kak\s*[,!]/iu.test(source)) text=text.replace(/^ซิส(?=[\s,!])/u,'พี่');
   if (/^¿?me tomas el pelo[?！!]?$/iu.test(source)) text=text.replace(/คุณล้อเล่นฉันเหรอ/u,'ล้อฉันเล่นรึไง');
   if (/\b(?:cannot|can't) escape\b/iu.test(source)) text=text.replace(/ไม่สามารถหลบหนีได้/gu,'หนีไม่พ้น');

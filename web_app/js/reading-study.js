@@ -5,7 +5,8 @@ import { assessLine, nearbyContext, sceneLine } from './scene-language.js';
 import { isValidTranslatedBubble } from './translation-reliability.js';
 import { getSeries, saveSeries, getChapter, savePage, getGlossary, getSettings, saveSettings } from './db.js';
 import { readingOrder, roles } from './scene-language.js';
-import { alternatives } from './language-review.js';
+import { devicePair, deviceTranslation, ruleSuggestion, suggestionFor } from './local-review.js';
+import { alternatives, dialogueLanguage } from './language-review.js';
 import { inShelf, privateSpace } from './private-space.js';
 import { fetchJsonWithTimeout } from './translation-reliability.js';
 import { sceneTagLabel, dubProsody, captureSceneThumb, openQuoteCardModal } from './reading-fun.js';
@@ -144,7 +145,15 @@ export function installStudy({
     el('repairSpeaker').value=b?.speaker || '';
     el('repairSource').value=b?.original || '';
     el('repairReason').selectedIndex=0;
-    el('repairThai').value=b?.aiSuggestion?.before===b?.thai && b?.aiSuggestion?.source===b?.original && b?.aiSuggestion?.thai || (b && alternatives(b)[0]) || b?.thai || '';
+    el('repairThai').value=b?.thai || '';
+    el('repairAdvice').textContent='';
+    el('repairDevice').hidden=true;
+    if (b?.original) {
+      const lang=dialogueLanguage(b.original,state.series.sourceLang);
+      devicePair(lang).then(pair=>{
+        if (current===b && pair) el('repairDevice').hidden=false;
+      });
+    }
     el('studyCompare').disabled = !b?.original;
     el('studyCompared').textContent = '';
     el('confirmSpeaker').disabled = !b;
@@ -165,11 +174,20 @@ export function installStudy({
       getGlossary(state.series.id)
         .then((terms) => {
           if (b !== current) return;
+          const series=scopedSeries(state.series,state.chapter);
+          const proposal=suggestionFor(b) || ruleSuggestion(b,series,terms);
+          const notes=assessLine(b,series,terms).notes;
+          if (proposal && !el('repair').open && el('repairThai').value===(b.thai || '')) {
+            el('repairThai').value=proposal.thai;
+          }
+          el('repairAdvice').textContent=[
+            ...notes, proposal && (proposal.provider==='rules' ? 'มีคำแนะนำจากกฎภาษา' : 'มีคำแนะนำจาก AI')
+          ].filter(Boolean).join(' · ');
           const options = [
             ...new Set(
               [
                 ...alternatives(b, terms),
-                b.aiSuggestion?.before === b.thai ? b.aiSuggestion.thai : null
+                proposal?.thai
               ].filter(Boolean)
             )
           ];
@@ -224,6 +242,16 @@ export function installStudy({
     return {...current,original:el('repairSource').value.trim(),thai:el('repairThai').value.trim(),
       speaker:el('repairSpeaker').value.trim(),repairReason:el('repairReason').value};
   }
+  action('repairDevice',async()=>{
+    const page=editable(), b=current, draft=proposed();
+    if (!draft.original) throw Error('กรอกต้นฉบับก่อน');
+    const lang=dialogueLanguage(draft.original,state.series.sourceLang);
+    const [thai,terms]=await Promise.all([deviceTranslation(draft.original,lang),getGlossary(state.series.id)]);
+    if (current!==b || state.pages[index]!==page || !panel.open) return;
+    if (JSON.stringify(proposed())!==JSON.stringify(draft)) throw Error('มีการเปลี่ยนข้อความ กรุณาลองอีกครั้ง');
+    el('repairThai').value=thai;
+    msg.textContent=assessLine({...draft,thai},scopedSeries(state.series,state.chapter),terms).notes.join(' · ') || 'แปลบนเครื่องแล้ว ตรวจคำแปลก่อนบันทึก';
+  });
   action('repairSuggest',async()=>{
     const page=editable(), b=current, draft=proposed(), settings=getSettings();
     if(!draft.original) throw Error('กรอกต้นฉบับก่อน');
@@ -245,7 +273,7 @@ export function installStudy({
   action('repairSave',async()=>{
     const page=editable(), b=current, draft=proposed();
     if(!draft.original || !isValidTranslatedBubble(draft)) throw Error('ตรวจต้นฉบับและคำแปลไทยอีกครั้ง');
-    const next={...draft,manual:true,previousThai:b.thai,aiSuggestion:null,
+    const next={...draft,manual:true,previousThai:b.thai,aiSuggestion:null,ruleSuggestion:null,
       speakerConfirmed:draft.speaker!==b.speaker ? !!draft.speaker : b.speakerConfirmed};
     if(draft.repairReason==='ล้นกรอบ') delete next.fontSize;
     const chapter=state.chapter, series=state.series;

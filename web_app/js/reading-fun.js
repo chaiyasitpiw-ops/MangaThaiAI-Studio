@@ -528,7 +528,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     focusBox.style.height = (yMax - yMin) / 10 + '%';
 
     metaEl.textContent = `บับเบิล ${bubbleIndex + 1}/${list.length} · หน้า ${pageIndex + 1}/${state.pages.length}`;
-    if(panelMode && state.pages[pageIndex].panels?.length>1) metaEl.textContent=metaEl.textContent.replace('บับเบิล','ช่องภาพ');
+    if(panelMode && b.panelPath!==undefined && state.pages[pageIndex].panels?.length>1) metaEl.textContent=metaEl.textContent.replace('บับเบิล','ช่องภาพ');
     speakerEl.textContent = b.speaker?.trim() || 'บทพูด';
     const roleLabel = b.role && b.role !== 'auto' ? roles[b.role] || '' : '';
     roleBadge.textContent = [roleLabel, b.mood].filter(Boolean).join(' · ');
@@ -567,7 +567,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     if (!target) return;
     if (target.p !== pageIndex) {
       const page=state.pages[target.p];
-      if(panelMode && !page.panels?.length) {
+      if(panelMode && page.panels?.[0]?.panelPath===undefined) {
         const id=++renderId;
         try {
           const img=await ensurePageImage(page);
@@ -590,7 +590,7 @@ export function installGuidedSpotlight({ state, jumpToPage, ensurePageImage, not
     panelMode=byPanel;
     if(panelMode) {
       const page=state.pages[startPageIdx], gen=state.readerGeneration;
-      if(page && !page.panels?.length) {
+      if(page && page.panels?.[0]?.panelPath===undefined) {
         try {
           const img=await ensurePageImage(page);
           if(gen!==state.readerGeneration) return false;

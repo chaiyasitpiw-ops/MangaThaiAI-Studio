@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { retryAfterSeconds } from '../web_app/js/translation-reliability.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import {TONE_PRESETS,styleProfile} from '../web_app/js/translation-style.js';
-import {languageGuide} from '../web_app/js/language-review.js';
+import {readFileSync} from 'node:fs';
+import {languageGuide,mismatchedNumbers} from '../web_app/js/language-review.js';
 import {LANG_PRESETS} from '../web_app/js/slang.js';
 const endpoint = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
 const requireAi = process.env.REQUIRE_AI === '1';
@@ -40,11 +41,55 @@ const scenes = [
 ];
 assert.deepEqual(scenes.map(s=>s[0]).sort(),Object.keys(TONE_PRESETS).filter(k=>k!=='adult_18').sort());
 assert.equal(new Set(scenes.map(s=>s[1])).size,11);
-const health = await fetch(endpoint+'/health',{signal:AbortSignal.timeout(15000)});
-assert.equal(health.status,200);
-const state = await health.json();
+// Each probe checks a specific detail. These cannot score fluency or the whole meaning.
+const probes = {
+  fantasy:[1,/หนี.*ไม่|ไม่.*หนี|หนี.*มิได้/],
+  school:[0,/ยัง(?:ไม่ได้|ไม่|มิ)/],
+  wuxia:[1,/บาดเจ็บ|เจ็บ|บาดแผล/],
+  mystery:[1,/อาจ|เป็นไปได้|บางที|คง|น่าจะ/],
+  daily:[1,/วันนี้|ภายในวัน/],
+  comedy:[1,/ไม่ได้|ไม่มีทาง|เป็นไปมิได้|เป็นไปไม่/],
+  drama:[1,/อย่า|ห้าม|ไม่.*ยอมแพ้/],
+  shojo:[1,/ขอโทษ|ขออภัย|เสียใจ/],
+  polite:[0,/ห้าม|ไม่|มิได้/],
+  shonen:[1,/อย่า|ห้าม|ไม่/],
+  natural:[0,/รอ|คอย/],
+  game:[1,/XP|ประสบการณ์/i],
+  hunter:[0,/เสริม|หนุน/],
+  court:[1,/ทูต|ผู้แทน|ผู้ส่งสาร/],
+  seinen:[0,/คำสาป|อาถรรพ์/],
+  horror:[1,/ไม่.*(?:เดียว|ลำพัง)|มีคนอื่น|มิได้.*ลำพัง/],
+  scifi:[1,/นาที/],
+  historical:[0,/รุ่ง|เช้า|สาง|อรุณ/],
+  regression:[0,/ปี/],
+  villainess:[0,/ถอนหมั้น|ยกเลิก.*หมั้น|เลิก.*หมั้น|ล้มเลิก.*หมั้น/],
+  sports:[0,/นาที/],
+  office:[1,/รายงาน/],
+  cooking:[1,/ไฟ|ความร้อน|อุณหภูมิ/],
+  military:[1,/เปลี่ยน|จบการติดต่อ/],
+  medical:[1,/(?:1|๑|หนึ่ง)\s*(?:มก|มิลลิกรัม|mg)/i],
+  bl:[0,/ชอบ|รัก/],
+  gl:[1,/ชอบ|รัก/],
+  isekai:[1,/ไม่ใช่|มิใช่|หาใช่/],
+  xianxia:[1,/(?:3|๓|สาม)\s*วัน/]
+};
+assert.deepEqual(Object.keys(probes).sort(),scenes.map(s=>s[0]).sort());
+const workerCode=readFileSync(new URL('../cloudflare_worker/worker.js',import.meta.url),'utf8');
+const expectedVersion=workerCode.match(/service: 'MangaThai X Edge Worker',\s*version: '([^']+)'/)[1];
+let state;
+// A push can start the deployment and this test simultaneously.
+for (let attempt=0;attempt<=18;attempt++) {
+  const health=await fetch(endpoint+'/health',{signal:AbortSignal.timeout(15000),cache:'no-store'});
+  assert.equal(health.status,200);
+  state=await health.json();
+  if (state.version===expectedVersion) break;
+  if (attempt<18) await wait(10000);
+}
+assert.equal(state.version,expectedVersion,'Public Worker has not updated');
+assert.equal(typeof state.aiConfigured,'boolean');
+let meaningPassed=0,numberChecks=0;
 const freeMode = state.aiQuotaAvailable === false;
-console.log('HEALTH',state.status,state.version,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
+console.log('HEALTH',state.status,state.version,'AI configured',state.aiConfigured,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
 assert.equal(state.status,'online');
 if (freeMode && requireAi) assert.fail('AI quota unavailable');
 const times = [];
@@ -72,10 +117,19 @@ for (const [tone,lang,items,scene] of scenes) {
     if (!response.ok) throw Error('HTTP '+response.status);
     const {translations,model,quotaFallback} = await response.json();
     const ms = Math.round(performance.now()-start);
-    const ok = Array.isArray(translations) && translations.length === items.length &&
+    const valid = Array.isArray(translations) && translations.length === items.length &&
       translations.every(t=>typeof t==='string' && /[ก-๙]/u.test(t) && !/[가-힣ぁ-ヿ一-龯А-я]/u.test(t));
+    const [index,pattern]=probes[tone];
+    const detail=valid && pattern.test(translations[index]);
+    if (detail) meaningPassed++;
+    const numbers=valid && items.every((source,i)=>{
+      if (!/\d/.test(source)) return true;
+      numberChecks++;
+      return !mismatchedNumbers(source,translations[i]);
+    });
+    const ok=valid && detail && numbers;
     const ai = model?.startsWith('@cf/') && !quotaFallback;
-    console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,translations,ok,ai}));
+    console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,translations,detail,numbers,ok,ai}));
     if (ok) {
       times.push(ms);
       if (ai) aiBatches++;
@@ -89,9 +143,11 @@ for (const [tone,lang,items,scene] of scenes) {
 }
 times.sort((a,b)=>a-b);
 const n = times.length;
-console.log('RESULT',JSON.stringify({aiBatches,gtxBatches,okBatches:n,expected:scenes.length,errors,
+console.log('RESULT',JSON.stringify({aiBatches,gtxBatches,meaningPassed,numberChecks,okBatches:n,expected:scenes.length,errors,
   medianMs:n?(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2:null,
   p95Ms:n?times[Math.ceil(.95*n)-1]:null}));
 assert.equal(errors,0,'Some translation requests failed');
+assert.equal(meaningPassed,scenes.length);
+assert.equal(numberChecks,scenes.flatMap(s=>s[2]).filter(t=>/\d/.test(t)).length);
 assert.equal(n,scenes.length,'Not all 29 styles returned leak-free Thai');
 if (requireAi) assert.equal(aiBatches,scenes.length,'Some translation requests used fallback');

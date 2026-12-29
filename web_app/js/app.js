@@ -1379,6 +1379,40 @@ async function refreshStorageInfo() {
   el.textContent = est ? `ใช้งานไป ${est.usageMB} MB (พื้นที่ว่างในเบราว์เซอร์ ~${est.remainingMB} MB)${est.usageMB>=est.quotaMB*.85?" · ใกล้เต็ม ควรสำรองข้อมูล":""}` : 'เก็บข้อมูลคำแปลในเครื่อง';
 }
 
+function checkOfflineFiles() {
+  const controller=navigator.serviceWorker?.controller;
+  if (!controller) return Promise.resolve('ยังไม่มีไฟล์ออฟไลน์ที่ควบคุมหน้านี้ ลองเปิดใหม่เมื่อออนไลน์');
+  return new Promise(resolve=>{
+    const {port1,port2}=new MessageChannel();
+    const finish=data=>{
+      port1.close();
+      clearTimeout(timer);
+      resolve(data?.total ? 'ไฟล์แอปออฟไลน์ '+data.ready+'/'+data.total+' ไม่รวมภาพตอน' :
+        'ตรวจไฟล์ออฟไลน์ไม่ได้ ลองตรวจหาอัปเดต');
+    };
+    const timer=setTimeout(()=>finish(null),8000);
+    port1.onmessage=event=>finish(event.data);
+    try { controller.postMessage('check-core',[port2]); }
+    catch { finish(null); }
+  });
+}
+
+document.getElementById('checkDevice')?.addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  const result=document.getElementById('deviceResult');
+  button.disabled=true;
+  result.textContent='กำลังตรวจไฟล์แอปและคู่ภาษา…';
+  try {
+    const lang=getSettings().sourceLang;
+    const {devicePair}=await import('./local-review.js');
+    const [files,pair]=await Promise.all([checkOfflineFiles(),devicePair(lang)]);
+    result.textContent=[files,'ใช้กฎตรวจภาษาได้',pair ?
+      'แปลบนเครื่องได้ ('+pair.sourceLanguage+' → th)' :
+      'ยังไม่พบคู่แปลบนเครื่องสำหรับภาษาที่ตั้งไว้ ('+lang+')'].join(' · ');
+  } catch { result.textContent='ตรวจเครื่องไม่ได้ ลองเปิดแอปใหม่'; }
+  finally { button.disabled=false; }
+});
+
 async function refreshWorkerHealth() {
   const el = document.getElementById('workerHealthStatus');
   if (!el) return;
@@ -1398,7 +1432,9 @@ async function refreshWorkerHealth() {
     const data = await res.json();
     const ver = data?.version ? `v${data.version}` : 'Online';
     el.className = 'health-status-pill ok';
-    el.textContent = `🟢 Edge Worker ${ver} ออนไลน์ · Google Translate · OCR บนเครื่อง`;
+    const ai=data.aiConfigured===false ? 'ไม่ได้เปิด Workers AI' :
+      data.aiQuotaAvailable ? 'Workers AI พร้อม' : data.aiConfigured ? 'โควตา AI ไม่พร้อม' : 'ไม่ทราบสถานะ AI';
+    el.textContent = '🟢 Edge Worker '+ver+' ออนไลน์ · Google Translate · OCR บนเครื่อง · '+ai;
   } catch (err) {
     el.className = 'health-status-pill err';
     el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
@@ -1730,14 +1766,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.0.1)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.1.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.0.1)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.1.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

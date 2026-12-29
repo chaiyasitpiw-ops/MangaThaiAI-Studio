@@ -125,6 +125,12 @@ async function main() {
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('btnPinChapter'));
     await previousClient.close();
+    await page.evaluate(()=>document.getElementById('checkDevice').click());
+    await page.waitForFunction(()=>!document.getElementById('checkDevice').disabled);
+    const readiness=await page.textContent('#deviceResult');
+    const assets=readiness.match(/ออฟไลน์ (\d+)\/(\d+)/);
+    assert.ok(assets && +assets[1]>40 && assets[1]===assets[2],readiness);
+    console.log('PASS offline app files',assets[1],assets[2]);
     await page.locator('#btnHeroResume').click();
     await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('หน้า 2/2'));
     await page.evaluate(async () => {

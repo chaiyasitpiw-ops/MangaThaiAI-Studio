@@ -1,6 +1,6 @@
 {
   "name": "mangathai-x",
-  "version": "12.0.1",
+  "version": "12.1.0",
   "type": "module",
   "private": true,
   "description": "Hanru — Zero-Host 24/7 Serverless Manga Translator PWA & Capacitor Mobile App",

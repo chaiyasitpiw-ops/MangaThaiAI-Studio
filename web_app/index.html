@@ -647,9 +647,16 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.0.1</span>
+            <span id="appVersionText">Hanru v12.1.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>ความพร้อมของเครื่อง</strong>
+            <span id="deviceResult" role="status">ตรวจไฟล์แอปออฟไลน์และคู่ภาษาในเครื่อง ไม่รวมภาพตอน</span>
+          </div>
+          <button id="checkDevice" type="button" class="btn btn-secondary btn-sm">ตรวจเครื่อง</button>
         </div>
       </div>
 
@@ -968,10 +975,12 @@
           </div>
           <div id="studyVariants"></div>
           <div class="ease-pair"><button id="studyHide">ซ่อนคำแปลจุดนี้</button><button id="studyCast">ดูตัวละคร</button></div>
+          <div id="repairAdvice" role="status"></div>
           <details id="repair"><summary>แจ้งปัญหาและแก้คำแปล</summary>
             <label>ปัญหา<select id="repairReason"><option>สำนวนแปลก</option><option>ความหมายผิด</option><option>ผิดคนพูด</option><option>อ่านตัวอักษรผิด</option><option>ล้นกรอบ</option><option>ชื่อผิด</option></select></label>
             <label>ต้นฉบับ<input id="repairSource" maxlength="800"></label>
             <label>ผู้พูด<input id="repairSpeaker" maxlength="60"></label>
+            <button id="repairDevice" hidden>ลองแปลบนเครื่อง</button>
             <button id="repairSuggest">ขอคำแปลใหม่ตามบริบท</button>
             <p id="repairBefore"></p>
             <label>หลังแก้<textarea id="repairThai" rows="3" maxlength="800"></textarea></label>
@@ -1652,7 +1661,7 @@
               <option value="female">ฉัน / ค่ะ / คะ</option>
             </select>
           </label>
-          <button type="button" id="edSaveSpeakerVoice" class="mini-btn">จำเสียงตามชื่อและปรับกล่องนี้</button>
+          <button type="button" id="edSaveSpeakerVoice" class="mini-btn">จำเสียงตั้งแต่ตอนนี้และปรับกล่องนี้</button>
           <label>บุคลิกและวิธีพูด <input maxlength="140" id="edPersonality" class="text-input" placeholder="เช่น พูดสั้น สุภาพกับรุ่นพี่"></label>
           <button type="button" class="mini-btn" id="edPortrait">ลากกรอบเก็บภาพอ้างอิงผู้พูด</button>
           <div id="edPortraitList"></div>

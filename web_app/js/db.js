@@ -693,8 +693,8 @@ export async function rememberSpokenExamples(seriesId, bubbles, chapter) {
 
 export async function saveVoicePair(seriesId, speaker, listener, register, chapter) {
   const id = JSON.stringify(['voice', seriesId, speaker, listener, ...(chapter ? [chapter.id] : [])]);
-  return tx('glossary', 'readwrite', s => register
-    ? s.put({id, since:stamp(chapter), kind: 'voice', seriesId, speaker, listener, register})
+  return tx('glossary', 'readwrite', s => register || chapter
+    ? s.put({id, since:stamp(chapter), kind: 'voice', seriesId, speaker, listener, register, reset:!register})
     : s.delete(id));
 }
 

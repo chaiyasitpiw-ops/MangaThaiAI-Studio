@@ -2646,8 +2646,9 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.0.1',
+        version: '12.1.0',
         localizationVersion: '9.1.1',
+        aiConfigured: Boolean(env.AI),
         aiQuotaAvailable: Boolean(env.AI) && isAiQuotaAvailable(),
         models: env.AI ? TRANSLATION_AI_MODELS.map((m) => m.id) : []
       });

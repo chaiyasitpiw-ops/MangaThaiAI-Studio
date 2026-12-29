@@ -4,7 +4,7 @@ import { genreChecks, contextSize } from './genre-guides.js';
 // Notes are advisory. A fluent translation can express these meanings implicitly.
 const meanings = [
   ['เกือบ / แทบจะ', /\b(?:almost|nearly|почти)\b|почти|差点|差點|险些|もう少しで|뻔했/iu, /เกือบ|แทบ|อีกนิด/],
-  ['ยังไม่', /\bnot yet\b|\b(?:haven't|hasn't|hadn't)\b.*\byet\b|ещ[её] не|还没|還沒|まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)/iu, /ยัง|ไม่ได้.*เลย/],
+  ['ยังไม่', /\bnot yet\b|\b(?:have|has|had)(?:n['’]t| not)\b.*\byet\b|ещ[её] не|还没|還沒|まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)/iu, /ยัง|ไม่ได้.*เลย/],
   ['วันหรือเวลา', /\byesterday\b|昨日|昨天|어제|вчера|\bayer\b|ontem|kemarin|hôm qua|\bhier\b|gestern/iu, /เมื่อวาน|วานนี้|วันก่อน/],
   ['วันหรือเวลา', /\btomorrow\b|明日|明天|내일|завтра|mañana|amanhã|besok|ngày mai|demain|morgen/iu, /พรุ่งนี้|วันรุ่งขึ้น|วันถัดไป/],
   ['เงื่อนไข', /\b(?:if|unless|wenn|jika)\b|もし|如果|만약|если|nếu/iu, /ถ้า|หาก|เว้นแต่|ยกเว้น|สมมติ|เมื่อ|ก็ต่อเมื่อ/],
@@ -130,6 +130,17 @@ export function readingOrder(bubbles, rtl) {
       groups.get(key).members.push({...b,panel:null,sourceBubble:b});
     }
     return readingOrder([...groups.values()],rtl).flatMap(g=>readingOrder(g.members,rtl).map(m=>m.sourceBubble));
+  }
+  // Keep nested columns together, including when the reading direction changes.
+  if (bubbles.length && bubbles.every(b=>typeof b.panelPath==='string' && /^[TBLR]+$/.test(b.panelPath))) {
+    const order=rtl?'TBRL':'TBLR';
+    return [...bubbles].sort((a,b)=>{
+      for (let i=0;i<Math.min(a.panelPath.length,b.panelPath.length);i++) {
+        const diff=order.indexOf(a.panelPath[i])-order.indexOf(b.panelPath[i]);
+        if (diff) return diff;
+      }
+      return 0;
+    });
   }
   const pending = [...bubbles].sort((a,b) => a.ymin - b.ymin);
   const ordered = [];
