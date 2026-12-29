@@ -2054,7 +2054,7 @@ export function createBrowserTabs({
             const {blob, decodedImage} = current;
             const bubbles = Array.isArray(res?.bubbles) ? res.bubbles : [];
             const watermarks = Array.isArray(res?.watermarks) ? res.watermarks : [];
-            for (const b of bubbles) b.thai = applySpeakerVoice(profile, b);
+            for (const b of bubbles) if (!b.manual) b.thai = applySpeakerVoice(profile, b, voices);
             if (res.draft) progress.drafts.set(i+1,res.draft);
             await saveResult(imgUrl, blob, res);
             if (isStale()) return;

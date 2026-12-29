@@ -1,3 +1,4 @@
+import { naturalDialogue } from './thai-dialogue.js';
 // Shared by the PWA, the translation Worker and chapter jobs. Keep this module DOM-free.
 // Genre knowledge: worked examples, term banks, post-translation checks, safe
 // source-conditional fixes, genre detection and context budgets.
@@ -427,7 +428,7 @@ export function fallbackDialogue(tone, style, source, raw) {
   if (/\b(?:cannot|can't) escape\b/iu.test(source)) text=text.replace(/ไม่สามารถหลบหนีได้/gu,'หนีไม่พ้น');
   if (/^好きです[。!！]?$/u.test(source) && ['shojo','bl','gl'].includes(tone))
     text=text.replace(/^ฉันชอบมัน[.]?$/u,'ฉันชอบนะ');
-  return text;
+  return naturalDialogue(source,text,tone);
 }
 
 // Before a context-free fallback translator, swap known terms for their Thai form.

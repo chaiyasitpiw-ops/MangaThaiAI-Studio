@@ -133,6 +133,52 @@ def merge_scans(primary, secondary):
             conflict = True
     return out, conflict
 
+def join_wrapped_lines(scan, img):
+    """Join aligned continuations across a clear white strip, never a panel edge."""
+    groups = []
+    for box in sorted(scan, key=lambda b: (b['y0'], b['x0'])):
+        text = box['text']
+        choices = []
+        for group, last in reversed(groups):
+            # OCR boxes have 8px padding per side. Compare the last physical
+            # line, not the cumulative height of the growing speech bubble.
+            gap = box['y0'] - last['y1'] + 16
+            h = max(1, last['y1'] - last['y0'] - 16)
+            h2 = max(1, box['y1'] - box['y0'] - 16)
+            if gap < 2 or gap > min(h, h2)*1.1 or max(h,h2)>1.65*min(h,h2):
+                continue
+            if is_site_stamp(text) or is_site_stamp(last['text']) or not re.search(r'[^\W\d_]{2}', text):
+                continue
+            if not re.search(r'[^\W\d_]{2}', last['text']) or re.search(r'[.!?。！？…]["”’]?$' ,last['text']):
+                continue
+            if not (text[0].islower() or re.search(r'(?:[,，-]|\b(?:the|of|to|and|a|de|la|und|et|my|have))$',last['text'],re.I)):
+                continue
+            left, right = max(box['x0'],last['x0'])+8, min(box['x1'],last['x1'])-8
+            if right-left < max(12, .6*(min(box['x1']-box['x0'],last['x1']-last['x0'])-16)):
+                continue
+            if abs(box['x0']+box['x1']-last['x0']-last['x1']) > 2.5*max(h,h2):
+                continue
+            strip = img.crop((left,last['y1']-8,right,box['y0']+8)).convert('L')
+            # Check each row to catch even a one-pixel border.
+            if any(ImageStat.Stat(strip.crop((0,y,strip.width,y+1))).mean[0]<235 for y in range(strip.height)):
+                continue
+            choices.append(group)
+        if len(choices)!=1:
+            groups.append([dict(box),box])
+            continue
+        group = choices[0]
+        group['text'] = group['text']+' '+text
+        group['confidence'] = min(group['confidence'],box['confidence'])
+        group['x0'] = min(group['x0'],box['x0'])
+        group['x1'] = max(group['x1'],box['x1'])
+        group['y1'] = box['y1']
+        for entry in groups:
+            if entry[0] is group:
+                entry[1] = box
+                break
+    return [g for g,_ in groups]
+
+
 def ocr_image(img, sparse=False):
     W, H = img.size
     out, step = [], 1600
@@ -228,7 +274,7 @@ def translate_page(idx, previous=None):
                 coverage_uncertain = disagreement or (uncertain and (second_uncertain or not second))
             if not any(not is_site_stamp(b['text']) for b in scan):
                 coverage_uncertain = True
-            for i, b in enumerate(scan):
+            for i, b in enumerate(join_wrapped_lines(scan, img)):
                 box = {'xmin': round(b['x0'] / W * 1000), 'xmax': round(b['x1'] / W * 1000),
                        'ymin': round(b['y0'] / H * 1000), 'ymax': round(b['y1'] / H * 1000)}
                 if is_site_stamp(b['text']):

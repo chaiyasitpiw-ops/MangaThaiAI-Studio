@@ -48,7 +48,7 @@ os.environ.update(JOB_ID='public',IMAGES='[]',LANG_KEY='en')
 app=runpy.run_path('scripts/translate_chapter.py')
 scan=app['ocr_image']
 out=[]
-for lang,code in [('kr','ko'),('cn','zh'),('de','de'),('ru','ru'),('id','id'),('vi','vi')]:
+for lang,code in [('en','en'),('jp','ja'),('es','es'),('pt','pt'),('fr','fr'),('kr','ko'),('cn','zh'),('de','de'),('ru','ru'),('id','id'),('vi','vi')]:
     try:
         sitecode={'ko':'kr','zh':'cn'}.get(code,code)
         url,images=episode(sitecode)
@@ -66,6 +66,7 @@ for lang,code in [('kr','ko'),('cn','zh'),('de','de'),('ru','ru'),('id','id'),('
         if uncertain or not primary:
             second,_=scan(img,sparse=True)
             primary,_=app['merge_scans'](primary,second)
+        primary=app['join_wrapped_lines'](primary,img)
         primary.sort(key=lambda b:(b['y0'],b['x0']))
         words=[b['text'] for b in primary if not app['is_site_stamp'](b['text']) and len(b['text'])>=2]
         print('PAGE',json.dumps([lang,url,link,img.size,len(primary),uncertain,words[:12]],ensure_ascii=False),flush=True)

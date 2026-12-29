@@ -1,3 +1,4 @@
+import { hasForeignSentence } from './thai-dialogue.js';
 import { detectPanels } from './panels.js';
 /**
  * MangaThai X 3.0 — Smart Speech-Bubble OCR & Instant Thai Translator (Zero-Setup Default Engine)
@@ -875,13 +876,13 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v15|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  return `tx_v16|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
   const s = String(text || '');
   if (!s) return false;
-  return /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s);
+  return hasForeignSentence(s) || /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(s);
 }
 
 function needsThaiOutput(src) {
@@ -1162,7 +1163,19 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
     const json = await fetchJsonWithTimeout(gtxUrl,{signal:meta.signal});
     if (Array.isArray(json?.[0])) {
-      const translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
+      let translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
+      // A multilingual provider response can contain an untranslated sentence.
+      // Retry only those fragments once, keeping the rest of the translation.
+      if (hasForeignSentence(translated) && !meta.repairLeak) {
+        const segments=translated.split(/(?<=[!?.。！？])\s+/u);
+        const foreign=segments.filter(hasForeignSentence);
+        if (foreign.length && foreign.length<=2 && foreign.every(part=>!/[ก-๙]/u.test(part))) {
+          for (const part of foreign) {
+            const fix=await translateSingleClient(part,'auto',tone,glossary,'',[],{...meta,repairLeak:true});
+            if (isValidTranslatedBubble({original:part,thai:fix})) translated=translated.replace(part,()=>fix);
+          }
+        }
+      }
       if (isValidTranslatedBubble({original: normalized, thai: translated})) {
         const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false, speakerGender, normalized, meta.style);
         if (meta.fallback) meta.fallback.used = true;

@@ -1,3 +1,4 @@
+import { hasForeignSentence } from './thai-dialogue.js';
 export const CURRENT_OCR_VERSION = 3;
 
 // A saved flag is not sufficient when an older result is empty or has invalid
@@ -96,6 +97,7 @@ export function summarizeTranslation(pages) {
 export function isValidTranslatedBubble(bubble) {
   const thai = bubble?.thai;
   if (typeof thai !== 'string' || !thai.trim()) return false;
+  if (!bubble.manual && hasForeignSentence(thai)) return false;
   if (/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]/.test(thai)) return false;
   if (/[\u0E00-\u0E7F]/.test(thai)) return true;
 
