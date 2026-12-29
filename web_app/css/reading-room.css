@@ -2601,38 +2601,237 @@ body:has(.mx-modal-overlay.open) .toast.show {
   margin-top: 6px;
 }
 
-/* 7. Browser overlay responsive shortcut grid, history empty state & SVG icons */
-.browser-google-shortcuts {
+/* Hanru browser start page */
+.browser-start-brand, .browser-tabs-label,
+.is-start .browser-address-form, .is-start #btnBrowserReload,
+.is-start .browser-bottom-bar, .is-start .browser-progress,
+.is-start #btnBrowserHome { display: none; }
+.is-start .browser-topbar {
+  gap: 10px;
+  padding: calc(12px + var(--safe-top)) max(20px, (100% - 1080px)/2) 12px;
+}
+.is-start .browser-start-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-right: auto;
+  font: 700 26px/1 HanruDisplay, sans-serif;
+  letter-spacing: -.8px;
+}
+.browser-start-brand svg { width: 32px; height: 32px; fill: var(--accent); }
+.browser-start-brand span {
+  padding-left: 16px;
+  margin-left: 8px;
+  border-left: 1px solid var(--g-border);
+  font: 500 15px/1.5 'Prompt', sans-serif;
+  color: var(--g-muted);
+  letter-spacing: normal;
+}
+.is-start .browser-tabs-label { display: inline; }
+.is-start .browser-icon-btn { background: transparent; border-radius: 10px; }
+.is-start .browser-icon-btn svg { width: 20px; height: 20px; }
+.is-start .browser-icon-btn:hover:not(:disabled) { background: var(--g-surface-2); }
+.is-start #btnBrowserClose { margin-left: 8px; background: var(--g-surface-2); }
+.browser-start-view {
+  max-width: none;
+  padding: clamp(18px, 3.5vh, 40px) 20px calc(40px + var(--safe-bottom));
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.browser-start-page { max-width: 1080px; margin: 0 auto; }
+.browser-start-page section + section { margin-top: clamp(18px, 3vh, 32px); }
+.browser-start-page svg { width: 20px; height: 20px; flex: none; }
+.browser-start-hero {
+  background: linear-gradient(90deg, rgba(14,8,33,.92), rgba(24,10,50,.64) 33%, transparent 69%),
+              url('../assets/moonlight.webp') right 45% / cover no-repeat #13092a;
+  border-radius: 24px;
+  padding: clamp(36px, 5vw, 70px) clamp(24px, 4vw, 56px);
+  box-shadow: inset 0 0 0 1px #d8b5ff30;
+}
+.browser-start-hero h1 {
+  font: 700 clamp(32px, 4vw, 54px)/1.25 HanruDisplay, sans-serif;
+  color: #fff9ef;
+  margin: 0 0 20px;
+  text-shadow: 0 2px 12px #180d34;
+}
+.browser-start-hero h1 span { color: #ffc266; }
+.browser-start-hero form { max-width: min(61%, 566px); }
+.browser-start-hero .browser-google-box {
+  background: #fff;
+  border: none;
+  border-radius: 16px;
+  padding: 6px 6px 6px 18px;
+  color: #575769;
+  box-shadow: 0 6px 24px #0f071b40;
+  gap: 10px;
+}
+.browser-start-hero .browser-google-box:focus-within { box-shadow: 0 0 0 3px #ffbc5d; }
+.browser-start-hero .browser-start-search-input { outline: none; color: #191a25; font-size: 17px; }
+.browser-start-hero .browser-start-search-input::placeholder { color: #646578; }
+.browser-start-hero button:not([hidden]), .browser-section-head button:not([hidden]), .history-remove, .remove-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.browser-start-hero .browser-google-suggest { border-radius: 14px; top: calc(100% + 7px); max-height: 34dvh; overflow-y: auto; }
+.browser-start-hero .browser-google-suggest-item { justify-content: flex-start; }
+.browser-start-hero .browser-google-clear, #btnBrowserPaste { width: 34px; height: 40px; color: #555669; border-radius: 10px; }
+.browser-start-hero .browser-google-clear:hover, #btnBrowserPaste:hover { background: #eeedf4; }
+.browser-start-hero .browser-start-search-input:not(:placeholder-shown) ~ #btnBrowserPaste { display: none; }
+.browser-start-go, #browserShortcutForm button[type="submit"] {
+  padding: 0 20px;
+  min-height: 46px;
+  border-radius: 11px;
+  background: #ffbb58;
+  font-weight: 700;
+  color: #241808;
+  font-size: 16px;
+}
+.browser-start-go:hover { background: #ffcb7c; }
+.browser-section-head, .browser-section-head h2 { display: flex; align-items: center; }
+.browser-section-head { justify-content: space-between; margin-bottom: 10px; }
+.browser-section-head h2 { font-size: 18px; gap: 10px; margin: 0; }
+.browser-section-head h2 svg { color: var(--accent); }
+.browser-section-head button { min-height: 40px; color: var(--g-muted); font-size: 14px; }
+.browser-section-head button:hover { color: var(--accent); }
+.browser-section-head button svg { width: 17px; }
+.browser-shortcuts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  justify-items: center;
-  gap: 12px 6px;
-  width: 100%;
-  max-width: 520px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
 }
-@media (min-width: 560px) {
-  .browser-google-shortcuts {
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-  }
-}
+.browser-shortcut { position: relative; }
 .browser-shortcut-tile {
   width: 100%;
-  max-width: 92px;
-  transition: transform 0.15s ease, background 0.15s ease;
-}
-.browser-shortcut-tile:hover {
-  background: var(--g-surface-2);
-  transform: translateY(-2px);
-}
-.browser-history-empty {
-  text-align: center;
-  padding: 14px 12px;
-  border-radius: 12px;
+  height: 100%;
+  line-height: 1.55;
+  padding: 16px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
   background: var(--g-surface);
-  border: 1px dashed var(--g-border);
-  color: var(--g-muted);
-  font-size: 13px;
+  border: 1px solid var(--g-border);
+  border-radius: 16px;
+  color: var(--g-text);
+  transition: background .15s, border-color .15s;
 }
+.browser-shortcut-tile span:last-child, .history-copy > * {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-site-icon, .history-symbol {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: #7445bf;
+  color: white;
+  font-size: 22px;
+  font-weight: 700;
+}
+.browser-site-icon svg { width: 25px; height: 25px; }
+.browser-site-icon[data-site="WT"] { background: #009b5c; }
+.browser-site-icon[data-site="MD"] { background: #f17329; }
+.browser-site-icon[data-site="WK"] { color: #15161c; background: #f3f0ea; font: 700 28px/1 Georgia, serif; }
+.browser-site-icon[data-site="RD"] { background: #e64b19; }
+.browser-site-icon[data-site="GH"] { background: #354057; }
+.browser-site-icon[data-site="custom"] { background: #3362af; }
+.remove-shortcut { position: absolute; top: 0; right: 0; width: 32px; height: 32px; color: var(--g-muted); }
+.remove-shortcut svg { width: 16px; }
+#browserShortcutForm:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 16px; }
+#browserShortcutForm input {
+  flex: 1 1 180px;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--g-border);
+  color: var(--g-text);
+  padding: 10px 14px;
+  font-size: 16px;
+  background: var(--g-surface);
+}
+#cancelShortcut { padding: 0 16px; color: var(--g-text); }
+.browser-history-list {
+  border: 1px solid var(--g-border);
+  background: var(--g-surface);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.browser-history-row { display: flex; align-items: center; padding-right: 8px; }
+.browser-history-row + .browser-history-row { border-top: 1px solid var(--g-border); }
+.browser-history-item {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 14px;
+  text-align: left;
+  padding: 13px 16px;
+  color: var(--g-text);
+}
+.browser-shortcut-tile:hover, .browser-history-row:hover { background: var(--g-surface-2); }
+.browser-shortcut-tile:hover { border-color: var(--accent); }
+.history-symbol { background: #649cf721; color: #92bcff; width: 38px; height: 38px; flex: none; }
+[data-theme="paper"] .history-symbol:not(.query) { color: #34548a; }
+.history-symbol.query { background: var(--accent-soft); color: var(--accent); }
+.history-copy { min-width: 0; flex: 1; font-size: 15px; line-height: 1.45; }
+.history-copy span, .history-time, .history-resume { color: var(--g-muted); font-size: 13px; }
+.history-resume { color: var(--accent); }
+.browser-history-item > svg { width: 17px; color: var(--g-muted); transform: rotate(-45deg); }
+.history-remove { color: var(--g-muted); width: 40px; height: 40px; border-radius: 10px; }
+.history-remove:hover, .remove-shortcut:hover { color: var(--g-text); background: var(--g-border); }
+.browser-history-empty { padding: 26px 14px; color: var(--g-muted); text-align: center; font-size: 14px; }
+.browser-start-view button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
+@media (max-width: 800px) {
+  .browser-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .browser-shortcut-tile { padding: 12px 3px; gap: 6px; font-size: 13px; }
+  .browser-start-hero form { max-width: 75%; }
+  .browser-start-go { padding: 0 13px; }
+}
+@media (max-width: 620px) {
+  .is-start .browser-topbar { padding: calc(7px + var(--safe-top)) 10px 7px; gap: 4px; }
+  .is-start .browser-icon-btn, .is-start .browser-tabs-pill { min-height: 40px; }
+  .is-start #btnBrowserClose { margin: 0; }
+  .browser-start-brand span, .is-start .browser-tabs-label { display: none; }
+  .is-start .browser-start-brand { font-size: 22px; gap: 6px; }
+  .browser-start-brand svg { width: 26px; }
+  .browser-start-view { padding: 14px 12px calc(20px + var(--safe-bottom)); }
+  .browser-start-hero {
+    background-image: linear-gradient(0deg, #140c2edd, transparent 76%), url('../assets/moonlight.webp');
+    background-position: 83% center;
+    padding: 74px 14px 16px;
+    border-radius: 18px;
+  }
+  .browser-start-hero h1 { font-size: clamp(25px, 7.5vw, 32px); margin-bottom: 14px; }
+  .browser-start-hero form { max-width: 100%; }
+  #browserShortcutForm input { flex-basis: 100%; }
+  .browser-start-hero .browser-google-box { padding: 5px 5px 5px 12px; gap: 5px; border-radius: 14px; }
+  .browser-start-hero .browser-start-search-input { font-size: 16px; }
+  .browser-start-go { padding: 0; width: 40px; min-height: 40px; }
+  .browser-start-go span, .history-time, .browser-history-item > svg { display: none; }
+  .browser-section-head { margin-bottom: 6px; }
+  .browser-section-head h2 { font-size: 16px; gap: 7px; }
+  .browser-history-item { gap: 10px; padding: 12px; }
+  .history-copy { font-size: 14px; }
+  .history-copy span, .history-resume { font-size: 12px; }
+  .browser-site-icon { width: 36px; height: 36px; border-radius: 11px; }
+  .browser-site-icon svg { width: 22px; height: 22px; }
+}
+@media (max-width: 374px) {
+  .browser-start-brand svg, .browser-start-hero .browser-google-box > svg { display: none; }
+  .browser-shortcut-tile { font-size: 12px; }
+}
+
 .browser-lock {
   display: inline-flex;
   align-items: center;

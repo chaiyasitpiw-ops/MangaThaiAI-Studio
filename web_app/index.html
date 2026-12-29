@@ -33,7 +33,7 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <svg class="brand-mark" aria-hidden="true" viewBox="0 0 42 40" fill="currentColor">
+        <svg id="hanruLogo" class="brand-mark" aria-hidden="true" viewBox="0 0 42 40" fill="currentColor">
           <path d="M1 8q10 0 18 7v22Q11 31 1 31zm40 0q-10 0-18 7v22q8-6 18-6z"/>
           <path d="M8 3q8 1 13 8 5-7 13-8v3q-7 1-13 7Q15 7 8 6z"/>
           <path fill="var(--bg)" d="m7 14 4 1v5l3 1v-5l3 1v13l-3-1v-5l-3-1v5l-4-1zm28 0-4 1v5l-3 1v-5l-3 1v13l3-1v-5l3-1v5l4-1z"/>
@@ -647,7 +647,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.2.1</span>
+            <span id="appVersionText">Hanru v12.2.2</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -1525,13 +1525,14 @@
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- MULTI-TAB IN-APP WEB BROWSER & GOOGLE-STYLE SEARCH OVERLAY         -->
+  <!-- MULTI-TAB IN-APP WEB BROWSER & SEARCH OVERLAY         -->
   <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ค้นหา Google และอ่านเว็บ">
+  <div id="browserOverlay" class="browser-overlay" aria-label="เบราว์เซอร์ Hanru">
     <div class="browser-topbar">
+      <div class="browser-start-brand"><svg aria-hidden="true" viewBox="0 0 42 40"><use href="#hanruLogo"/></svg>Hanru<span>เบราว์เซอร์</span></div>
       <form id="browserAddressForm" class="browser-address-form">
         <span class="browser-lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
-        <input id="browserAddressInput" type="text" class="browser-address-input" aria-label="ค้นหาหรือพิมพ์ URL เว็บไซต์" autocomplete="off" autocapitalize="off" placeholder="ค้นหาใน Google หรือพิมพ์ URL...">
+        <input id="browserAddressInput" type="text" class="browser-address-input" aria-label="ค้นหาหรือพิมพ์ URL เว็บไซต์" autocomplete="off" autocapitalize="off" placeholder="ค้นหาหรือวางลิงก์">
       </form>
       <select id="browserShield" hidden aria-label="กรองโฆษณาในเว็บนี้" title="กรองโฆษณาในเว็บนี้" style="width:3.3rem;min-width:0;padding:5px 2px;border-radius:10px;background:var(--bg,#202331);color:inherit">
         <option value="normal">🛡️ ปกติ</option>
@@ -1570,14 +1571,14 @@
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ" aria-label="ย้อนกลับ"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
         <button id="btnBrowserBottomForward" type="button" class="browser-icon-btn" title="ไปข้างหน้า" aria-label="ไปข้างหน้า"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
-        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรก Google" aria-label="หน้าแรกเบราว์เซอร์"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
+        <button id="btnBrowserHome" type="button" class="browser-icon-btn" title="หน้าแรกเบราว์เซอร์" aria-label="หน้าแรกเบราว์เซอร์"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
       </div>
       <div class="browser-translate-group">
         <button id="btnBrowserPickImage" type="button" class="browser-icon-btn" title="แตะรูปบนเว็บเพื่อแปลทีละรูป" aria-label="แตะเลือกรูปเพื่อแปล" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/></svg></button>
         <button id="btnBrowserTranslatePage" type="button" class="browser-translate-pill" disabled>✨ แปลทั้งหน้า</button>
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
-        <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด" aria-label="ดูแท็บทั้งหมด"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5V3h13v13h-2M3 8h13v13H3z"/></svg><span id="browserTabCount">1</span></button>
+        <button id="btnBrowserTabsToggle" type="button" class="browser-tabs-pill" title="ดูแท็บทั้งหมด" aria-label="ดูแท็บทั้งหมด"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5V3h13v13h-2M3 8h13v13H3z"/></svg><span class="browser-tabs-label">แท็บ</span><span id="browserTabCount">1</span></button>
         <button id="btnBrowserNewTab" type="button" class="browser-icon-btn" title="เปิดแท็บใหม่" aria-label="เปิดแท็บใหม่"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
     </div>

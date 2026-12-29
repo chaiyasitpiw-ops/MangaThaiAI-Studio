@@ -465,22 +465,26 @@ async function run() {
     await page.waitForSelector('#browserStartSearchForm', { timeout: 10000 });
 
     const startText = await page.locator('#browserStartView').innerText();
-    assert.ok(startText.includes('Google'), 'Start page should show Google branding');
+    assert.ok(startText.includes('วันนี้อ่านอะไรดี'), 'Hanru start page');
+    assert.equal(await page.locator('#browserOverlay input:visible').count(), 1);
+    assert.equal(await page.locator('#btnBrowserTranslatePage').isVisible(), false);
+    await page.click('#btnAddShortcut');
+    await page.fill('#browserShortcutForm [name=site]', 'My comics');
+    await page.fill('#browserShortcutForm [name=link]', 'shelf.example/path');
+    await page.click('#browserShortcutForm button[type=submit]');
+    assert.equal(await page.locator('[data-browse-url="https://shelf.example/path"]').innerText(), 'My comics');
     assert.ok(startText.includes('Wikipedia ไทย') && startText.includes('Pantip'), 'Start page should show general quick sites');
     assert.equal(startText.includes('Newxtoon5'), false, 'Start page must not show Newxtoon5 when private shelf is locked');
-
-    await page.fill('#browserAddressInput', 'ข่าว');
-    await page.waitForSelector('#browserSuggestList .browser-suggest-item', { timeout: 10000 });
-    const suggestText = await page.locator('#browserSuggestList').innerText();
-    assert.ok(suggestText.includes('ข่าววันนี้') && suggestText.includes('ข่าวเทคโนโลยี'), 'Autocomplete suggestions should appear');
-    await page.press('#browserAddressInput', 'Escape');
 
     await page.click('#browserStartSearchInput');
     await page.fill('#browserStartSearchInput', 'ข่าว');
     await page.waitForSelector('#browserStartSuggestList .browser-google-suggest-item', { timeout: 10000 });
     const inlineSuggestText = await page.locator('#browserStartSuggestList').innerText();
     assert.ok(inlineSuggestText.includes('ข่าววันนี้'), 'Inline Google autocomplete suggestions should appear below start search box');
+    await page.press('#browserStartSearchInput', 'ArrowDown');
+    assert.equal(await page.locator('#browserStartSuggestList [aria-selected=true]').count(), 1);
     await page.press('#browserStartSearchInput', 'Escape');
+    assert.equal(await page.locator('#browserStartSuggestList').isVisible(), false);
 
     await page.click('#browserStartSearchForm button[type="submit"]');
     await page.waitForFunction(() => {
@@ -499,12 +503,18 @@ async function run() {
       return el && el.innerText.includes('Python Docs Page 2');
     }, { timeout: 10000 });
 
+    await page.fill('#browserAddressInput', 'ข่าว');
+    await page.waitForSelector('#browserSuggestList .browser-suggest-item', { timeout: 10000 });
+    const suggestText = await page.locator('#browserSuggestList').innerText();
+    assert.ok(suggestText.includes('ข่าววันนี้') && suggestText.includes('ข่าวเทคโนโลยี'), 'Autocomplete suggestions should appear');
+    await page.press('#browserAddressInput', 'Escape');
+
     await page.fill('#browserAddressInput', 'https://www.google.com/');
     await page.press('#browserAddressInput', 'Enter');
     await page.waitForSelector('#browserStartView:not([hidden]) #browserStartSearchForm', { timeout: 10000 });
 
-    await page.fill('#browserAddressInput', 'https://www.google.com/search?q=ข่าว');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://www.google.com/search?q=ข่าว');
+    await page.press('#browserStartSearchInput', 'Enter');
     await page.waitForFunction(() => {
       const sv = document.getElementById('browserSearchView');
       const res = document.getElementById('browserSearchResults');
@@ -594,21 +604,26 @@ async function run() {
     assert.equal(Number(await page.locator('#browserTabCount').innerText()), tabsBeforePop, 'Ad popunder must not open extra browser tab');
     assert.equal(await page.locator('#browserAddressInput').inputValue(), 'https://popunder.example/ch/1', 'Address bar must stay on target chapter');
 
-    // Reopening browser after visiting a webpage must open directly onto Google while preserving the previous tab
+    // Reopening browser after visiting a webpage must open directly onto the start page while preserving the previous tab
     await page.click('#btnBrowserClose');
     await page.waitForFunction(() => !document.getElementById('browserOverlay')?.classList.contains('open'), { timeout: 10000 });
     await page.click('[data-tab="browser"]');
     await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
     await page.waitForSelector('#browserStartView:not([hidden]) #browserStartSearchForm', { timeout: 10000 });
-    assert.equal(await page.locator('#browserTabCount').innerText(), '2', 'Reopening browser onto Google should preserve prior webpage tab');
+    assert.equal(await page.locator('#browserTabCount').innerText(), '2', 'Reopening browser onto the start page should preserve prior webpage tab');
 
+    assert.ok(await page.locator('.browser-history-item .history-resume').count());
+    assert.equal(await page.locator('[data-browse-url="https://shelf.example/path"]').count(), 1);
+    const countBefore = await page.locator('.browser-history-item').count();
+    await page.locator('.history-remove').last().click();
+    assert.equal(await page.locator('.browser-history-item').count(), countBefore - 1);
     console.log('TEST A PASSED: All-web start page, /suggest, search, pagination, Google interception & popunder block verified.');
 
     // =========================================================================
     // TEST B: 6-page single-image website -> continuous unlimited reader + loop guard + auto-stream + DB single chapter
     // =========================================================================
-    await page.fill('#browserAddressInput', 'https://gallery.example/page/1');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://gallery.example/page/1');
+    await page.press('#browserStartSearchInput', 'Enter');
     await page.waitForSelector('#browserChapterBanner.show, #browserChapterBanner:not([hidden])', { timeout: 15000 });
     await page.waitForFunction(() => {
       const b = document.getElementById('browserChapterBanner');
@@ -679,8 +694,8 @@ async function run() {
     // Also verify Auto-Stream scroll trigger on a distinct URL pair (/page/1 -> /page/2)
     await page.click('[data-tab="browser"]');
     await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
-    await page.fill('#browserAddressInput', 'https://autostream.example/page/1');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://autostream.example/page/1');
+    await page.press('#browserStartSearchInput', 'Enter');
     await page.waitForFunction(() => {
       const b = document.getElementById('browserChapterBanner');
       return b && getComputedStyle(b).display !== 'none' && !b.hidden;
@@ -720,8 +735,8 @@ async function run() {
     // =========================================================================
     await page.click('[data-tab="browser"]');
     await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
-    await page.fill('#browserAddressInput', 'https://multi.example/gallery');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://multi.example/gallery');
+    await page.press('#browserStartSearchInput', 'Enter');
 
     const multiFrame = page.frameLocator('#browserWebView iframe');
     await multiFrame.locator('img[src*="m2.png"]').waitFor({ state: 'visible', timeout: 15000 });
@@ -751,8 +766,8 @@ async function run() {
     // =========================================================================
     await page.click('[data-tab="browser"]');
     await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
-    await page.fill('#browserAddressInput', 'https://jsviewer.example/viewer');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://jsviewer.example/viewer');
+    await page.press('#browserStartSearchInput', 'Enter');
     await page.waitForFunction(() => {
       const b = document.getElementById('browserChapterBanner');
       return b && getComputedStyle(b).display !== 'none' && !b.hidden;
@@ -794,8 +809,8 @@ async function run() {
     await page.click('[data-tab="browser"]');
     await page.waitForSelector('#browserOverlay.open', { timeout: 10000 });
 
-    await page.fill('#browserAddressInput', 'https://submanhwa-mock.example/serie/demo/49');
-    await page.press('#browserAddressInput', 'Enter');
+    await page.fill('#browserStartSearchInput', 'https://submanhwa-mock.example/serie/demo/49');
+    await page.press('#browserStartSearchInput', 'Enter');
     await page.waitForFunction(() => {
       const btn = document.getElementById('btnBrowserTranslatePage');
       const b = document.getElementById('browserChapterBanner');
@@ -921,8 +936,8 @@ async function run() {
       if (n === 3) await page.evaluate(() => {
         window.previousChapterFrame = document.querySelector('#browserWebView iframe[data-target-url$="chapter/2"]').contentWindow;
       });
-      await page.fill('#browserAddressInput', root + n);
-      await page.press('#browserAddressInput', 'Enter');
+      await page.fill('#browserStartSearchInput', root + n);
+      await page.press('#browserStartSearchInput', 'Enter');
       if (n === 2) {
         await page.waitForSelector('#browserChapterBanner');
         await page.evaluate(() => { window.ocrActions = ['ok', 'blank', 'blank']; });
@@ -983,8 +998,8 @@ async function run() {
 
     // Jump from the browser into reader mode, then choose a non-adjacent episode.
     await page.click('[data-tab="browser"]');
-    await page.fill('#browserAddressInput',ASURA+'146');
-    await page.press('#browserAddressInput','Enter');
+    await page.fill('#browserStartSearchInput',ASURA+'146');
+    await page.press('#browserStartSearchInput','Enter');
     await atChapter('146');
     await page.click('#btnBrowserOpenReaderBanner',{timeout:6000});
     await waitTranslated();

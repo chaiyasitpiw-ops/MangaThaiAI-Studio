@@ -116,14 +116,36 @@ function isBlockedAdNavUrl(rawUrl) {
   }
 }
 
+const browserPaths = {
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  arrow:'M4 12h16m-7-7 7 7-7 7',
+  close:'m6 6 12 12M6 18 18 6',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  plus:'M4 12h16M12 4v16',
+  paste:'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8M8 16h5',
+  history:'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2',
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20 6-6 6-14 0-20Z',
+  book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  bubble:'M3 5h18v12H11l-5 4v-4H3zM7 9h10M7 13h6',
+  code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  community:'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM17 4a4 4 0 0 1 0 7m1 3q4 1 4 6'
+};
+function browserIcon(name) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${browserPaths[name]}"/></svg>`;
+}
+const siteIcons = {
+  MD: browserIcon('book'), WT: browserIcon('bubble'), WK: 'W', PT: 'P',
+  RD: browserIcon('community'), GH: browserIcon('code'), NX: browserIcon('book')
+};
 const QUICK_SITES = [
-  ...(privateSpace ? [{ name: 'Newxtoon5', desc: 'มันฮวา / เว็บตูนยอดฮิต', url: 'https://newxtoon5.com/', badge: 'NX', color: '#7c3aed' }] : []),
-  { name: 'Wikipedia ไทย', desc: 'สารานุกรมและความรู้ออนไลน์', url: 'https://th.wikipedia.org/', badge: 'WK', color: '#2563eb' },
-  { name: 'Pantip', desc: 'กระทู้ ข่าว และรีวิวไทย', url: 'https://pantip.com/', badge: 'PT', color: '#6d28d9' },
-  { name: 'Reddit', desc: 'ชุมชนและบทความทั่วโลก', url: 'https://old.reddit.com/', badge: 'RD', color: '#ea580c' },
-  { name: 'GitHub', desc: 'คลังโค้ดและเอกสารเว็บ', url: 'https://github.com/', badge: 'GH', color: '#334155' },
-  { name: 'MangaDex', desc: 'คลังมังงะนานาชาติ', url: 'https://mangadex.org/', badge: 'MD', color: '#f97316' },
-  { name: 'Webtoons', desc: 'การ์ตูนแนวตั้งทางการ', url: 'https://www.webtoons.com/', badge: 'WT', color: '#16a34a' }
+  ...(privateSpace ? [{ name: 'Newxtoon5', url: 'https://newxtoon5.com/', badge: 'NX' }] : []),
+  { name: 'MangaDex', url: 'https://mangadex.org/', badge: 'MD' },
+  { name: 'WEBTOON', url: 'https://www.webtoons.com/', badge: 'WT' },
+  { name: 'Wikipedia ไทย', url: 'https://th.wikipedia.org/', badge: 'WK' },
+  { name: 'Pantip', url: 'https://pantip.com/', badge: 'PT' },
+  { name: 'Reddit', url: 'https://old.reddit.com/', badge: 'RD' },
+  { name: 'GitHub', url: 'https://github.com/', badge: 'GH' }
 ];
 
 function makeId(prefix = 'tab') {
@@ -253,7 +275,7 @@ function createFreshTab(overrides = {}) {
   return {
     id: makeId('tab'),
     mode: 'home',
-    title: 'Google',
+    title: 'แท็บใหม่',
     url: '',
     query: '',
     history: [],
@@ -373,7 +395,7 @@ export function createBrowserTabs({
                 mode: 'home',
                 url: '',
                 query: '',
-                title: 'Google',
+                title: 'แท็บใหม่',
                 detectedImages: [],
                 isChapterPage: false,
                 isSingleImagePage: false,
@@ -405,7 +427,7 @@ export function createBrowserTabs({
             }
             return createFreshTab({
               ...t,
-              title: t?.mode === 'home' ? 'Google' : (t?.title || 'Google'),
+              title: t?.mode === 'home' ? 'แท็บใหม่' : (t?.title || 'แท็บใหม่'),
               detectedImages: [],
               isChapterPage: false,
               isSingleImagePage: false,
@@ -431,7 +453,7 @@ export function createBrowserTabs({
       const compactTabs = state.tabs.slice(0, MAX_TABS).map((t) => ({
         id: t.id,
         mode: t.mode,
-        title: (t.title || 'Google').slice(0, 120),
+        title: (t.title || 'แท็บใหม่').slice(0, 120),
         url: t.url || '',
         query: t.query || '',
         history: Array.isArray(t.history) ? t.history.slice(-MAX_TAB_HISTORY) : [],
@@ -455,7 +477,8 @@ export function createBrowserTabs({
     try {
       const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_HISTORY) : [];
+      return Array.isArray(parsed) ? parsed.filter(h => typeof h?.value === 'string' &&
+        (h.kind === 'search' || (h.kind === 'url' && /^https?:\/\//i.test(h.value)))).slice(0, MAX_RECENT_HISTORY) : [];
     } catch {
       return [];
     }
@@ -709,15 +732,25 @@ export function createBrowserTabs({
   }
 
   function bindInlineSuggest({ inputEl, listEl, boxEl, clearBtnEl, onSubmitQuery }) {
-    if (!inputEl) return () => {};
+    if (!inputEl || !listEl) return () => {};
     let timer = null;
     let seq = 0;
+    let selected = -1;
+    inputEl.setAttribute('role', 'combobox');
+    inputEl.setAttribute('aria-controls', listEl.id);
+    inputEl.setAttribute('aria-autocomplete', 'list');
+    inputEl.setAttribute('aria-expanded', 'false');
 
     const syncClearBtn = () => {
       if (clearBtnEl) clearBtnEl.style.display = inputEl.value.trim() ? 'inline-flex' : 'none';
     };
 
     const hide = () => {
+      clearTimeout(timer);
+      seq++;
+      selected = -1;
+      inputEl.removeAttribute('aria-activedescendant');
+      inputEl.setAttribute('aria-expanded', 'false');
       if (listEl) {
         listEl.style.display = 'none';
         listEl.innerHTML = '';
@@ -751,17 +784,18 @@ export function createBrowserTabs({
           hide();
           return;
         }
-        listEl.innerHTML = list.map((item) => `
-          <button type="button" class="browser-google-suggest-item" data-inline-suggest="${escapeHtml(item)}">
+        listEl.innerHTML = list.map((item, i) => `
+          <button type="button" role="option" tabindex="-1" id="${listEl.id}-${i}" class="browser-google-suggest-item" data-inline-suggest="${escapeHtml(item)}">
             <span class="browser-google-suggest-ico" aria-hidden="true">🔎</span>
             <span class="browser-google-suggest-text">${escapeHtml(item)}</span>
           </button>
         `).join('');
         listEl.style.display = 'flex';
+        inputEl.setAttribute('aria-expanded', 'true');
         boxEl?.classList.add('has-suggest');
         listEl.querySelectorAll('[data-inline-suggest]').forEach((btn) => {
-          btn.addEventListener('pointerdown', (e) => {
-            e.preventDefault();
+          btn.addEventListener('mousedown', (e) => e.preventDefault());
+          btn.addEventListener('click', () => {
             const val = btn.dataset.inlineSuggest;
             inputEl.value = val;
             syncClearBtn();
@@ -771,19 +805,31 @@ export function createBrowserTabs({
           });
         });
       } catch {
-        hide();
+        if (mySeq === seq) hide();
       }
     };
 
     syncClearBtn();
     inputEl.addEventListener('input', () => {
       syncClearBtn();
-      clearTimeout(timer);
+      hide();
       const val = inputEl.value || '';
       timer = setTimeout(() => run(val), 180);
     });
     inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
+      if (e.isComposing) return;
+      const options = listEl.children;
+      if (options.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        selected = selected < 0 && step < 0 ? options.length - 1 : (selected + step + options.length) % options.length;
+        for (const option of options) option.setAttribute('aria-selected', String(option === options[selected]));
+        inputEl.setAttribute('aria-activedescendant', options[selected].id);
+        options[selected].scrollIntoView({block:'nearest'});
+      } else if (e.key === 'Enter' && options[selected]) {
+        e.preventDefault();
+        options[selected].click();
+      } else if (e.key === 'Escape') {
         e.preventDefault();
         hide();
       }
@@ -803,90 +849,186 @@ export function createBrowserTabs({
 
   function renderStartView() {
     if (!startView) return;
-    const shortcutsHtml = QUICK_SITES.map((s) => `
-      <button type="button" class="browser-shortcut-tile" data-browse-url="${escapeHtml(s.url)}">
-        <span class="browser-shortcut-circle" style="background:${s.color};">${escapeHtml(s.badge)}</span>
-        <span class="browser-shortcut-name">${escapeHtml(s.name)}</span>
-      </button>
-    `).join('');
-
-    const historyHtml = recentHistory.map((h) => `
-      <button type="button" class="browser-history-item" data-hist-kind="${escapeHtml(h.kind)}" data-hist-val="${escapeHtml(h.value)}">
-        <span>${h.kind === 'search' ? '🔎' : '🌐'}</span>
-        <span class="browser-history-label">${escapeHtml(h.label)}</span>
-        <span class="browser-history-sub">${escapeHtml(h.sub || '')}</span>
-      </button>
-    `).join('');
-
-    const recentBlockHtml = `
-      <div class="browser-google-recent">
-        <div class="browser-history-head">
-          <div class="browser-section-label" style="margin:0;">ล่าสุด</div>
-          <button type="button" id="btnBrowserClearRecent" class="quiet-action">ล้างประวัติ</button>
-        </div>
-        <div class="browser-history-list">${historyHtml || '<div class="browser-history-empty">ยังไม่มีประวัติการเข้าเว็บ</div>'}</div>
-      </div>
-    `;
-
     startView.innerHTML = `
-      <div class="browser-google-page">
-        <div class="browser-google-hero">
-          <div class="browser-google-logo" aria-label="Google">
-            <span class="g-b">G</span><span class="g-r">o</span><span class="g-y">o</span><span class="g-b">g</span><span class="g-g">l</span><span class="g-r">e</span>
-          </div>
-          <form id="browserStartSearchForm" class="browser-google-search-form">
-            <div class="browser-google-search-wrap">
-              <div id="browserStartSearchBox" class="browser-google-box">
-                <span class="browser-google-search-ico" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-                </span>
-                <input id="browserStartSearchInput" type="text" inputmode="search" class="browser-start-search-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="ค้นหาใน Google หรือพิมพ์ URL">
-                <button type="button" id="btnBrowserStartClear" class="browser-google-clear" aria-label="ล้างคำค้นหา" style="display:none;">✕</button>
-              </div>
-              <div id="browserStartSuggestList" class="browser-google-suggest" style="display:none;" role="listbox"></div>
+      <div class="browser-start-page">
+        <section class="browser-start-hero">
+          <h1>วันนี้อ่านอะไรดี<span>?</span></h1>
+          <form id="browserStartSearchForm" role="search" class="browser-google-search-wrap">
+            <div id="browserStartSearchBox" class="browser-google-box">
+              ${browserIcon('search')}
+              <input id="browserStartSearchInput" type="text" inputmode="search" class="browser-start-search-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="ค้นหาชื่อเรื่อง หรือวางลิงก์" aria-label="ค้นหาชื่อเรื่อง เว็บไซต์ หรือวางลิงก์">
+              <button type="button" id="btnBrowserStartClear" class="browser-google-clear" aria-label="ล้างคำค้นหา">${browserIcon('close')}</button>
+              <button type="button" id="btnBrowserPaste" title="วางจากคลิปบอร์ด" aria-label="วางจากคลิปบอร์ด">${browserIcon('paste')}</button>
+              <button type="submit" class="browser-start-go" aria-label="ค้นหาหรือเปิดลิงก์"><span>ค้นหา</span>${browserIcon('arrow')}</button>
             </div>
-            <div class="browser-google-actions">
-              <button type="submit" class="browser-google-btn">ค้นหาด้วย Google</button>
-            </div>
+            <div id="browserStartSuggestList" class="browser-google-suggest" style="display:none;" role="listbox"></div>
           </form>
-        </div>
-        <div class="browser-google-shortcuts">${shortcutsHtml}</div>
-        ${recentBlockHtml}
+        </section>
+        <section>
+          <div class="browser-section-head">
+            <h2>${browserIcon('grid')}ทางลัด</h2>
+            <button type="button" id="btnAddShortcut" aria-expanded="false" aria-controls="browserShortcutForm">${browserIcon('plus')}เพิ่มทางลัด</button>
+          </div>
+          <form id="browserShortcutForm" hidden>
+            <input name="site" maxlength="28" placeholder="ชื่อเว็บไซต์" aria-label="ชื่อเว็บไซต์" required>
+            <input name="link" inputmode="url" autocapitalize="off" placeholder="ตัวอย่างเช่น example.com" aria-label="ลิงก์เว็บไซต์" required>
+            <button type="submit">บันทึก</button>
+            <button type="button" id="cancelShortcut">ยกเลิก</button>
+          </form>
+          <div class="browser-shortcuts"></div>
+        </section>
+        <section>
+          <div class="browser-section-head">
+            <h2>${browserIcon('history')}ประวัติล่าสุด</h2>
+            <button type="button" id="btnBrowserClearRecent">${browserIcon('trash')}ล้างประวัติ</button>
+          </div>
+          <div class="browser-history-list"></div>
+        </section>
       </div>
     `;
-
+    startView.scrollTop = 0;
+    bindShortcuts();
+    renderRecent();
+    startView.querySelector('#btnBrowserClearRecent').onclick = clearRecentHistory;
     const startForm = startView.querySelector('#browserStartSearchForm');
     const startInp = startView.querySelector('#browserStartSearchInput');
-    const startBox = startView.querySelector('#browserStartSearchBox');
-    const startSuggest = startView.querySelector('#browserStartSuggestList');
-    const startClear = startView.querySelector('#btnBrowserStartClear');
     const hideStartSuggest = bindInlineSuggest({
       inputEl: startInp,
-      listEl: startSuggest,
-      boxEl: startBox,
-      clearBtnEl: startClear,
+      listEl: startView.querySelector('#browserStartSuggestList'),
+      boxEl: startView.querySelector('#browserStartSearchBox'),
+      clearBtnEl: startView.querySelector('#btnBrowserStartClear'),
       onSubmitQuery: (val) => navigateActiveToSearch(val)
     });
 
-    startForm?.addEventListener('submit', (e) => {
+    const paste = startView.querySelector('#btnBrowserPaste');
+    paste.hidden = !navigator.clipboard?.readText;
+    paste.onclick = async () => {
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!text) return showToast('คลิปบอร์ดไม่มีข้อความ');
+        if (!startInp.isConnected || !overlay.classList.contains('is-start')) return;
+        startInp.value = text;
+        // Wait for explicit submission before sending clipboard text to a search provider.
+        hideStartSuggest();
+        startView.querySelector('#btnBrowserStartClear').style.display = 'inline-flex';
+        startInp.focus();
+      } catch {
+        startInp.focus();
+        showToast('วางลิงก์ในช่องค้นหาได้โดยตรง');
+      }
+    };
+    startForm.onsubmit = (e) => {
       e.preventDefault();
       hideStartSuggest();
-      const norm = normalizeBrowserOmnibox(startInp?.value || '');
+      const norm = normalizeBrowserOmnibox(startInp.value);
       if (norm.kind === 'url') navigateActiveToUrl(norm.url);
       else if (norm.kind === 'search') navigateActiveToSearch(norm.query);
-    });
-    startView.querySelector('#btnBrowserClearRecent')?.addEventListener('click', clearRecentHistory);
+      else startInp.focus();
+    };
+  }
 
-    startView.querySelectorAll('[data-browse-url]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        navigateActiveToUrl(btn.dataset.browseUrl);
-      });
+  function bindShortcuts() {
+    const list = startView.querySelector('.browser-shortcuts');
+    const form = startView.querySelector('#browserShortcutForm');
+    const toggle = startView.querySelector('#btnAddShortcut');
+    const key = privateSpace ? 'hanru_private_shortcuts' : 'hanru_browser_shortcuts';
+    let sites = [];
+    try {
+      sites = JSON.parse(localStorage.getItem(key) || '[]').filter(s =>
+        s?.name && /^https?:\/\//i.test(s.url) && getHostname(s.url));
+    } catch {}
+
+    function render() {
+      list.innerHTML = [...sites, ...QUICK_SITES].map((s, i) => `
+        <div class="browser-shortcut">
+          <button type="button" class="browser-shortcut-tile" data-browse-url="${escapeHtml(s.url)}" title="${escapeHtml(s.url)}">
+            <span class="browser-site-icon" data-site="${i < sites.length ? 'custom' : s.badge}" aria-hidden="true">${i < sites.length ? browserIcon('globe') : siteIcons[s.badge]}</span>
+            <span>${escapeHtml(s.name)}</span>
+          </button>
+          ${i < sites.length ? `<button type="button" class="remove-shortcut" data-remove="${i}" aria-label="ลบทางลัด ${escapeHtml(s.name)}">${browserIcon('close')}</button>` : ''}
+        </div>`).join('');
+    }
+    function save(next) {
+      try {
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        showToast('บันทึกทางลัดไม่ได้ กรุณาตรวจสอบพื้นที่จัดเก็บ');
+        return false;
+      }
+      sites = next;
+      render();
+      return true;
+    }
+    function edit(open) {
+      form.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) form.elements.site.focus();
+      else { form.reset(); toggle.focus(); }
+    }
+    render();
+    toggle.onclick = () => edit(form.hidden);
+    form.querySelector('#cancelShortcut').onclick = () => edit(false);
+    form.onsubmit = e => {
+      e.preventDefault();
+      const name = form.elements.site.value.trim();
+      const {url} = normalizeBrowserOmnibox(form.elements.link.value);
+      if (!name) return form.elements.site.focus();
+      if (!url || new URL(url).username || new URL(url).password) {
+        form.elements.link.focus();
+        return showToast('ใส่ที่อยู่เว็บไซต์ที่ถูกต้อง เช่น example.com');
+      }
+      if ([...sites, ...QUICK_SITES].some(s => s.url === url)) return showToast('มีทางลัดนี้แล้ว');
+      if (save([{name, url}, ...sites])) edit(false);
+    };
+    list.onclick = e => {
+      const btn = e.target.closest('button');
+      if (btn?.dataset.browseUrl) navigateActiveToUrl(btn.dataset.browseUrl);
+      else if (btn?.dataset.remove !== undefined) {
+        const index = Number(btn.dataset.remove);
+        if (confirm('ลบทางลัด ' + sites[index].name + ' หรือไม่?')) save(sites.filter((_,i) => i !== index));
+      }
+    };
+  }
+
+  function renderRecent() {
+    const list = startView.querySelector('.browser-history-list');
+    list.innerHTML = recentHistory.map((h, i) => {
+      const search = h.kind === 'search';
+      const tab = !search && state.tabs.find(t => t.mode === 'web' && t.url === h.value);
+      const label = tab?.title || h.label;
+      const sub = search ? 'คำค้นหา' : h.value.replace(/^https?:\/\//i, '');
+      const time = h.ts ? new Date(h.ts).toLocaleString('th-TH', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+      return `
+        <div class="browser-history-row">
+          <button type="button" class="browser-history-item" data-hist-val="${escapeHtml(h.value)}" title="${escapeHtml(h.value)}">
+            <span class="history-symbol ${search ? 'query' : ''}">${browserIcon(search ? 'search' : 'globe')}</span>
+            <span class="history-copy">
+              <strong>${escapeHtml(label)}</strong>
+              <span>${escapeHtml(sub)}</span>
+            </span>
+            ${tab ? '<span class="history-resume">กลับไปที่แท็บ</span>' : `<span class="history-time">${time}</span>`}
+            ${browserIcon('arrow')}
+          </button>
+          <button type="button" class="history-remove" data-remove="${i}" aria-label="นำ ${escapeHtml(label)} ออกจากรายการล่าสุด" title="นำออกจากรายการล่าสุด">${browserIcon('close')}</button>
+        </div>`;
+    }).join('') || '<div class="browser-history-empty">เว็บไซต์และคำค้นหาล่าสุดจะแสดงที่นี่</div>';
+    list.querySelectorAll('.browser-history-item').forEach((btn, i) => {
+      const h = recentHistory[i];
+      btn.onclick = () => {
+        if (h.kind === 'search') return navigateActiveToSearch(h.value);
+        const tab = state.tabs.find(t => t.mode === 'web' && t.url === h.value);
+        if (tab) switchToTab(tab.id);
+        else navigateActiveToUrl(h.value);
+      };
     });
-    startView.querySelectorAll('[data-hist-val]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (btn.dataset.histKind === 'search') navigateActiveToSearch(btn.dataset.histVal);
-        else navigateActiveToUrl(btn.dataset.histVal);
-      });
+    list.querySelectorAll('[data-remove]').forEach(btn => {
+      btn.onclick = () => {
+        const next = recentHistory.filter((_,i) => i !== Number(btn.dataset.remove));
+        try { localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(next)); }
+        catch { return showToast('นำรายการออกไม่ได้'); }
+        recentHistory = next;
+        renderRecent();
+      };
     });
   }
 
@@ -896,13 +1038,11 @@ export function createBrowserTabs({
     if (searchHeader.dataset.renderedQuery === qStr && searchHeader.firstElementChild) return;
     searchHeader.dataset.renderedQuery = qStr;
     searchHeader.innerHTML = `
-      <button type="button" id="btnBrowserResultsGoogleHome" class="browser-google-mini-logo" aria-label="กลับหน้าแรก Google" title="หน้าแรก Google">
-        <span class="g-b">G</span><span class="g-r">o</span><span class="g-y">o</span><span class="g-b">g</span><span class="g-g">l</span><span class="g-r">e</span>
-      </button>
+      <button type="button" id="btnBrowserResultsGoogleHome" class="browser-google-mini-logo" aria-label="กลับหน้าแรกเบราว์เซอร์" title="กลับหน้าแรกเบราว์เซอร์">Hanru</button>
       <form id="browserResultsSearchForm" class="browser-results-search-form">
         <div class="browser-google-search-wrap">
           <div id="browserResultsSearchBox" class="browser-google-box is-compact">
-            <input id="browserResultsSearchInput" type="text" inputmode="search" class="browser-start-search-input" value="${escapeHtml(qStr)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="ค้นหาใน Google หรือพิมพ์ URL">
+            <input id="browserResultsSearchInput" type="text" inputmode="search" aria-label="ค้นหาหรือวางลิงก์" class="browser-start-search-input" value="${escapeHtml(qStr)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="ค้นหาหรือวางลิงก์">
             <button type="button" id="btnBrowserResultsClear" class="browser-google-clear" aria-label="ล้างคำค้นหา" style="display:none;">✕</button>
             <button type="submit" class="browser-results-submit-btn" aria-label="ค้นหา">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -1137,6 +1277,16 @@ export function createBrowserTabs({
     const tab = getActiveTab();
     if (!tab) return;
     hideSuggestions();
+    const home = tab.mode === 'home';
+    if (overlay && overlay.classList.contains('is-start') !== home) {
+      overlay.classList.toggle('is-start', home);
+      // Share the same navigation controls in the start header and the reading toolbar.
+      const nav = btnHome.parentElement;
+      const tabs = btnNewTab.parentElement;
+      const footer = overlay.querySelector('.browser-bottom-bar');
+      if (home) btnClose.before(nav, tabs);
+      else { footer.prepend(nav); footer.append(tabs); }
+    }
     updateTabCountBadges();
     syncPicker(tab);
     syncNavButtons(tab);
@@ -1350,7 +1500,7 @@ export function createBrowserTabs({
       tab.mode = 'home';
       tab.url = '';
       tab.query = '';
-      tab.title = 'Google';
+      tab.title = 'แท็บใหม่';
       tab.detectedImages = [];
       tab.isChapterPage = false;
       tab.isSingleImagePage = false;
@@ -1468,13 +1618,13 @@ export function createBrowserTabs({
     tabsGrid.innerHTML = state.tabs.map((t) => {
       const active = t.id === state.activeTabId;
       const icon = t.mode === 'search' ? '🔎' : t.mode === 'web' ? '🌐' : '🔎';
-      const sub = t.mode === 'search' ? t.query : t.mode === 'web' ? t.url : 'google.com';
+      const sub = t.mode === 'search' ? t.query : t.mode === 'web' ? t.url : 'Hanru';
       const imgCount = t.detectedImages?.length || 0;
       return `
         <div class="browser-tab-card ${active ? 'active' : ''}" data-select-tab="${escapeHtml(t.id)}">
           <div class="browser-tab-card-head">
             <span class="browser-tab-icon">${icon}</span>
-            <span class="browser-tab-title">${escapeHtml(t.title || 'Google')}</span>
+            <span class="browser-tab-title">${escapeHtml(t.title || 'แท็บใหม่')}</span>
             <button type="button" class="browser-tab-close" data-close-tab="${escapeHtml(t.id)}" aria-label="ปิดแท็บ">✕</button>
           </div>
           <div class="browser-tab-url">${escapeHtml(sub)}</div>
@@ -1531,7 +1681,7 @@ export function createBrowserTabs({
     cancelInPageTranslation(tab, { reset: true });
     tab.pageLang = '';
     tab.mode = 'home';
-    tab.title = 'Google';
+    tab.title = 'แท็บใหม่';
     tab.url = '';
     tab.query = '';
     tab.detectedImages = [];
@@ -1586,7 +1736,7 @@ export function createBrowserTabs({
       cancelInPageTranslation(tab, { reset: true });
       tab.pageLang = '';
       tab.mode = 'home';
-      tab.title = 'Google';
+      tab.title = 'แท็บใหม่';
       tab.url = '';
       tab.query = '';
       tab.detectedImages = [];
@@ -2207,7 +2357,7 @@ export function createBrowserTabs({
     const norm = normalizeBrowserOmnibox(raw);
     if (norm.kind === 'empty') {
       openOverlayOnly();
-      addressInput?.focus();
+      (getActiveTab()?.mode === 'home' ? document.getElementById('browserStartSearchInput') : addressInput)?.focus();
       return;
     }
     if (norm.kind === 'url') {
@@ -2307,7 +2457,7 @@ export function createBrowserTabs({
 
   btnNewTab?.addEventListener('click', () => {
     addTab({ makeActive: true, mode: 'home' });
-    addressInput?.focus();
+    document.getElementById('browserStartSearchInput')?.focus();
   });
   btnTabsToggle?.addEventListener('click', openTabsModal);
   btnCloseTabsModal?.addEventListener('click', closeTabsModal);
@@ -2318,7 +2468,7 @@ export function createBrowserTabs({
     addTab({ makeActive: true, mode: 'home' });
     closeTabsModal();
     openOverlayOnly();
-    addressInput?.focus();
+    document.getElementById('browserStartSearchInput')?.focus();
   });
   btnCloseAllTabs?.addEventListener('click', () => {
     closeAllTabs();

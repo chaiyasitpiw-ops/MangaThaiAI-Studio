@@ -2532,52 +2532,6 @@ body.overlay-active .bottom-nav {
   background: #ffffff;
 }
 
-/* ─── Authentic Google Homepage inside Browser ─────────────────────────── */
-
-.browser-google-page {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: clamp(28px, 10vh, 84px);
-}
-
-.browser-google-hero {
-  width: 100%;
-  max-width: 584px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.browser-google-logo {
-  font-family: 'Kanit', 'Prompt', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: clamp(50px, 15vw, 76px);
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -2px;
-  margin-bottom: 24px;
-  user-select: none;
-  display: inline-flex;
-  align-items: baseline;
-}
-
-.browser-google-logo .g-b,
-.browser-google-mini-logo .g-b { color: #4285F4; }
-.browser-google-logo .g-r,
-.browser-google-mini-logo .g-r { color: #EA4335; }
-.browser-google-logo .g-y,
-.browser-google-mini-logo .g-y { color: #FBBC05; }
-.browser-google-logo .g-g,
-.browser-google-mini-logo .g-g { color: #34A853; }
-
-.browser-google-search-form {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
 .browser-google-search-wrap {
   position: relative;
   width: 100%;
@@ -2612,14 +2566,6 @@ body.overlay-active .bottom-nav {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
   border-bottom-color: transparent;
-}
-
-.browser-google-search-ico {
-  color: var(--g-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
 }
 
 .browser-start-search-input {
@@ -2688,6 +2634,7 @@ body.overlay-active .bottom-nav {
   color: var(--g-text);
 }
 
+.browser-google-suggest-item[aria-selected="true"],
 .browser-google-suggest-item:hover,
 .browser-google-suggest-item:active {
   background: var(--g-surface-2);
@@ -2707,128 +2654,7 @@ body.overlay-active .bottom-nav {
   text-overflow: ellipsis;
 }
 
-.browser-google-actions {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 20px;
-}
-
-.browser-google-btn {
-  padding: 9px 22px;
-  border-radius: 8px;
-  background: var(--g-surface-2);
-  border: 1px solid var(--g-border);
-  color: var(--g-text);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.browser-google-btn:active {
-  opacity: 0.85;
-}
-
-.browser-google-shortcuts {
-  width: 100%;
-  max-width: 480px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 14px 8px;
-  margin-top: 28px;
-}
-
-.browser-shortcut-tile {
-  width: 82px;
-  padding: 6px 2px;
-  border-radius: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  color: var(--g-text);
-  text-align: center;
-}
-
-.browser-shortcut-tile:active {
-  background: var(--g-surface-2);
-}
-
-.browser-shortcut-circle {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-}
-
-.browser-shortcut-name {
-  font-size: 11.5px;
-  line-height: 1.25;
-  color: var(--g-text);
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.browser-google-recent {
-  width: 100%;
-  max-width: 584px;
-  margin-top: 12px;
-}
-
-.browser-section-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--g-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 8px;
-}
-
-.browser-history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.browser-history-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--g-surface);
-  border: 1px solid var(--g-border);
-  text-align: left;
-  font-size: 13px;
-  color: var(--g-text);
-}
-
-.browser-history-label {
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.browser-history-sub {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--g-muted);
-  max-width: 45%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ─── Google Search Results View ────────────────────────────────────────── */
+/* ─── Browser Search Results View ────────────────────────────────────────── */
 
 .browser-search-header {
   display: flex;
@@ -2841,6 +2667,7 @@ body.overlay-active .bottom-nav {
   font-family: 'Kanit', 'Prompt', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   font-size: 21px;
   font-weight: 700;
+  color: var(--accent);
   letter-spacing: -0.8px;
   line-height: 1;
   flex-shrink: 0;
@@ -3218,14 +3045,6 @@ body.overlay-active .bottom-nav {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.browser-history-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
-  margin-bottom: 8px;
 }
 
 .browser-banner-actions {
