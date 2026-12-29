@@ -8,6 +8,15 @@ const assert=require('node:assert/strict');
   try {
     const page=await ctx.newPage();
     await page.addInitScript(()=>{
+      // Keep the settings health probe independent of external CORS and network access.
+      const originalFetch=window.fetch.bind(window);
+      window.fetch=(input,init)=>{
+        const target=new URL(input instanceof Request ? input.url : input,location.href);
+        if (target.pathname==='/health') return Promise.resolve(Response.json({
+          status:'online',version:'test',aiConfigured:false,aiQuotaAvailable:false
+        }));
+        return originalFetch(input,init);
+      };
       Object.defineProperty(globalThis,'Translator',{configurable:true,value:{
         availability:async pair=>pair.sourceLanguage==='en' && pair.targetLanguage==='th'?'available':'unavailable',
         create:async()=>({translate:async text=>text==='Thank you'?'ขอบคุณมาก':'',destroy(){window.released=true;}})
