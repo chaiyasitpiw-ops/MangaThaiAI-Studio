@@ -134,7 +134,7 @@ const assert=require('node:assert/strict');
     assert.ok(ink.l<ink.r && ink.t<ink.b && Math.abs((ink.l+ink.r)/2-205)<4 &&
       Math.abs((ink.t+ink.b)/2-300)<4,JSON.stringify(ink));
     console.log('PASS sampled light/dark ink removal, preserved contours and colours, local touch-up, Thai centring');
-    await page.evaluate(async()=>{
+    const originalImage=await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
       const c=document.createElement('canvas');c.width=400;c.height=2400;
@@ -146,6 +146,7 @@ const assert=require('node:assert/strict');
       await db.saveChapter({id:'now',seriesId:'reader12',title:'ตอนที่ 10',pageCount:1,translatedCount:1});
       await db.savePage({id:'line',chapterId:'now',index:0,imageBlob,translated:true,width:400,height:2400,ocrVersion:3,
         bubbles:[{id:'b1',speaker:'มิน',listener:'เรน',original:'Thank you',thai:'ขอบคุณ',xmin:100,ymin:20,xmax:700,ymax:110}]});
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await imageBlob.arrayBuffer())));
     });
     await page.reload();
     await page.click('#btnHeroResume');
@@ -183,6 +184,15 @@ const assert=require('node:assert/strict');
     await page.reload();
     await page.click('#btnHeroResume');
     await waitForPaint();
+    const reopened=await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const [saved]=await db.getPagesByChapter('now');
+      const bytes=await saved.imageBlob.arrayBuffer();
+      return {thai:saved.bubbles[0].thai,peek:saved.bubbles[0].peekOnly,
+        image:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))};
+    });
+    assert.deepEqual(reopened,{thai:'ขอบใจนะ',peek:true,image:originalImage});
+    console.log('PASS original image bytes and edited Thai survive two saves and a reload');
     await page.waitForFunction(()=>document.getElementById('readerStage').scrollTop>750);
     assert.deepEqual(await page.evaluate(()=>['seriesQuality','artMode','seriesOled'].map(id=>{const e=document.getElementById(id);return e.type==='checkbox'?e.checked:e.value;})),['quality','labels',true]);
     // Reopen an existing long strip with an old overlapping region and edit it.

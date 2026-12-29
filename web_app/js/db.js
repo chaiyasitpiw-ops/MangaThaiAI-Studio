@@ -416,6 +416,16 @@ export async function saveBrowserPage(pageId, imageUrl, result, engineUsed, prev
 export async function savePage(page, editTitle='') {
   const record = pageRecord(page);
   if(editTitle) {
+    // When a page is edited twice, WebKit can leave a new IDB Blob pointing
+    // at the previous record's retired file. Detach the image before opening
+    // the transaction. Never re-encode it or overwrite it on a failed read.
+    const ua=globalThis.navigator?.userAgent || '';
+    if (record.imageBlob && /AppleWebKit/i.test(ua) && !/(?:Chrome|Chromium|Edg)\//i.test(ua)) {
+      const blob=record.imageBlob;
+      const buffer=await blob.arrayBuffer();
+      if (buffer.byteLength!==blob.size) throw Error('อ่านรูปต้นฉบับไม่ครบ กรุณาลองอีกครั้ง');
+      record.imageBlob=new Blob([buffer],{type:blob.type});
+    }
     const {transaction,result,putArchive}=await import('./vault.js');
     await transaction(['pages','vault'],'readwrite',async s=>{
       const old=await result(s('pages').get(record.id));
