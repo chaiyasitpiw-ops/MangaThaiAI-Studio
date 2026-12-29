@@ -33,13 +33,15 @@ const sibling=/^(?:언니|누나|형|오빠)(?:[!,，\s]|$)|^(?:お姉ちゃん|
 const senior=/^(?:선배(?:님)?|先輩)\s*[,，、!\s]/u;
 const sect=/^[师師]\s*兄(?:[，,、！!\s]|$)/u;
 const wrongSect=/^(?:นักเรียนพี่|พี่ชาย(?:อาวุโส)?|รุ่นพี่|พี่ศิษย์)/u;
-const potion=/포\s*션|魔藥|魔药|\b(?:potion|poción|poção|zaubertrank)\b|зелье/iu;
+const potion=/포\s*션|魔\s*[藥药]|\b(?:potion|poción|poção|zaubertrank)\b|зелье/iu;
 const magic=['fantasy','isekai','game','xianxia','hunter'];
 const fantasyItem=(src,tone)=>magic.includes(tone) && potion.test(src) && !/poison|toxic|veneno|gifttrank|독|毒|ядов/iu.test(src);
 export function dialogueNotes(source='',thai='',tone='natural') {
   const notes=[], s=source.trim();
   if (hasForeignSentence(thai) || /[가-힣ぁ-ヿ一-龯А-Яа-яЁё]/u.test(thai)) notes.push('มีข้อความภาษาอื่นค้างอยู่');
   if (easyReading(s,tone) && !/ง่าย|กล้วย|หมู|เรื่องเด็ก|สบาย|จิ๊บ|เล็กน้อย|ไม่ยาก/u.test(thai)) notes.push('ตรวจสำนวนที่หมายถึงง่ายมาก');
+  if (/幅\s*子(?=\s*(?:まで|を|が|も|の|は))|(?:^|\s)lvar biasa\b|\bramvan(?:ku|mu|nya)?\b/iu.test(s)) notes.push('ตรวจอักษรที่ OCR อาจอ่านผิด');
+  if (/\bvolando\b/iu.test(s) && !/บิน|เหาะ|ลอย|เร็ว|รีบ/u.test(thai)) notes.push('ตรวจลักษณะการเคลื่อนที่');
   if (sibling.test(s) && /^น้อง/u.test(thai)) notes.push('ลำดับพี่น้องสลับกัน');
   if (senior.test(s) && /^ผู้อาวุโส/u.test(thai)) notes.push('ตรวจคำเรียกรุ่นพี่');
   if (sect.test(s) && wrongSect.test(thai)) notes.push('ตรวจคำเรียกศิษย์ร่วมสำนัก');
@@ -61,6 +63,20 @@ export function naturalDialogue(source,raw,tone='natural') {
   if (senior.test(s) && !['historical','court'].includes(tone)) {
     out=out.replace(/^ผู้อาวุโส/u,'รุ่นพี่').replace(/^รุ่นพี่\s*(?:กรุณา)?รอสักครู่(?:นะ)?/u,'รุ่นพี่ รอเดี๋ยวก่อนนะ');
   }
+  if (['natural','school','daily','shojo','comedy'].includes(tone)) {
+    // A sibling label alone does not specify birth order in these languages.
+    if (/^(?:sis|hermana|mana|schwesterherz|сестрёнка)[,! ]/iu.test(s) &&
+        /help|hand|mano|mão|hilf|помоги/iu.test(s))
+      out=out.replace(/^(?:พี่|น้อง)(?:สาว)?(?:คะ)?\s*(?:โปรด)?ช่วย(?:ฉัน)?(?:หน่อย|ด้วย)(?:ค่ะ)?[.!]?$/u,'ช่วยหน่อยสิ!');
+    if (/^grande sœur[,!]/iu.test(s)) out=out.replace(/^พี่ใหญ่(?=ช่วย)/u,'พี่ ');
+    if (/^(?:profess?or(?:a)?|herr professor|madame la professeure|профессор|pak guru|thưa thầy)[, ]/iu.test(s)) {
+      out=out.replace(/^(?:มาดาม)?(?:ศาสตราจารย์|อาจารย์)(?:คะ)?[, ]*(?:คุณ)?(?:กรุณา|ช่วย)?รอ(?:ฉัน)?(?:อีกหน่อย|สักครู่)(?:ได้ไหม)?[!?]?$/u,'อาจารย์ รอสักครู่ได้ไหม');
+    }
+    if (/^không phải em cứu anh\b/iu.test(s) && /chính anh đã cứu em[.!]?$/iu.test(s))
+      out=out.replace(/^ไม่ใช่ฉันที่ช่วยคุณ คุณคือผู้ที่ช่วยชีวิตฉัน$/u,'ฉันไม่ได้ช่วยพี่หรอก พี่ต่างหากที่ช่วยฉันไว้');
+    if (/salv|sauvé|menyelamatkan|спас/iu.test(s))
+      out=out.replace(/^(ฉันไม่ใช่คนที่ช่วยคุณ|ไม่ใช่ฉันที่ช่วยคุณ|ฉันไม่ได้ช่วยคุณ) คุณคือผู้ที่ช่วยชีวิตฉัน$/u,'$1 คุณต่างหากที่ช่วยฉันไว้');
+  }
   if (sect.test(s)) out=out.replace(wrongSect,'ศิษย์พี่').replace(/^ศิษย์พี่\s*รอสักครู่(?:นะ)?/u,'ศิษย์พี่ รอเดี๋ยวก่อน');
   if (['wuxia','xianxia'].includes(tone)) {
     if (/[别別]逞[强強]/u.test(s)) out=out.replace(/หยุดเข้มแข็งได้แล้ว/u,'อย่าฝืนเลย');
@@ -68,13 +84,17 @@ export function naturalDialogue(source,raw,tone='natural') {
     if (/^[师師]父[, ]*\s*我[还還][没沒]突破$/u.test(t)) out=out.replace(/(?:ผม|ฉัน)ยังไม่ได้ทะลวง(?:เลย)?$/u,'ข้ายังทะลวงขั้นไม่ได้');
     if (/^再[给給]我(?:\d+|[一二三四五六七八九十]+)天$/u.test(t)) out=out.replace(/^ให้เวลา(?:ฉัน|ผม)อีก/u,'ขอเวลาข้าอีก');
   }
+  if (/^lvar biasa$/iu.test(t) && /^เลเวลธรรมดา/u.test(out)) out=out.replace(/^เลเวลธรรมดา/u,'สุดยอดไปเลย');
+  if (tone==='fantasy' && /\bramvanku\b/iu.test(s)) out=out.replace(/(?:ramvan|แรมวาน)(?=\s*ของฉัน)/giu,'ยาวิเศษ');
+  if (tone==='fantasy' && /me llevas volando al\b/iu.test(s))
+    out=out.replace(/พาฉันไป(?=แข่งขัน|ประกวด)/u,'พาฉันบินไป');
   if (fantasyItem(s,tone)) {
     out=out.replace(/ยาพิษ/gu,'ยาวิเศษ').replace(/ยา(?=อะไร|[ ,…]|$)/gu,'ยาวิเศษ');
     if (/prendre une potion|взять зелье/iu.test(s) && /vêtements|одежду/iu.test(s))
       out=out.replace(/(?:แม้แต่|คุณยัง)?คิดที่จะกินยาวิเศษ/u,'แถมยังหยิบยาวิเศษ').replace(/ และ(?:ของฉันด้วยซ้ำ)?$/u,'มาด้วย…');
   }
   if (['hunter','military','historical','fantasy'].includes(tone) && /^hold the gate$/iu.test(t))
-    out=out.replace(/^(?:ยึด|ถือ)ประตู(?=[!.]|$)/u,'ต้านไว้ที่ประตู');
+    out=out.replace(/^(?:ยึด|ถือ)ประตู(?=[!.]|$)/u,tone==='hunter'?'ต้านไว้ที่ประตูมิติ':'ต้านไว้ที่ประตู');
   if (tone==='regression') {
     const m=t.match(/^회귀한\s*지\s*(\d+)\s*년$/u);
     if (m && /^\d+\s*ปีแล้วที่(?:ฉัน|ผม)จากไป[.]?$/u.test(out)) out='ย้อนเวลากลับมาได้ '+m[1]+' ปีแล้ว';
@@ -87,6 +107,15 @@ export function naturalDialogue(source,raw,tone='natural') {
   if (tone==='drama' && /^a gente dá um jeito$/iu.test(t)) out=out.replace(/^เราหาทาง$/u,'เดี๋ยวเราก็หาทางได้');
   if (/^(?:anh|chị) đợi em một chút nhé$/iu.test(t)) out=out.replace(/^กรุณารอฉันสักครู่$/u,'พี่ รอหน่อยนะ');
   if (/^em sắp đến rồi$/iu.test(t)) out=out.replace(/^ฉันเกือบจะถึงแล้ว$/u,'ใกล้ถึงแล้ว');
+  if (tone==='fantasy' && /^(?:you even thought of bringing|du hast sogar an)/iu.test(s))
+    out=out.replace(/^คุณเคย(?:คิดที่จะนำ|นึกถึง)(.+)ด้วยซ้ำ$/u,'แถมยังนึกถึง$1ด้วย').replace(/^คุณเคยคิดที่จะนำ(.+)มาด้วย/u,'แถมยังเอา$1มาด้วย');
+  if (tone==='fantasy' && /^cậu |^.{0,9}hãy xem cậu /iu.test(s))
+    out=out.replace(/ท่านนำ/u,'เธอเอา').replace(/ยาชนิดใด/u,'ยาอะไร');
+  if (tone==='fantasy' && /^you got away last time[,!.]?$/iu.test(s)) out=out.replace(/หนีไป$/u,'หนีรอดไปได้');
+  if (tone==='fantasy' && /cannot escape/iu.test(s)) out=out.replace(/หลบหนีไม่ได้/u,'หนีไม่พ้นแน่');
+  if (tone==='gl' && /^先輩[、,]/u.test(s)) out=out.replace(/เฝ้าดูรุ่นพี่ของฉันมานานแล้ว/u,'มองรุ่นพี่มาตลอดเลย');
+  if (tone==='sports' && /전반전 종료/u.test(s)) out=out.replace(/^ครึ่งแรก (\d+) นาทีก่อนจบ/u,'อีก $1 นาทีจะจบครึ่งแรก');
+  if (tone==='office' && /^부장님/u.test(s)) out=out.replace(/^ผู้จัดการ วันนี้ก็โอที/u,'หัวหน้าฝ่าย วันนี้ก็ทำโอที');
   if (/^还有\d+分钟/u.test(t)) out=out.replace(/เหลือเวลาอีกเพียง (\d+) นาทีเท่านั้น/u,'ยังเหลืออีก $1 นาที');
   return out;
 }

@@ -3358,9 +3358,9 @@ export function createReaderEditor({
         if (prior) {
           if (!confirm('แทนคำแปลในกล่องเดิมหรือไม่?\nเดิม · '+(prior.thai || '')+'\nใหม่ · '+next.thai)) return;
           Object.assign(prior,{original:next.original,thai:next.thai,manual:true,aiSuggestion:null,ruleSuggestion:null});
-          prior.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),prior);
+          prior.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),prior,state.voices);
         } else {
-          next.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),next);
+          next.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),next,state.voices);
           session.push(next);
         }
         state.selectedBubbleId = (prior || next).id;

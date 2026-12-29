@@ -647,7 +647,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.1.1</span>
+            <span id="appVersionText">Hanru v12.2.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -1662,12 +1662,19 @@
               <option value="female">ฉัน / ค่ะ / คะ</option>
             </select>
           </label>
+          <label>อายุในตอนนี้ (ถ้าทราบ) <input type="number" min="0" max="99999" class="text-input" id="edAge" placeholder="ปี"></label>
           <button type="button" id="edSaveSpeakerVoice" class="mini-btn">จำเสียงตั้งแต่ตอนนี้และปรับกล่องนี้</button>
           <label>บุคลิกและวิธีพูด <input maxlength="140" id="edPersonality" class="text-input" placeholder="เช่น พูดสั้น สุภาพกับรุ่นพี่"></label>
           <button type="button" class="mini-btn" id="edPortrait">ลากกรอบเก็บภาพอ้างอิงผู้พูด</button>
           <div id="edPortraitList"></div>
           <label>พูดกับ <input id="edListener" class="text-input" maxlength="60"></label>
           <label>อารมณ์หรือสถานการณ์ <input id="edMood" class="text-input" maxlength="60" placeholder="เช่น โกรธ พูดประชด หรือถอนหายใจ"></label>
+          <label>ความสัมพันธ์กับผู้ฟัง <select id="edRelation" class="select-input">
+            <option value="">ไม่ระบุ</option><option>พี่น้อง</option><option>เพื่อน</option><option>รุ่นพี่รุ่นน้อง</option><option>อาจารย์และศิษย์</option><option>คนรัก</option>
+          </select></label>
+          <label>แทนตัวเองเมื่อพูดกับคนนี้ <input id="edSelf" class="text-input" maxlength="24" placeholder="เช่น ข้า หนู ผม"></label>
+          <label>เรียกผู้ฟังว่า <input id="edAddress" class="text-input" maxlength="24" placeholder="เช่น ท่านอาจารย์ พี่"></label>
+          <small>ใช้กับบทพูดที่ระบุทั้งสองชื่อ ถ้าเป็นพี่น้องและทราบอายุทั้งคู่ ระบบจะช่วยเลือกพี่หรือน้องเมื่อเว้นช่องคำเรียกไว้</small>
           <label>น้ำเสียงที่ใช้กับคนนี้ตั้งแต่ตอนนี้ <input id="edRegister" class="text-input" maxlength="100" placeholder="เช่น แทนตัวว่าผม เรียกครูว่าอาจารย์ พูดสั้น เวลาตกใจชอบพูดว่าแย่แล้ว"></label>
           <button id="edRememberVoice" class="mini-btn" type="button">จำวิธีพูดของคู่นี้ในเรื่อง</button>
         </details>

@@ -139,7 +139,8 @@ def join_wrapped_lines(scan, img):
     for box in sorted(scan, key=lambda b: (b['y0'], b['x0'])):
         text = box['text']
         choices = []
-        for group, last in reversed(groups):
+        for entry in reversed(groups):
+            group, last = entry
             # OCR boxes have 8px padding per side. Compare the last physical
             # line, not the cumulative height of the growing speech bubble.
             gap = box['y0'] - last['y1'] + 16
@@ -160,22 +161,19 @@ def join_wrapped_lines(scan, img):
                 continue
             strip = img.crop((left,last['y1']-8,right,box['y0']+8)).convert('L')
             # Check each row to catch even a one-pixel border.
-            if any(ImageStat.Stat(strip.crop((0,y,strip.width,y+1))).mean[0]<235 for y in range(strip.height)):
+            if any(sum(strip.crop((0, y, strip.width, y+1)).tobytes()) < 235 * strip.width for y in range(strip.height)):
                 continue
-            choices.append(group)
-        if len(choices)!=1:
+            choices.append(entry)
+        if len(choices) != 1:
             groups.append([dict(box),box])
             continue
-        group = choices[0]
-        group['text'] = group['text']+' '+text
+        group = choices[0][0]
+        group['text'] = group['text'] + ' ' + text
         group['confidence'] = min(group['confidence'],box['confidence'])
         group['x0'] = min(group['x0'],box['x0'])
         group['x1'] = max(group['x1'],box['x1'])
         group['y1'] = box['y1']
-        for entry in groups:
-            if entry[0] is group:
-                entry[1] = box
-                break
+        choices[0][1] = box
     return [g for g,_ in groups]
 
 

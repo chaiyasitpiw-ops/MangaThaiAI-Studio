@@ -120,7 +120,7 @@ export function chapterReport(pages, series) {
 }
 
 export function voiceNotes(pairs) {
-  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${p.register || 'previous dialogue: ' + p.sample}`);
+  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${[p.relation,p.self && 'แทนตัวว่า'+p.self,p.address && 'เรียกว่า'+p.address,p.register].filter(Boolean).join(' ') || 'previous dialogue: ' + (p.sample || '')}`);
 }
 
 export function sceneLine(b) {

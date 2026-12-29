@@ -94,7 +94,7 @@ function correctionKey(e) {
 function contextOf(b, voices, tone) {
   const pair = voices.find(v => v.speaker === b.speaker && v.listener === b.listener);
   return { source: b.original?.trim(), speaker: b.speaker, listener: b.listener, role: b.role,
-    mood: b.mood, register: pair?.register, tone };
+    mood: b.mood, register: pair?.relation || pair?.self || pair?.address ? JSON.stringify([pair.register,pair.relation,pair.self,pair.address]) : pair?.register, tone };
 }
 
 export function matchingCorrection(series, b, voices, tone) {
