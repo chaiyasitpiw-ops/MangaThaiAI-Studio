@@ -1,6 +1,6 @@
 // Advisory only. Keep the original wording available for comparison.
 import { EXTRA_SOUND_CHOICES, resolveLangKey } from './source-languages.js';
-import { notYet } from './thai-dialogue.js';
+import { notYet, ambiguousReading } from './thai-dialogue.js';
 import { exactTerm } from './glossary-match.js';
 
 const guides = {
@@ -121,6 +121,8 @@ export function alternatives(b, glossary = []) {
   const original = b.original?.trim() || '', thai = b.thai || '';
   const sound = original.toLowerCase().replace(/[！!¡…。.ッ]+/gu, '');
   const options = Object.hasOwn(soundChoices, sound) ? [...soundChoices[sound]] : [];
+  const choice = ambiguousReading(original,thai);
+  if (choice && !b.manual) options.push(...choice.options);
   // Repetition may be intentional. Only offer a shorter alternative.
   const single = thai.slice(0,800).replace(/([ก-๙]{5,})\s*\1/gu,'$1');
   if (thai.length <= 800 && single !== thai) options.push(single);

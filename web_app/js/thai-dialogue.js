@@ -135,9 +135,12 @@ function preciseTerms(s,t,tone) {
     t=t.replace(/(?:หิน|ศิลา)(?:แห่ง)?(?:จิตวิญญาณ|ผี|ภูต|วิญญาณ|ทางจิตวิญญาณ)/gu,'ศิลาวิญญาณ');
     const qty=s.match(/\d+/gu);
     if (deficit.test(s) && !actualLoss.test(s) && qty?.length===1 && !/[?？]/u.test(s)) {
-      const count=t.match(/^(เรา|ฉัน|ผม|ข้า)?(?:มี|ยังมี)?ศิลาวิญญาณ\s*(?:(?:หายไป|ไม่เพียงพอ|ไม่พอ|ขาด)\s*(\d+)\s*(ก้อน|ชิ้น|เม็ด|อัน)?|(\d+)\s*(ก้อน|ชิ้น|เม็ด|อัน)?\s*(?:หายไป|ขาดไป))([.!…]*)$/u);
-      if (count && (count[2]||count[4])===qty[0])
-        t=(count[1]||'')+'ยังขาดศิลาวิญญาณอีก '+qty[0]+' '+(count[3]||count[5]||'ก้อน')+count[6];
+      const qtyMatch=t.match(/^(เรา|ฉัน|ผม|ข้า)?(?:มี|ยังมี|ยังเหลือ|เหลือ)?ศิลาวิญญาณ\s*(หายไป|ไม่เพียงพอ|ไม่พอ|ขาด|อีก)?\s*(\d+)\s*(ก้อน|ชิ้น|เม็ด|อัน)?\s*((?:ที่)?หายไป|ขาดไป)?([.!…]*)$/u);
+      if (qtyMatch) {
+        const [,speaker='',prefix,n,unit='ก้อน',suffix,end]=qtyMatch;
+        if (n===qty[0] && (prefix || suffix))
+          t=speaker+'ยังขาดศิลาวิญญาณอีก '+n+' '+unit+end;
+      }
     }
   }
   if (tone==='school' && teacher.test(s) && schoolQuestion.test(s) && simpleQuestion.test(t)) {
@@ -145,15 +148,24 @@ function preciseTerms(s,t,tone) {
     // Don't infer who is speaking from a teacher's gender.
     t=title+' ขอถามหน่อยได้ไหม';
   }
-  if (tone==='military' && command.test(s) && !orderGoods.test(s) && !/[?？]/u.test(s))
-    t=t.replace(/^(?:ยืนเคียงข้าง|สแตนด์บาย|รอ(?:รับ|คอย)?|เตรียมพร้อม(?:สำหรับ|รอ)?)(?:ออเดอร์|คำสั่งซื้อ|คำสั่ง)(?:ได้เลย|อยู่นะคะ|อยู่ครับ)?[.]*$/u,'รอคำสั่ง')
-      .replace(/รอ(?:รับ|คอย)?(?:ออเดอร์|คำสั่งซื้อ)(?=$|[ .!])/gu,'รอคำสั่ง');
-  if (tone==='mystery' && doorKey.test(s) && !/keyboard|piano|button|키보드|ボタン|按[键鍵]|touche|taste|tecla|кнопк/iu.test(s))
-    t=t.replace(/((?:อาจ(?:จะ)?|คง|น่าจะ)มี)\s*([0-9๐-๙]+|หนึ่ง|สอง|สาม|สี่|ห้า|หลาย)(?:ปุ่ม|คีย์)(?=$|[.!?…])/u,
+  if (tone==='military' && command.test(s) && !orderGoods.test(s) && !/[?？]/u.test(s)) {
+    t=t.replace(/^(?:ยืนเคียงข้าง|สแตนด์บาย|(?:เตรียม)?รอ(?:รับ|คอย)?|เตรียมพร้อม(?:สำหรับ|รอ)?)(?:ออเดอร์|คำสั่งซื้อ|คำสั่ง)(?:ได้เลย|อยู่นะคะ|อยู่ครับ)?[.]*$/u,'รอคำสั่ง')
+      .replace(/รอ(?:รับ|คอย)?(?:ออเดอร์|คำสั่งซื้อ)(?=$|[ .!])/gu,'รอคำสั่ง')
+      .replace(/^รอจนกว่า(?:คุณ)?จะได้รับคำสั่งซื้อ(?=[.!…]|$)/u,'รอจนกว่าจะได้รับคำสั่ง');
+    if (/原地待命|stay put and await orders/iu.test(s))
+      t=t.replace(/^พักไว้(?=[.!…]|$)/u,'รอคำสั่งอยู่ที่เดิม');
+  }
+  if (tone==='mystery' && doorKey.test(s) && !/keyboard|piano|button|키보드|ボタン|按[键鍵]|touche|taste|tecla|кнопк|แป้นพิมพ์/iu.test(s)) {
+    // Thai puts the classifier after the quantity. Don't change the quantity
+    // or interpret a control on a keyboard as a physical door key.
+    if (/có thể|might|vielleicht|quizá|talvez|может быть/iu.test(s))
+      t=t.replace(/^สามารถมีได้(?=\s*\d+\s*ปุ่ม)/u,'อาจมี');
+    t=t.replace(/((?:อาจ(?:จะ)?|คง|น่าจะ)มี)\s*([0-9๐-๙]+|หนึ่ง|สอง|สาม|สี่|ห้า|หลาย)\s*(?:ปุ่ม|คีย์|กุญแจ)(?=$|[.!?…])/u,
       (_,modal,n)=>modal+'กุญแจ'+(/[0-9๐-๙]/u.test(n)?' '+n+' ':n)+'ดอก')
       .replace(/^บางทีอาจมี(?=กุญแจ)/u,'อาจมี');
+  }
   if (tone==='adult_18' && noConsent.test(s) && !/[?？]/u.test(s))
-    t=t.replace(/^(?:หยุด(?:มัน)?|พอได้แล้ว|พอ)[.! ]+(ฉัน|ผม|เรา|หนู)?บอก(?:แล้ว)?ว่า(?:ฉัน|ผม|เรา|หนู)?ไม่(?:ชอบ|ต้องการ|เอา)?[!！.]*$/u,'หยุด! $1บอกแล้วว่าไม่เอา!');
+    t=t.replace(/^(?:หยุด(?:มัน)?|พอได้แล้ว|พอ)[.! ]+(ฉัน|ผม|เรา|หนู)?บอก(?:แล้ว)?ว่า(?:ฉัน|ผม|เรา|หนู)?ไม่(?:ชอบ|ต้องการ|เอา|แล้ว)?[!！.]*$/u,'หยุด! $1บอกแล้วว่าไม่เอา!');
   return t;
 }
 
@@ -171,26 +183,45 @@ function phrasing(source,t,tone) {
     t=t.replace(/^(ไข้|อุณหภูมิ(?:ร่างกาย)?|อาการไข้|อาการปวด|ราคา|น้ำ)(?:ไม่ได้|ไม่)(ลด(?:ลง)?|หาย|ดีขึ้น)(?=$|[.!…])/u,'$1ยังไม่$2');
   if (tone==='regression' && /이번 생|今世|[这這]一?世|this life|esta vida|kehidupan ini|kiếp này|cette vie|diesem leben|этой жизни/iu.test(s))
     t=t.replace(/^(?:ใน)?ชีวิตนี้[, ]*(?=(?:ฉัน|ผม|ข้า|เรา|จะ|ไม่มีวัน|ไม่))/u,'ชาตินี้');
-  if (tone==='court' && monarch.test(s))
+  if (tone==='court' && monarch.test(s)) {
+    if (/передумать|reconsider|reconsid|三思|考え直|다시 생각/iu.test(s))
+      t=t.replace(/^ข้าพระพุทธเจ้าขอให้ท่านพิจารณาใหม่(?=[.!…]|$)/u,'ฝ่าบาท โปรดทรงพิจารณาอีกครั้ง');
     t=t.replace(/^(?:พระบาทสมเด็จพระเจ้าอยู่หัว|พระองค์ท่าน|ฝ่าพระบาท|พระองค์|ท่านผู้มีเกียรติ|ท่าน)[, ]*(?=ได้โปรด|กรุณา|โปรด|ขอ|ทรง)/u,'ฝ่าบาท ')
       .replace(/^(ฝ่าบาท)[, ]*(?:ได้โปรด|กรุณา|โปรด)\s*(?:ทรง)?(?:ลอง)?(?:พิจารณา(?:การตัดสินใจของพระองค์)?|คิด)(?:ดู)?(?:ใหม่(?:อีกครั้ง)?|อีกครั้ง)(?=[.!！…]|$)/u,'$1 โปรดทรงพิจารณาอีกครั้ง');
-  if (['wuxia','xianxia'].includes(tone) && masterAddress.test(s))
-    t=t.replace(/^(?:ปรมาจารย์|มาสเตอร์|เจ้านาย|นายท่าน|(?:พระ|ท่าน)?อาจารย์|ครู)[, ]*(?=โปรด|กรุณา|ได้โปรด|ยกโทษ|อภัย|ขอ)/u,'ท่านอาจารย์ ')
-      .replace(/^(ท่านอาจารย์ )(?:กรุณา|ได้โปรด|โปรด)?(?:ให้อภัย|ยกโทษให้)(?:แก่)?(?:สาวก|นักเรียน|ลูกศิษย์|ศิษย์)(?:ของ(?:ท่าน|คุณ))?(?:ด้วย)?(?=[.!…]|$)/u,'$1โปรดอภัยให้ศิษย์ด้วย');
+  }
+  if (['wuxia','xianxia'].includes(tone) && masterAddress.test(s)) {
+    t=t.replace(/^(?:คุณครู(?:คะ|ครับ)?|ปรมาจารย์|มาสเตอร์|เจ้านาย|นายท่าน|(?:พระ|ท่าน)?อาจารย์|ครู)[, ]*(?=โปรด|กรุณา|ได้โปรด|ยกโทษ|อภัย|ขอ)/u,'ท่านอาจารย์ ')
+      .replace(/^(ท่านอาจารย์ )(?:กรุณา|ได้โปรด|โปรด)?(?:ให้อภัย|ยกโทษให้)(?:แก่)?(?:สาวก|นักเรียน|ลูกศิษย์|ศิษย์)(?:ของ(?:ท่าน|คุณ|ข้าพเจ้า))?(?:ด้วย)?(?=[.!…]|$)/u,'$1โปรดอภัยให้ศิษย์ด้วย');
+    if (/弟子|徒[儿兒]|제자|disciple|đệ tử|ученик/iu.test(s))
+      t=t.replace(/^ท่านอาจารย์ โปรดยกโทษให้ฉัน(?:ลูกศิษย์|ด้วย)(?=[.!…]|$)/u,'ท่านอาจารย์ โปรดอภัยให้ศิษย์ด้วย');
+  }
   if (tone==='hunter' && guild.test(s) && !/สมาคม.*กิลด์|กิลด์.*สมาคม/u.test(t))
     t=t.replace(/(?:ผู้นำ|หัวหน้า|ประธาน)(?:ของ)?(?:สมาคม|กิลด์|กิลด)(?=ได้|ถูก|หาย|มา|ไป|ไม่|สั่ง|กำลัง|[ ,.!…]|$)/gu,'หัวหน้ากิลด์')
       .replace(/กิลด์มาสเตอร์/gu,'หัวหน้ากิลด์');
-  if (['villainess','court','historical'].includes(tone) && crown.test(s))
+  if (['villainess','court','historical'].includes(tone) && crown.test(s)) {
     t=t.replace(/^(?:เจ้าชาย(?:ผู้สืบทอด|รัชทายาท|มงกุฎ)|มงกุฎเจ้าชาย|สมเด็จพระบรมโอรสาธิราชฯ?)/u,'องค์รัชทายาท')
+      .replace(/^เจ้าชาย(?=ยกเลิกการหมั้น|ถอนหมั้น|ทำลายการหมั้น)/u,'องค์รัชทายาท')
       .replace(/^(องค์รัชทายาท|มกุฎราชกุมาร|รัชทายาท)\s*(?:ทรง|ได้)?(?:ยุติ|ยกเลิก|ทำลาย)การหมั้น(?:หมาย)?/u,'$1ถอนหมั้น');
+  }
+  if (tone==='fantasy' && /魔力|마력|마나|mana|maná|ma lực|ман[аы]/iu.test(s) &&
+      /耗[尽盡]|残っていない|다 떨어|out of|sin maná|sem mana|sudah habis|đã cạn|n['’]ai plus|aufgebraucht|закончилась/iu.test(s))
+    t=t.replace(/^ไม่มีเวท(?:ย์)?มนตร์เหลืออีกแล้ว(?=$|[!！.])/u,'พลังเวทหมดแล้ว')
+      .replace(/^(?:เวท(?:ย์)?มนตร์|พลังเวทย์)(ของฉัน|ของผม|ของข้า)?(?:หายไป|หมดลง)แล้ว(?=$|[!！.])/u,'พลังเวท$1หมดแล้ว')
+      .replace(/^มานา(ของฉัน|ของผม|ของข้า)?กำลังจะหมด(?=$|[!！.])/u,'มานา$1หมดแล้ว');
+  if (tone==='medical' && /^まだ熱が/u.test(s))
+    t=t.replace(/^ไข้ของฉัน(?=ยังไม่ลด)/u,'ไข้');
+  if (['gl','bl','shojo','drama'].includes(tone) && /^ずっと会いたかった[。!…]*$/u.test(s))
+    t=t.replace(/^(ฉัน|ผม|เรา)อยากจะพบ(คุณ|เธอ|นาย)เสมอ$/u,'$1อยากเจอ$2มาตลอด');
   if (tone==='comedy' && /jok|kidd|plaisant|brome|brinc|bercanda|농담|冗談|玩笑|đùa|witz|шут/iu.test(s))
-    t=t.replace(/^คุณ(?:จะ)?ต้อง(?:กำลัง)?ล้อเล่น(?:กับ)?(ฉัน|ผม|เรา)?(?:อยู่)?[!?.]*$/u,
+    t=t.replace(/^คุณ(?:จะ)?ต้อง(?:กำลัง)?ล้อเล่น(?:กับ)?(ฉัน|ผม|เรา)?(?:อยู่|แน่|ใช่ไหม)?[!?.]*$/u,
       (_,who)=>'ล้อ'+(who||'กัน')+'เล่นใช่ไหมเนี่ย!')
       .replace(/^คุณล้อเล่น[ ,]+ฉันหวังว่า[!?.]*$/u,'ล้อกันเล่นใช่ไหมเนี่ย!');
   if (tone==='horror' && /돌아보|振り向|回[头頭]|look back|atrás|trás|menoleh|quay đầu|retourne|dreh dich|оборачивай/iu.test(s))
     t=t.replace(/^อย่ามองย้อนกลับไป(?=…|\.{3}|!|$)/u,'อย่าหันกลับไปมอง');
   if (tone==='daily' && rush.test(s))
     t=t.replace(/^คุณสามารถทำมันช้า\s*ๆ[.]?$/u,'ค่อย ๆ ทำก็ได้');
+  if (/^(?:it['’]s none of your business|none of your business|no es asunto tuyo|não é da sua conta|это не твоё дело)[.!…]*$/iu.test(s))
+    t=t.replace(/^(?:มัน|นั่น)?ไม่ใช่ธุรกิจของ(คุณ|เธอ|นาย|แก)(?=$|[.!…])/u,'ไม่ใช่เรื่องของ$1');
   if (tone==='natural')
     t=t.replace(/^มันไม่ใช่เรื่องของ(คุณ|เธอ|นาย|แก)(?=[.!…]|$)/u,'ไม่ใช่เรื่องของ$1');
   if (tone==='office')
@@ -271,8 +302,26 @@ export function contextualDialogue(source,thai,tone='natural') {
   return t;
 }
 
-export function dialogueNotes(source='',thai='',tone='natural') {
+// Both readings are valid in different scenes. Present them in the editor
+// and let the reader choose rather than treating either as an automatic fix.
+export function ambiguousReading(source,thai) {
+  if (!source || !thai || /["“”「」]/u.test(thai)) return;
+  if (/\b(?:berbicara|bicara|berkata)\b/iu.test(source) && /\bpelan\b/iu.test(source)
+      && /พูด(?:เงียบ\s*ๆ|เบา|ช้า)/u.test(thai)) {
+    const variant=word=>thai.replace(/พูด(?:เงียบ\s*ๆ|เบา|ช้า)(?:ลง)?\s*/u,'พูด'+word+'ลง');
+    return {note:'ตรวจว่าให้พูดช้าลงหรือเบาลงตามบริบท',options:[variant('ช้า'),variant('เบา')]};
+  }
+  if (/hủy hôn/iu.test(source) && /(?:ยกเลิกการ(?:อภิเษก)?สมรส|ถอนหมั้น)/u.test(thai)) {
+    const marriage=/รัชทายาท|เจ้าชาย|เจ้าหญิง|อภิเษก/u.test(thai)?'ยกเลิกการอภิเษกสมรส':'ยกเลิกการสมรส';
+    const variant=word=>thai.replace(/(?:ยกเลิกการ(?:อภิเษก)?สมรส|ถอนหมั้น)/u,word);
+    return {note:'ตรวจว่าถอนหมั้นหรือยกเลิกการสมรส',options:[variant('ถอนหมั้น'),variant(marriage)]};
+  }
+}
+
+export function dialogueNotes(source='',thai='',tone='natural',manual=false) {
   const notes=[], s=source.trim();
+  const choice=!manual && ambiguousReading(s,thai);
+  if (choice) notes.push(choice.note);
   if (/นะนะ(?:คะ|ครับ)|ไม่ไม่ได้|!ว่า|ได้น่าที่จะ/u.test(thai)) notes.push('ตรวจคำซ้ำและจุดตัดประโยค');
   if (contextualDialogue(s,thai,tone)!==thai) notes.push('ตรวจความหมายและสำนวนตามบริบท');
   const spoken = spokenKorean(s,thai,tone);

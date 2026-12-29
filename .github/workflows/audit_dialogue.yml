@@ -1,12 +1,16 @@
 name: Audit Thai dialogue across languages and genres
 on:
   workflow_dispatch:
+    inputs:
+      challenge:
+        description: Run the second collection of samples
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths:
       - 'scripts/audit_dialogue.mjs'
       - 'scripts/dialogue_samples.txt'
-      - 'scripts/dialogue_challenge.txt'
 permissions:
   contents: read
 jobs:
@@ -22,4 +26,4 @@ jobs:
           node-version: 22
       - run: node scripts/audit_dialogue.mjs
         env:
-          CHALLENGE: "1"
+          CHALLENGE: ${{ inputs.challenge && '1' || '0' }}

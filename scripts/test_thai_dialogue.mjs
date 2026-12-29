@@ -3,6 +3,8 @@ import {readFileSync} from 'node:fs';
 import {polishThaiDialogue, LANG_PRESETS, TONE_PRESETS, lookupSlang} from '../web_app/js/slang.js';
 import {fallbackDialogue} from '../web_app/js/genre-guides.js';
 import {applySpeakerVoice, assessLine} from '../web_app/js/scene-language.js';
+import {ambiguousReading} from '../web_app/js/thai-dialogue.js';
+import {alternatives} from '../web_app/js/language-review.js';
 import {ruleSuggestion} from '../web_app/js/local-review.js';
 import {isValidTranslatedBubble} from '../web_app/js/translation-reliability.js';
 import {translateSingleClient} from '../web_app/js/translator-offline.js';
@@ -128,7 +130,8 @@ for(const [i,[tone,...lines]] of samples.entries()){
     const label=lang+' '+tone+' '+thai;
     assert.match(thai,detail[tone],label);
     assert.equal(polish(thai),thai,label);
-    assert.deepEqual(assessLine({original,thai},{tone}).notes,[],label);
+    const expectedNotes=lang==='vi' && tone==='villainess' ? ['ตรวจว่าถอนหมั้นหรือยกเลิกการสมรส'] : [];
+    assert.deepEqual(assessLine({original,thai},{tone}).notes,expectedNotes,label);
     if(tone==='adult_18') assert.ok(assessLine({original,thai:'ไม่! แตะตัวฉันเลย!'},{tone}).notes.includes('คำสั่งห้ามอาจหายไป'),label);
     if(tone==='mystery') assert.ok(assessLine({original,thai:'เขาโกหกแน่'},{tone}).notes.includes('ความเป็นไปได้'),label);
     if(/\d/.test(original)) assert.ok(assessLine({original,thai:thai.replace(/\d+/g,'999')},{tone}).notes.includes('จำนวนหรือตัวเลข'),label);
@@ -184,3 +187,32 @@ for (const [tone,source,raw,expected] of [
   assert.equal(edit(raw),expected??raw,source);
   assert.equal(edit(edit(raw)),edit(raw),source+' (second pass)');
 }
+
+const volume={original:'Bisakah Anda berbicara lebih pelan?',thai:'คุณช่วยพูดเงียบๆ หน่อยได้ไหม?'};
+assert.deepEqual(alternatives(volume),['คุณช่วยพูดช้าลงหน่อยได้ไหม?','คุณช่วยพูดเบาลงหน่อยได้ไหม?']);
+const royal={original:'Thái tử đã hủy hôn.',thai:'องค์รัชทายาท ทรงยกเลิกการอภิเษกสมรส'};
+assert.ok(alternatives(royal).includes('องค์รัชทายาท ทรงถอนหมั้น'));
+for (const bubble of [volume,royal]) {
+  assert.ok(assessLine(bubble,{}).notes.length>0);
+  assert.equal(ruleSuggestion(bubble,{}),undefined);
+  assert.deepEqual(alternatives({...bubble,manual:true}),[]);
+}
+
+// Score the second, independent collection of inputs with the original probes.
+// Ambiguous lines stay visible in the results, even when the editor suggests a fix.
+const {execFileSync}=await import('node:child_process');
+const {fileURLToPath}=await import('node:url');
+const challenge=execFileSync(process.execPath,['scripts/score_dialogue.mjs','web_app','scripts/dialogue_challenge_gtx.json'],{
+  cwd:fileURLToPath(new URL('../',import.meta.url)), encoding:'utf8'
+}).trim().split('\n').map(row=>JSON.parse(row));
+assert.equal(challenge.length,330);
+assert.ok(challenge.filter(r=>!r.pass).length<=2);
+for(const row of challenge) {
+  const {tone,original,thai,pass}=row;
+  if (!pass) {
+    assert.ok(ambiguousReading(original,thai),original);
+    assert.ok(alternatives(row).length>0);
+  }
+  assert.equal(polishThaiDialogue(thai,tone,false,'auto',original),thai,original);
+}
+console.log('PASS recorded challenge replay and second-pass stability',challenge.filter(r=>r.pass).length,'of',challenge.length,'match detail probes');

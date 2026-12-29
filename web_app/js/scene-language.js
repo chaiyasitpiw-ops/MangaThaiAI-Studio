@@ -93,7 +93,7 @@ function applyBaseVoice(series, b) {
 // Qualitative checks, not a probability of translation correctness.
 export function assessLine(b, series, glossary = []) {
   const notes = meaningChecks(b.original, b.thai);
-  if (b.original && b.thai && b.role!=="sfx") notes.push(...dialogueNotes(b.original,b.thai,series?.tone));
+  if (b.original && b.thai && b.role!=="sfx") notes.push(...dialogueNotes(b.original,b.thai,series?.tone,b.manual));
   if (!b.thai?.trim()) notes.push('ยังไม่มีคำแปล');
 
   if (b.confidence != null && b.confidence < 0.72) notes.push('OCR ไม่ชัด');
