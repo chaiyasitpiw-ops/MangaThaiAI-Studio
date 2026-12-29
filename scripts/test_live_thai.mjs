@@ -97,6 +97,7 @@ let aiBatches = 0;
 let gtxBatches = 0;
 let errors = 0;
 for (const [tone,lang,items,scene] of scenes) {
+  if (times.length || errors) await wait(1200);
   const start = performance.now();
   try {
     const request = () => fetch(endpoint+'/translate',{
@@ -106,13 +107,12 @@ for (const [tone,lang,items,scene] of scenes) {
         memory:[styleProfile(tone),languageGuide(lang)].join('\n')})
     });
     let response = await request();
-    if (response.status===429) {
-      const delay=retryAfterSeconds(response.headers.get('retry-after')) || 15;
-      if (delay<=90) {
-        console.log('Waiting for rate limit',tone,delay);
-        await wait(delay*1000);
-        response=await request();
-      }
+    for (let attempt=0;response.status===429 && attempt<2;attempt++) {
+      const delay=Math.max(30 * 2**attempt,retryAfterSeconds(response.headers.get('retry-after')));
+      if (delay>120) throw Error('Rate limit exceeds test window');
+      console.log('Waiting for rate limit',tone,delay);
+      await wait(delay*1000);
+      response=await request();
     }
     if (!response.ok) throw Error('HTTP '+response.status);
     const {translations,model,quotaFallback} = await response.json();
@@ -138,7 +138,11 @@ for (const [tone,lang,items,scene] of scenes) {
       errors++;
     }
     if (requireAi && (!ai || quotaFallback)) errors++;
-  } catch (error) { errors++; console.log('ERROR',tone, error.message); }
+  } catch (error) {
+    errors++;
+    console.log('ERROR',tone,error.message);
+    if (/429|Rate limit/.test(error.message)) break;
+  }
   if (errors>=3) break;
 }
 times.sort((a,b)=>a-b);

@@ -14,10 +14,26 @@ const assert=require('node:assert/strict');
       }});
     });
     const errors=[];
-    page.on('pageerror',e=>errors.push(e.message));
+    page.on('pageerror',e=>{errors.push(e.message); console.error(e.stack);});
+    page.on('requestfailed',r=>{if (r.resourceType()==='image') console.log('Image load failed',new URL(r.url()).protocol,r.failure()?.errorText);});
     page.setDefaultTimeout(9500);
     const url=process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/';
-    await page.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
+    // Only intercept external HTTP. Blob URLs must reach WebKit's image loader.
+    await page.route(target=>/^https?:$/.test(target.protocol) && target.origin!==new URL(url).origin,route=>route.abort());
+    const waitForPaint=async()=>{
+      try {
+        await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+      } catch (error) {
+        console.error('Reader state',await page.evaluate(async()=>{
+          const db=await import('./js/db.js');
+          const [stored]=await db.getPagesByChapter('now');
+          const c=document.getElementById('readerCanvas_0');
+          return {subtitle:document.getElementById('readerSubtitle')?.textContent,canvas:c?.outerHTML,
+            size:stored?.imageBlob?.size,visible:document.body.innerText.slice(-350)};
+        }));
+        throw error;
+      }
+    };
     await page.goto(url);
     await page.evaluate(async()=>{
       const db=await import('./js/db.js');
@@ -34,7 +50,7 @@ const assert=require('node:assert/strict');
     });
     await page.reload();
     await page.click('#btnHeroResume');
-    await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+    await waitForPaint();
     await page.evaluate(()=>document.getElementById('openEase').click());
     await page.selectOption('#seriesQuality','quality');
     await page.selectOption('#artMode','labels');
@@ -67,7 +83,7 @@ const assert=require('node:assert/strict');
     await page.evaluate(async()=>{const db=await import("./js/db.js"); for(let i=0;i<50;i++){if((await db.getChapter("now")).pageOffset>.25)return; await new Promise(r=>setTimeout(r,100));}throw Error("offset not saved");});
     await page.reload();
     await page.click('#btnHeroResume');
-    await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+    await waitForPaint();
     await page.waitForFunction(()=>document.getElementById('readerStage').scrollTop>750);
     assert.deepEqual(await page.evaluate(()=>['seriesQuality','artMode','seriesOled'].map(id=>{const e=document.getElementById(id);return e.type==='checkbox'?e.checked:e.value;})),['quality','labels',true]);
     assert.deepEqual(errors,[]);
