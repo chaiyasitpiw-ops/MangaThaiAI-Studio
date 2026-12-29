@@ -77,14 +77,6 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function formatDurationTh(totalSec) {
-  const s = Math.max(0, Math.round(totalSec));
-  if (s < 60) return `${s} วิ`;
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return rem > 0 ? `${m} นาที ${rem} วิ` : `${m} นาที`;
-}
-
 function formatClock(totalSec) {
   const s = Math.max(0, Math.floor(totalSec));
   const m = Math.floor(s / 60);
@@ -1841,8 +1833,8 @@ export function createReaderEditor({
         progressSummaryEl.textContent = `กำลังแปล · เสร็จ ${translatedCount}/${total} หน้า (${pct}%)`;
       } else if (info.isComplete) {
         progressSummaryEl.textContent = `แปลครบ ${total}/${total} หน้า (100%)`;
-      } else if (translatedCount > 0) {
-        progressSummaryEl.textContent = `ยังไม่ครบ ${translatedCount}/${total} (${pct}%) • ${formatMissingPagesTh(info.missingPageNumbers)}`;
+      } else if (translatedCount > 0 || queueTicket?.reason === 'paused') {
+        progressSummaryEl.textContent = `${formatMissingPagesTh(info.missingPageNumbers)} · แตะเพื่อตรวจ`;
       } else {
         progressSummaryEl.textContent = `ยังไม่ได้แปล (0/${total} หน้า)`;
       }
@@ -1872,7 +1864,17 @@ export function createReaderEditor({
     if (!cloudJob && !isBusy && queueTicket && progressSummaryEl && !info.isComplete) {
       if (queueTicket.reason === 'offline') progressSummaryEl.textContent = `รออินเทอร์เน็ต · เหลือ ${info.remainingCount} หน้า`;
       if (queueTicket.reason === 'quota') progressSummaryEl.textContent = `รอโควตาถึง ${new Date(queueTicket.until).toLocaleTimeString('th-TH')} · เหลือ ${info.remainingCount} หน้า`;
-      if (queueTicket.reason === 'retry') progressSummaryEl.textContent = `${formatMissingPagesTh(info.missingPageNumbers)} · ลองอัตโนมัติอีกครั้งเวลา ${new Date(queueTicket.until).toLocaleTimeString('th-TH')}`;
+      if (queueTicket.reason === 'retry') {
+        const targets = queueTicket.retryIds && new Set(queueTicket.retryIds);
+        const retry = targets
+          ? info.missingPageNumbers.filter(n => targets.has(state.pages[n-1].id)).length
+          : info.remainingCount;
+        const review = info.remainingCount - retry;
+        const at = new Date(queueTicket.until).toLocaleTimeString('th-TH');
+        progressSummaryEl.textContent = retry
+          ? `ลองใหม่อัตโนมัติ ${retry} หน้า เวลา ${at}` + (review ? ` · รอตรวจ ${review} หน้า` : '')
+          : `รอตรวจ ${review} หน้า · แตะเพื่อตรวจ`;
+      }
     }
     if (queueBar) {
       queueBar.style.display = total > 0 && (isBusy || translatedCount > 0) ? 'block' : 'none';
@@ -2952,7 +2954,6 @@ export function createReaderEditor({
     repaintVisibleTranslatedPages();
     const summary = summarizeTranslation(state.pages);
     const wasCanceled = state.cancelQueue;
-    const totalElapsed = (Date.now() - state.queueStartedAt) / 1000;
     state.queueRunning = false;
     state.activeTranslatingPageIndex = -1;
     state.activeTranslatingStage = '';
@@ -2962,7 +2963,6 @@ export function createReaderEditor({
       scheduleQueueResume();
       return;
     }
-    const missingPages = state.pages.flatMap((page, idx) => needsTranslation(page) ? [idx + 1] : []);
     const canRetry = !wasCanceled && pass.length > 0 && !summary.complete;
     const moveOn = !wasCanceled && remainingChapters.length > 0;
     if (canRetry) {
@@ -2974,15 +2974,15 @@ export function createReaderEditor({
     else rememberQueue('paused', 0, 0, null, []);
     if (!wasCanceled && summary.complete) {
       updateSubtitle();
-      stopEtaTicker(`✅ ครบ ${state.pages.length} หน้า (${formatDurationTh(totalElapsed)})`);
+      stopEtaTicker();
       if (document.hidden && getSettings().backgroundNotify && window.Notification?.permission === 'granted') {
         navigator.serviceWorker?.ready.then(reg => reg.showNotification('Hanru แปลเสร็จแล้ว', {
           body: privateSpace ? 'แตะเพื่อเปิด Hanru' : state.chapter.title, tag: 'hanru-local-'+state.chapter.id, data: {chapter:state.chapter.id}
         })).catch(() => {});
       }
       const report = chapterReport(state.pages,scopedSeries(state.series,state.chapter));
-      const hint = report.count ? ' · ควรตรวจ ' + report.count + ' กล่อง แตะแถบสถานะเพื่อดูรายงาน' : '';
-      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้าใน ${formatDurationTh(totalElapsed)}!${hint}`, 5000);
+      const hint = report.count ? ' · ควรตรวจ ' + report.count + ' กล่อง' : '';
+      showToast(`แปลครบทั้งหมด ${state.pages.length} หน้า${hint}`, 1800);
       if(getSettings().autoSummary && !privateSpace) {
         const {series,chapter,pages}=state;
         try {
@@ -2996,14 +2996,9 @@ export function createReaderEditor({
       await advanceQueue();
     } else {
       updateSubtitle();
-      if (btnTranslateAll) btnTranslateAll.textContent = `↻ แปลอีก ${summary.remaining} หน้า`;
-      const missing = formatMissingPagesTh(missingPages, 5);
-      stopEtaTicker(missing);
-      const needsReview = state.pages.some(p => !p.translated && p.reviewEmpty);
-      const hint = moveOn ? 'เปิดตอนนี้อีกครั้งเพื่อแปลต่อ'
-        : needsReview ? 'บางหน้าไม่พบข้อความ แตะแถบสถานะเพื่อลากกรอบแปลหรือยืนยันว่าไม่มีบทพูด'
-        : canRetry ? 'จะลองหน้าที่ผิดพลาดชั่วคราวอีกครั้ง' : 'เปิดสถานะตอนเพื่อตรวจสอบ';
-      showToast(`${missing} · ${hint}`, 5000);
+      // Keep the remaining count in the action button and details in the status sheet.
+      stopEtaTicker();
+      if (moveOn) showToast('ตอนนี้ยังแปลไม่ครบ เปิดตอนนี้อีกครั้งเพื่อแปลต่อ', 2500);
       if (moveOn) await advanceQueue();
     }
   }

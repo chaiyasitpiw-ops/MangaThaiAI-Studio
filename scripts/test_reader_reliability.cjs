@@ -462,7 +462,10 @@ async function main() {
       await createReaderEditor({showToast:m=>window.testMessages.push(m)}).openChapter(series,chapter);
     });
     await fullPage.locator('#btnReaderTranslateAll').click();
-    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
+    await fullPage.waitForFunction(()=>document.querySelector('#readerProgressSummary').textContent.includes('ลองใหม่อัตโนมัติ 1 หน้า'));
+    assert.match(await fullPage.locator('#readerProgressSummary').innerText(), /รอตรวจ 1 หน้า/);
+    assert.equal(await fullPage.locator('#readerEtaLine').isVisible(), false);
+    assert.equal(await fullPage.evaluate(()=>window.testMessages.some(m=>m.includes('เหลือหน้า'))),false);
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,7,7,8,6,6]);
     assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'retry');
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/19\/21/);
@@ -553,7 +556,7 @@ async function main() {
       const reader=createReaderEditor({showToast:m=>window.testMessages.push(m)});
       await reader.openChapter(await db.getSeries('whole'),await db.getChapter('whole'));
     });
-    await fullPage.waitForFunction(()=>window.testMessages.some(m=>m.includes('เหลือหน้า 7')));
+    await fullPage.waitForFunction(()=>document.querySelector('#readerProgressSummary').textContent.includes('เหลือหน้า 7 · แตะเพื่อตรวจ'));
     assert.equal(await fullPage.evaluate(async()=>(await import('./js/db.js')).getChapterQueue('whole').reason),'paused');
     assert.deepEqual(await fullPage.evaluate(()=>window.attempts),[6,6,6]);
     assert.match(await fullPage.locator('#readerSubtitle').innerText(),/20\/21/);

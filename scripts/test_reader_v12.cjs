@@ -44,6 +44,56 @@ const assert=require('node:assert/strict');
       }
     };
     await page.goto(url);
+    // Simulate a cropped Korean last syllable below two recognised lines.
+    const tails=await page.evaluate(async()=>{
+      const {eraseBubbleLinesSafely,drawBubbleOnCanvas}=await import('./js/canvas-renderer.js');
+      const canvas=document.createElement('canvas');
+      canvas.width=600; canvas.height=400;
+      const g=canvas.getContext('2d',{willReadFrequently:true});
+      const box={id:'px_1',original:'아니요... 혹시 거칠게 할까 봐요...',shape:'ellipse',
+        xmin:210,xmax:790,ymin:200,ymax:720,eraseLines:[
+          {xmin:340,xmax:660,ymin:305,ymax:380},{xmin:305,xmax:695,ymin:407.5,ymax:482.5}
+        ]};
+      const pixel=(x,y)=>g.getImageData(x,y,1,1).data[0];
+      function paint(bg,fg,options={},join=false) {
+        g.fillStyle=bg; g.fillRect(0,0,600,400);
+        g.fillStyle=fg;
+        g.fillRect(221,125,16,23);
+        g.fillRect(190,167,12,22);
+        g.fillRect(269,223,3,10); g.fillRect(269,230,19,3);
+        g.fillRect(314,join?202:204,3,join?110:30);
+        g.fillRect(385,212,3,39);
+        g.fillStyle='#d83924'; g.fillRect(294,216,5,9);
+        eraseBubbleLinesSafely(g,{...box,...options},600,400);
+        return [pixel(224,135),pixel(270,225),pixel(315,217),pixel(386,219),pixel(295,218)];
+      }
+      const light=paint('#fff','#111'),dark=paint('#111','#fff');
+      const other=paint('#fff','#111',{original:'Hello!'});
+      const border=paint('#fff','#111',{},true);
+      const fx=paint('#fff','#111',{role:'sfx'});
+      g.fillStyle='#fff'; g.fillRect(0,0,600,400);
+      const lines=[];
+      const draw=g.fillText.bind(g);
+      g.fillText=(line,x,y)=>{
+        const m=g.measureText(line);
+        lines.push({line,left:x-m.actualBoundingBoxLeft,right:x+m.actualBoundingBoxRight,
+          top:y-m.actualBoundingBoxAscent,bottom:y+m.actualBoundingBoxDescent});
+        draw(line,x,y);
+      };
+      const thai='เปล่าค่ะ… แค่กลัวว่าจะโดนทำแรง ๆ น่ะค่ะ…';
+      drawBubbleOnCanvas(g,{...box,thai},600,400);
+      return {light,dark,other,border,fx,lines,thai};
+    });
+    assert.deepEqual(tails.light,[255,255,255,17,216]);
+    assert.deepEqual(tails.dark,[17,17,17,255,216]);
+    for (const key of ['other','border','fx']) assert.deepEqual(tails[key],[255,17,17,17,216],key);
+    assert.equal(tails.lines.map(l=>l.line).join('').replace(/\s/g,''),tails.thai.replace(/\s/g,''));
+    for(const [index,line] of tails.lines.entries()){
+      if(index) assert.ok(!/^(?:ๆ|ค่ะ|น่ะ|คะ|…)/.test(line.line) && tails.lines[index-1].bottom<line.top, JSON.stringify(tails.lines));
+      for(const x of [line.left,line.right]) for(const y of [line.top,line.bottom])
+        assert.ok(((x-300)/174)**2+((y-184)/104)**2<=1,JSON.stringify(line));
+    }
+    console.log('PASS detached Hangul strokes, neighbouring artwork, Thai line breaks and ellipse containment');
     const ink=await page.evaluate(async()=>{
       const {drawBubbleOnCanvas,tileBubble}=await import('./js/canvas-renderer.js');
       const c=document.createElement('canvas');

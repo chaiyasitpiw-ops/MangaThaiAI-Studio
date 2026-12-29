@@ -81,6 +81,8 @@ function applyBaseVoice(series, b) {
     const before = line.slice(Math.max(0, index - 30), index);
     if (word === 'คะ' && /(?:โย|รา|อุท)$/.test(before)) return word;
     if (voice === 'male') return 'ครับ';
+    // Standalone เปล่า is a reply, unlike a question ending in หรือเปล่า.
+    if (/(?:^|[.!?…]\s*)เปล่า$/u.test(before) && !/^\s*[?？]/.test(line.slice(index + word.length))) return 'ค่ะ';
     const question = /(?:นะ|ไหม|มั้ย|เหรอ|หรือ|เปล่า|อะไร|ทำไม|ใคร|ไหน|ยังไง|เมื่อไร|เมื่อไหร่|กี่โมง|เท่าไร|เท่าไหร่)$/.test(before)
       || /^\s*[?？]/.test(line.slice(index + word.length));
     if (question) return 'คะ';

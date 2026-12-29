@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {polishThaiDialogue} from '../web_app/js/slang.js';
 import {fallbackDialogue} from '../web_app/js/genre-guides.js';
 import {applySpeakerVoice, assessLine} from '../web_app/js/scene-language.js';
 import {ruleSuggestion} from '../web_app/js/local-review.js';
@@ -27,6 +28,34 @@ assert.equal(natural('포 션 까지 가지고','เอายาพิษไป'
 assert.equal(natural('독 포션','ยาพิษ','fantasy'),'ยาพิษ');
 assert.equal(natural('선배, 기다려!','ผู้อาวุโสรอสักครู่นะ!'),'รุ่นพี่ รอเดี๋ยวก่อนนะ!');
 assert.equal(natural('언니가 말했다','น้องสาวของฉัน'),'น้องสาวของฉัน');
+// Synthetic source lines exercise the distinction between a concern and a duty.
+const worry = '아니요... 혹시 거칠게 할까 봐요...';
+const literal = 'เปล่าค่ะ... แค่เผื่อว่า... จะต้องถูกปฏิบัติแบบรุนแรงน่ะค่ะ...';
+const spoken = 'เปล่าค่ะ… แค่กลัวว่าจะโดนทำแรง ๆ น่ะค่ะ…';
+for (const llm of [false, true]) {
+  assert.equal(polishThaiDialogue(literal,'natural',llm,'auto',worry),spoken);
+  assert.equal(polishThaiDialogue(spoken,'natural',llm,'auto',worry),spoken);
+}
+const stored = {original:worry,thai:literal};
+assert.equal(ruleSuggestion(stored,{})?.thai,spoken);
+assert.equal(stored.thai,literal);
+assert.equal(ruleSuggestion({...stored,manual:true},{}),undefined);
+assert.equal(ruleSuggestion(stored,{},[{source:'거칠게',target:'รุนแรง'}]),undefined);
+for(const source of ['반드시 거칠게 해야 해요','혹시 거칠게 하지 않을까 봐요','혹시 비가 올까 봐요']) {
+  assert.match(natural(source,literal),/จะต้องถูกปฏิบัติแบบรุนแรง/);
+}
+assert.equal(natural(worry,'“'+literal+'”'),'“'+literal+'”');
+assert.equal(natural(worry,literal,'historical'),literal);
+assert.equal(natural('그런 뜻이 아니야','มันไม่ใช่ความหมายแบบนั้น'),'ไม่ได้หมายความแบบนั้น');
+assert.equal(natural('혹시 시간 좀 있어요?', 'คุณมีเวลาบ้างไหมคะ?'),'คุณพอมีเวลาไหมคะ?');
+assert.equal(natural('나한테 왜 이래?', 'ทำไมถึงปฏิบัติต่อฉันแบบนี้?'),'ทำไมถึงทำแบบนี้กับฉัน?');
+assert.equal(natural('같이 가고 싶어요', 'ผมมีความต้องการที่จะไปด้วยครับ'),'ผมอยากไปด้วยครับ');
+assert.equal(natural('갈 필요가 없어요','ไม่มีความจำเป็นที่จะต้องไปค่ะ'),'ไม่ต้องไปค่ะ');
+assert.equal(natural('무슨 뜻이에요?', 'มันมีความหมายว่าอะไรคะ?'),'หมายความว่ายังไงคะ?');
+const voice={speakerVoices:[{name:'เอ',voice:'female'}]};
+assert.equal(applySpeakerVoice(voice,{speaker:'เอ',thai:spoken}),spoken);
+assert.equal(applySpeakerVoice(voice,{speaker:'เอ',thai:'ใช่หรือเปล่าครับ?'}),'ใช่หรือเปล่าคะ?');
+assert.equal(applySpeakerVoice(voice,{speaker:'เอ',thai:'เปล่าครับ'}),'เปล่าค่ะ');
 const actor={speaker:'เอ',listener:'บี',thai:'ฉันจะไป! คุณรอก่อน'};
 const pair={speaker:'เอ',listener:'บี',relation:'พี่น้อง',self:'หนู'};
 const series={speakerVoices:[{name:'เอ',age:11},{name:'บี',age:15}],voices:[pair]};

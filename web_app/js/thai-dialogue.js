@@ -44,8 +44,61 @@ const wrongSect=/^(?:นักเรียนพี่|พี่ชาย(?:อ�
 const potion=/포\s*션|魔\s*[藥药]|\b(?:potion|poción|poção|zaubertrank)\b|зелье/iu;
 const magic=['fantasy','isekai','game','xianxia','hunter'];
 const fantasyItem=(src,tone)=>magic.includes(tone) && potion.test(src) && !/poison|toxic|veneno|gifttrank|독|毒|ядов/iu.test(src);
+// Preserve the punctuation of standalone sound effects and short interjections.
+const dialoguePauses = text => !/[ก-๙](?:\.{3,}|…)\s*[ก-๙]/u.test(text) ? text : text.replace(/(?<=[ก-๙])\s*\.{3,}/gu,'…').replace(/…(?=[ก-๙])/gu,'… ');
+
+// In conversation -(으)ㄹ까 봐 is a concern or precaution, not an obligation.
+// Match both the source construction and its Thai rendering. Leave quoted
+// speech, names, negative clauses and deliberate formal registers alone.
+export function spokenKorean(source, thai, tone='natural') {
+  if (!/[가-힣]/u.test(source) || !thai || /["“”「」]/u.test(thai) ||
+      ['historical','court','medical','military','wuxia','xianxia'].includes(tone)) return thai;
+  const s=source.normalize('NFC').replace(/[\s.…。]/gu,'');
+  let out=thai;
+  if (/(?:까(?:봐|바|보)|혹시|만약)/u.test(s) &&
+      !/(?:않|못|안하|말아|야(?:해|하|되)|반드시)/u.test(s)) {
+    // Keep the recipient implicit when no subject appears in the original.
+    if (/(?:거칠|거친|세게|과격|심하게|난폭|험하|격하게)/u.test(s)) {
+      out=out.replace(/((?:แค่)?(?:เผื่อ(?:ว่า)?|กลัวว่า|กังวลว่า|คิดว่า))(?:\s*(?:\.{3,}|…+))?\s*(?:จะต้อง|จะ|ต้อง|อาจจะ)?ถูกปฏิบัติ(?:ด้วยความ|แบบ|อย่าง)?รุนแรง(?=น่ะ|นะ|ค่ะ|ครับ|[.!?…\s]|$)/gu,
+        (_,lead)=>lead.includes('เผื่อ') && /까봐/u.test(s)
+          ? lead.replace(/เผื่อ(?:ว่า)?$/u,'กลัวว่า')+'จะโดนทำแรง ๆ'
+          : lead+(/คิดว่า$/u.test(lead)?'อาจจะ':'จะ')+'โดนทำแรง ๆ');
+    }
+    out=out.replace(/(?:เพียง)?เพื่อในกรณีที่(?=.{2})/u,'เผื่อว่า')
+      .replace(/แค่ในกรณีที่(?=.{2})/u,'แค่เผื่อว่า')
+      .replace(/(?:มีความกังวลว่า|รู้สึกกังวลว่า)/u,'กังวลว่า');
+  }
+  // Common Korean sentence endings that a literal translator expands
+  // into formal nominal phrases. Retain explicit pronouns and particles.
+  if (/고싶(?:어|다|었|은|지)/u.test(s) && !/싶지않|싶지못/u.test(s))
+    out=out.replace(/มีความต้องการที่จะ(?=[ก-๙])/gu,'อยาก').replace(/ต้องการที่จะ(?=[ก-๙])/gu,'อยาก');
+  if (/필요(?:가|는)?없|지않아도(?:돼|되)/u.test(s))
+    out=out.replace(/ไม่มีความจำเป็นที่จะต้อง|ไม่จำเป็นที่จะต้อง/gu,'ไม่ต้อง');
+  if (/수(?:가|는)?있/u.test(s))
+    out=out.replace(/(?<!ไม่)มีความสามารถที่จะ([ก-๙]{1,14})ได้(?=ไหม|คะ|ค่ะ|ครับ|[?!… ]|$)/gu,'$1ได้');
+  if (/^혹시(?:라도)?(?:지금)?시간(?:이|좀)?있/u.test(s))
+    out=out.replace(/^(?:บางที)?(คุณ)?มีเวลา(?:บ้าง)?(?:หรือไม่|ไหม)(?=คะ|ครับ|[?？]|$)/u,'$1พอมีเวลาไหม');
+  if (/^(?:그건|그게|이건)?(?:제가|내가|저는|나는)?그런(?:뜻|의미)(?:이|은)?아니/u.test(s))
+    out=out.replace(/^(ฉัน|ผม|หนู|เรา)?(?:มัน)?ไม่ใช่ความหมาย(?:แบบ|อย่าง)?นั้น/u,'$1ไม่ได้หมายความแบบนั้น');
+  if (/^그(?:게|건)?아니라/u.test(s))
+    out=out.replace(/^มันไม่ใช่อย่างนั้น(?=\.{3}|…|[ ,]|$)/u,'ไม่ใช่แบบนั้น');
+  if (/^(?:아니(?:요|에요|예요)?[,，]?)?(?:그냥)?혹시나?해서(?:요)?[!！]?$/u.test(s))
+    out=out.replace(/(?:แค่|เพียง)?(?:ในกรณีที่|เผื่อในกรณีที่)(?=(?:น่ะ|นะ|ค่ะ|ครับ|[.!…\s])*$)/u,'แค่เผื่อไว้');
+  if (/^(?:나|저)?(?:한테|에게)?왜(?:이래|이러|그러|그래)/u.test(s))
+    out=out.replace(/^ทำไมถึงปฏิบัติต่อ(ฉัน|ผม|หนู|เรา)(?:แบบ|อย่าง)นี้/u,'ทำไมถึงทำแบบนี้กับ$1');
+  if (/^무슨(?:말|소리|뜻)/u.test(s))
+    out=out.replace(/^(?:มัน|นี่|นั่น)?(?:มี)?ความหมาย(?:ว่า)?อะไร(?=คะ|ครับ|[?？]|$)/u,'หมายความว่ายังไง');
+  if (/^(?:저|나)?(?:는|도)?잘모르겠/u.test(s))
+    out=out.replace(/ไม่ทราบเป็นอย่างดี|ไม่รู้เป็นอย่างดี/u,'ไม่ค่อยแน่ใจ');
+  return dialoguePauses(out.replace(/แรง ๆ(?=น่ะ|นะ|ค่ะ|ครับ)/gu,'แรง ๆ '));
+}
+
+
 export function dialogueNotes(source='',thai='',tone='natural') {
   const notes=[], s=source.trim();
+  const spoken = spokenKorean(s,thai,tone);
+  if (spoken !== thai && spoken !== dialoguePauses(thai))
+    notes.push('ตรวจสำนวนเกาหลีที่แปลตรงตัว');
   if (/(?:^|\s)[|_](?:\s|$)|[|_]$|^[A-Z]\s+[A-Z]{2,}\s+\p{Ll}|[赛賽]\s*[现現]$/u.test(s) ||
       /^(?:.*\s)?(?:mi|mon|ma|mes|the|my|your|karena|und|et|and|и)$/iu.test(s) && /\s/u.test(s)) notes.push('ตรวจบรรทัดที่อาจขาดหรือมีเศษ OCR');
   if (emphaticPraise(s) && !/สุดยอด|ยอดเยี่ยม|เยี่ยม|วิเศษ|มหัศจรรย์|งดงาม|แจ๋ว/u.test(thai)) notes.push('ตรวจคำอุทานแยกพยางค์');

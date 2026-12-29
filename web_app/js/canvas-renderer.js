@@ -65,9 +65,16 @@ export function segmentThaiWords(text) {
   }
   // Keep short negations and polite endings with the word they modify.
   for (let i = out.length - 1; i > 0; i--) {
-    if ((/^(?:ไม่|อย่า|ยัง|นะ)$/.test(out[i-1]) || /^(?:ครับ|ค่ะ|คะ|นะคะ|นะครับ)[!?…]*$/.test(out[i]))
+    if ((/^(?:ไม่|อย่า|ยัง|นะ)$/.test(out[i-1]) || /^(?:ครับ|ค่ะ|คะ|นะคะ|นะครับ|น่ะค่ะ|น่ะครับ)[!?….]*$/.test(out[i]))
         && !/\s/.test(out[i-1] + out[i]) && out[i-1].length + out[i].length <= 14) {
       out.splice(i-1, 2, out[i-1] + out[i]);
+    }
+  }
+  // A pause may be followed by a space before the final polite particle.
+  for (let i=out.length-1;i>=2;i--) {
+    if (/^(?:น่ะ|นะ)?(?:ค่ะ|ครับ|คะ)[!?….]*$/u.test(out[i]) && /^\s+$/u.test(out[i-1])
+        && out[i-2].length <= 12 && !/[.!?…]$/u.test(out[i-2])) {
+      out.splice(i-2,3,out[i-2]+out[i-1]+out[i]);
     }
   }
   return out;
@@ -180,9 +187,11 @@ export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
   let best = baseLines;
   const score = lines => lines.reduce((sum,line,i) => {
     const width = ctx.measureText(line).width / Math.max(1,maxWidth);
-    const boundary = i && /^(?:ค่ะ|ครับ|คะ|นะ|ๆ|[!?….,])/u.test(line.trimStart());
-    const dangling = i < lines.length - 1 && /(?:เพราะ|แต่|และ|ว่า|ที่จะ|ถ้า|หรือ)$/.test(line.trimEnd());
-    return sum + (1-width)**2 + (boundary ? 3 : 0) + (dangling ? 1 : 0);
+    const boundary = i && /^(?:ค่ะ|ครับ|คะ|น่ะ|นะ|ๆ|[!?….,])/u.test(line.trimStart());
+    const dangling = i < lines.length - 1 && /(?:เพราะ|แต่|และ|จะ|จะต้อง|ถ้า|หรือ|โดน|ถูก|แค่|โดนทำ)$/.test(line.trimEnd());
+    const connector = i<lines.length-1 && /ว่า$/u.test(line) && !/^จะ/u.test(lines[i+1]);
+    const pause = i<lines.length-1 && /(?:…|\.{3}|[!?])$/u.test(line.trimEnd());
+    return sum + (1-width)**2 - (pause ? .18 : 0) + (boundary ? 3 : 0) + (dangling || connector ? 1 : 0);
   },0);
   for (const factor of [0.94, 0.88, 0.78]) {
     const candInfo = wrapTextLinesWithInfo(ctx, text, maxWidth * factor);
@@ -193,6 +202,20 @@ export function balanceWrappedLines(ctx, text, maxWidth, baseLines) {
       cand.every((l) => ctx.measureText(l).width <= maxWidth)
     ) {
       if (score(cand) < score(best)) best = cand;
+    }
+  }
+  // For two short lines, consider every legal break. Shrinking the
+  // wrap width alone misses a longer second line after a pause.
+  if (baseLines.length===2 && text.length<=140 && !/[\r\n]/.test(text) && /[ก-๙]/u.test(text)) {
+    const tokens=segmentThaiWords(text);
+    let bestScore=score(best);
+    for (let i=1;i<tokens.length;i++) {
+      if (!tokens[i-1].trim()) continue;
+      const before=tokens.slice(0,i).join('').trim(), after=tokens.slice(i).join('').trim();
+      if (!after || !before || ctx.measureText(before).width>maxWidth || ctx.measureText(after).width>maxWidth) continue;
+      const candidate=[before,after];
+      const cost=score(candidate);
+      if (cost<bestScore) { best=candidate; bestScore=cost; }
     }
   }
   return best;
@@ -614,7 +637,16 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     const rx0 = Math.max(0, minX - halo);
     const ry0 = Math.max(0, minY - halo);
     const rx1 = Math.min(imgW, maxX + halo);
-    const ry1 = Math.min(imgH, maxY + halo);
+    // A clipped Hangul syllable can leave detached strokes below the last
+    // OCR row. Only inspect a small area inside a known speech balloon.
+    const last = pxBoxes.find(box=>box.y1===maxY);
+    const lineH = last.h-4;
+    const checkTail = /[가-힣]/u.test(bubble.original || '') && lineH>=9 && lineH<=imgW*.1 &&
+      ['ellipse','rounded'].includes(bubble.shape) && !bubble.manualShape && !bubble.manual &&
+      !['sign','sfx'].includes(bubble.role) && bubble.kind!=='sfx' && Math.abs(bubble.angleDeg||0)<4;
+    const tailBottom = checkTail ? Math.floor(Math.min(maxY+1.55*lineH,
+      bubble.ymax*imgH/1000 - .25*lineH)) : maxY;
+    const ry1 = Math.min(imgH, Math.max(maxY + halo,tailBottom+2));
     const rw = rx1 - rx0;
     const rh = ry1 - ry0;
     if (rw < 6 || rh < 6 || rw*rh>1_000_000) return null;
@@ -687,6 +719,30 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
         const delta=avgLum-(.299*red+.587*green+.114*blue);
         if ((avgLum>128?delta:-delta)>threshold) ink[k]=1;
       }
+      // Visit each connected component once, including antialiased edges.
+      // A component reaching the sample border may be part of the artwork.
+      const collect = seed => {
+        let end=1,x0=rw,x1=0,y0=rh,y1=0;
+        queue[0]=seed;
+        ink[seed]=2;
+        for(let pos=0;pos<end;pos++) {
+          const k=queue[pos], col=k%rw,row=Math.floor(k/rw);
+          x0=Math.min(x0,col); x1=Math.max(x1,col);
+          y0=Math.min(y0,row); y1=Math.max(y1,row);
+          if (!col || !row || col===rw-1 || row===rh-1) continue;
+          for(let ny=row-1;ny<=row+1;ny++) for(let nx=col-1;nx<=col+1;nx++) {
+            const n=ny*rw+nx;
+            if (ink[n]===1) { ink[n]=2; queue[end++]=n; }
+          }
+        }
+        return {x0,x1,y0,y1,w:x1-x0+1,h:y1-y0+1,end};
+      };
+      const clearInk = (indices,end) => {
+        for (let k=0;k<end;k++) {
+          const i=indices[k]*4;
+          data[i]=r; data[i+1]=g; data[i+2]=b;
+        }
+      };
       for (const box of pxBoxes) {
         const extra=Math.min(halo-2,Math.max(1,Math.round(Math.min(box.w,box.h)*.08)));
         const l=Math.max(0,box.x0-rx0-extra), t=Math.max(0,box.y0-ry0-extra);
@@ -694,22 +750,39 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
         for(let y=t;y<bottom;y++) for(let x=l;x<right;x++) {
           const seed=y*rw+x;
           if(ink[seed]!==1) continue;
-          let end=1, touchesEdge=false;
-          queue[0]=seed;
-          ink[seed]=2;
-          for(let pos=0;pos<end;pos++) {
-            const k=queue[pos], col=k%rw,row=Math.floor(k/rw);
-            if (!col || !row || col===rw-1 || row===rh-1) { touchesEdge=true; continue; }
-            for(let ny=row-1;ny<=row+1;ny++) for(let nx=col-1;nx<=col+1;nx++) {
-              const n=ny*rw+nx;
-              if (ink[n]===1) { ink[n]=2; queue[end++]=n; }
-            }
+          const {x0,y0,x1,y1,end}=collect(seed);
+          if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>box.w*box.h*.65) continue;
+          clearInk(queue,end);
+        }
+      }
+      if (tailBottom > maxY + lineH*.45) {
+        const center=(bubble.xmin+bubble.xmax)*imgW/2000;
+        const half=Math.min(lineH*1.6,(bubble.xmax-bubble.xmin)*imgW/4000);
+        const left=Math.max(0,Math.floor(center-half)-rx0);
+        const right=Math.min(rw,Math.ceil(center+half)-rx0);
+        const top=maxY-ry0, bottom=tailBottom-ry0;
+        // A detached vowel and a shorter stroke share a baseline. Require
+        // sparse, isolated ink rather than clearing a whole unrecognised row.
+        const parts=[];
+        let safe=true;
+        scan: for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
+          const seed=y*rw+x;
+          if (ink[seed]!==1) continue;
+          const part=collect(seed);
+          const {x0,x1,y0,y1,w,h,end}=part;
+          if (end<3) continue;
+          if (x0<=left || x1>=right-1 || y0<=top || y1>=bottom-1 ||
+              w>lineH*.95 || h>lineH*1.2 || end>lineH*lineH*.23 || parts.length>=4) {
+            safe=false;
+            break scan;
           }
-          if (touchesEdge || end>box.w*box.h*.65) continue;
-          for (let k=0;k<end;k++) {
-            const i=queue[k]*4;
-            data[i]=r; data[i+1]=g; data[i+2]=b;
-          }
+          parts.push({...part,indices:queue.slice(0,end)});
+        }
+        if (safe && parts.length>=2) {
+          const stem=parts.find(p=>p.h>=lineH*.48 && p.w<=p.h*.32);
+          const base=stem && parts.find(p=>p.x1<stem.x0 && p.w>=lineH*.25 && p.h<p.w*.92 &&
+            Math.abs(stem.y1-p.y1)<lineH*.35 && stem.x0-p.x1<lineH*1.25);
+          if (base) for (const part of [base,stem]) clearInk(part.indices,part.end);
         }
       }
       ctx.putImageData(pixels,rx0,ry0);
@@ -1083,29 +1156,30 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   // 2. Render auto-fitted Thai text
   if (!text) return;
 
+  const ellipse = shape === 'ellipse' || (protectArt && bubble.shape === 'ellipse' && bubble.eraseLines?.length);
   const isSmallBox = w < 90 || h < 55;
-  const padX = shape === 'ellipse'
+  const padX = ellipse
     ? (isSmallBox ? w * 0.08 : w * 0.13)
     : (isSmallBox ? w * 0.04 : w * 0.07);
-  const padY = shape === 'ellipse'
+  const padY = ellipse
     ? (isSmallBox ? h * 0.08 : h * 0.12)
     : (isSmallBox ? h * 0.05 : h * 0.07);
   const innerW = Math.max(12, w - padX * 2);
   const innerH = Math.max(12, h - padY * 2);
 
   // Auto-size font from max down to min so Thai text never overflows bubble or splits words unnecessarily
-  const preferredSize = protectArt ? Math.max(10, imgW * .034 * scaleFactor) : bubble.fontSize
+  const preferredSize = protectArt ? Math.max(10, imgW * (ellipse ? .042 : .034) * scaleFactor) : bubble.fontSize
     ? Math.max(10, (bubble.fontSize / 1000) * imgW * scaleFactor)
     : Math.max(11, Math.min(imgW * 0.055 * scaleFactor, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72)) * scaleFactor));
 
   const LINE_HEIGHT_RATIO = isSmallBox ? 1.24 : 1.30;
-  let fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
-  let fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
+  let fitW = ellipse ? Math.min(innerW, w / Math.SQRT2) : innerW;
+  let fitH = ellipse ? Math.min(innerH, h / Math.SQRT2) : innerH;
   const minNoSplitFont = Math.max(9, Math.min(12, imgW * 0.015));
   let fitted = fitThaiText(ctx, text, fontWeight, fontCss, fitW, fitH, preferredSize, minNoSplitFont, LINE_HEIGHT_RATIO);
   // The widest safe rectangle for a short caption differs from that for a
   // stack of lines. Keep all four corners inside the balloon's ellipse.
-  if (shape==='ellipse' && !bubble.fontSize && fitted.size<preferredSize*.95) {
+  if (ellipse && !bubble.fontSize && fitted.size<preferredSize*.95) {
     for (const fraction of [.84,.57]) {
       const width=w*fraction, height=h*Math.sqrt(1-fraction*fraction);
       if (height<fitted.size*LINE_HEIGHT_RATIO) continue;

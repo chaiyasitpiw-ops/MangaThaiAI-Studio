@@ -876,7 +876,8 @@ function getCompactGlossary(glossary) {
 
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  return `tx_v17|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+  const revision = /[가-힣]/u.test(normalizedText) ? 'tx_v18' : 'tx_v17';
+  return `${revision}|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -1070,7 +1071,10 @@ function workerMemory(meta, sourceLang, tone) {
   const guide = languageGuide(sourceLang, meta.speakerGender, meta.style);
   const fullProfile = styleProfile(tone, meta.style);
   const baseProfile = fullProfile.split('\n').slice(0, 3).join('\n');
-  return [baseProfile, guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
+  const spoken = sourceLang === 'kr' || sourceLang === 'ko'
+    ? 'Korean dialogue: use concise spoken Thai. Resolve omitted subjects from context or leave them implicit. Distinguish -(으)ㄹ까 봐 (กลัวว่า / เผื่อว่า) from -아야 하다 (ต้อง). Keep negation, the speaker’s hesitations and politeness. Avoid literal passive chains.'
+    : '';
+  return [baseProfile, spoken, guide, meta.memory].filter(Boolean).join('\n').slice(0, 3000);
 }
 
 function workerContext(lines, memory, limit = 8) {
