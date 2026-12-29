@@ -1,6 +1,6 @@
 // =====================================================================
 // MangaThaiAI-Studio: In-Browser Live Manga Translator (Mobile & Desktop Bookmarklet)
-// Connects to Cloud 24/7 AI (Render: https://mangathaiai-studio.onrender.com)
+// Open chapters in Hanru on GitHub Pages. Inline translation requires a local or explicitly configured API.
 // Supports: 18+ Adult Localizer, Korean, Russian, English, Chinese, Japanese
 // =====================================================================
 
@@ -14,19 +14,12 @@
     }
     window.__mangaThaiLoaded = true;
 
-    // Determine Cloud API origin
-    const API_BASE = window.__MANGATHAI_API || (function() {
-        const scripts = document.getElementsByTagName('script');
-        for (let i = scripts.length - 1; i >= 0; i--) {
-            if (scripts[i].src && scripts[i].src.includes('bookmarklet.js')) {
-                try { return new URL(scripts[i].src).origin; } catch(e) {}
-            }
-        }
-        if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
-            return "http://localhost:8000";
-        }
-        return "https://mangathaiai-studio.onrender.com";
-    })();
+    const PAGES_URL = "https://chaiyasitpiw-ops.github.io/MangaThaiAI-Studio/";
+    const localHosts = ["localhost", "127.0.0.1", "[::1]"];
+    const scriptUrl = document.currentScript?.src ? new URL(document.currentScript.src) : null;
+    const localApi = localHosts.includes(scriptUrl?.hostname) ? scriptUrl.origin
+        : localHosts.includes(location.hostname) ? "http://localhost:8000" : "";
+    const API_BASE = window.__MANGATHAI_API || localApi;
 
     // 1. Create floating mobile-friendly HUD Toolbar
     const hud = document.createElement("div");
@@ -55,7 +48,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <div style="display:flex; align-items:center; gap:6px;">
                 <span style="font-size:16px;">🎨</span>
-                <b style="color:#c4b5fd; font-size:14px;">MangaThaiAI Cloud 24H</b>
+                <b style="color:#c4b5fd; font-size:14px;">Hanru · MangaThaiAI</b>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
                 <span id="mangathai-min" style="cursor:pointer; color:#94a3b8; font-size:16px; padding:2px 6px;">─</span>
@@ -64,7 +57,7 @@
         </div>
 
         <div id="mangathai-body">
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:10px;">
+            <div id="mangathai-options" style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:10px;">
                 <div>
                     <label style="font-size:10px; color:#94a3b8; display:block; margin-bottom:2px;">🌐 ภาษาต้นฉบับ:</label>
                     <select id="mangathai-lang" style="width:100%; background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:4px 6px; font-size:11px; outline:none;">
@@ -92,12 +85,12 @@
                     ⚡ สแกนแปลทุกรูปในหน้านี้ทันที
                 </button>
                 <button id="mangathai-open-studio" style="background:linear-gradient(135deg, #6366f1, #8b5cf6); color:white; border:none; padding:8px 12px; border-radius:8px; cursor:pointer; font-weight:600; font-size:11px; display:flex; align-items:center; justify-content:center; gap:6px;">
-                    📖 เปิดอ่านใน MangaThaiAI Studio (เต็มจอ)
+                    📖 เปิดอ่านใน Hanru บน GitHub Pages
                 </button>
             </div>
 
             <div id="mangathai-status" style="margin-top:10px; font-size:11px; color:#a5b4fc; text-align:center; padding:4px; background:rgba(0,0,0,0.25); border-radius:6px;">
-                พร้อมใช้งาน (เชื่อมต่อ Cloud 24H ฟรี)
+                พร้อมเปิดอ่านใน GitHub Pages
             </div>
         </div>
     `;
@@ -108,6 +101,14 @@
     const bodyEl = document.getElementById("mangathai-body");
     const langSelect = document.getElementById("mangathai-lang");
     const toneSelect = document.getElementById("mangathai-tone");
+
+    // GitHub Pages only serves static files. Keep inline controls for API users.
+    if (!API_BASE) {
+        document.getElementById("mangathai-options").style.display = "none";
+        document.getElementById("mangathai-translate-all").style.display = "none";
+    } else {
+        statusEl.textContent = "พร้อมแปลภาพผ่าน API";
+    }
 
     // Close / Minimize
     document.getElementById("mangathai-close").onclick = () => {
@@ -189,6 +190,7 @@
 
     // ⚡ Translate all images on page
     document.getElementById("mangathai-translate-all").onclick = async () => {
+        if (!API_BASE) return;
         const items = getMangaImages();
         if (!items.length) {
             statusEl.innerHTML = `<span style="color:#f87171;">⚠️ ไม่พบรูปภาพมังงะในหน้านี้ (ลองเลื่อนจอลงมาเล็กน้อย)</span>`;
@@ -211,29 +213,19 @@
         statusEl.innerHTML = `<span style="color:#34d399;">✓ แปลเสร็จสิ้น ${successCount}/${items.length} หน้า!</span>`;
     };
 
-    // 📖 Open in MangaThaiAI Studio (passes extracted image URLs)
+    // Match the Safari bookmarklet receiver in web_app/js/app.js.
     document.getElementById("mangathai-open-studio").onclick = () => {
-        const items = getMangaImages();
-        if (!items.length) {
+        const images = getMangaImages().map(({ url }) => {
+            try {
+                const image = new URL(url, document.baseURI);
+                if (["http:", "https:"].includes(image.protocol)) return image.href;
+            } catch {}
+        }).filter(Boolean);
+        if (!images.length) {
             alert("ไม่พบรูปภาพในหน้านี้ กรุณาลองใหม่อีกครั้ง");
             return;
         }
-        const imgUrls = items.map(x => x.url);
-        const payload = {
-            title: document.title || "ตอนมังงะแปลไทย",
-            source_url: window.location.href,
-            images: imgUrls,
-            tone: toneSelect.value,
-            source_lang: langSelect.value
-        };
-
-        // Open Studio and transfer via postMessage or window.open
-        const studioWin = window.open(`${API_BASE}/`, "_blank");
-        if (studioWin) {
-            const sendTimer = setInterval(() => {
-                studioWin.postMessage({ type: "MANGATHAI_LOAD_IMAGES", data: payload }, "*");
-            }, 800);
-            setTimeout(() => clearInterval(sendTimer), 5000);
-        }
+        const payload = { t: document.title || "ตอนมังงะ", u: location.href, i: images };
+        window.open(PAGES_URL + "#bm=" + encodeURIComponent(JSON.stringify(payload)), "_blank", "noopener");
     };
 })();

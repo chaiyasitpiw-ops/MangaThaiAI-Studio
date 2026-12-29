@@ -10,6 +10,10 @@ pinned: false
 
 # 🎨 Hanru & MangaThaiAI-Studio (ไร้โฮส 24 ชม. บน iPhone / Android / PC)
 
+เปิด [Hanru บน GitHub Pages](https://chaiyasitpiw-ops.github.io/MangaThaiAI-Studio/) · [ตรวจสถานะการเผยแพร่](https://github.com/chaiyasitpiw-ops/MangaThaiAI-Studio/actions/workflows/deploy_pages.yml)
+
+หากบุ๊กมาร์กเดิมเปิดเว็บเก่า ให้เปิด Hanru จากลิงก์ด้านบน ไปที่ **ตั้งค่า → คัดลอกโค้ดบุ๊กมาร์ก** แล้ววางทับโค้ดเดิม
+
 ## Hanru เว็บแอป v12.2.1 · บทพูดไทย
 
 - ตรวจคำเรียกและสำนวนบนเครื่อง รองรับต้นฉบับ 11 ภาษา และตรวจประโยคภาษาอื่นที่ปนมากับคำแปลไทย
@@ -187,7 +191,9 @@ pinned: false
 
 ### 🚀 วิธีเปิดใช้งานฟรี 24 ชม. (GitHub Pages)
 1. ในหน้า GitHub Repository ไปที่ **Settings → Pages → Build and deployment → Source: GitHub Actions**
-2. ทุกครั้งที่ Push โค้ดขึ้น `main` เวิร์กโฟลว์ `.github/workflows/deploy_pages.yml` จะเผยแพร่แอพขึ้น `https://<username>.github.io/MangaThaiAI-Studio/` อัตโนมัติ (ฟรี 24 ชม. ไม่หลับ!)
+2. เมื่อส่งการเปลี่ยนแปลงใน `web_app/` หรือไฟล์ที่ระบุใน `.github/workflows/deploy_pages.yml` ขึ้น `main` แล้วผ่านการทดสอบ GitHub Actions จะเผยแพร่เว็บจาก `web_app/` ไปยัง GitHub Pages โดยอัตโนมัติ ตรวจผลใน **Actions → Deploy Hanru** ได้หลังส่งโค้ด
+   - บน Windows ใช้ `push_to_github.bat` จากสาขา `main` เพื่อบันทึกและส่งการเปลี่ยนแปลงทั้งหมดที่ Git ติดตามรวมถึงไฟล์ใหม่ที่ไม่ได้ถูกละเว้น
+   - การเผยแพร่เว็บไม่ต้องใช้เซิร์ฟเวอร์ Python ส่วน Cloudflare Worker ที่ใช้ช่วยดึงภาพและแปลภาษาจะอัปเดตเมื่อสั่งเผยแพร่เองผ่าน **Actions → Verify Hanru translation Worker → Run workflow** บน `main` เท่านั้น
 3. **ติดตั้งเป็นแอพบนมือถือ**:
    - **iPhone / iPad**: เปิดใน Safari → แตะแชร์ → **เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)**
    - **Android**: เปิดใน Chrome → **ติดตั้งแอป** หรือรันเวิร์กโฟลว์ **Actions → Build Android APK (Hanru)** เพื่อดาวน์โหลดไฟล์ `.apk` มาติดตั้งโดยตรง

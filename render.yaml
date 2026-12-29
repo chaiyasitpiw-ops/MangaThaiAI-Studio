@@ -1,9 +1,0 @@
-services:
-  - type: web
-    name: mangathai-ai-studio
-    runtime: docker
-    plan: free
-    region: singapore
-    envVars:
-      - key: PORT
-        value: 10000

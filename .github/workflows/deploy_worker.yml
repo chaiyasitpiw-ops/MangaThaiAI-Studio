@@ -1,4 +1,4 @@
-name: Verify and deploy Hanru translation Worker
+name: Verify Hanru translation Worker (manual deployment)
 on:
   push:
     branches: [main]
@@ -65,6 +65,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/worker" wrangler@4.177.0
           "$RUNNER_TEMP/worker/node_modules/.bin/wrangler" deploy --config cloudflare_worker/wrangler.toml --dry-run
       - name: Check deployment configuration
+        if: github.event_name == 'workflow_dispatch'
         id: configured
         env:
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
@@ -74,7 +75,7 @@ jobs:
             echo "::warning::Worker built only. Set CLOUDFLARE_API_TOKEN and rerun this workflow to deploy."
           fi
       - name: Deploy translation Worker
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.configured.outputs.ready == 'true'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.configured.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: '203ac4edb262ccd65fa861a093641121'

@@ -1,30 +1,33 @@
 @echo off
+setlocal
 chcp 65001 >nul
-title MangaThaiAI-Studio - 1-Click Auto Deploy
-color 0A
-cls
-echo ========================================================
-echo   MangaThaiAI-Studio: Auto Deploy to GitHub and Render
-echo ========================================================
-echo.
-cd /d "D:\code\MangaThaiAI-Studio"
-echo [1/3] Checking changed files...
-git status -s
-echo.
-echo [2/3] Staging and committing changes...
-git add .
-git commit -m "Auto update: sync local changes to cloud" 2>nul
-echo.
-echo [3/3] Pushing to GitHub (main branch)...
-git branch -M main
-git push -u origin main
-echo.
-echo ========================================================
-echo   SUCCESS! Latest code pushed to GitHub.
-echo   Render is now automatically deploying your updates.
-echo.
-echo   - Web App URL: https://mangathaiai-studio.onrender.com
-echo   - Dashboard:   https://dashboard.render.com
-echo ========================================================
-echo.
+title MangaThaiAI-Studio - GitHub Pages
+cd /d "%~dp0" || goto :failed
+
+git branch --show-current | findstr /x "main" >nul
+if errorlevel 1 (
+    echo Please switch to the main branch before publishing.
+    goto :failed
+)
+
+echo Checking changes for GitHub...
+git status --short || goto :failed
+git add -A || goto :failed
+git diff --cached --quiet
+if errorlevel 2 goto :failed
+if errorlevel 1 (
+    git commit -m "Update MangaThaiAI-Studio" || goto :failed
+)
+
+git push origin main || goto :failed
+echo GitHub main is up to date.
+echo Check GitHub Actions for the Pages deployment status.
+echo https://github.com/chaiyasitpiw-ops/MangaThaiAI-Studio/actions/workflows/deploy_pages.yml
+echo https://chaiyasitpiw-ops.github.io/MangaThaiAI-Studio/
 pause
+exit /b 0
+
+:failed
+echo Update failed. Check the Git output above.
+pause
+exit /b 1
