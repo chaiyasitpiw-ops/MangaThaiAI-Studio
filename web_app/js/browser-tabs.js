@@ -835,7 +835,8 @@ export function createBrowserTabs({
       }
     });
     inputEl.addEventListener('blur', () => {
-      setTimeout(hide, 160);
+      // Allow a suggestion tap to finish without cancelling a refocused query.
+      setTimeout(() => { if (document.activeElement !== inputEl) hide(); }, 160);
     });
     clearBtnEl?.addEventListener('click', () => {
       inputEl.value = '';

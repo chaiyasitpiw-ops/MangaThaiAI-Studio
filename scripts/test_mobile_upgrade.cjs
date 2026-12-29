@@ -179,7 +179,15 @@ async function main() {
     issue = 'restored';
     disconnected = false;
     if (!isWebKit) await ctx.setOffline(false);
-    await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
+    try {
+      await page.waitForFunction(() => document.querySelector('#readerSubtitle').textContent.includes('แปลแล้ว 20/20'), null, {timeout:60000});
+    } catch (err) {
+      console.error('Queue after reconnect', { successes, state: await page.evaluate(() => ({
+        online: navigator.onLine, summary: document.getElementById('readerProgressSummary').textContent,
+        queue: localStorage.getItem('hanru.queue.queue'), subtitle: document.getElementById('readerSubtitle').textContent
+      })) });
+      throw err;
+    }
     assert.equal(successes,20);
     disconnected = true;
     if (!isWebKit) await ctx.setOffline(true);

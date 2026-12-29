@@ -477,6 +477,8 @@ async function run() {
     assert.equal(startText.includes('Newxtoon5'), false, 'Start page must not show Newxtoon5 when private shelf is locked');
 
     await page.click('#browserStartSearchInput');
+    // A pending blur from the previous interaction must not cancel new input.
+    await page.locator('#browserStartSearchInput').evaluate(el => { el.blur(); el.focus(); });
     await page.fill('#browserStartSearchInput', 'ข่าว');
     await page.waitForSelector('#browserStartSuggestList .browser-google-suggest-item', { timeout: 10000 });
     const inlineSuggestText = await page.locator('#browserStartSuggestList').innerText();
