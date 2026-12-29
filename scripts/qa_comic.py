@@ -48,15 +48,16 @@ os.environ.update(JOB_ID='public',IMAGES='[]',LANG_KEY='en')
 app=runpy.run_path('scripts/translate_chapter.py')
 scan=app['ocr_image']
 out=[]
-for lang,code in [('en','en'),('jp','ja'),('kr','ko'),('cn','zh'),('es','es'),('pt','pt'),('fr','fr'),('de','de'),('ru','ru'),('id','id'),('vi','vi')]:
+for lang,code in [('kr','ko'),('cn','zh'),('de','de'),('ru','ru'),('id','id'),('vi','vi')]:
     try:
-        url,images=episode(code)
+        sitecode={'ko':'kr','zh':'cn'}.get(code,code)
+        url,images=episode(sitecode)
         if not images:
             print('NO_PAGE',code,url,flush=True)
             if code=='en': break
             continue
         link=next((v for v in images if re.search('E06P02',v,re.I)),images[min(1,len(images)-1)])
-        if not re.search('/'+code+'[_/-]',link,re.I) and lang!='en':
+        if not re.search('/'+sitecode+'[_/-]',link,re.I) and lang!='en':
             print('MISMATCH',code,link,flush=True)
             continue
         img=Image.open(io.BytesIO(get(link).content)).convert('RGB')

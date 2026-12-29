@@ -71,6 +71,9 @@ if(process.argv[2]==='styles'){
 }else if(process.argv[2]==='site'){
  const site=JSON.parse(readFileSync('results/public.json','utf8'));
  for (const {lang,items} of site) if(items.length) await evaluate(lang,items,'COMIC','fantasy');
+ assert.equal(site.length,6);
+ await evaluate('en',["Carrot! You're so cute to have thought of bringing me to the Contest!","You even thought of bringing a potion, my clothes, and my hat..."],'JOINED','fantasy');
+ await evaluate('en',["This test is a piece of cake.","I ordered a piece of cake.","It's a piece of cake."],'CONTROL','natural');
 }else{
  let total=0;
  for (const [lang,items] of Object.entries(rows)) {

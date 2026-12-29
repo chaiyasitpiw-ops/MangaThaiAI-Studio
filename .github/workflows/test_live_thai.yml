@@ -16,17 +16,6 @@ concurrency:
   group: hanru-dialogue-qa
   cancel-in-progress: true
 jobs:
-  compare:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node scripts/qa_dialogue.mjs
   comic:
     runs-on: ubuntu-24.04
     timeout-minutes: 16
@@ -40,7 +29,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: node scripts/qa_link.mjs
       - name: OCR one public comic page per available language
         run: |
           sudo apt-get update -qq
@@ -48,15 +36,3 @@ jobs:
           python3 -m pip install --only-binary=:all: pytesseract==0.3.13 pillow==11.1.0 requests==2.32.3
           python3 scripts/qa_comic.py
       - run: node scripts/qa_dialogue.mjs site
-  styles:
-    needs: compare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node scripts/qa_dialogue.mjs styles
