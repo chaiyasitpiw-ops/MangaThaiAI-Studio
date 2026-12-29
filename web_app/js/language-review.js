@@ -1,5 +1,6 @@
 // Advisory only. Keep the original wording available for comparison.
 import { EXTRA_SOUND_CHOICES, resolveLangKey } from './source-languages.js';
+import { notYet } from './thai-dialogue.js';
 import { exactTerm } from './glossary-match.js';
 
 const guides = {
@@ -87,10 +88,13 @@ export function languageWarnings(source, thai) {
       /(?:ฉัน|ผม|ข้า|เรา)(?:ช่วย|ฆ่า|จูบ|หักหลัง|โจมตี)(?:เขา|เธอ)/.test(thai)) notes.push('ผู้กระทำและผู้รับการกระทำ');
   if (/\b(?:yesterday|last night)\b/i.test(source) && /พรุ่งนี้|คืนพรุ่งนี้/.test(thai)) notes.push('เวลาขัดกัน');
   if (/ยัง/.test(thai) && /(?:ยัง|ไป|มา|กลับ|เสร็จ|จบ|ถึง)แล้ว/.test(thai) && !/ยังไม่|ยังไม่ได้/.test(thai) &&
-      /まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)|还没|還沒|not yet|(?:have|has)(?:n['’]t| not).*yet/iu.test(source))
+      notYet.test(source))
     notes.push('ตรวจว่าเหตุการณ์เกิดขึ้นแล้วหรือยัง');
-  if (/^(?:do not|don['’]t|never)\s+(?:go|run|touch|move|open|enter|let)\b|^(?:行くな|触るな|動くな|가지 마|만지지 마|别动|別動)/iu.test(source.trim())
-      && !/อย่า|ห้าม|ไม่|หยุด|งด|มิให้/.test(thai)) notes.push('คำสั่งห้ามอาจหายไป');
+  // A refusal can be the second sentence. A standalone "ไม่!" in the
+  // first one does not by itself preserve the instruction that follows.
+  const commands = source.split(/[.!！?？。;,，、]+/u).map(s=>s.trim().replace(/^¡/u,''));
+  if (commands.some(s=>/^(?:(?:do not|don['’]t|never)\s+(?:go|run|touch|move|open|enter|let|fire|shoot)\b|行くな|触(?:るな|らないで)|動くな|撃つな|가지\s*마|만지지\s*마|발포하지\s*마|(?:[别別]|不要)(?:动|動|碰|开火|開火)|no (?:me toques|dispares?|disparen|entres)|não (?:toque|atir|entre)|jangan\b|đừng\s|không được\s|ne (?:me touche|tirez|bouge|touchez) pas|nicht (?:schießen|anfassen|bewegen)|fass mich nicht an|не (?:трогай|стрелять|двигайся))/iu.test(s))
+      && !/อย่า|ห้าม|ไม่(?:ได้|ให้|ต้อง|ควร|อนุญาต)|หยุด|งด|มิให้|จงละเว้น/u.test(thai)) notes.push('คำสั่งห้ามอาจหายไป');
   const time=s=>s.normalize('NFKC').replace(/[๐-๙]/g,d=>String(d.charCodeAt(0)-0x0e50)).match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g);
   const clocks=time(source), targets=time(thai);
   if (clocks?.length && targets?.length && clocks.map(x=>x.padStart(5,'0')).join()!==targets.map(x=>x.padStart(5,'0')).join())

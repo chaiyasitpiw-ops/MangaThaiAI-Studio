@@ -231,40 +231,28 @@ export const SLANG_MAP = {
   'んっ…': 'อื้อ…'
 };
 
-// Lightweight textbook-translationese cleanup safe even for LLM outputs (never alters pronouns)
+// Never insert interjections or a sentence break into a subordinate clause.
+// In particular, "ได้" can also begin ได้รับ / ได้ยิน or occur in a second clause.
 const LLM_SAFE_SMOOTH_RULES = [
   [/อย่างแท้จริง/g, 'จริงๆ'],
-  [/ในขณะนี้/g, 'ตอนนี้'],
-  [/ในเวลานี้/g, 'ตอนนี้'],
-  [/อย่างรวดเร็ว/g, 'เร็วๆ'],
-  [/ฉันไม่สามารถเชื่อได้(เลย)?/g, 'ไม่อยากจะเชื่อเลย!'],
-  [/มันเป็นไปไม่ได้/g, 'เป็นไปไม่ได้น่า'],
-  [/อะไรคือสิ่งนี้/g, 'นี่มันอะไรกัน'],
-  [/นี่คืออะไรกันแน่/g, 'นี่มันอะไรกันแน่'],
+  [/ใน(?:ขณะ|เวลา)นี้/g, 'ตอนนี้'],
+  [/^ฉันไม่สามารถเชื่อได้(?:เลย)?(?=$| จริงๆ)/u, 'ไม่อยากจะเชื่อเลย!'],
+  [/^มันเป็นไปไม่ได้(?=$| จริงๆ$|[!！…]+$)/u, 'เป็นไปไม่ได้น่า'],
+  [/^อะไรคือสิ่งนี้(?=$|[!?？])/u, 'นี่มันอะไรกัน'],
+  [/^นี่คืออะไรกันแน่/u, 'นี่มันอะไรกันแน่'],
   [/\s+([!?…])/g, '$1']
 ];
 
-// Shared smooth anti-translationese rules safe for every style (including polite)
+const compactAbility = [/ไม่สามารถ(ทำ(?:อะไร|เช่นนั้น|แบบนั้น)?|ไป|มา|อยู่|กลับ|รอ|ขยับ|เดิน|วิ่ง|หนี|หยุด|เข้าใจ|พูด|บอก|ช่วย|ยอมรับ|ลืม|จำ|ทน|เชื่อ)ได้(?=$|เลย|อีก|แล้ว|หรอก|ครับ|ค่ะ|[\s.!?…])/gu, '$1ไม่ได้'];
 const SHARED_SMOOTH_RULES = [
-  [/อย่างแท้จริง/g, 'จริงๆ'],
-  [/ในขณะนี้/g, 'ตอนนี้'],
-  [/ในเวลานี้/g, 'ตอนนี้'],
-  [/อย่างรวดเร็ว/g, 'เร็วๆ'],
-  [/ฉันไม่สามารถเชื่อได้(เลย)?/g, 'ไม่อยากจะเชื่อเลย!'],
-  [/ไม่น่าเชื่อเลย/g, 'ไม่อยากจะเชื่อเลย!'],
-  [/อะไรคือสิ่งนี้/g, 'นี่มันอะไรกันเนี่ย'],
-  [/นี่คืออะไร/g, 'นี่มันอะไรกัน'],
-  [/มันเป็นไปไม่ได้/g, 'เป็นไปไม่ได้น่า'],
-  [/คุณกำลังล้อเล่น(กับฉัน)?ใช่ไหม/g, 'ล้อกันเล่นใช่ไหมเนี่ย'],
-  [/อย่างแน่นอน/g, 'แน่นอนอยู่แล้ว'],
-  [/ฉันหวังว่า/g, 'หวังว่า'],
-  [/ฉันเกรงว่า/g, 'เกรงว่า'],
-  [/ช่างน่าเสียดาย/g, 'น่าเสียดายจัง'],
-  [/ไม่สามารถ([^\s!?.,]{2,18})ได้/g, '$1ไม่ได้'],
-  [/อย่างไรก็ตาม/g, 'แต่ว่า'],
-  [/มันดูเหมือนว่า/g, 'ดูเหมือนว่า'],
-  [/ในที่สุดก็/g, 'ในที่สุดก็'],
-
+  ...LLM_SAFE_SMOOTH_RULES,
+  [/^นี่คืออะไร(?=$|[!?？])/u, 'นี่มันอะไรกัน'],
+  [/^คุณกำลังล้อเล่น(?:กับฉัน)?ใช่ไหม(?=$|[!?？])/u, 'ล้อกันเล่นใช่ไหมเนี่ย'],
+  [/^ฉันหวังว่า/u, 'หวังว่า'],
+  [/^ฉันเกรงว่า/u, 'เกรงว่า'],
+  [/^ช่างน่าเสียดาย(?=$|[!…])/u, 'น่าเสียดายจัง'],
+  compactAbility,
+  [/^มันดูเหมือนว่า/u, 'ดูเหมือนว่า']
 ];
 
 // Fantasy / Action Manhwa / RPG terms
@@ -333,6 +321,12 @@ export function lookupSlang(text) {
   if (!text) return null;
   const cleaned = text.trim();
   if (SLANG_MAP[cleaned]) return SLANG_MAP[cleaned];
+  if (/[?？]$/u.test(cleaned)) {
+    const question=cleaned.replace(/[?？]+$/u,'').trim();
+    if (/^(?:大丈夫|괜찮아)$/u.test(question)) return 'เป็นอะไรไหม?';
+    if (/^(?:네|응)$/u.test(question)) return 'หืม?';
+    if (question==='わかった') return 'เข้าใจไหม?';
+  }
   const lower = cleaned.toLowerCase().replace(/[.!?]+$/, '').trim();
   if (SLANG_MAP[cleaned.toLowerCase()]) return SLANG_MAP[cleaned.toLowerCase()];
   if (SLANG_MAP[lower]) return SLANG_MAP[lower];
@@ -346,6 +340,8 @@ export function maleizeThai(text, speakerGender = 'auto') {
 }
 
 export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto', source = '', style = {}) {
+  // Direct quotations can be titles or reported speech. Do not restyle them.
+  if (/["“「『].+["”」』]/su.test(text)) return String(text).trim();
   const polished = polishThaiDialogueInner(text, tone, isLlmOutput);
   const genreFixed = source ? (isLlmOutput ? genrePolish : fallbackDialogue)(tone, style, source, polished) : polished;
   return maleizeThai(genreFixed, speakerGender);
@@ -355,11 +351,11 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
 
+  if (!/["“”「」]/.test(t)) {
+    t = t.replace(/(นะ|ไหม|มั้ย|หรือเปล่า|เหรอ|ยังไง|อย่างไร)ค่ะ(?=$|[\s.!?…])/gu,'$1คะ')
+      .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu,'ขอบคุณค่ะ');
+  }
   if (isLlmOutput || tone === 'natural' || tone === 'adult_18') {
-    if (!/["“”「」]/.test(t)) {
-      t = t.replace(/(นะ|ไหม|หรือเปล่า|เหรอ|ยังไง)ค่ะ(?=$|[\s.!?…])/gu,'$1คะ')
-        .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu,'ขอบคุณค่ะ');
-    }
     // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
     if (!isLlmOutput) {
       t = t.replace(/คุณหมายความว่าอย่างไร/g, 'หมายความว่ายังไง')
@@ -372,7 +368,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
         .replace(/ฉันมีความรู้สึกไม่ดีเกี่ยวกับเรื่องนี้/g, 'สังหรณ์ใจไม่ดีเลย')
         .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้น')
         .replace(/ฉันคิดว่าบางที/g, 'บางที')
-        .replace(/โปรดรอสักครู่/g, 'รอสักครู่นะ')
+        .replace(/^โปรดรอสักครู่(?=$|[.!…])/u, 'รอสักครู่นะ')
         .replace(/แตะต้องตัวฉัน/g, 'แตะตัวฉัน')
         .replace(/หลบตาจากฉัน/g, 'หลบตาฉัน')
         .replace(/ร่างกายซื่อสัตย์/g, 'ร่างกายมันฟ้อง');
@@ -381,7 +377,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
       t = t.replace(pattern, replacement);
     }
     if (!isLlmOutput) {
-      t = t.replace(/ไม่สามารถ([^\s!?.,]{2,18})ได้/g, '$1ไม่ได้');
+      t = t.replace(...compactAbility);
     }
     if (!/(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)\.\s*$/u.test(t)) {
       t = t.replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1');
@@ -407,9 +403,9 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   } else if (tone === 'polite') {
     t = t
       .replace(/อย่างไร/g, 'ยังไง')
-      .replace(/กรุณาหยุด/g, 'รบกวนหยุดก่อนนะ')
-      .replace(/รอสักครู่/g, 'รอสักครู่นะ')
-      .replace(/เกิดอะไรขึ้นที่นี่/g, 'ที่นี่เกิดอะไรขึ้นเหรอ')
+      .replace(/^กรุณาหยุด(?=$|[.!…])/u, 'กรุณาหยุดก่อน')
+      .replace(/^รอสักครู่(?=$|[.!…])/u, 'รอสักครู่นะ')
+      .replace(/^เกิดอะไรขึ้นที่นี่(?=$|[?？])/u, 'ที่นี่เกิดอะไรขึ้นเหรอ')
       .replace(/ไอ้บ้า/g, 'คนบ้า')
       .replace(/ช่างแม่ง/g, 'ช่างเถอะ');
   }

@@ -94,8 +94,94 @@ export function spokenKorean(source, thai, tone='natural') {
 }
 
 
+export const notYet = /\bnot yet\b|\b(?:have|has|had)(?:n['’]t| not)\b.*\byet\b|ещ[её] не|(?:todavía|aún) no|ainda não|\bbelum\b|chưa|pas encore|noch nicht|还没|還沒|まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)/iu;
+
+// Guard repairs by the meaning of the source and the shape of the Thai
+// rendering. Keep names, quotes, alternate readings and extra clauses intact.
+const denial = /^(?:그런\s*(?:뜻|의미)(?:이|은)?\s*아니(?:야|에요|다)|そういう意味じゃないよ?|我不是那[个個]意思|that['’]s not what i meant|no quise decir eso|não foi isso que eu quis dizer|bukan itu maksudku|ý tôi không phải vậy|ce n['’]est pas ce que je voulais dire|so habe ich das nicht gemeint|я не это имел в виду)$/iu;
+const teasing = /^(?:are you pulling my leg|¿?me tomas el pelo|willst du mich auf den arm nehmen|(?:지금\s*)?나\s*놀리는\s*거야|からかってるの|你在逗我[吗嗎]|tu te moques de moi|ты надо мной шутишь)\s*[?？!]*$/iu;
+const invitation = /^(?:一緒に|いっしょに)(?:家に)?帰らない[?？]$/u;
+const martialAddress = /^(?:[师師]兄|사형(?:님)?|兄弟子|sư huynh|senior (?:disciple|brother)|kakak seperguruan)\s*[,、!]/iu;
+const noStrain = /(?:[别別]逞[强強]|무리하지\s*마|無理をしないで|don['’]t push yourself|jangan memaksakan diri|đừng cố quá)/iu;
+const spellcaster = /마법사|魔法使い|魔法[师師]|\b(?:wizard|mage|mago|magier|penyihir)\b|pháp sư|(?:^|\s)маг(?:\s|$)/iu;
+const pastLife = /전생|前世|previous life|vida (?:anterior|passada)|kehidupan sebelumnya|kiếp trước|vie précédente|früheren leben|прошлой жизни/iu;
+const engagement = /약혼|婚[约約]|engagement|compromiso|noivado|pertunangan|hủy hôn|fiançailles|verlobung|помолвк/iu;
+
+export function contextualDialogue(source,thai,tone='natural') {
+  if (!source || !thai || /["“”「」『』]/u.test(thai+source)) return thai;
+  const s=clean(source);
+  let t=thai;
+  if (notYet.test(s) && !/[?？]/u.test(s) && !/[,，;。!]/u.test(s))
+    t=t.replace(/^(ฉัน|ผม|เรา|คุณ|เธอ|เขา|คำสาป)?ไม่ได้(หายไป|กลับมา|เริ่ม|ไป|ออกไป|มาถึง|ตัดสินใจ|บอก)(?=$|[.!…])/u,'$1ยังไม่ได้$2')
+      .replace(/^คำสาปยังไม่ได้หายไป$/u,'คำสาปยังไม่หายไป');
+  if (denial.test(s)) {
+    t=t.replace(/^(?:นั่น|นี่)?ไม่ใช่สิ่งที่(ฉัน|ผม|เรา|หนู|ข้า)หมายถึง(?=$|[.!…]|ค่ะ|ครับ)/u,'$1ไม่ได้หมายความแบบนั้น');
+  }
+  if (teasing.test(s) && !['sports','medical'].includes(tone)) {
+    t=t.replace(/^(?:คุณ)?(?:กำลัง)?(?:ดึงขา|ล้อเล่น|จับแขน)(ฉัน|ผม|เรา|หนู)(?:อยู่)?(เหรอ|ใช่ไหม|หรือเปล่า)/u,'ล้อ$1เล่น$2');
+  }
+  if (invitation.test(s)) t=t.replace(/^คุณจะไม่กลับบ้านกับ(?:ฉัน|ผม)เหรอ[?？]?$/u,'กลับบ้านด้วยกันไหม?');
+  if (martialAddress.test(s) && ['wuxia','xianxia'].includes(tone)) {
+    t=t.replace(/^(?:โทษประหารชีวิต|พี่น้องทั้งหลาย|พี่ศิษย์พี่|พี่ใหญ่|พี่ชาย|ลูกศิษย์อาวุโส)[ ,]*(?=อย่า|หยุด|โปรด|ท่าน|ข้า)/u,'ศิษย์พี่ ');
+    if (noStrain.test(s)) t=t.replace(/^ศิษย์พี่\s*(?:หยุดดื้อได้แล้ว|อย่า(?:หักโหม|กดดันตัวเอง|พยายาม|ฝืนตัวเอง)(?:จน|มาก)?(?:เกินไป|นะ)?)(?=$|[.!…])/u,'ศิษย์พี่ อย่าฝืนเลย');
+  }
+  if (tone==='fantasy' && spellcaster.test(s) && /คำสาป|คาถา|เวทมนตร์/u.test(t))
+    t=t.replace(/^(?:นักมายากล|นักเวทย์|พ่อมด|แม่มด)(?:ก็|ได้)?(?=ถอน|ทำลาย|ร่าย|แก้)/u,'จอมเวท');
+  if (tone==='xianxia' && /突破|돌파|brok(?:e|en) through|đột phá|menembus tahap|durchbruch|прорыв/iu.test(s))
+    t=t.replace(/^(ฉัน|ผม|เรา|ข้า)?ยัง(?:ไม่(?:สามารถ)?ทะลุผ่านได้|ไม่ทะลุ(?:เลย)?|ทะลุผ่านไม่ได้|ไม่(?:ได้)?ก้าวหน้าเลย|(?:ไม่มา|มาไม่)ถึงขั้นนี้เลย)(?=$|[.!…])/u,'$1ยังทะลวงขั้นไม่ได้');
+  if (tone==='regression' && pastLife.test(s))
+    t=t.replace(/(?:ใน)?(?:ชีวิต|ชาติ)ก่อนหน้านี้/u,'ในชาติก่อน');
+  if (tone==='villainess' && engagement.test(s))
+    t=t.replace(/^(ฉัน|ดิฉัน|ผม|ข้า)?(จะ|กำลัง|ต้องการที่จะ)?(?:ยกเลิก|ยุติ)การหมั้น(?:หมาย)?(?:ของ\1)?(?=$|[.!…])/u,'$1$2ถอนหมั้น')
+      .replace(/ต้องการที่จะถอนหมั้น/u,'ต้องการถอนหมั้น');
+  if (tone==='polite' && /^(?:โปรด|กรุณา)รอสักครู่\.$/u.test(t)) t=t.slice(0,-1);
+  if (tone==='shonen' && /^pass hinter dir auf$/iu.test(s)) t=t.replace(/^ระวังตัวเอง(?=[!！]|$)/u,'ระวังข้างหลัง');
+  if (tone==='shonen' && /뒤를|後ろ|身[后後]|watch your back|detrás|atrás|belakang|phía sau|derrière|hinter dir|сзади/iu.test(s))
+    t=t.replace(/^ระวัง(?:ข้าง)?หลัง(?:ของ)?คุณ(?=$|[!！])/u,'ระวังข้างหลัง');
+  if (tone==='game' && /ฟื้นฟู/u.test(t) && /(?:회복|回復|恢复|恢復|recover|recuper|récupér|regenerier|hồi phục|memulihkan|восстанов)/iu.test(s))
+    t=t.replace(/^(?:คุณได้รับการฟื้นฟู (\d+) (HP|MP)|(?:คุณได้)?(?:ฟื้นฟู )?(HP|MP) (?:ฟื้นฟู )?(\d+))$/u,
+      (_,a,h,k,b)=>'ฟื้นฟู '+(a||b)+' '+(h||k));
+  if (tone==='drama' && /…|\.{3}/u.test(source))
+    t=t.replace(/^(ฉัน|ผม|เรา|หนู)แค่(?:… \1)?อยากให้(คุณ|เธอ|นาย)ฟัง(?:\1)?$/u,'$1แค่… อยากให้$2ฟัง')
+      .replace(/^เพียงแค่… ฟัง(ฉัน|ผม|เรา)$/u,'แค่… ฟัง$1หน่อย');
+  if (tone==='horror')
+    t=t.replace(/^เราไม่ใช่คนเดียวที่นี่(?=$|[.…!])/u,'ที่นี่ไม่ได้มีแค่เรา');
+  if (tone==='mystery') t=t.replace(/^บางที(เขา|เธอ|มัน|คนร้าย)อาจจะ/u,'$1อาจจะ');
+  if (tone==='school' && /^¡?(?:선생님|先生|老[师師]|teacher|profesor|professor|monsieur le professeur|учитель|herr lehrer)[,、! ]/iu.test(s))
+    t=t.replace(/^(?:ศาสตราจารย์|อาจารย์)(?:โปรด)?รอสักครู่(?=$|[!！])/u,'อาจารย์ รอเดี๋ยวก่อน');
+  if (tone==='sports' && /전반전|前半|上半[场場]/u.test(s))
+    t=t.replace(/^(?:เหลือเวลาอีก )?(\d+) นาที(?:ก่อน| )จบครึ่งแรก(?=[!！]|$)/u,'อีก $1 นาทีจะหมดครึ่งแรก');
+  if (tone==='scifi' && /산소|酸素|氧[气氣]|oxygen|ox[ií]g[eê]n|oksigen|ôxy|oxygène|sauerstoff|кислород/iu.test(s))
+    t=t.replace(/^(?:เหลือเวลา (\d+) นาทีสำหรับออกซิเจน|ออกซิเจน(?:ทิ้งไว้|คงอยู่ต่อไปอีก|ที่เหลืออยู่) (\d+) นาที)(?=$|[.!])/u,
+      (_,a,b)=>'เหลือออกซิเจนอีก '+(a||b)+' นาที');
+  if (tone==='cooking' && /약불|弱火|小火|low heat|fuego lento|fogo baixo|api kecil|nhỏ lửa|feu doux|schwacher hitze|слабом огне/iu.test(s))
+    t=t.replace(/^(?:หลน|ปล่อยให้เคี่ยว)(?:ด้วยไฟอ่อน)?เป็นเวลา (\d+) นาที(?:ด้วยไฟอ่อน)?(?=$|[.!])/u,'เคี่ยวด้วยไฟอ่อน $1 นาที');
+  if (tone==='military') {
+    if (/^(?:stand by|待命|bereithalten|siaga)(?=[.,!\s]|$)/iu.test(s))
+      t=t.replace(/^(?:ยืนเคียงข้าง|สแตนด์บาย)[. ]*(?=อย่ายิง|ห้ามยิง)/u,'รอคำสั่ง ');
+    if (/không được nổ súng/iu.test(s)) t=t.replace(/ห้ามเปิดไฟ(?=$|[!！.])/u,'ห้ามยิง');
+    if (/^chờ lệnh/iu.test(s)) t=t.replace(/^รอรับออเดอร์[. ]*/u,'รอคำสั่ง ');
+  }
+  if (/^(?:tell me the truth|dime la verdad|dis-moi la vérité|sag mir die wahrheit|скажи мне правду|katakan yang sebenarnya)$/iu.test(s))
+    t=t.replace(/^บอก(ฉัน|ผม|เรา|หนู)ความจริง(?=$|[.!…])/u,'บอกความจริง$1มา');
+  if (tone==='daily' && /^(?:걱정하지 마|心配しないで|[别別]担心|don['’]t worry|no te preocupes|não se preocupe|jangan khawatir|đừng lo|ne t['’]inquiète pas|mach dir keine sorgen|не волнуйся)$/iu.test(s))
+    t=t.replace(/^ไม่ต้องกังวล\.?$/u,'ไม่ต้องห่วง');
+  if (tone==='medical' && /^(?:혈압이|血圧が|血[压壓]正在|blood pressure is)/iu.test(s) && !/내 |제 |私|我|my /iu.test(s))
+    t=t.replace(/^ความดัน(โลหิต)?ของฉัน(?=กำลังลด|ลดลง|ตก)/u,'ความดัน$1');
+  if (['bl','gl','shojo','drama','adult_18'].includes(tone)) {
+    if (/계속|ずっと|一直|all along|siempre|sempre|toujours|immer|всегда|selalu|luôn/iu.test(s)) t=t.replace(/^(ฉัน|ผม|เรา|หนู)ชอบ(เธอ|นาย|คุณ)เสมอ(?=$|[.!…])/u,'$1ชอบ$2มาตลอด');
+    if (/^ずっと好きだった(?:よ|んだ)?$/u.test(s)) t=t.replace(/^ฉัน(?:รัก|ชอบ)มันเสมอ$/u,'ชอบมาตลอดเลย');
+    if (/^(?:正直に言って|[说說][实實][话話]吧)$/u.test(s)) t=t.replace(/^(?:ด้วยความสัตย์จริง|เอาตรงๆนะ)\.?$/u,'บอกมาตรง ๆ เถอะ');
+    if (/^(?:싫어[!., ]*만지지\s*마|嫌だ[。!、 ]*触らないで)$/u.test(s))
+      t=t.replace(/^(?:ฉัน)?(?:เกลียด|ไม่ชอบ)มัน[.! ]*อย่าแตะ(?:ต้อง)?มัน[!！]?$/u,'ไม่! อย่าแตะตัว!');
+  }
+  return t;
+}
+
 export function dialogueNotes(source='',thai='',tone='natural') {
   const notes=[], s=source.trim();
+  if (/นะนะ(?:คะ|ครับ)|ไม่ไม่ได้|!ว่า|ได้น่าที่จะ/u.test(thai)) notes.push('ตรวจคำซ้ำและจุดตัดประโยค');
+  if (contextualDialogue(s,thai,tone)!==thai) notes.push('ตรวจความหมายและสำนวนตามบริบท');
   const spoken = spokenKorean(s,thai,tone);
   if (spoken !== thai && spoken !== dialoguePauses(thai))
     notes.push('ตรวจสำนวนเกาหลีที่แปลตรงตัว');

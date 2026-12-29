@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {polishThaiDialogue} from '../web_app/js/slang.js';
+import {readFileSync} from 'node:fs';
+import {polishThaiDialogue, LANG_PRESETS, TONE_PRESETS, lookupSlang} from '../web_app/js/slang.js';
 import {fallbackDialogue} from '../web_app/js/genre-guides.js';
 import {applySpeakerVoice, assessLine} from '../web_app/js/scene-language.js';
 import {ruleSuggestion} from '../web_app/js/local-review.js';
@@ -92,5 +93,67 @@ try {
   const result=await translateSingleClient('¡Genial! ¡Me llevas volando al concurso!','es','fantasy',[],'',[],{force:true});
   assert.equal(result,'ดีใจจัง! พาฉันบินไปงานประกวด!');
   assert.equal(calls,2);
+  globalThis.fetch=async()=>Response.json([[['นักมายากลถอนคำสาป']]]);
+  const source='The mage broke the curse.';
+  assert.equal(await translateSingleClient(source,'en','fantasy',[{source:'mage',target:'นักมายากล'}],'',[],{force:true}),'นักมายากลถอนคำสาป');
 } finally {globalThis.fetch=fetch0;}
 console.log('PASS Thai dialogue, relationship profiles, 11 idiom families, mixed-language repair');
+
+// Replay original synthetic dialogue and raw GTX responses, one per pair.
+// Check concrete details, not an exact preferred translation or a fluency score.
+const readSample=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const [header,...samples]=readSample('dialogue_samples.txt').trim().split(/\r?\n/u).map(line=>line.split('|'));
+const recordings=JSON.parse(readSample('dialogue_gtx.json'));
+const detail={
+  natural:/ไม่ได้หมายความ/, shonen:/ระวังข้างหลัง/, fantasy:/จอมเวท.*คำสาป/,
+  wuxia:/^(?:ศิษย์พี่|พี่ใหญ่).*อย่า/, xianxia:/ยัง.*ไม่/, isekai:/ไม่ใช่โลก/,
+  game:/HP/, hunter:/กิลด์.*กำลังเสริม/, court:/ฝ่าบาท.*มาถึง/, school:/อาจารย์.*รอ/,
+  shojo:/กลับบ้านด้วยกัน/, drama:/….*ฟัง/, comedy:/ล้อ|แกล้ง/, seinen:/คำสาปยังไม่/,
+  horror:/ไม่.*(?:เรา|คนเดียว)/, mystery:/อาจ.*โกหก/, scifi:/ออกซิเจน.*12 นาที/,
+  daily:/ไม่ต้อง/, historical:/พรุ่งนี้/, regression:/ชาติก่อน|ชาติที่แล้ว/,
+  villainess:/ถอนหมั้น|ยกเลิกการสมรส/, sports:/นาที.*ครึ่งแรก|ครึ่งแรก.*นาที/,
+  office:/รายงาน.*พร้อม/, cooking:/ไฟอ่อน/, military:/(?:ห้าม|อย่า)ยิง/,
+  medical:/ความดัน.*ลดลงอย่างรวดเร็ว/, bl:/บอก.*(?:ความจริง|ตรง)/, gl:/ชอบ.*มาตลอด/,
+  polite:/กรุณารอ/, adult_18:/(?:ห้าม|อย่า)แตะ/
+};
+assert.deepEqual(Object.keys(TONE_PRESETS).sort(),samples.map(r=>r[0]).sort());
+assert.deepEqual(header.slice(1).sort(),Object.keys(LANG_PRESETS).filter(l=>l!=='auto').sort());
+let tested=0;
+for(const [i,[tone,...lines]] of samples.entries()){
+  assert.equal(lines.length,header.length-1);
+  for(const [j,original] of lines.entries()){
+    const lang=header[j+1], raw=recordings[lang][i];
+    const polish=t=>polishThaiDialogue(t,tone,false,'auto',original);
+    const thai=polish(raw);
+    const label=lang+' '+tone+' '+thai;
+    assert.match(thai,detail[tone],label);
+    assert.equal(polish(thai),thai,label);
+    assert.deepEqual(assessLine({original,thai},{tone}).notes,[],label);
+    if(tone==='adult_18') assert.ok(assessLine({original,thai:'ไม่! แตะตัวฉันเลย!'},{tone}).notes.includes('คำสั่งห้ามอาจหายไป'),label);
+    if(tone==='mystery') assert.ok(assessLine({original,thai:'เขาโกหกแน่'},{tone}).notes.includes('ความเป็นไปได้'),label);
+    if(/\d/.test(original)) assert.ok(assessLine({original,thai:thai.replace(/\d+/g,'999')},{tone}).notes.includes('จำนวนหรือตัวเลข'),label);
+    tested++;
+  }
+}
+for(const tone of Object.keys(TONE_PRESETS)) {
+  for(const ai of [false,true]) {
+    const polish=t=>polishThaiDialogue(t,tone,ai,'auto','An unrelated line.');
+    for(const t of ['ฉันไม่สามารถทำได้ถ้าไม่ได้รับอนุญาต','ไม่น่าเชื่อเลยว่าเขายังอยู่','เขาพูดว่า “มันเป็นไปไม่ได้”',
+        'มันเป็นไปไม่ได้ที่จะทำแบบนั้น','รอสักครู่นะคะ','ไม่สามารถรับประกันรายได้','ความดันลดลงอย่างรวดเร็ว'])
+      assert.equal(polish(t),t,tone+' '+t);
+    assert.equal(polish('ใช่ไหมค่ะ?'),'ใช่ไหมคะ?');
+  }
+}
+assert.equal(lookupSlang('괜찮아?'),'เป็นอะไรไหม?');
+assert.equal(lookupSlang('괜찮아'),'ไม่เป็นไรหรอก');
+assert.equal(lookupSlang('大丈夫？'),'เป็นอะไรไหม?');
+assert.equal(natural('사형을 선고했다.','ตัดสินโทษประหารชีวิต','wuxia'),'ตัดสินโทษประหารชีวิต');
+assert.equal(natural('Are you pulling my leg?','คุณดึงขาฉันเหรอ?','medical'),'คุณดึงขาฉันเหรอ?');
+assert.equal(natural('Please turn off the light.','กรุณาปิดไฟ','military'),'กรุณาปิดไฟ');
+assert.equal(natural('She pulled my leg.','เธอดึงขาฉัน','sports'),'เธอดึงขาฉัน');
+assert.equal(natural('Do not fire until I say so.','อย่ายิงจนกว่าผมจะสั่ง','military'),'อย่ายิงจนกว่าผมจะสั่ง');
+const old={original:'Are you pulling my leg?',thai:'คุณดึงขาฉันเหรอ?'};
+assert.equal(ruleSuggestion(old,{tone:'comedy'})?.thai,'ล้อฉันเล่นเหรอ?');
+assert.equal(ruleSuggestion({...old,manual:true},{tone:'comedy'}),undefined);
+assert.equal(old.thai,'คุณดึงขาฉันเหรอ?');
+console.log('PASS',tested,'recorded language/genre pairs, meaning checks, safety of repeated edits');

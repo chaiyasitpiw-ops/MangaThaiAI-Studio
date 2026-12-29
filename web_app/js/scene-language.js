@@ -1,15 +1,15 @@
-import { dialogueNotes } from './thai-dialogue.js';
+import { dialogueNotes, notYet } from './thai-dialogue.js';
 import { languageWarnings } from './language-review.js';
 import { termInText, targetInThai, termSources } from './glossary-match.js';
 import { genreChecks, contextSize } from './genre-guides.js';
 // Notes are advisory. A fluent translation can express these meanings implicitly.
 const meanings = [
   ['เกือบ / แทบจะ', /\b(?:almost|nearly|почти)\b|почти|差点|差點|险些|もう少しで|뻔했/iu, /เกือบ|แทบ|อีกนิด/],
-  ['ยังไม่', /\bnot yet\b|\b(?:have|has|had)(?:n['’]t| not)\b.*\byet\b|ещ[её] не|还没|還沒|まだ.{0,15}(?:ない|ません)|아직.{0,12}(?:안|못|않)/iu, /ยัง|ไม่ได้.*เลย/],
+  ['ยังไม่', notYet, /ยัง|ไม่ได้.*เลย/],
   ['วันหรือเวลา', /\byesterday\b|昨日|昨天|어제|вчера|\bayer\b|ontem|kemarin|hôm qua|\bhier\b|gestern/iu, /เมื่อวาน|วานนี้|วันก่อน/],
   ['วันหรือเวลา', /\btomorrow\b|明日|明天|내일|завтра|mañana|amanhã|besok|ngày mai|demain|morgen/iu, /พรุ่งนี้|วันรุ่งขึ้น|วันถัดไป/],
-  ['เงื่อนไข', /\b(?:if|unless|wenn|jika)\b|もし|如果|만약|если|nếu/iu, /ถ้า|หาก|เว้นแต่|ยกเว้น|สมมติ|เมื่อ|ก็ต่อเมื่อ/],
-  ['ความเป็นไปได้', /\b(?:maybe|perhaps|might|possibly|vielleicht|talvez|peut-être|mungkin)\b|quizás|かもしれ|可能|어쩌면|может быть|có thể/iu, /อาจ|บางที|คง|น่าจะ|เป็นไปได้|มั้ง/],
+  ['เงื่อนไข', /\b(?:if|unless|wenn|jika)\b|(?<!か)もし(?!れ|もし)|如果|만약|если|nếu|(?:^|\s)si (?:je|tu|vous|nous|il|elle|on|yo|usted|tú|el|la|no|hay|llueve|quieres|puedes)\b|(?:^|\s)se (?:eu|você|ele|ela|não|tu)\b|apabila/iu, /ถ้า|หาก|เว้นแต่|ยกเว้น|สมมติ|เมื่อ|ก็ต่อเมื่อ/],
+  ['ความเป็นไปได้', /\b(?:maybe|perhaps|might|possibly|vielleicht|talvez|peut-être|mungkin)\b|quizá(?:s)?|tal vez|かもしれ|可能|어쩌면|지도 몰라|может быть|có thể/iu, /อาจ|บางที|คง|น่าจะ|เป็นไปได้|มั้ง/],
   ['ปฏิเสธซ้อน', /not (?:impossible|uncommon)|cannot not|ないわけではない|不是不|не могу не|no es imposible/iu, /ไม่ใช่|ใช่ว่า|ไม่ได้แปลว่า|พอเป็นไปได้|เป็นไปได้อยู่|อด.+ไม่ได้|ต้อง/],
   ['คำปฏิเสธ', /\b(?:not|never|cannot|no longer)\b|n['’]t\b|(?:^|\s)не\s|没有|沒有|不能|하지 않|ないよ|ません|(?:^|\s)(?:no|não|tidak|không|nicht|pas)\s/iu, /ไม่|ไม่ได้|ยัง|ห้าม|อย่า|หมด|เลิก|ไร้|เปล่า|มิ|ปราศจาก/]
 ];

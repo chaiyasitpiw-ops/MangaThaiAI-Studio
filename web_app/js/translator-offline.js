@@ -874,9 +874,17 @@ function getCompactGlossary(glossary) {
     .map((g) => ({ source: String(g.source).trim(), target: String(g.target).trim() }));
 }
 
+// A reader-approved rendering takes precedence over stylistic substitutions.
+function finishTranslation(raw, glossary, tone, isLlm, speakerGender, source, style) {
+  const before = applyGlossary(raw, glossary);
+  const after = polishThaiDialogue(before, tone, isLlm, speakerGender, source, style);
+  if (before !== after && glossary?.some(g => g.target && before.includes(g.target) && !after.includes(g.target))) return before;
+  return after;
+}
+
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
   const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  const revision = /[가-힣]/u.test(normalizedText) ? 'tx_v18' : 'tx_v17';
+  const revision = 'tx_v19';
   return `${revision}|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
@@ -1143,7 +1151,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
       const isLlm = Boolean(json?.model && !json.model.startsWith('gtx') && !json?.fallback);
       if (meta.reviewOnly && !isLlm) return '';
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
-        const out = polishThaiDialogue(applyGlossary(cand, glossary), tone, isLlm, speakerGender, normalized, meta.style);
+        const out = finishTranslation(cand, glossary, tone, isLlm, speakerGender, normalized, meta.style);
         liveRoute.succeeded(cloudBase);
         if (isLlm) setTranslationCache(cacheKey, out);
         else {
@@ -1181,7 +1189,7 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         }
       }
       if (isValidTranslatedBubble({original: normalized, thai: translated})) {
-        const out = polishThaiDialogue(applyGlossary(translated, glossary), tone, false, speakerGender, normalized, meta.style);
+        const out = finishTranslation(translated, glossary, tone, false, speakerGender, normalized, meta.style);
         if (meta.fallback) meta.fallback.used = true;
         putLiveFree(cacheKey, out, normalized, meta);
         setFreeTranslationCache(cacheKey, out);
@@ -1345,7 +1353,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             return;
           }
           if (!isLlm) meta.fallbackSet?.add(origIdx);
-          const polished = polishThaiDialogue(applyGlossary(rawPart, glossary), tone, isLlm, speakerGender, texts[origIdx], meta.style);
+          const polished = finishTranslation(rawPart, glossary, tone, isLlm, speakerGender, texts[origIdx], meta.style);
           results[origIdx] = polished;
           if (isLlm && isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
             setTranslationCache(pendingCacheKeys[entry.index], polished);
@@ -1405,7 +1413,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     origItems.forEach(({ index }, i) => {
       const origIdx = pendingIndices[index];
       meta.fallbackSet?.add(origIdx);
-      const polished = polishThaiDialogue(applyGlossary(parts[i], glossary), tone, false, speakerGender, texts[origIdx], meta.style);
+      const polished = finishTranslation(parts[i], glossary, tone, false, speakerGender, texts[origIdx], meta.style);
       results[origIdx] = polished;
       putLiveFree(pendingCacheKeys[index], polished, texts[origIdx], meta);
       if (isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {

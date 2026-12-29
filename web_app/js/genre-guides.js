@@ -1,4 +1,4 @@
-import { naturalDialogue, spokenKorean } from './thai-dialogue.js';
+import { naturalDialogue, spokenKorean, contextualDialogue } from './thai-dialogue.js';
 // Shared by the PWA, the translation Worker and chapter jobs. Keep this module DOM-free.
 // Genre knowledge: worked examples, term banks, post-translation checks, safe
 // source-conditional fixes, genre detection and context budgets.
@@ -407,7 +407,7 @@ export function genrePolish(tone, style = {}, source = '', thai = '') {
       if (!when || when.test(source)) out = out.replace(pattern, replacement);
     }
   }
-  return spokenKorean(source, out.trim(), tone);
+  return contextualDialogue(source, spokenKorean(source, out.trim(), tone), tone);
 }
 
 // Conservative fallback repairs require both a matching source and an identifiable mistranslation.
