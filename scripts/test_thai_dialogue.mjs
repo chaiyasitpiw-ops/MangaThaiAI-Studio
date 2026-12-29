@@ -38,6 +38,15 @@ assert.equal(applySpeakerVoice(series,{...actor,thai:'ผมจะร่วง'}
 assert.equal(applySpeakerVoice({},actor,[pair]),'หนูจะไป! คุณรอก่อน');
 assert.ok(assessLine({original:'幅 子 まで 全部',thai:'ทุกอย่างจนถึงความกว้าง'},{}).notes.some(n=>n.includes('OCR')));
 assert.equal(natural('Lvar biasa!','เลเวลธรรมดา!'),'สุดยอดไปเลย!');
+for (const original of ['Fan-tas-tisch!','Ma-gni-fi-que !','¡Mag-ní-fi-co!','Фан-тас-ти-ка !','A-ma-zing!']) {
+  assert.equal(natural(original,'แฟนต้าโต๊ะ!'),'สุดยอดไปเลย!');
+  assert.ok(assessLine({original,thai:'แฟนต้าโต๊ะ!'},{}).notes.length);
+}
+assert.equal(natural('A top-secret base!', 'ฐานลับสุดยอด!'),'ฐานลับสุดยอด!');
+assert.equal(natural('Hermana, ¡échame una mano!', 'พี่สาวช่วยหน่อยสิ!'),'ช่วยหน่อยสิ!');
+for (const original of ['das |','mi ropa y mi','衣服 大 赛 现']) {
+  assert.ok(assessLine({original,thai:'อ่านต่อ'},{}).notes.some(n=>n.includes('OCR')));
+}
 const mixed="ดีใจจัง! You're flying me to the contest!";
 assert.ok(!isValidTranslatedBubble({thai:mixed}));
 assert.ok(isValidTranslatedBubble({thai:mixed,manual:true}));

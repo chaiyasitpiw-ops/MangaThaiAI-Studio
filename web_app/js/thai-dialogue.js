@@ -20,6 +20,14 @@ function easyReading(source, tone) {
   return easy.some(pattern=>pattern.test(phrase));
 }
 
+// In comics a single exclamation is often hyphenated for emphasis.
+// Only join syllables if the entire bubble is a known interjection.
+function emphaticPraise(source) {
+  if (!/^¡?[\p{L}\p{M}]+(?:\s*[-‐‑]\s*[\p{L}\p{M}]+)+\s*[!！]+$/u.test(source)) return false;
+  const word=source.toLowerCase().replace(/[¡!！\s‐‑-]/gu,'');
+  return /^(?:fantastic|fantastisch|fantástico|fantástica|fantastique|magnifique|magnífico|magnífica|фантастика|потрясающе|increíble|incrível|amazing|awesome|wunderbar|brilliant|excellent|merveilleux|incroyable|прекрасно|luarbiasa|tuyệtvời)$/u.test(word);
+}
+
 // Latin names, equipment codes and acronyms can coexist with Thai text.
 export function hasForeignSentence(thai='') {
   const spans=String(thai).match(/\p{Script=Latin}+(?:['’\-]\p{Script=Latin}+)*(?:[ ,]+\p{Script=Latin}+(?:['’\-]\p{Script=Latin}+)*){2,}/gu) || [];
@@ -38,6 +46,9 @@ const magic=['fantasy','isekai','game','xianxia','hunter'];
 const fantasyItem=(src,tone)=>magic.includes(tone) && potion.test(src) && !/poison|toxic|veneno|gifttrank|독|毒|ядов/iu.test(src);
 export function dialogueNotes(source='',thai='',tone='natural') {
   const notes=[], s=source.trim();
+  if (/(?:^|\s)[|_](?:\s|$)|[|_]$|^[A-Z]\s+[A-Z]{2,}\s+\p{Ll}|[赛賽]\s*[现現]$/u.test(s) ||
+      /^(?:.*\s)?(?:mi|mon|ma|mes|the|my|your|karena|und|et|and|и)$/iu.test(s) && /\s/u.test(s)) notes.push('ตรวจบรรทัดที่อาจขาดหรือมีเศษ OCR');
+  if (emphaticPraise(s) && !/สุดยอด|ยอดเยี่ยม|เยี่ยม|วิเศษ|มหัศจรรย์|งดงาม|แจ๋ว/u.test(thai)) notes.push('ตรวจคำอุทานแยกพยางค์');
   if (hasForeignSentence(thai) || /[가-힣ぁ-ヿ一-龯А-Яа-яЁё]/u.test(thai)) notes.push('มีข้อความภาษาอื่นค้างอยู่');
   if (easyReading(s,tone) && !/ง่าย|กล้วย|หมู|เรื่องเด็ก|สบาย|จิ๊บ|เล็กน้อย|ไม่ยาก/u.test(thai)) notes.push('ตรวจสำนวนที่หมายถึงง่ายมาก');
   if (/幅\s*子(?=\s*(?:まで|を|が|も|の|は))|(?:^|\s)lvar biasa\b|\bramvan(?:ku|mu|nya)?\b/iu.test(s)) notes.push('ตรวจอักษรที่ OCR อาจอ่านผิด');
@@ -55,6 +66,7 @@ export function naturalDialogue(source,raw,tone='natural') {
   const s=source.trim(), t=clean(s);
   let out=raw;
   if (!out || !s) return out;
+  if (emphaticPraise(s)) return 'สุดยอดไปเลย!';
   if (easyReading(s,tone) && /เค้ก|กินขนม|ไม่ง่ายไปกว่านี้|อาหารเช้า|กินโจ๊ก/u.test(out)) {
     return (['polite','court','office'].includes(tone)?'ทำได้ไม่ยาก':'ง่ายนิดเดียว')+(/[!！]$/u.test(s)?'!':'');
   }
@@ -67,7 +79,7 @@ export function naturalDialogue(source,raw,tone='natural') {
     // A sibling label alone does not specify birth order in these languages.
     if (/^(?:sis|hermana|mana|schwesterherz|сестрёнка)[,! ]/iu.test(s) &&
         /help|hand|mano|mão|hilf|помоги/iu.test(s))
-      out=out.replace(/^(?:พี่|น้อง)(?:สาว)?(?:คะ)?\s*(?:โปรด)?ช่วย(?:ฉัน)?(?:หน่อย|ด้วย)(?:ค่ะ)?[.!]?$/u,'ช่วยหน่อยสิ!');
+      out=out.replace(/^(?:พี่|น้อง)(?:สาว)?(?:คะ)?\s*(?:โปรด)?ช่วย(?:ฉัน)?(?:หน่อย|ด้วย)(?:ค่ะ|สิ)?[.!]?$/u,'ช่วยหน่อยสิ!');
     if (/^grande sœur[,!]/iu.test(s)) out=out.replace(/^พี่ใหญ่(?=ช่วย)/u,'พี่ ');
     if (/^(?:profess?or(?:a)?|herr professor|madame la professeure|профессор|pak guru|thưa thầy)[, ]/iu.test(s)) {
       out=out.replace(/^(?:มาดาม)?(?:ศาสตราจารย์|อาจารย์)(?:คะ)?[, ]*(?:คุณ)?(?:กรุณา|ช่วย)?รอ(?:ฉัน)?(?:อีกหน่อย|สักครู่)(?:ได้ไหม)?[!?]?$/u,'อาจารย์ รอสักครู่ได้ไหม');
