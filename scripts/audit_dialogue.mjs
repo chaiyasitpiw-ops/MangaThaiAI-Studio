@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { LANG_PRESETS, TONE_PRESETS, polishThaiDialogue } from '../web_app/js/slang.js';
+import { retryAfterSeconds } from '../web_app/js/translation-reliability.js';
 import { assessLine } from '../web_app/js/scene-language.js';
 
 const [header,...rows]=readFileSync(new URL('dialogue_samples.txt',import.meta.url),'utf8').trim().split(/\r?\n/).map(s=>s.split('|'));
@@ -19,13 +20,27 @@ for(const [i,lang] of languages.entries()){
   const items=rows.map(row=>row[i+1]);
   let raw=saved?.[lang];
   if(!saved){
-    if(i) await wait(2000);
-    const response=await fetch('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',{
-      method:'POST',signal:AbortSignal.timeout(60000),headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({items,sl:LANG_PRESETS[lang].apiCode,tl:'th',webPageText:true})
-    });
-    assert.ok(response.ok,lang+' HTTP '+response.status);
-    raw=(await response.json()).translations;
+    raw=items.map(()=>'');
+    for(let attempt=0;attempt<3;attempt++){
+      const pending=items.map((_,j)=>j).filter(j=>!raw[j]);
+      if(!pending.length) break;
+      if(i || attempt) await wait(3000);
+      const response=await fetch('https://mangathai-x-worker.chaiyasit120354.workers.dev/translate',{
+        method:'POST',signal:AbortSignal.timeout(60000),headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({items:pending.map(j=>items[j]),sl:LANG_PRESETS[lang].apiCode,tl:'th',webPageText:true})
+      });
+      if(response.status===429 && attempt<2){
+        const delay=Math.max(45*2**attempt,retryAfterSeconds(response.headers.get('retry-after')));
+        if(delay>150) throw Error('Rate limit exceeds test window');
+        console.log('Rate limit',lang,delay);
+        await wait(delay*1000);
+        continue;
+      }
+      assert.ok(response.ok,lang+' HTTP '+response.status);
+      const {translations}=await response.json();
+      assert.equal(translations.length,pending.length);
+      pending.forEach((j,k)=>{raw[j]=translations[k] || '';});
+    }
   }
   assert.equal(raw.length,items.length);
   console.log('RAW '+JSON.stringify([lang,raw]));
