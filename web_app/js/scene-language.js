@@ -1,3 +1,4 @@
+import { dialogueNotes } from './thai-dialogue.js';
 import { languageWarnings } from './language-review.js';
 import { termInText, targetInThai, termSources } from './glossary-match.js';
 import { genreChecks, contextSize } from './genre-guides.js';
@@ -31,7 +32,11 @@ export function detectSceneCue(text = '', role = 'auto') {
 
 export function meaningChecks(source = '', thai = '') {
   if (!source || !thai) return [];
-  const notes = meanings.filter(([, from, to]) => from.test(source) && !to.test(thai)).map(([label]) => label);
+  const notes = meanings.filter(([name, from, to]) => {
+    if (name==='คำปฏิเสธ' && /được không(?: ạ)?[?？]$/iu.test(source) && !/không/iu.test(source.split(/được không/iu)[0])) return false;
+    if (name==='วันหรือเวลา' && /\bhier\b/iu.test(source) && /\b(?:bitte|warten|sie|bleiben)\b/iu.test(source)) return false;
+    return from.test(source) && !to.test(thai);
+  }).map(([label]) => label);
   return [...notes, ...languageWarnings(source, thai)];
 }
 
@@ -42,7 +47,25 @@ export function speakerVoice(series, speaker) {
   return series?.speakerVoices?.find(v => v.name === name)?.voice || 'auto';
 }
 
-export function applySpeakerVoice(series, b) {
+export function applySpeakerVoice(series, b, voices=series?.voices || []) {
+  const text = applyBaseVoice(series,b);
+  if (!b.speaker || !b.listener || b.speaker===b.listener || !['auto','speech',undefined].includes(b.role)
+      || /["“”「」]/u.test(text) || !text) return text;
+  const pair=voices.find(v=>v.speaker===b.speaker && v.listener===b.listener);
+  if (!pair) return text;
+  let address=pair.address;
+  if (!address && pair.relation==='พี่น้อง') {
+    const age=name=>series?.speakerVoices?.find(v=>v.name===name)?.age;
+    const a=age(b.speaker), bAge=age(b.listener);
+    if (Number.isFinite(a) && Number.isFinite(bAge) && a!==bAge) address=a<bAge?'พี่':'น้อง';
+  }
+  // Only replace grammatical subjects and direct address. Keep names, hair,
+  // possessives, quotes and third-person references unchanged.
+  return text.replace(/(^|[!?…]\s*)(ดิฉัน|ฉัน|ผม|ข้า|คุณ|เธอ|ท่าน)(?=จะ(?!ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง)|อยาก|คิดว่า|ขอ(?!ง)|ต้อง|ชอบ|รัก|ไป|มา|ทำ|รู้|ช่วย|รอ|บอก|ยังไม่|ไม่ได้|ไม่ไป|อยู่|เห็น|เข้าใจ|[ ,!?])/gu,
+    (match,prefix,word)=>prefix+((/^(?:คุณ|เธอ|ท่าน)$/u.test(word)?address:pair.self)||word));
+}
+
+function applyBaseVoice(series, b) {
   const text = b.thai || '';
   if (!['auto', 'speech', undefined].includes(b.role) || /["“”「」]/.test(text)) return text;
   const voice = speakerVoice(series, b.speaker);
@@ -68,6 +91,7 @@ export function applySpeakerVoice(series, b) {
 // Qualitative checks, not a probability of translation correctness.
 export function assessLine(b, series, glossary = []) {
   const notes = meaningChecks(b.original, b.thai);
+  if (b.original && b.thai && b.role!=="sfx") notes.push(...dialogueNotes(b.original,b.thai,series?.tone));
   if (!b.thai?.trim()) notes.push('ยังไม่มีคำแปล');
 
   if (b.confidence != null && b.confidence < 0.72) notes.push('OCR ไม่ชัด');
@@ -96,7 +120,7 @@ export function chapterReport(pages, series) {
 }
 
 export function voiceNotes(pairs) {
-  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${p.register || 'previous dialogue: ' + p.sample}`);
+  return pairs.map(p => `Voice only if identified: ${p.speaker} → ${p.listener}${p.mood ? ' ('+p.mood+')' : ''}: ${[p.relation,p.self && 'แทนตัวว่า'+p.self,p.address && 'เรียกว่า'+p.address,p.register].filter(Boolean).join(' ') || 'previous dialogue: ' + (p.sample || '')}`);
 }
 
 export function sceneLine(b) {

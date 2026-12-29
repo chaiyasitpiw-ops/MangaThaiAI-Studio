@@ -2667,7 +2667,7 @@ export function createReaderEditor({
           && !meaningChecks(bubble.original, learned.target).length) bubble.thai = learned.target;
       }
       for (const bubble of result.bubbles || []) {
-        if (!bubble.manual) bubble.thai = applySpeakerVoice(series, bubble);
+        if (!bubble.manual) bubble.thai = applySpeakerVoice(series, bubble, voices);
       }
       const pageWatermarks = Array.isArray(result.watermarks) ? result.watermarks : (page.watermarks || []);
       if (reuse && result.draft) throw Error('คำแปลใหม่ไม่ครบ คงคำแปลเดิมไว้');
@@ -3181,14 +3181,20 @@ export function createReaderEditor({
       edSpeakerVoice.dataset.key = profileKey;
       const activeProfile = scopedSeries(state.series,state.chapter);
       edSpeakerVoice.value = speakerVoice(activeProfile, b.speaker);
-      edPersonality.value = activeProfile.speakerVoices?.find(v=>v.name===b.speaker)?.personality || '';
+      const actor = activeProfile.speakerVoices?.find(v=>v.name===b.speaker);
+      edPersonality.value = actor?.personality || '';
+      edAge.value = actor?.age ?? '';
       renderPortraits();
     }
     edListener.value = b.listener || '';
     edMood.value = b.mood || '';
     const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
     if (edRegister.dataset.pair !== pairKey) {
-      edRegister.value = state.voices.find(p => p.speaker === b.speaker && p.listener === b.listener)?.register || '';
+      const pair = state.voices.find(p => p.speaker === b.speaker && p.listener === b.listener);
+      edRegister.value = pair?.register || '';
+      edRelation.value = pair?.relation || '';
+      edSelf.value = pair?.self || '';
+      edAddress.value = pair?.address || '';
       edRegister.dataset.pair = pairKey;
     }
     updateMeaning(b);
@@ -3352,9 +3358,9 @@ export function createReaderEditor({
         if (prior) {
           if (!confirm('แทนคำแปลในกล่องเดิมหรือไม่?\nเดิม · '+(prior.thai || '')+'\nใหม่ · '+next.thai)) return;
           Object.assign(prior,{original:next.original,thai:next.thai,manual:true,aiSuggestion:null,ruleSuggestion:null});
-          prior.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),prior);
+          prior.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),prior,state.voices);
         } else {
-          next.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),next);
+          next.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),next,state.voices);
           session.push(next);
         }
         state.selectedBubbleId = (prior || next).id;
@@ -4386,6 +4392,10 @@ export function createReaderEditor({
   };
   const edRole = document.getElementById('edRole');
   const edSpeaker = document.getElementById('edSpeaker');
+  const edAge = document.getElementById('edAge');
+  const edRelation = document.getElementById('edRelation');
+  const edSelf = document.getElementById('edSelf');
+  const edAddress = document.getElementById('edAddress');
   const edPersonality = document.getElementById('edPersonality');
   const portraitBtn = document.getElementById('edPortrait');
   const portraitList = document.getElementById('edPortraitList');
@@ -4432,17 +4442,19 @@ export function createReaderEditor({
     const series = state.series;
     const voice = edSpeakerVoice.value;
     const personality = edPersonality.value.trim();
-    const speakerVoices = setCharacter(series.speakerVoices,state.chapter,name,voice !== 'auto' || personality ? {voice,personality} : null);
+    if (!edAge.reportValidity()) return;
+    const age = edAge.value === '' ? null : edAge.valueAsNumber;
+    const speakerVoices = setCharacter(series.speakerVoices,state.chapter,name,voice !== 'auto' || personality || age != null ? {voice,personality,age} : null);
     button.disabled = true;
     try {
       const saved = await saveSeries({...series, speakerVoices});
       if (state.series?.id !== series.id) return;
       state.series = saved;
       if (selectedBubble() === b && name === b.speaker) {
-        b.thai = applySpeakerVoice(scopedSeries(saved,state.chapter), b);
+        b.thai = applySpeakerVoice(scopedSeries(saved,state.chapter), b, state.voices);
         await repaintEditor();
       }
-      showToast(voice === 'auto' && !personality ? 'คืนค่าเป็นตามบริบทแล้ว' : 'จำเสียงสำหรับชื่อนี้แล้ว กดบันทึกเพื่อเก็บคำแปล');
+      showToast(voice === 'auto' && !personality && age == null ? 'คืนค่าเป็นตามบริบทแล้ว' : 'จำเสียงสำหรับชื่อนี้แล้ว กดบันทึกเพื่อเก็บคำแปล');
     } catch { showToast('บันทึกเสียงผู้พูดไม่สำเร็จ'); }
     finally { button.disabled = false; }
   };
@@ -4547,9 +4559,14 @@ export function createReaderEditor({
     if (!b?.speaker || !b.listener) return showToast('กรอกชื่อผู้พูดและผู้ฟังก่อน');
     const seriesId = state.series.id;
     try {
-      await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim(),state.chapter);
+      const profile = {relation:edRelation.value, self:edSelf.value.trim(), address:edAddress.value.trim()};
+      await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim(),state.chapter,profile);
       if (state.series?.id === seriesId) state.voices = await getVoicePairs(seriesId,state.chapter);
-      showToast(edRegister.value.trim() ? 'จำวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว' : 'คืนค่าวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว');
+      if (selectedBubble() === b && state.series?.id === seriesId && !b.manual) {
+        b.thai = applySpeakerVoice(scopedSeries(state.series,state.chapter), b, state.voices);
+        await repaintEditor();
+      }
+      showToast(edRegister.value.trim() || Object.values(profile).some(Boolean) ? 'จำวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว' : 'คืนค่าวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว');
     } catch { showToast('บันทึกวิธีพูดไม่สำเร็จ'); }
   };
   document.getElementById('edTranslateSource').onclick = async event => {
@@ -4574,7 +4591,7 @@ export function createReaderEditor({
         settings.workerUrl, context, { force: true, speakerGender: options.speakerGender, style:options.style, memory: options.memory });
       if (selectedBubble() !== b || source !== b.original || previousThai !== b.thai || !edOverlay.classList.contains('open')) return;
       if (!isValidTranslatedBubble({ original: source, thai })) return showToast('ยังแปลข้อความนี้ไม่ได้ ลองอีกครั้งหรือพิมพ์คำแปลเอง');
-      b.thai = applySpeakerVoice(scopedSeries(state.series,state.chapter), { ...b, thai });
+      b.thai = applySpeakerVoice(scopedSeries(state.series,state.chapter), { ...b, thai }, pair);
       await repaintEditor();
     } catch { showToast('แปลข้อความนี้ไม่สำเร็จ ลองอีกครั้งได้'); }
     finally { button.disabled = false; }

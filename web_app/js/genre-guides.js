@@ -1,3 +1,4 @@
+import { naturalDialogue } from './thai-dialogue.js';
 // Shared by the PWA, the translation Worker and chapter jobs. Keep this module DOM-free.
 // Genre knowledge: worked examples, term banks, post-translation checks, safe
 // source-conditional fixes, genre detection and context budgets.
@@ -229,7 +230,7 @@ export const GENRE_GUIDES = {
     focus: 'Office/corporate. Titles follow Thai workplaces (ท่านประธาน, ผู้จัดการ, หัวหน้า). Polite to superiors, casual among close colleagues; keep corporate jargon crisp.',
     examples: [['부장님, 오늘도 야근입니까?', 'ผู้จัดการ วันนี้ต้องทำโอทีอีกแล้วเหรอ', 'ท่านหัวหน้าแผนก วันนี้ทำงานกลางคืนอีกหรือ'],
       ['社長がお呼びです。', 'ท่านประธานเรียกพบ', 'ประธานบริษัทกำลังเรียกคุณ']],
-    terms: [T('사장님|社長|总经理|總經理|CEO', 'ท่านประธาน/ประธาน'), T('부장님|部長|部长', 'ผู้จัดการ/ผู้จัดการฝ่าย'), T('팀장님|チーム長|组长', 'หัวหน้าทีม'),
+    terms: [T('사장님|社長|总经理|總經理|CEO', 'ท่านประธาน/ประธาน'), T('부장님|部長|部长', 'ผู้จัดการ/ผู้จัดการฝ่าย/หัวหน้าฝ่าย'), T('팀장님|チーム長|组长', 'หัวหน้าทีม'),
       T('과장님|課長|科长', 'หัวหน้าแผนก/หัวหน้า'), T('야근|残業|加班', 'โอที/ทำงานล่วงเวลา'), T('신입|新入社員|新人', 'พนักงานใหม่/เด็กใหม่'), T('인턴|インターン|实习生', 'เด็กฝึกงาน')],
     polish: [[/야근|残業|加班|overtime/iu, /ทำงานกลางคืน/gu, 'ทำโอที']],
     detect: /부장님|과장님|팀장님|대리님|사장님|야근|部長|課長|社長|残業|总经理|加班|overtime|intern/iu
@@ -427,7 +428,7 @@ export function fallbackDialogue(tone, style, source, raw) {
   if (/\b(?:cannot|can't) escape\b/iu.test(source)) text=text.replace(/ไม่สามารถหลบหนีได้/gu,'หนีไม่พ้น');
   if (/^好きです[。!！]?$/u.test(source) && ['shojo','bl','gl'].includes(tone))
     text=text.replace(/^ฉันชอบมัน[.]?$/u,'ฉันชอบนะ');
-  return text;
+  return naturalDialogue(source,text,tone);
 }
 
 // Before a context-free fallback translator, swap known terms for their Thai form.

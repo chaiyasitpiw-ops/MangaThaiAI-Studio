@@ -691,10 +691,11 @@ export async function rememberSpokenExamples(seriesId, bubbles, chapter) {
   });
 }
 
-export async function saveVoicePair(seriesId, speaker, listener, register, chapter) {
+export async function saveVoicePair(seriesId, speaker, listener, register, chapter, {relation='',self='',address=''}={}) {
+  const active=Boolean(register || relation || self || address);
   const id = JSON.stringify(['voice', seriesId, speaker, listener, ...(chapter ? [chapter.id] : [])]);
-  return tx('glossary', 'readwrite', s => register || chapter
-    ? s.put({id, since:stamp(chapter), kind: 'voice', seriesId, speaker, listener, register, reset:!register})
+  return tx('glossary', 'readwrite', s => active || chapter
+    ? s.put({id, since:stamp(chapter), kind: 'voice', seriesId, speaker, listener, register, relation, self, address, reset:!active})
     : s.delete(id));
 }
 

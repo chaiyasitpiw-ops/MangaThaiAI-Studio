@@ -17,6 +17,7 @@ on:
       - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_reader_v12.cjs"
       - "scripts/test_reader_v12.mjs"
+      - "scripts/test_thai_dialogue.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
@@ -60,6 +61,7 @@ on:
       - "scripts/eval_5lang_localization.mjs"
       - "scripts/test_reader_v12.cjs"
       - "scripts/test_reader_v12.mjs"
+      - "scripts/test_thai_dialogue.mjs"
       - "scripts/test_mobile_upgrade.cjs"
       - "scripts/test_reader_reliability.cjs"
       - "scripts/test_background_reader.cjs"
@@ -131,6 +133,7 @@ jobs:
           node scripts/test_live_speed.mjs
           node scripts/test_v11_2_improvements.mjs
           node scripts/test_reader_v12.mjs
+          node scripts/test_thai_dialogue.mjs
       - name: Find the last successful Pages deployment
         id: previous
         uses: actions/github-script@v7

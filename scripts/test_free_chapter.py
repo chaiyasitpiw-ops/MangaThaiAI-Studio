@@ -43,7 +43,14 @@ def test_chapter():
     with TemporaryDirectory() as folder, chdir(folder), patch.object(requests, 'get', get), \
             patch.object(requests, 'post', side_effect=AssertionError('unexpected provider')), \
             patch.dict(os.environ, JOB_ID='test', LANG_KEY='en', IMAGES=json.dumps(urls)):
-        runpy.run_path(str(script))
+        join = runpy.run_path(str(script))['join_wrapped_lines']
+        image = Image.new('RGB',(300,200),'white')
+        lines = [dict(x0=30,x1=225,y0=i*30+10,y1=i*30+46,confidence=91,text=text)
+                 for i,text in enumerate(['I wanted to','bring you to','the contest!','another voice'])]
+        assert [g['text'] for g in join(lines,image)] == ['I wanted to bring you to the contest!', 'another voice']
+        ImageDraw.Draw(image).line((0,42,299,42),fill='black')
+        assert len(join(lines,image)) == 3
+        assert len(join([lines[0],dict(lines[1],x0=220,x1=290)],image)) == 2
         result = json.loads(Path('results/test.json').read_text())
     assert downloads == urls + [urls[0], urls[0]]
     assert translations == ['Hello world']

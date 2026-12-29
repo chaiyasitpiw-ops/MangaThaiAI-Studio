@@ -6,6 +6,7 @@ on:
       - cloudflare_worker/**
       - web_app/js/translation-style.js
       - web_app/js/genre-guides.js
+      - web_app/js/thai-dialogue.js
       - web_app/js/glossary-match.js
       - web_app/js/source-languages.js
       - web_app/js/slang.js
@@ -22,6 +23,7 @@ on:
       - cloudflare_worker/**
       - web_app/js/translation-style.js
       - web_app/js/genre-guides.js
+      - web_app/js/thai-dialogue.js
       - web_app/js/glossary-match.js
       - web_app/js/source-languages.js
       - web_app/js/slang.js

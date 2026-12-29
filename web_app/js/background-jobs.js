@@ -1,5 +1,5 @@
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
-import { soundEffect, genrePolish, genreTerms } from './genre-guides.js';
+import { soundEffect, fallbackDialogue, genreTerms } from './genre-guides.js';
 import { exactTerm } from './glossary-match.js';
 import { meaningChecks, applySpeakerVoice } from './scene-language.js';
 import { getChapter, getSeries, getGlossary, openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
@@ -168,7 +168,7 @@ async function mergeResult(ticket,result) {
     const sound = soundEffect(b.original);
     const term = exactTerm(genreTerms(style.tone,style,b.original,glossary), b.original);
     const thai = exactTerm(glossary,b.original)?.target || sound || term?.target.split('/')[0] ||
-      genrePolish(style.tone,style,b.original,b.thai);
+      fallbackDialogue(style.tone,style,b.original,b.thai);
     const candidate = {...b,thai,role:sound?'sfx':b.role};
     // Never impose a gender on an unattributed line or make an existing
     // number/negation warning worse during style polishing.

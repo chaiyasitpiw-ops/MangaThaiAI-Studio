@@ -1598,12 +1598,16 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const g = vGroups[i];
       if (g.lines.some(l => l.isSmallSfx) || item.lines.some(l => l.isSmallSfx)) continue;
       const gapY = item.y0 - g.y1;
-      if (gapY > Math.max(g.lineH, item.lineH) * 1.45) {
-        continue;
-      }
+      // Slightly wider spacing for wrapped dialogue on matching white
+      // backdrops only. The normal divider test still applies.
+      const tail = g.lines.at(-1)?.text || '';
+      const head = item.lines[0]?.text || '';
+      const wrapped = imgData && Math.min(g.bgLum,item.bgLum)>218 &&
+        !/[.!?。！？…]$/u.test(tail) && /^\p{Ll}/u.test(head) &&
+        Math.abs(g.x0+g.x1-item.x0-item.x1)<2*Math.max(g.lineH,item.lineH);
       const refH = Math.max(g.lineH, item.lineH);
       const minH = Math.max(1, Math.min(g.lineH, item.lineH));
-      if (gapY < -0.25 * minH || gapY > 1.35 * refH) continue;
+      if (gapY < -0.25 * minH || gapY > (wrapped ? 1.75 : 1.35) * refH) continue;
       if (refH / minH > 1.7) continue;
 
       const wA = g.x1 - g.x0;

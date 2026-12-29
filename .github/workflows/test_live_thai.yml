@@ -8,6 +8,7 @@ on:
       - 'cloudflare_worker/worker.js'
       - 'web_app/js/translation-style.js'
       - 'web_app/js/genre-guides.js'
+      - 'web_app/js/thai-dialogue.js'
       - 'web_app/js/slang.js'
       - 'web_app/js/language-review.js'
 permissions:

@@ -160,6 +160,32 @@ const assert=require('node:assert/strict');
     assert.equal(await inspectTile(),247);
     await page.evaluate(()=>document.getElementById('btnReaderEditPage').click());
     await page.waitForSelector('#edOverlaps button');
+    // Both settings are scoped to the active series and chapter.
+    await page.evaluate(()=>{
+      const field=(id,value)=>{
+        const el=document.getElementById(id);
+        el.value=value;
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      field('edSpeaker','มายา');
+      field('edListener','เอม');
+      field('edAge','15');
+      document.getElementById('edSaveSpeakerVoice').click();
+    });
+    await page.waitForFunction(()=>!document.getElementById('edSaveSpeakerVoice').disabled);
+    await page.evaluate(()=>{
+      document.getElementById('edRelation').value='พี่น้อง';
+      document.getElementById('edSelf').value='หนู';
+      document.getElementById('edAddress').value='พี่เอม';
+      document.getElementById('edRememberVoice').click();
+    });
+    await page.waitForFunction(async()=>{
+      const db=await import('./js/db.js');
+      const series=await db.getSeries('reader12');
+      const pairs=await db.getVoicePairs('reader12',await db.getChapter('tall'));
+      return series.speakerVoices.some(p=>p.name==='มายา' && p.age===15) &&
+        pairs.some(p=>p.speaker==='มายา' && p.listener==='เอม' && p.self==='หนู' && p.address==='พี่เอม' && p.relation==='พี่น้อง');
+    });
     await page.locator('#edOverlaps button').last().click();
     await page.waitForFunction(()=>document.getElementById('edOverlaps').innerText.includes('แสดงกล่องซ้อน'));
     await page.click('#btnEdCleanInk');
