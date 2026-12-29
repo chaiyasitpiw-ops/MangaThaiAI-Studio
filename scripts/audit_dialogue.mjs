@@ -7,7 +7,8 @@ import { LANG_PRESETS, TONE_PRESETS, polishThaiDialogue } from '../web_app/js/sl
 import { retryAfterSeconds } from '../web_app/js/translation-reliability.js';
 import { assessLine } from '../web_app/js/scene-language.js';
 
-const [header,...rows]=readFileSync(new URL('dialogue_samples.txt',import.meta.url),'utf8').trim().split(/\r?\n/).map(s=>s.split('|'));
+const file=process.env.CHALLENGE==='1' ? 'dialogue_challenge.txt' : 'dialogue_samples.txt';
+const [header,...rows]=readFileSync(new URL(file,import.meta.url),'utf8').trim().split(/\r?\n/).map(s=>s.split('|'));
 const languages=header.slice(1);
 assert.deepEqual(languages.toSorted(),Object.keys(LANG_PRESETS).filter(k=>k!=='auto').sort());
 assert.deepEqual(rows.map(r=>r[0]).sort(),Object.keys(TONE_PRESETS).sort());

@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/audit_dialogue.mjs'
       - 'scripts/dialogue_samples.txt'
+      - 'scripts/dialogue_challenge.txt'
 permissions:
   contents: read
 jobs:
@@ -20,3 +21,5 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/audit_dialogue.mjs
+        env:
+          CHALLENGE: "1"
