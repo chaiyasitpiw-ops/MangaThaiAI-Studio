@@ -96,3 +96,22 @@ assert.equal(await deviceTranslation('Thank you','en',api),'ขอบคุณ')
 await assert.rejects(deviceTranslation('','en',api));
 assert.equal(released,2);
 console.log('PASS v12.1 chapter resets, nested dark gutters, local review, browser translation safeguards');
+
+import {regionMatches} from '../web_app/js/reader-tools.js';
+import {drawingRevision,stripSlices,tileBubble} from '../web_app/js/canvas-renderer.js';
+const firstBox={id:'p1',xmin:120,xmax:340,ymin:230,ymax:250,thai:'เดิม',cy:240,obbH:8,
+  eraseLines:[{xmin:150,xmax:310,ymin:235,ymax:245}]};
+const secondBox={id:'p2',xmin:100,xmax:320,ymin:300,ymax:320};
+assert.deepEqual(regionMatches([firstBox,secondBox],firstBox.eraseLines[0]),[firstBox]);
+assert.equal(regionMatches([firstBox,secondBox],{...secondBox,ymin:280,ymax:292}).length,0);
+assert.notEqual(drawingRevision([firstBox]),drawingRevision([{...firstBox,thai:'แก้แล้ว'}]));
+assert.notEqual(drawingRevision([firstBox]),drawingRevision([{...firstBox,eraseLines:[]}]));
+const slices=stripSlices(10000,[firstBox]);
+assert.equal(slices.reduce((sum,s)=>sum+s.height,0),10000);
+assert.ok(slices[1].top<2300 && slices[1].top+slices[1].height>2500);
+const tile=tileBubble(firstBox,10000,slices[1].top,2400);
+assert.equal(Math.round(tile.cy*2.4)+slices[1].top,2400);
+assert.equal(Math.round(tile.obbH*2.4),80);
+assert.equal(Math.round(tile.eraseLines[0].ymin*2.4)+slices[1].top,2350);
+assert.equal(firstBox.eraseLines[0].ymin,235);
+console.log('PASS rescan overlap, render invalidation, strip boundaries and OCR mask projection');

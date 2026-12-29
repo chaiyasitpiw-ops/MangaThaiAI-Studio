@@ -608,15 +608,19 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
       if (b.x1 > maxX) maxX = b.x1;
       if (b.y1 > maxY) maxY = b.y1;
     }
-    const rx0 = Math.max(0, minX - 4);
-    const ry0 = Math.max(0, minY - 4);
-    const rx1 = Math.min(imgW, maxX + 4);
-    const ry1 = Math.min(imgH, maxY + 4);
+    // OCR often stops just inside the last stroke. Search a narrow halo for
+    // connected ink, but never flood through the border of a speech bubble.
+    const halo = Math.min(18, Math.max(6, Math.round(imgW*.014)));
+    const rx0 = Math.max(0, minX - halo);
+    const ry0 = Math.max(0, minY - halo);
+    const rx1 = Math.min(imgW, maxX + halo);
+    const ry1 = Math.min(imgH, maxY + halo);
     const rw = rx1 - rx0;
     const rh = ry1 - ry0;
-    if (rw < 6 || rh < 6) return null;
+    if (rw < 6 || rh < 6 || rw*rh>1_000_000) return null;
 
-    const data = ctx.getImageData(rx0, ry0, rw, rh).data;
+    const pixels = ctx.getImageData(rx0, ry0, rw, rh);
+    const data = pixels.data;
     const insideAnyBox = (gx, gy) =>
       pxBoxes.some((b) => gx >= b.x0 && gx < b.x1 && gy >= b.y0 && gy < b.y1);
 
@@ -668,27 +672,55 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     if (bubble.shape === 'seamless' && (stdL > 12 || stdC > 10)) return null;
     if (stdL > 22 || stdC > 18) return null;
 
-    let r = medianChannel(mid.map((s) => s.r));
-    let g = medianChannel(mid.map((s) => s.g));
-    let b = medianChannel(mid.map((s) => s.b));
+    const r = medianChannel(mid.map((s) => s.r));
+    const g = medianChannel(mid.map((s) => s.g));
+    const b = medianChannel(mid.map((s) => s.b));
     const avgLum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (avgLum >= 234 && stdC < 10) {
-      r = 255; g = 255; b = 255;
-    } else if (avgLum <= 24 && stdC < 10) {
-      r = 17; g = 17; b = 17;
+    const bgHex = '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const flat=stdC<=9 && (avgLum>=185 || avgLum<=65) && Math.max(r,g,b)-Math.min(r,g,b)<36;
+    if (flat) {
+      const count=rw*rh, ink=new Uint8Array(count), queue=new Int32Array(count);
+      const threshold=Math.max(10,stdC*3);
+      for(let k=0;k<count;k++) {
+        const i=k*4, red=data[i], green=data[i+1], blue=data[i+2];
+        if (!data[i+3] || Math.max(red,green,blue)-Math.min(red,green,blue)>60) continue;
+        const delta=avgLum-(.299*red+.587*green+.114*blue);
+        if ((avgLum>128?delta:-delta)>threshold) ink[k]=1;
+      }
+      for (const box of pxBoxes) {
+        const extra=Math.min(halo-2,Math.max(1,Math.round(Math.min(box.w,box.h)*.08)));
+        const l=Math.max(0,box.x0-rx0-extra), t=Math.max(0,box.y0-ry0-extra);
+        const right=Math.min(rw,box.x1-rx0+extra), bottom=Math.min(rh,box.y1-ry0+extra);
+        for(let y=t;y<bottom;y++) for(let x=l;x<right;x++) {
+          const seed=y*rw+x;
+          if(ink[seed]!==1) continue;
+          let end=1, touchesEdge=false;
+          queue[0]=seed;
+          ink[seed]=2;
+          for(let pos=0;pos<end;pos++) {
+            const k=queue[pos], col=k%rw,row=Math.floor(k/rw);
+            if (!col || !row || col===rw-1 || row===rh-1) { touchesEdge=true; continue; }
+            for(let ny=row-1;ny<=row+1;ny++) for(let nx=col-1;nx<=col+1;nx++) {
+              const n=ny*rw+nx;
+              if (ink[n]===1) { ink[n]=2; queue[end++]=n; }
+            }
+          }
+          if (touchesEdge || end>box.w*box.h*.65) continue;
+          for (let k=0;k<end;k++) {
+            const i=queue[k]*4;
+            data[i]=r; data[i+1]=g; data[i+2]=b;
+          }
+        }
+      }
+      ctx.putImageData(pixels,rx0,ry0);
+    } else {
+      if (bubble.shape==='transparent') return null;
+      ctx.save();
+      ctx.fillStyle=bgHex;
+      for(const box of pxBoxes) ctx.fillRect(box.x0,box.y0,box.w,box.h);
+      ctx.restore();
     }
-    const bgHex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-
-    ctx.save();
-    ctx.fillStyle = bgHex;
-    ctx.shadowColor = bgHex;
-    ctx.shadowBlur = 3;
-    for (const box of pxBoxes) {
-      roundRect(ctx, box.x0, box.y0, box.w, box.h, Math.min(4, Math.min(box.w, box.h) * 0.22));
-      ctx.fill();
-    }
-    ctx.restore();
-    return { avgLum: 0.299 * r + 0.587 * g + 0.114 * b, bgHex };
+    return { avgLum, bgHex };
   } catch {
     return null;
   }
@@ -701,11 +733,13 @@ export function fitThaiText(ctx, text, weight, font, width, height, upper, noSpl
     const {lines, hadForcedSplit} = wrapTextLinesWithInfo(ctx, text, width);
     // Leave room for stacked Thai tone marks and below-base vowels in the selected font.
     let lineHeight = size * ratio;
+    let ascent=0,descent=0;
     const withinWidth = lines.every(line => {
       const m = ctx.measureText(line);
-      const inkHeight = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
-      if (Number.isFinite(inkHeight)) lineHeight = Math.max(lineHeight, inkHeight + size * .06);
-      return m.width <= width;
+      ascent=Math.max(ascent,m.actualBoundingBoxAscent || 0);
+      descent=Math.max(descent,m.actualBoundingBoxDescent || 0);
+      lineHeight=Math.max(lineHeight,ascent+descent+size*.06);
+      return Math.max(m.width,(m.actualBoundingBoxLeft+m.actualBoundingBoxRight)||0)<=width;
     });
     const fits = withinWidth && lines.length * lineHeight <= height && (!hadForcedSplit || size <= noSplit);
     return {size, lines, lineHeight, fits};
@@ -750,11 +784,78 @@ export async function ensureBubbleFontLoaded(fontKey = 'mali', weight = '700', t
   }
 }
 
+// Font em-box centres vary between Thai fonts. Centre the visible ink instead,
+// using a common baseline step so vowels and tone marks do not shift each line.
+function inkOrigin(ctx, lines, step, centerY) {
+  const metrics=lines.map(line=>ctx.measureText(line));
+  let top=Infinity, bottom=-Infinity;
+  for (const [i,m] of metrics.entries()) {
+    top=Math.min(top,i*step-m.actualBoundingBoxAscent);
+    bottom=Math.max(bottom,i*step+m.actualBoundingBoxDescent);
+  }
+  const firstY=Number.isFinite(top+bottom) ? centerY-(top+bottom)/2 : centerY-(lines.length-1)*step/2;
+  const offset=metrics.map(m=>((m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2)||0);
+  return {firstY,offset};
+}
+
+// Canvas pixel reads ignore translate(). Keep the text, OCR masks and rotation
+// centre in the same local coordinate system on every slice of a long strip.
+export function tileBubble(b, fullHeight, tileTop, tileHeight) {
+  const y=value=>(value*fullHeight-1000*tileTop)/tileHeight;
+  const project=box=>({...box,ymin:y(box.ymin),ymax:y(box.ymax)});
+  const local=project(b);
+  if (b.eraseLines) local.eraseLines=b.eraseLines.map(project);
+  if (b.cleanupRects) local.cleanupRects=b.cleanupRects.map(project);
+  if (Number.isFinite(b.cy)) local.cy=y(b.cy);
+  if (b.obbH) local.obbH=b.obbH*fullHeight/tileHeight;
+  return local;
+}
+
+// Keep both edges of a line available for local background sampling.
+export function stripSlices(height, boxes, size=2400) {
+  const slices=[];
+  const spans=boxes.filter(b=>!b.hidden).map(b=>[
+    Math.floor(b.ymin*height/1000)-16, Math.ceil(b.ymax*height/1000)+16
+  ]).sort((a,b)=>b[0]-a[0]);
+  for (let top=0;top<height;) {
+    const end=Math.min(height,top+size);
+    let cut=end;
+    if (end<height) for (const [a,b] of spans) {
+      if (a<cut && b>cut) cut=a;
+    }
+    if (cut-top<size/2) cut=end;
+    slices.push({top,height:cut-top});
+    top=cut;
+  }
+  return slices;
+}
+
+// Timestamp and bubble count can stay unchanged during draft edits or a retry.
+// Keep dialogue out of the DOM and hash only fields affecting the artwork.
+export function drawingRevision(bubbles=[]) {
+  let hash=2166136261;
+  for (const b of bubbles || []) {
+    const fields=JSON.stringify([b.xmin,b.ymin,b.xmax,b.ymax,b.thai,b.text,b.original,b.shape,b.bgColor,b.textColor,
+      b.fontSize,b.fontFamily,b.bold,b.manualBg,b.outline,b.hidden,b.peekOnly,b.eraseLines,b.angleDeg,b.cx,b.cy,b.obbW,b.obbH,
+      b.role,b.kind,b.mood,b.id,b.manual,b.confidence,b.manualShape,b.cleanupRects]);
+    for (let i=0;i<fields.length;i++) hash=Math.imul(hash^fields.charCodeAt(i),16777619);
+  }
+  return (hash>>>0).toString(36);
+}
+
 /**
  * Draw a single cleaned bubble + auto-fitted Thai typography onto ctx.
  * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
  */
-export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali', fontScale = 1, restoreArt = false) {
+export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali', fontScale = 1, restoreArt = false, pageHeight = imgH) {
+  // User-drawn touch-ups are kept separate from OCR and never modify the source.
+  for (const rect of bubble?.cleanupRects || []) {
+    const x0=Math.max(0,Math.floor(rect.xmin*imgW/1000)), y0=Math.max(0,Math.floor(rect.ymin*imgH/1000));
+    const width=Math.min(imgW,Math.ceil(rect.xmax*imgW/1000))-x0;
+    const height=Math.min(imgH,Math.ceil(rect.ymax*imgH/1000))-y0;
+    if (width>=4 && height>=4 && !oversizedFill(width,height,imgW))
+      eraseRegionSeamlessly(ctx,x0,y0,width,height,imgW,imgH,'seamless',{fullBox:true,featherPx:1});
+  }
   // A legacy or incomplete box can have no geometry. NaN would never finish font fitting.
   if (![bubble?.xmin, bubble?.ymin, bubble?.xmax, bubble?.ymax].every(v => v != null && Number.isFinite(Number(v)))) return;
   const x = (bubble.xmin / 1000) * imgW;
@@ -771,7 +872,15 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       (bubble.confidence < .75 || /\d/.test(bubble.original || ''))) return;
   const protectArt = !isManual && (oversizedFill(w, h, imgW) ||
     oversizedFill(bubble.obbW * imgW / 1000, bubble.obbH * imgH / 1000, imgW) ||
-    w * h > .22 * imgW * imgH);
+    w * h > .22 * imgW * pageHeight);
+  // The fallback OCR used transparent rectangles even for ordinary dialogue.
+  // Only clean these when the underlying pixels confirm a plain background.
+  if (shape==='transparent' && !isManual && !bubble.manualShape && (!bubble.manual || bubble.cleanupRects?.length) &&
+      bubble.id?.toString().startsWith('sb_') && bubble.eraseLines?.length &&
+      !['sfx','sign'].includes(bubble.role) && bubble.kind!=='sfx') {
+    const erased=eraseBubbleLinesSafely(ctx,bubble,imgW,imgH);
+    if (erased) textColor=erased.avgLum>142?'#111111':'#ffffff';
+  }
   if (protectArt) {
     const erased = shape !== 'transparent' && eraseBubbleLinesSafely(ctx, bubble, imgW, imgH);
     if (erased) textColor = erased.avgLum > 142 ? '#111111' : '#ffffff';
@@ -884,14 +993,14 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    const totalH = rotLines.length * rotLH;
-    let curY = -totalH / 2 + rotLH / 2;
-    for (const line of rotLines) {
+    const {firstY,offset}=inkOrigin(ctx,rotLines,rotLH,0);
+    let curY=firstY;
+    for (const [i,line] of rotLines.entries()) {
       ctx.strokeStyle = rotStrokeColor;
       ctx.lineWidth = Math.max(2.0, rotFontSize * 0.16);
-      ctx.strokeText(line, 0, curY);
+      ctx.strokeText(line, offset[i], curY);
       ctx.fillStyle = rotTextColor;
-      ctx.fillText(line, 0, curY);
+      ctx.fillText(line, offset[i], curY);
       curY += rotLH;
     }
     ctx.restore();
@@ -919,52 +1028,29 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       }
       ctx.restore();
     } else {
-      const canLineErase = shape === 'ellipse' || shape === 'rounded' || shape === 'rect' || shape === 'seamless';
+      const canLineErase = shape === 'ellipse' || shape === 'rounded' || shape === 'rect' || shape === 'seamless' || shape==='soft';
       const lineErased = (canLineErase && !isManual && !bubble.manualBg && bubble.eraseLines?.length)
         ? eraseBubbleLinesSafely(ctx, bubble, imgW, imgH)
         : null;
-      let restored = false;
-      if (restoreArt && !lineErased && !isManual) {
-        if (bubble.eraseLines?.length) {
-          let hits = 0;
-          for (const el of bubble.eraseLines) {
-            const lx = Math.max(0, Math.floor((el.xmin / 1000) * imgW) - 2);
-            const ly = Math.max(0, Math.floor((el.ymin / 1000) * imgH) - 2);
-            const lw = Math.min(imgW - lx, Math.ceil(((el.xmax - el.xmin) / 1000) * imgW) + 4);
-            const lh = Math.min(imgH - ly, Math.ceil(((el.ymax - el.ymin) / 1000) * imgH) + 4);
-            if (restoreInk(ctx, lx, ly, lw, lh)) hits++;
-          }
-          restored = hits > 0;
-        } else {
-          restored = restoreInk(ctx, x, y, w, h);
-        }
-      }
-      if (restored) {
-        shape = 'seamless';
-      } else if (lineErased) {
-        realAvgLum = lineErased.avgLum;
+      if (lineErased) {
+        realAvgLum=lineErased.avgLum;
       } else if (!isManual && bubble.eraseLines?.length) {
-        // Try tight per-line seamless erase (clipped strictly to each text box + 2px pad) before giving up.
-        let lumSum = 0;
-        let erasedLines = 0;
+        // A successful restoration of one line must not suppress the others.
+        let lumSum=0, sampledLines=0, restored=false;
         for (const el of bubble.eraseLines) {
-          const lx = Math.max(0, Math.floor((el.xmin / 1000) * imgW) - 2);
-          const ly = Math.max(0, Math.floor((el.ymin / 1000) * imgH) - 2);
-          const lw = Math.min(imgW - lx, Math.ceil(((el.xmax - el.xmin) / 1000) * imgW) + 4);
-          const lh = Math.min(imgH - ly, Math.ceil(((el.ymax - el.ymin) / 1000) * imgH) + 4);
-          if (lw < 6 || lh < 6) continue;
-          const res = eraseRegionSeamlessly(ctx, lx, ly, lw, lh, imgW, imgH, 'seamless');
-          if (res) {
-            lumSum += res.avgLum;
-            erasedLines++;
-          }
+          const lx=Math.max(0,Math.floor(el.xmin*imgW/1000)-3);
+          const ly=Math.max(0,Math.floor(el.ymin*imgH/1000)-3);
+          const lw=Math.min(imgW,Math.ceil(el.xmax*imgW/1000)+3)-lx;
+          const lh=Math.min(imgH,Math.ceil(el.ymax*imgH/1000)+3)-ly;
+          if (!(lw>=6 && lh>=6) || oversizedFill(lw,lh,imgW)) continue;
+          if (restoreArt && restoreInk(ctx,lx,ly,lw,lh)) { restored=true; continue; }
+          const res=eraseRegionSeamlessly(ctx,lx,ly,lw,lh,imgW,imgH,'seamless',{featherPx:3});
+          if (res) { lumSum+=res.avgLum; sampledLines++; }
         }
-        if (erasedLines > 0) {
-          realAvgLum = lumSum / erasedLines;
-          shape = 'seamless';
-        } else {
-          shape = 'transparent';
-        }
+        if (sampledLines) realAvgLum=lumSum/sampledLines;
+        shape=restored || sampledLines ? 'seamless' : 'transparent';
+      } else if (restoreArt && !isManual && restoreInk(ctx,x,y,w,h)) {
+        shape='seamless';
       } else {
         const eraseMode = shape === 'ellipse' ? 'ellipse' : shape === 'rounded' ? 'rounded' : 'seamless';
         const erased = eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, eraseMode);
@@ -1013,10 +1099,22 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     : Math.max(11, Math.min(imgW * 0.055 * scaleFactor, Math.sqrt((innerW * innerH) / Math.max(3, text.length * 0.72)) * scaleFactor));
 
   const LINE_HEIGHT_RATIO = isSmallBox ? 1.24 : 1.30;
-  const fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
-  const fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
+  let fitW = shape === 'ellipse' ? Math.min(innerW, w / Math.SQRT2) : innerW;
+  let fitH = shape === 'ellipse' ? Math.min(innerH, h / Math.SQRT2) : innerH;
   const minNoSplitFont = Math.max(9, Math.min(12, imgW * 0.015));
-  const fitted = fitThaiText(ctx, text, fontWeight, fontCss, fitW, fitH, preferredSize, minNoSplitFont, LINE_HEIGHT_RATIO);
+  let fitted = fitThaiText(ctx, text, fontWeight, fontCss, fitW, fitH, preferredSize, minNoSplitFont, LINE_HEIGHT_RATIO);
+  // The widest safe rectangle for a short caption differs from that for a
+  // stack of lines. Keep all four corners inside the balloon's ellipse.
+  if (shape==='ellipse' && !bubble.fontSize && fitted.size<preferredSize*.95) {
+    for (const fraction of [.84,.57]) {
+      const width=w*fraction, height=h*Math.sqrt(1-fraction*fraction);
+      if (height<fitted.size*LINE_HEIGHT_RATIO) continue;
+      const alt=fitThaiText(ctx,text,fontWeight,fontCss,width,height,preferredSize,minNoSplitFont,LINE_HEIGHT_RATIO);
+      if (alt.fits && (!fitted.fits || alt.size>fitted.size*1.04)) {
+        fitted=alt; fitW=width; fitH=height;
+      }
+    }
+  }
   const {size:fontSize, lineHeight} = fitted;
   let lines = fitted.lines;
   Object.defineProperty(bubble,'_overflow',{value:!fitted.fits || fontSize < imgW * .009, configurable:true});
@@ -1035,8 +1133,8 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
 
-  const totalTextH = lines.length * lineHeight;
-  let curY = y + h / 2 - totalTextH / 2 + lineHeight / 2;
+  const {firstY,offset}=inkOrigin(ctx,lines,lineHeight,y+h/2);
+  let curY=firstY;
 
   const isSeamlessBorderless = shape === 'transparent' || shape === 'soft' || shape === 'seamless' || bubble.outline;
   const isLightText = textColor.toLowerCase() === '#ffffff';
@@ -1044,14 +1142,14 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
     ? (isLightText ? 'rgba(10, 10, 16, 0.82)' : 'rgba(255, 255, 255, 0.88)')
     : (isLightText ? '#111111' : '#ffffff');
 
-  for (const line of lines) {
+  for (const [i,line] of lines.entries()) {
     if (isSeamlessBorderless) {
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = (shape === 'soft' || shape === 'seamless') ? Math.max(2.2, fontSize * 0.14) : Math.max(3, fontSize * 0.18);
-      ctx.strokeText(line, x + w / 2, curY);
+      ctx.strokeText(line, x + w / 2 + offset[i], curY);
     }
     ctx.fillStyle = textColor;
-    ctx.fillText(line, x + w / 2, curY);
+    ctx.fillText(line, x + w / 2 + offset[i], curY);
     curY += lineHeight;
   }
   ctx.restore();

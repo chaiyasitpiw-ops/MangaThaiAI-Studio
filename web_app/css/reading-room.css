@@ -2710,3 +2710,16 @@ body:has(.mx-modal-overlay.open) .toast.show {
 @media (max-width: 768px) {
   .text-input, .browser-address-input { font-size: 16px; }
 }
+
+#edOverlaps:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  color: #ffdc9c;
+  font-size: 12px;
+}
+#edOverlaps button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

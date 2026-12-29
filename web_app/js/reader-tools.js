@@ -37,6 +37,21 @@ export function createHistory() {
   };
 }
 
+// A region rescan can cover the same wording with a tighter rectangle.
+// Keep the original identity and styling, and reject ambiguous replacements.
+export function regionMatches(bubbles, region, includeHidden=false) {
+  const area=b=>Math.max(0,b.xmax-b.xmin)*Math.max(0,b.ymax-b.ymin);
+  const target=area(region);
+  if (!target) return [];
+  const overlap=b=>{
+    const shared=Math.max(0,Math.min(b.xmax,region.xmax)-Math.max(b.xmin,region.xmin))*
+      Math.max(0,Math.min(b.ymax,region.ymax)-Math.max(b.ymin,region.ymin));
+    const size=area(b);
+    return size>0 && shared>=.7*Math.min(size,target) && shared>=.25*Math.max(size,target);
+  };
+  return bubbles.filter(b=>(includeHidden || !b.hidden) && (overlap(b) || b.eraseLines?.some(overlap)));
+}
+
 export function layoutWarnings(bubbles) {
   const visible = bubbles.filter((b) => !b.hidden);
   const warnings = new Set();

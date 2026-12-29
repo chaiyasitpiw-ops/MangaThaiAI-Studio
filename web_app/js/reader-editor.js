@@ -13,7 +13,7 @@ import { STYLE_OPTIONS, styleOptions, cloudStyle } from './translation-style.js'
 import { guideFor, suggestGenres } from './genre-guides.js';
 import { termInText, targetInThai } from './glossary-match.js';
 import { translateWithReview, restylePage } from './chapter-queue.js';
-import {createHistory,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
+import {createHistory,regionMatches,layoutWarnings,dialogueContext,priorDialogue,storyMemory,learnCorrections,matchingCorrection,wireReaderTools} from './reader-tools.js';
 import { downloadBlob } from './dom-utils.js';
 import { releaseOcrWorker } from './ocr-dispatch.js';
 /**
@@ -47,7 +47,7 @@ import {
   saveSettings
 } from './db.js';
 import {
-  drawBubbleOnCanvas,
+  drawBubbleOnCanvas, drawingRevision, stripSlices, tileBubble,
   ensureBubbleFontLoaded,
   eraseWatermarksOnCanvas,
   loadImageElement,
@@ -300,6 +300,7 @@ export function createReaderEditor({
   const edOriginalText = document.getElementById('edOriginalText');
   const edText = document.getElementById('edBubbleText');
   const edShape = document.getElementById('edBubbleShape');
+  const cleanInkBtn = document.getElementById('btnEdCleanInk');
   const edFont = document.getElementById('edBubbleFont');
   const edBg = document.getElementById('edBubbleBg');
 
@@ -2011,7 +2012,7 @@ export function createReaderEditor({
   }
 
   function buildPageRenderSig(page, useOrig, settings, defaultFont, fontScale) {
-    const revision = page.updatedAt || 0;
+    const revision = (page.updatedAt || 0) + '-' + (useOrig ? '' : drawingRevision(page.bubbles));
     const wmCount = (!useOrig && settings.eraseWatermarks !== false) ? (page.watermarks?.length || 0) : 0;
     return `${artMode.value}:${useOrig ? 'orig' : 'th'}:${page.translated ? 1 : 0}:${page.bubbles?.length || 0}:${revision}:wm:${wmCount}:${defaultFont}:${fontScale.toFixed(2)}:${!!comfort.prefs.trim}:${!!comfort.prefs.restoreArt}:${!!comfort.prefs.cleanArt}:${!!comfort.prefs.expressive}`;
   }
@@ -2062,17 +2063,15 @@ export function createReaderEditor({
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
 
       if (isUltraTall) {
-        const tileSrcH = 2400;
+        const slices = stripSlices(img.naturalHeight,page.bubbles || []);
         const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 760 : 1000);
         const tScale = maxTileW / img.naturalWidth;
         const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
-        const totalTiles = Math.ceil(img.naturalHeight / tileSrcH);
         const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
         let anchor = canvas;
-        for (let t = 0; t < totalTiles; t++) {
-          const sy = t * tileSrcH;
-          const sh = Math.min(tileSrcH, img.naturalHeight - sy);
-          const dh = Math.max(1, Math.round(sh * tScale));
+        for (const [t,{top:sy,height:sh}] of slices.entries()) {
+          const tileTop = Math.round(sy * tScale);
+          const dh = Math.max(1, Math.round((sy+sh) * tScale)-tileTop);
           const target = t === 0 ? canvas : document.createElement('canvas');
           if (t > 0) {
             target.className = 'reader-canvas reader-canvas-tile';
@@ -2094,7 +2093,6 @@ export function createReaderEditor({
           if (!tctx) throw new Error('Canvas context unavailable');
           tctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, renderW, dh);
           if (!useOrig && comfort.prefs.cleanArt) enhanceArt(tctx);
-          const tileTop = Math.round(sy * tScale);
           const tileBot = tileTop + dh;
           if (eraseWm && page.watermarks?.length) {
             tctx.save();
@@ -2103,19 +2101,20 @@ export function createReaderEditor({
             tctx.restore();
           }
           if (!useOrig && page.bubbles?.length) {
-            tctx.save();
-            tctx.translate(0, -tileTop);
             for (const b of page.bubbles) {
               const action=artAction(b,artMode.value);
-              if(action==='label') soundLabel(tctx,b,renderW,fullRenderH,page.bubbles,tileTop);
-              if(action!=='draw') continue;
-              const by0 = (b.ymin / 1000) * fullRenderH;
-              const by1 = (b.ymax / 1000) * fullRenderH;
-              if (by1 >= tileTop - 20 && by0 <= tileBot + 20) {
-                drawBubbleOnCanvas(tctx, b, renderW, fullRenderH, comfort.prefs.expressive ? moodFont(b, defaultFont) : defaultFont, fontScale, comfort.prefs.restoreArt);
+              if (action==='label') {
+                tctx.save();
+                tctx.translate(0,-tileTop);
+                soundLabel(tctx,b,renderW,fullRenderH,page.bubbles,tileTop);
+                tctx.restore();
               }
+              if (action!=='draw' || b.ymax*fullRenderH/1000<=tileTop || b.ymin*fullRenderH/1000>=tileBot) continue;
+              const local=tileBubble(b,fullRenderH,tileTop,dh);
+              drawBubbleOnCanvas(tctx,local,renderW,dh,comfort.prefs.expressive ? moodFont(b,defaultFont) : defaultFont,
+                fontScale,comfort.prefs.restoreArt,fullRenderH);
+              if (local._overflow!==undefined) Object.defineProperty(b,'_overflow',{value:local._overflow,configurable:true});
             }
-            tctx.restore();
           }
         }
         canvas.dataset.painted = '1';
@@ -3034,6 +3033,7 @@ export function createReaderEditor({
     state.selectedBubbleId = selectedId || state.editingBubbles[0]?.id || null;
     [state.voices, state.editorTerms] = await Promise.all([getVoicePairs(state.series.id,state.chapter), getGlossary(state.series.id)]);
     state.regionScanMode = false;
+    cleanInkBtn.classList.remove('accent');
     portraitBtn.classList.remove('accent');
     delete edSpeakerVoice.dataset.key;
     document.getElementById('btnEdRegionScan').classList.remove('accent');
@@ -3106,6 +3106,7 @@ export function createReaderEditor({
   }
 
   function startBubbleTransform(e, bubble, kind) {
+    if (state.regionScanMode) return;
     e.stopPropagation();
     const rect = edStageBox.getBoundingClientRect();
     const startX = e.clientX;
@@ -3201,16 +3202,45 @@ export function createReaderEditor({
       edReview.hidden = true;
     }
     if (document.activeElement !== edText) edText.value = b.thai || '';
+    const overlaps=document.getElementById('edOverlaps');
+    overlaps.replaceChildren();
+    const neighbours=regionMatches(state.editingBubbles,b,true).filter(other=>other!==b);
+    overlaps.hidden=!neighbours.length && !b.hidden;
+    if (neighbours.length || b.hidden) {
+      overlaps.textContent='ตรวจกล่องซ้อนก่อนบันทึก';
+      for (const item of [b,...neighbours]) {
+        const toggle=document.createElement('button');
+        toggle.type='button';
+        toggle.className='mini-btn';
+        toggle.textContent=(item.hidden?'แสดง':'ซ่อน')+(item===b?'กล่องนี้ · ':'กล่องซ้อน · ')+(item.thai || item.original || '').slice(0,50);
+        toggle.onclick=()=>{
+          item.hidden=!item.hidden;
+          repaintEditor();
+        };
+        overlaps.appendChild(toggle);
+      }
+    }
     edShape.value = b.shape || 'ellipse';
     edFont.value = b.fontFamily || fontSelect.value || 'mali';
     edBg.value = b.bgColor || 'auto';
   }
 
+  cleanInkBtn.onclick=()=>{
+    if (!selectedBubble()) return showToast('เลือกกล่องคำแปลก่อน');
+    state.regionScanMode=state.regionScanMode==='cleanup' ? false : 'cleanup';
+    cleanInkBtn.classList.toggle('accent',Boolean(state.regionScanMode));
+    portraitBtn.classList.remove('accent');
+    document.getElementById('btnEdRegionScan').classList.remove('accent');
+    if (state.regionScanMode) showToast('ลากกรอบล้อมอักษรเดิมให้เหลือขอบนิดหนึ่ง แล้วตรวจภาพก่อนบันทึก');
+  };
+
   // Region drag-to-retranslate
   edStageBox.addEventListener('pointerdown', (e) => {
     if (!state.regionScanMode) return;
+    const cleanup = state.regionScanMode==='cleanup';
     const portrait = state.regionScanMode === 'portrait' ? selectedBubble()?.speaker?.trim() : null;
     const session = state.editingBubbles;
+    const cleanupTarget=cleanup && selectedBubble();
     e.preventDefault();
     const rect = edStageBox.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -3232,18 +3262,34 @@ export function createReaderEditor({
       edMarquee.style.height = `${Math.abs(ey - sy)}px`;
     }
 
-    async function onUp() {
+    async function onUp(event) {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       edMarquee.style.display = 'none';
       if (session !== state.editingBubbles || !edOverlay.classList.contains('open')) return;
+      cleanInkBtn.classList.remove('accent');
       portraitBtn.classList.remove('accent');
       state.regionScanMode = false;
       document.getElementById('btnEdRegionScan').classList.remove('accent');
 
       const w = Math.abs(ex - sx);
       const h = Math.abs(ey - sy);
+      if (cleanup) {
+        if (event.type==='pointercancel') return;
+        const b=selectedBubble();
+        if (!b || b!==cleanupTarget || w<4 || h<4) return;
+        const box={xmin:Math.min(sx,ex)*1000/rect.width,xmax:Math.max(sx,ex)*1000/rect.width,
+          ymin:Math.min(sy,ey)*1000/rect.height,ymax:Math.max(sy,ey)*1000/rect.height};
+        if (box.xmax<b.xmin || box.xmin>b.xmax || box.ymax<b.ymin || box.ymin>b.ymax)
+          return showToast('ลากกรอบให้แตะกล่องคำแปลที่เลือก');
+        if (w*h>.13*rect.width**2 || h>.48*rect.width && w>.16*rect.width)
+          return showToast('กรอบใหญ่เกินไป ลองลบทีละบรรทัด');
+        b.cleanupRects=[...(b.cleanupRects || []),box];
+        await repaintEditor();
+        showToast('เก็บรอยแล้ว กดย้อนกลับได้ก่อนบันทึก');
+        return;
+      }
       if (w < 18 || h < 18) return;
 
       const normRect = {
@@ -3294,15 +3340,26 @@ export function createReaderEditor({
           workerUrl: settings.workerUrl,
           ocrEngine: settings.ocrEngine || 'paddle'
         });
+        if (session!==state.editingBubbles || state.pages[state.editingPageIndex]!==page || !edOverlay.classList.contains('open')) return;
         if (!found.length) {
           showToast('ไม่พบข้อความในกรอบที่เลือก');
           return;
         }
-        for (const bubble of found) bubble.thai = applySpeakerVoice(scopedSeries(state.series,state.chapter), bubble);
-        state.editingBubbles.push(...found);
-        state.selectedBubbleId = found[0].id;
+        const next=found[0];
+        const matches=regionMatches(session,next);
+        if (matches.length>1) return showToast('กรอบทับหลายกล่อง ลากกรอบให้พอดีกับบทพูดเดียว');
+        const prior=matches[0];
+        if (prior) {
+          if (!confirm('แทนคำแปลในกล่องเดิมหรือไม่?\nเดิม · '+(prior.thai || '')+'\nใหม่ · '+next.thai)) return;
+          Object.assign(prior,{original:next.original,thai:next.thai,manual:true,aiSuggestion:null,ruleSuggestion:null});
+          prior.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),prior);
+        } else {
+          next.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),next);
+          session.push(next);
+        }
+        state.selectedBubbleId = (prior || next).id;
         await repaintEditor();
-        showToast(`เพิ่มคำแปลใหม่ ${found.length} บับเบิล!`);
+        showToast(prior ? 'แทนคำแปลเดิมแล้ว กดย้อนกลับได้' : 'เพิ่มคำแปลใหม่แล้ว');
       } catch (err) {
         showToast(err.message || 'แปลเฉพาะจุดไม่สำเร็จ', 3200);
       }
@@ -4171,7 +4228,7 @@ export function createReaderEditor({
     preservePreviousReadings(state.editingBubbles, page.bubbles || []);
     for (const b of state.editingBubbles) {
       const prior = oldBubbles.find(p=>p.id === b.id);
-      if (!prior || prior.thai !== b.thai || prior.original !== b.original) b.manual = true;
+      if (!prior || prior.thai !== b.thai || prior.original !== b.original || b.cleanupRects?.length) b.manual = true;
     }
     page.bubbles = draft ? state.editingBubbles.filter(isValidTranslatedBubble) : state.editingBubbles;
     if (draft) {
@@ -4225,6 +4282,7 @@ export function createReaderEditor({
   });
 
   document.getElementById('btnEdRegionScan').addEventListener('click', (e) => {
+    cleanInkBtn.classList.remove('accent');
     portraitBtn.classList.remove('accent');
     state.regionScanMode = state.regionScanMode !== true;
     e.currentTarget.classList.toggle('accent', state.regionScanMode);
@@ -4333,6 +4391,7 @@ export function createReaderEditor({
   const portraitList = document.getElementById('edPortraitList');
   portraitBtn.onclick = () => {
     if (!selectedBubble()?.speaker?.trim()) return showToast('กรอกชื่อผู้พูดก่อน');
+    cleanInkBtn.classList.remove('accent');
     state.regionScanMode = state.regionScanMode === 'portrait' ? false : 'portrait';
     document.getElementById('btnEdRegionScan').classList.remove('accent');
     portraitBtn.classList.toggle('accent',Boolean(state.regionScanMode));
@@ -4553,6 +4612,7 @@ export function createReaderEditor({
     const b = state.editingBubbles.find((x) => x.id === state.selectedBubbleId);
     if (!b) return;
     b.shape = edShape.value;
+    b.manualShape = true;
     repaintEditor();
   });
 

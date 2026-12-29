@@ -44,6 +44,46 @@ const assert=require('node:assert/strict');
       }
     };
     await page.goto(url);
+    const ink=await page.evaluate(async()=>{
+      const {drawBubbleOnCanvas,tileBubble}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=500;c.height=500;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      const line={xmin:300,xmax:500,ymin:308,ymax:312};
+      const box=tileBubble({id:'px_8',shape:'ellipse',xmin:240,xmax:580,ymin:304,ymax:316,
+        eraseLines:[line],original:'A'},10000,2800,500);
+      function check(bg,fg,options={}) {
+        g.fillStyle=bg;g.fillRect(0,0,500,500);
+        g.fillStyle=fg;
+        g.fillRect(145,292,13,16); // extends five pixels beyond the OCR line
+        g.fillRect(226,287,8,25);
+        g.fillRect(251,260,2,90); // neighbouring balloon outline
+        g.fillStyle='#e03030';g.fillRect(202,287,10,25);
+        drawBubbleOnCanvas(g,{...box,...options},500,500);
+        const pixel=(x,y)=>g.getImageData(x,y,1,1).data[0];
+        return [pixel(145,300),pixel(155,300),pixel(230,305),pixel(251,300),pixel(206,300)];
+      }
+      const light=check('#f7f7f7','#111111'),dark=check('#080808','#fafafa');
+      const overlay=check('#ffffff','#111111',{shape:'transparent',manualShape:true});
+      const touched=check('#ffffff','#111111',{shape:'transparent',manualShape:true,
+        cleanupRects:[{xmin:280,xmax:330,ymin:566,ymax:636}]});
+      g.fillStyle='#fff';g.fillRect(0,0,500,500);
+      drawBubbleOnCanvas(g,{...box,thai:'ผู้ที่รู้\nอยู่ที่นี่'},500,500,'kanit');
+      const pixels=g.getImageData(0,0,500,500).data;
+      let l=500,r=0,t=500,b=0;
+      for(let i=0;i<pixels.length;i+=4) if(pixels[i]<100) {
+        const x=i/4%500,y=Math.floor(i/2000);
+        l=Math.min(x,l);r=Math.max(x,r);t=Math.min(y,t);b=Math.max(y,b);
+      }
+      return {light,dark,overlay,touched,l,r,t,b};
+    });
+    assert.deepEqual(ink.light,[247,247,247,17,224]);
+    assert.deepEqual(ink.dark,[8,8,8,250,224]);
+    assert.deepEqual(ink.overlay,[17,17,17,17,224]);
+    assert.deepEqual(ink.touched,[255,255,17,17,224]);
+    assert.ok(ink.l<ink.r && ink.t<ink.b && Math.abs((ink.l+ink.r)/2-205)<4 &&
+      Math.abs((ink.t+ink.b)/2-300)<4,JSON.stringify(ink));
+    console.log('PASS sampled light/dark ink removal, preserved contours and colours, local touch-up, Thai centring');
     await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
@@ -95,6 +135,48 @@ const assert=require('node:assert/strict');
     await waitForPaint();
     await page.waitForFunction(()=>document.getElementById('readerStage').scrollTop>750);
     assert.deepEqual(await page.evaluate(()=>['seriesQuality','artMode','seriesOled'].map(id=>{const e=document.getElementById(id);return e.type==='checkbox'?e.checked:e.value;})),['quality','labels',true]);
+    // Reopen an existing long strip with an old overlapping region and edit it.
+    await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const c=document.createElement('canvas'); c.width=400;c.height=10000;
+      const g=c.getContext('2d');
+      g.fillStyle='#f7f7f7';g.fillRect(0,0,400,10000);
+      g.fillStyle='#111';g.fillRect(97,2982,10,26);
+      const imageBlob=await new Promise(resolve=>c.toBlob(resolve));
+      const box={xmin:180,xmax:620,ymin:294,ymax:306,original:'Hello',shape:'ellipse',
+        eraseLines:[{xmin:250,xmax:500,ymin:298,ymax:301}]};
+      await db.saveChapter({id:'tall',seriesId:'reader12',title:'ตอนที่ 11',pageCount:1,translatedCount:1});
+      await db.savePage({id:'strip',chapterId:'tall',index:0,width:400,height:10000,imageBlob,translated:true,ocrVersion:3,
+        bubbles:[{...box,id:'px_5',thai:'ดี'}, {...box,id:'manual_2',thai:'เก่า'}]});
+      await db.saveSeries({...await db.getSeries('reader12'),lastChapterId:'tall',lastReadAt:Date.now()});
+    });
+    await page.reload();
+    await page.click('#btnHeroResume');
+    await waitForPaint();
+    const inspectTile=()=>page.evaluate(()=>{
+      const tile=document.querySelector('.reader-canvas-tile');
+      return tile.getContext('2d').getImageData(99,2995-Math.round(10000*Number(tile.dataset.tileTop)),1,1).data[0];
+    });
+    assert.equal(await inspectTile(),247);
+    await page.evaluate(()=>document.getElementById('btnReaderEditPage').click());
+    await page.waitForSelector('#edOverlaps button');
+    await page.locator('#edOverlaps button').last().click();
+    await page.waitForFunction(()=>document.getElementById('edOverlaps').innerText.includes('แสดงกล่องซ้อน'));
+    await page.click('#btnEdCleanInk');
+    await page.locator('#editorStageBox').evaluate(stage=>{
+      const r=stage.getBoundingClientRect();
+      for(const [type,x,y] of [['pointerdown',.21,.295],['pointermove',.32,.303],['pointerup',.32,.303]]) {
+        stage.dispatchEvent(new PointerEvent(type,{clientX:r.left+x*r.width,clientY:r.top+y*r.height,bubbles:true}));
+      }
+    });
+    await page.click('#btnEditorSave');
+    await page.waitForSelector('#editorOverlay.open',{state:'detached'});
+    const saved=await page.evaluate(async()=>(await (await import('./js/db.js')).getPage('strip')).bubbles);
+    assert.equal(saved[1].hidden,true);
+    assert.equal(saved[0].cleanupRects.length,1);
+    assert.equal(saved[0].thai,'ดี');
+    assert.equal(await inspectTile(),247);
+    console.log('PASS long webtoon second tile, overlap visibility and saved touch-up');
     assert.deepEqual(errors,[]);
     console.log('PASS v12 mobile reader settings, panel navigation, edits, art, cast and webtoon position');
   } finally { await ctx.close(); await browser?.close(); }

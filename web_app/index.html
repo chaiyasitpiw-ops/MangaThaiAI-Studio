@@ -647,7 +647,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.1.0</span>
+            <span id="appVersionText">Hanru v12.1.1</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -1615,6 +1615,7 @@
       <button id="redoEdit" class="mini-btn">↷ ทำซ้ำ</button>
       <button id="btnEdAddBubble" class="mini-btn">+ เพิ่มบับเบิล</button>
       <button id="btnEdRegionScan" class="mini-btn">🎯 ลากกรอบแปลเฉพาะจุด</button>
+      <button id="btnEdCleanInk" type="button" class="mini-btn">ลากลบอักษรตกค้าง</button>
       <button id="btnEdRetranslatePage" class="mini-btn">⚡ แปลหน้านี้ใหม่</button>
       <button id="btnEdDownloadPng" class="mini-btn">⬇️ บันทึกรูป PNG</button>
     </div>
@@ -1678,6 +1679,7 @@
               <button id="btnEdDeleteBubble" class="mini-btn" style="color:#f87171;">ลบ</button>
             </div>
           </div>
+          <div id="edOverlaps" hidden></div>
           <textarea id="edBubbleText" class="textarea-input" rows="2" placeholder="พิมพ์ข้อความภาษาไทย..."></textarea>
         </div>
         <div class="inspector-row">
@@ -1687,6 +1689,7 @@
               <option value="ellipse">วงรี (Ellipse)</option>
               <option value="rounded">มุมมน (Rounded)</option>
               <option value="soft">นุ่มนวล (Soft)</option>
+              <option value="seamless">เกลี่ยตามสีพื้น</option>
               <option value="rect">เหลี่ยม (Box)</option>
               <option value="transparent">โปร่งใส (มีขอบ)</option>
             </select>
