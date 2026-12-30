@@ -1361,9 +1361,6 @@ export function createReaderEditor({
     clearTimeout(retryTimer);
     queueTicket = getChapterQueue(chapter.id);
     remainingChapters = options.remaining?.map(c => typeof c === 'string' ? c : c.id) || queueTicket?.remaining || [];
-    // The new title is set before the library save and page rendering finish.
-    // Remove the old chapter's controls before they can navigate a second time.
-    pagesEl.querySelector('.next-chapter-card')?.remove();
     state.chapterLinks = options.chapterLinks || (state.series?.id === series.id
       ? carryChapterLinks(state.chapter?.sourceUrl,chapter.sourceUrl,state.chapterLinks) : []);
     state.series = series;
@@ -1428,21 +1425,21 @@ export function createReaderEditor({
     document.body.classList.add('overlay-active');
     onOverlayVisibilityChanged?.();
 
+    // Replace the old cards in the same turn as the chapter title. A reader
+    // scrolling during the library write must already be on the new chapter.
+    renderReaderView();
+    alignPage(chapter.pageOffset);
     recordReading(chapter,state.currentPageIndex);
     const openedSeries = await saveSeries({ ...series, readingStatus:series.readingStatus || 'reading', lastReadAt: Date.now(), lastChapterId: chapter.id });
     if (generation !== state.readerGeneration) return;
     state.series = openedSeries;
     onLibraryChanged?.();
 
-    await renderReaderView();
-    if (generation !== state.readerGeneration) return;
-    syncStreamBar();
     prefetchNextStreamPage();
     if (!localStorage.getItem('hanru.peek.intro') && pages.some(p=>p.bubbles?.length)) {
       showToast('แตะคำแปลค้างไว้เพื่อดูต้นฉบับ ปล่อยนิ้วแล้วเลือก “แก้ตรงนี้” ได้', 4500);
       localStorage.setItem('hanru.peek.intro','1');
     }
-    alignPage(chapter.pageOffset);
     if (generation === state.readerGeneration && state.pages.length) {
       prefetchNextPages(Math.max(-1, state.currentPageIndex - 1), 3);
     }
@@ -1790,7 +1787,7 @@ export function createReaderEditor({
 
       const isPaged = (modeSelect.value || 'webtoon') !== 'webtoon';
       if (isPaged) {
-        await renderReaderView();
+        renderReaderView();
       } else {
         appendStreamPageCards(startIdx);
       }
@@ -2502,7 +2499,7 @@ export function createReaderEditor({
     renderEndNextCard(false);
   }
 
-  async function renderReaderView() {
+  function renderReaderView() {
     alignment = null;
     if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
     pagesEl.querySelectorAll('canvas').forEach((c) => {

@@ -227,8 +227,19 @@ const apple = process.env.TEST_BROWSER === 'webkit';
     await p.waitForFunction(() => document.querySelector('#readerMoreTitle').textContent.includes('ตอน 2'));
     await p.click('#easeMenu');
     await p.click('[data-ease-tab=marks]');
+    await p.evaluate(() => {
+      const title = document.getElementById('readerMoreTitle');
+      const oldCard = document.getElementById('readerCanvas_1');
+      const observer = new MutationObserver(() => {
+        if (!title.textContent.includes('ตอน 1')) return;
+        window.oldPageStillAttached = oldCard.isConnected;
+        observer.disconnect();
+      });
+      observer.observe(title, { childList: true });
+    });
     await p.click('#easeBookmarks article button');
     await p.waitForFunction(() => document.querySelector('#readerMoreTitle').textContent.includes('ตอน 1'));
+    assert.equal(await p.evaluate(() => window.oldPageStillAttached), false, 'previous chapter still visible after bookmark jump');
     await p.waitForSelector('#readerCanvas_1[data-painted="1"]', { state: 'attached' });
     await p.evaluate(() => {
       const stage = document.getElementById('readerStage');
