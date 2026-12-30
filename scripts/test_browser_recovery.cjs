@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const origin = 'https://worker.example';
 const catalog = 'https://mangadex.org/search';
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
-const titles = ['ดวงดาว', 'สายฝน', 'ทางกลับบ้าน', 'แสงจันทร์'].map((title,i) => ({
+const titles = ['ดวงดาว', 'สายฝน', 'ทางกลับบ้าน', 'แสงจันทร์', 'ริมคลอง', 'ต้นไม้'].map((title,i) => ({
   id: id(i), attributes: {title: {th:title},year:2024,status:'ongoing'},
   relationships: [{type:'cover_art',attributes:{fileName:'cover'+i+'.jpg'}}]
 }));
@@ -29,7 +29,7 @@ async function upstream(input) {
     });
   }
   if (u.hostname === 'uploads.mangadex.org') {
-    if (/cover0|cover1\.jpg\.512/.test(u.pathname)) return image();
+    if (/cover0|cover1\.jpg\.512|cover4\.jpg$/.test(u.pathname)) return image();
     return new Response('',{status:404});
   }
   if (u.hostname === 'images.example') return image();
@@ -68,6 +68,11 @@ async function upstream(input) {
           : Buffer.from(await res.arrayBuffer());
         return route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body});
       }
+      if (u.hostname === 'wsrv.nl') {
+        const source = u.searchParams.get('url');
+        assert.match(source,/^https:\/\/uploads\.mangadex\.org\/covers\/[\da-f-]+\/cover\d\.jpg$/);
+        if (source.endsWith('/cover5.jpg')) return route.fulfill({contentType:'image/jpeg',body:art});
+      }
       return route.abort();
     });
     await p.addInitScript(base => {
@@ -99,9 +104,13 @@ async function upstream(input) {
     await loaded('.md-card:nth-child(1) img');
     await loaded('.md-card:nth-child(2) img');
     await loaded('.md-card:nth-child(4) img');
-    assert.equal(requests.filter(url=>url.includes('cover2')).length,2);
+    await loaded('.md-card:nth-child(5) img');
+    await loaded('.md-card:nth-child(6) img');
+    assert.ok(requests.some(url=>url.endsWith('/cover4.jpg')));
+    assert.equal(requests.filter(url=>url.includes('cover2')).length,3);
+    assert.equal(await frame.locator('.md-card:nth-child(6) img').evaluate(el=>new URL(el.src).hostname),'wsrv.nl');
     assert.ok(!requests.some(url=>url.includes('cover3')));
-    assert.equal(await frame.locator('.md-card').count(),4);
+    assert.equal(await frame.locator('.md-card').count(),6);
     assert.equal(await bar.isVisible(),false);
     for (const mode of ['reader','off','strict']) {
       await p.selectOption('#browserShield',mode);
@@ -113,7 +122,7 @@ async function upstream(input) {
     await frame.locator('.md-card').first().click();
     await frame.locator('.md-detail img[src*="/image?"]').waitFor();
     await loaded('.md-detail img');
-    console.log('PASS direct, proxy, alternate size, missing cover, title link');
+    console.log('PASS direct, proxy, original, resized original, alternate size, missing cover, title link');
     await go('https://mangadex.org/chapter/'+id(42));
     await frame.locator('.reading-content img[src*="/image?"]').nth(1).waitFor();
     await loaded('.reading-content img');

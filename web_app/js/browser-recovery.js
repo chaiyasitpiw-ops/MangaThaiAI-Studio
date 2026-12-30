@@ -1,8 +1,29 @@
+import { privateSpace } from './private-space.js';
+
 // This function is serialized into an opaque sandbox. Keep page data out of script source.
 function monitorContent() {
   const imageEndpoint = document.currentScript.dataset.imageEndpoint;
   if (imageEndpoint) {
+    const resizePublicCovers = document.currentScript.dataset.resizeCovers === '1';
     const retries = new WeakMap();
+    function workerImage(url) {
+      const proxy = new URL(imageEndpoint);
+      proxy.searchParams.set('url',url);
+      proxy.searchParams.set('referer','https://mangadex.org/');
+      return proxy.href;
+    }
+    function coverUrls(source) {
+      const urls = [workerImage(source)];
+      const original = source.replace(/\.(256|512)\.jpg$/i,'');
+      if (original === source) return urls;
+      // Both thumbnails can be missing while the API's original file is intact.
+      urls.push(workerImage(original + (source.endsWith('.256.jpg') ? '.512.jpg' : '.256.jpg')));
+      if (resizePublicCovers && /^https:\/\/uploads\.mangadex\.org\/covers\/[a-f0-9-]{36}\/[\w.-]+$/i.test(original)) {
+        urls.push('https://wsrv.nl/?url=' + encodeURIComponent(original) + '&w=320&we&output=jpg&q=82');
+      }
+      urls.push(workerImage(original), original);
+      return urls;
+    }
     document.addEventListener('error', event => {
       const img = event.target;
       if (!(img instanceof HTMLImageElement) || !img.isConnected || img.dataset.mxTranslated === '1') return;
@@ -14,17 +35,13 @@ function monitorContent() {
         const page = img.matches('.reading-content img') &&
           /^https:\/\/[^/]+\/data(?:-saver)?\//i.test(source);
         if (!cover && !page) return;
-        pending = { cover, urls:[source] };
-        // The two public thumbnail sizes can be cached independently.
-        if (cover && /\.256\.jpg$/i.test(source)) pending.urls.push(source.replace(/\.256\.jpg$/i,'.512.jpg'));
+        pending = { cover, urls:cover ? coverUrls(source) : [workerImage(source)] };
+        if (cover) img.dataset.mxOrigUrl = source;
         retries.set(img,pending);
       }
       const next = pending.urls.shift();
       if (next) {
-        const proxy = new URL(imageEndpoint);
-        proxy.searchParams.set('url',next);
-        proxy.searchParams.set('referer','https://mangadex.org/');
-        img.src = proxy.href;
+        img.src = next;
       } else if (pending.cover) {
         const missing = document.createElement('span');
         missing.className = 'hanru-cover-missing';
@@ -72,6 +89,7 @@ export function addContentMonitor(doc, imageEndpoint) {
   script.textContent = '(' + monitorContent.toString() + ')();';
   if (imageEndpoint) {
     script.dataset.imageEndpoint = imageEndpoint;
+    if (!privateSpace) script.dataset.resizeCovers = '1';
     const style = doc.createElement('style');
     style.textContent = `
       .hanru-cover-missing,div.md-cover {

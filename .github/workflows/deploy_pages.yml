@@ -44,6 +44,7 @@ on:
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
       - "scripts/test_browser_recovery.cjs"
+      - "scripts/test_live_mangadex.cjs"
       - "scripts/test_reading_library.cjs"
       - "scripts/test_reading_fun.cjs"
       - "scripts/test_universe.cjs"
@@ -91,6 +92,7 @@ on:
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
       - "scripts/test_browser_recovery.cjs"
+      - "scripts/test_live_mangadex.cjs"
       - "scripts/test_reading_library.cjs"
       - "scripts/test_reading_fun.cjs"
       - "scripts/test_universe.cjs"
@@ -206,6 +208,25 @@ jobs:
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_free_chapter.py
             PYTHONPATH="$RUNNER_TEMP/hanru-push" python3 scripts/test_short_ocr.py
           fi
+  catalog:
+    name: Check live MangaDex covers
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Open public catalog in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/catalog" playwright@1.55.1
+          export NODE_PATH="$RUNNER_TEMP/catalog/node_modules"
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          python3 -m http.server 4189 --bind 127.0.0.1 --directory web_app >/dev/null 2>&1 &
+          curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4189/ -o /dev/null
+          timeout 100 node scripts/test_live_mangadex.cjs || echo "::warning::Live cover check incomplete. Review the catalog response counts."
   deploy:
     if: github.event_name != 'pull_request'
     needs: verify
