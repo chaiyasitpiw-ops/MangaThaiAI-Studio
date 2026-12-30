@@ -5,7 +5,7 @@ import { stamp, voiceHistory } from './chronology.js';
  * 100% locally on the user's phone / browser (zero backend server required).
  */
 
-import { allowedTone, globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
+import { globalScope, inShelf, privateSeries, privateSpace } from './private-space.js';
 import { CURRENT_OCR_VERSION, isCompleteImageTranslation } from './translation-reliability.js';
 import { applySavedName, meaningChecks } from './scene-language.js';
 
@@ -90,8 +90,30 @@ async function tx(storeName, mode, fn) {
 // ─── SERIES ──────────────────────────────────────────────────────────────────
 
 export async function getAllSeries() {
-  const list = await tx('series', 'readonly', (s) => s.getAll());
+  const list = (await tx('series', 'readonly', (s) => s.getAll())).filter(inShelf);
   return (list || []).sort((a, b) => (b.lastReadAt || b.updatedAt || 0) - (a.lastReadAt || a.updatedAt || 0));
+}
+
+// Legacy browser logs mixed both shelves. Only migrate matches unique to
+// private books, so a shared URL never takes a general tab or search with it.
+export async function legacyPrivateTerms() {
+  const {transaction, result} = await import('./vault.js');
+  return transaction(['series','chapters'], 'readonly', async store => {
+    const all = await result(store('series').getAll());
+    const owners = new Set(all.filter(privateSeries).map(s=>s.id));
+    const terms = new Set(), common = new Set();
+    if (!owners.size) return terms;
+    const add = (id,text) => {
+      if (text) (owners.has(id) ? terms : common).add(String(text).toLowerCase());
+    };
+    for (const s of all) add(s.id,s.title);
+    for (const ch of await result(store('chapters').getAll())) {
+      add(ch.seriesId,ch.sourceUrl);
+      add(ch.seriesId,ch.coverUrl);
+    }
+    for (const text of common) terms.delete(text);
+    return terms;
+  });
 }
 
 export async function getSeries(id) {
@@ -129,7 +151,7 @@ function seriesRecord(series) {
     wordbook: Array.isArray(series.wordbook)?series.wordbook:[],
     voiceMap: Array.isArray(series.voiceMap)?series.voiceMap:[],
     corrections: series.corrections || [],
-    privateShelf: privateSeries(series),
+    privateShelf: privateSeries(series) || (privateSpace && series.privateShelf == null),
     isDemo: Boolean(series.isDemo)
   };
 }
@@ -496,85 +518,51 @@ export function pinPageImage(id, blob) {
 
 // ─── PERSISTENT OCR & TRANSLATION CACHES ─────────────────────────────────────
 
+// Old unscoped entries cannot reliably be attributed to either shelf.
+const cacheKey = key => [globalScope, key];
+export const shelfCacheRange = () => IDBKeyRange.bound([globalScope], [globalScope, []]);
+
 async function getCacheEntry(storeName, key) {
   if (!key || typeof indexedDB === 'undefined') return null;
   try {
-    const rec = await tx(storeName, 'readonly', (s) => s.get(key));
+    const rec = await tx(storeName, 'readonly', s => s.get(cacheKey(key)));
     return rec ? rec.value : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
-async function pruneHalfCaches(db) {
-  for (const sName of ['ocrCache', 'txCache']) {
-    if (!db.objectStoreNames.contains(sName)) continue;
-    await new Promise((resolve) => {
-      const transaction = db.transaction(sName, 'readwrite');
-      const store = transaction.objectStore(sName);
-      const countReq = store.count();
-      countReq.onsuccess = () => {
-        const total = countReq.result || 0;
-        const toDelete = total ? Math.max(1, Math.floor(total * 0.5)) : 0;
-        if (toDelete > 0) {
-          const idx = store.index('updatedAt');
-          let removed = 0;
-          const cursorReq = idx.openCursor();
-          cursorReq.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (cursor && removed < toDelete) {
-              store.delete(cursor.primaryKey);
-              removed++;
-              cursor.continue();
-            }
-          };
-        }
-      };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => resolve();
-      transaction.onabort = () => resolve();
-    });
-  }
-}
-
-async function setCacheEntry(storeName, key, value, maxEntries) {
-  if (!key || typeof indexedDB === 'undefined') return;
-  try {
-    const db = await openDB();
-    const writeOnce = () => new Promise((resolve, reject) => {
-      const transaction = db.transaction(storeName, 'readwrite');
-      const store = transaction.objectStore(storeName);
-      store.put({ key, value, updatedAt: Date.now() });
-      const countReq = store.count();
-      countReq.onsuccess = () => {
-        const excess = (countReq.result || 0) - maxEntries;
-        if (excess > 0) {
-          const idx = store.index('updatedAt');
-          let removed = 0;
-          const cursorReq = idx.openCursor();
-          cursorReq.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (cursor && removed < excess) {
-              store.delete(cursor.primaryKey);
-              removed++;
-              cursor.continue();
-            }
-          };
-        }
-      };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
-    });
-    try {
-      await writeOnce();
-    } catch (err) {
-      if (err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || ''))) {
-        await pruneHalfCaches(db);
-        await writeOnce().catch(() => {});
+function trimCache(store, limit) {
+  const count = store.count(shelfCacheRange());
+  count.onsuccess = () => {
+    let remove = limit == null ? Math.ceil(count.result / 2) : count.result - limit;
+    if (remove <= 0) return;
+    const request = store.index('updatedAt').openKeyCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (cursor.primaryKey[0] === globalScope) {
+        store.delete(cursor.primaryKey);
+        remove--;
       }
+      if (remove > 0) cursor.continue();
+    };
+  };
+}
+
+async function writeCache(name, entries, limit) {
+  if (!entries.length || typeof indexedDB === 'undefined') return;
+  const write = () => tx(name, 'readwrite', store => {
+    const updatedAt = Date.now();
+    for (const {key,value} of entries) store.put({key:cacheKey(key), value, updatedAt});
+    trimCache(store, limit);
+  });
+  try { await write(); }
+  catch (err) {
+    if (err?.name !== 'QuotaExceededError' && !/quota/i.test(String(err?.message))) return;
+    for (const table of ['ocrCache','txCache']) {
+      await tx(table, 'readwrite', store => trimCache(store, null)).catch(() => {});
     }
-  } catch {}
+    await write().catch(() => {});
+  }
 }
 
 export async function getOcrCache(key) {
@@ -582,7 +570,7 @@ export async function getOcrCache(key) {
 }
 
 export async function setOcrCache(key, value) {
-  return setCacheEntry('ocrCache', key, value, 600);
+  if (key) return writeCache('ocrCache', [{key,value}], 600);
 }
 
 // Issue all reads in one transaction and keep source order even on partial hits.
@@ -592,7 +580,7 @@ export async function getCachedLines(keys) {
     const db = await openDB();
     const store = db.transaction('txCache', 'readonly').objectStore('txCache');
     return await Promise.all(keys.map(key => new Promise(resolve => {
-      const req = store.get(key);
+      const req = store.get(cacheKey(key));
       req.onsuccess = () => resolve(req.result?.value);
       req.onerror = () => resolve(undefined);
     })));
@@ -604,51 +592,12 @@ export async function getTxCache(key) {
 }
 
 export async function setTxCache(key, value) {
-  return setCacheEntry('txCache', key, value, 3000);
+  if (key) return writeCache('txCache', [{key,value}], 3000);
 }
 
 export async function setTxCacheBatch(entries, maxEntries = 3000) {
   const valid = (Array.isArray(entries) ? entries : []).filter((e) => e && e.key && e.value !== undefined);
-  if (!valid.length || typeof indexedDB === 'undefined') return;
-  try {
-    const db = await openDB();
-    const writeOnce = () => new Promise((resolve, reject) => {
-      const transaction = db.transaction('txCache', 'readwrite');
-      const store = transaction.objectStore('txCache');
-      const now = Date.now();
-      for (const { key, value } of valid) {
-        store.put({ key, value, updatedAt: now });
-      }
-      const countReq = store.count();
-      countReq.onsuccess = () => {
-        const excess = (countReq.result || 0) - maxEntries;
-        if (excess > 0) {
-          const idx = store.index('updatedAt');
-          let removed = 0;
-          const cursorReq = idx.openCursor();
-          cursorReq.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (cursor && removed < excess) {
-              store.delete(cursor.primaryKey);
-              removed++;
-              cursor.continue();
-            }
-          };
-        }
-      };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error || new Error('Transaction aborted'));
-    });
-    try {
-      await writeOnce();
-    } catch (err) {
-      if (err?.name === 'QuotaExceededError' || /quota/i.test(String(err?.message || ''))) {
-        await pruneHalfCaches(db);
-        await writeOnce().catch(() => {});
-      }
-    }
-  } catch {}
+  return writeCache('txCache', valid, maxEntries);
 }
 
 export async function getCachedTranslationCount() {
@@ -657,7 +606,7 @@ export async function getCachedTranslationCount() {
     const db = await openDB();
     if (!db.objectStoreNames.contains('txCache')) return 0;
     return await new Promise((resolve) => {
-      const req = db.transaction('txCache', 'readonly').objectStore('txCache').count();
+      const req = db.transaction('txCache', 'readonly').objectStore('txCache').count(shelfCacheRange());
       req.onsuccess = () => resolve(req.result || 0);
       req.onerror = () => resolve(0);
     });
@@ -675,7 +624,7 @@ export async function clearTranslationCaches() {
     if (!stores.length) return 0;
     await new Promise((resolve) => {
       const transaction = db.transaction(stores, 'readwrite');
-      for (const s of stores) transaction.objectStore(s).clear();
+      for (const s of stores) transaction.objectStore(s).delete(shelfCacheRange());
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => resolve();
     });
@@ -691,7 +640,8 @@ export async function clearTranslationCaches() {
 export async function getGlossary(seriesId = null) {
   const isTerm = (g) => g.kind !== 'voice' && g.kind !== 'voiceSample';
   if (seriesId === null) {
-    const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(isTerm);
+    const ids = new Set([globalScope,...(await getAllSeries()).map(s=>s.id)]);
+    const all = (await tx('glossary', 'readonly', (s) => s.getAll())).filter(g=>isTerm(g) && ids.has(g.seriesId));
     return (all || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
   const db = await openDB();
@@ -742,7 +692,7 @@ export async function saveVoicePair(seriesId, speaker, listener, register, chapt
 export async function saveGlossaryEntry(entry) {
   const record = {
     id: entry.id || uid('glo'),
-    seriesId: entry.seriesId || '__global__',
+    seriesId: entry.seriesId || globalScope,
     source: (entry.source || '').trim(),
     target: (entry.target || '').trim(),
     note: (entry.note || '').trim(),
@@ -848,31 +798,65 @@ export function allowPrefetch() {
   return !getSettings().wifiOnly || navigator.connection?.type === 'wifi';
 }
 
-export function getSettings() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    const stored = JSON.parse(raw || '{}');
-    if ('geminiApiKey' in stored || 'geminiModel' in stored || stored.engine === 'gemini') {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(stored)));
+const PRIVATE_SETTINGS_KEY = 'hanru.private.settings.v1';
+// Connection details belong to the device. Never copy searches, learned
+// phrasing or automatic upload preferences to another reading profile.
+const deviceKeys = ['workerUrl','ghToken'];
+function readPreferences(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+
+function preferences() {
+  const main = readPreferences(SETTINGS_KEY);
+  let dirty = 'geminiApiKey' in main || 'geminiModel' in main || main.engine === 'gemini';
+  const legacy = {privateTone:'tone', privateHistory:'searchHistory',
+    privateAutoBackground:'autoBackground', autoBackuptrue:'autoBackuptrue'};
+  if (Object.keys(legacy).some(k => k in main)) {
+    const personal = readPreferences(PRIVATE_SETTINGS_KEY);
+    for (const [old,key] of Object.entries(legacy)) {
+      if (old in main) personal[key] ??= main[old];
+      delete main[old];
     }
-    const merged = { ...DEFAULT_SETTINGS, ...freeSettings(stored) };
-    if (!merged.workerUrl) merged.workerUrl = DEFAULT_SETTINGS.workerUrl;
+    // Write the destination first so quota failures cannot lose history.
+    localStorage.setItem(PRIVATE_SETTINGS_KEY, JSON.stringify(personal));
+    dirty = true;
+  }
+  if (main.tone === 'adult_18') { main.tone = 'natural'; dirty = true; }
+  if (dirty) localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(main)));
+  return main;
+}
+
+export function addPrivateHistory(entries) {
+  const personal = readPreferences(PRIVATE_SETTINGS_KEY);
+  personal.searchHistory = [...new Set([...(personal.searchHistory || []), ...entries])];
+  localStorage.setItem(PRIVATE_SETTINGS_KEY, JSON.stringify(personal));
+}
+
+export function getSettings() {
+  const settings = {...DEFAULT_SETTINGS, tone:privateSpace ? 'adult_18' : 'natural'};
+  try {
+    const main = preferences();
     if (privateSpace) {
-      merged.tone = merged.privateTone || 'adult_18';
-      merged.searchHistory = merged.privateHistory || [];
-    } else if (!allowedTone(merged.tone)) merged.tone = 'natural';
-    return merged;
-  } catch { return { ...DEFAULT_SETTINGS }; }
+      Object.assign(settings, readPreferences(PRIVATE_SETTINGS_KEY));
+      for (const key of deviceKeys) if (key in main) settings[key] = main[key];
+    } else Object.assign(settings, main);
+    if (!settings.workerUrl) settings.workerUrl = DEFAULT_SETTINGS.workerUrl;
+  } catch {}
+  return freeSettings(settings);
 }
 
 export function saveSettings(patch) {
-  const next = { ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'), ...patch };
+  const main = preferences();
   if (privateSpace) {
-    const old = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    if ('tone' in patch) { next.privateTone = patch.tone; next.tone = old.tone || 'natural'; }
-    if ('searchHistory' in patch) { next.privateHistory = patch.searchHistory; next.searchHistory = old.searchHistory || []; }
-  }
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(next)));
+    const personal = readPreferences(PRIVATE_SETTINGS_KEY);
+    for (const [key,value] of Object.entries(patch)) {
+      if (deviceKeys.includes(key)) main[key] = value;
+      else personal[key] = value;
+    }
+    localStorage.setItem(PRIVATE_SETTINGS_KEY, JSON.stringify(freeSettings(personal)));
+    if (!deviceKeys.some(k => k in patch)) return getSettings();
+  } else Object.assign(main,patch);
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(freeSettings(main)));
   return getSettings();
 }
 
@@ -892,19 +876,39 @@ export async function getStorageEstimate() {
   return null;
 }
 
-export async function clearAllData() {
-  const db = await openDB();
-  await new Promise((resolve, reject) => {
-    const stores = ['series', 'chapters', 'pages', 'glossary', 'ocrCache', 'txCache','vault'].filter((name) =>
-      db.objectStoreNames.contains(name)
-    );
-    const transaction = db.transaction(stores, 'readwrite');
-    for (const s of stores) transaction.objectStore(s).clear();
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
+// Delete children under the same write lock as their owners. Never use
+// objectStore.clear() here: the other shelf can be open in another tab.
+export async function clearShelfData() {
+  const {transaction, result, tables} = await import('./vault.js');
+  const ids = await transaction([...tables,'vault','ocrCache','txCache'], 'readwrite', async store => {
+    const series = (await result(store('series').getAll())).filter(inShelf).map(s=>s.id);
+    const chapters = (await Promise.all(series.map(id=>
+      result(store('chapters').index('seriesId').getAllKeys(id))))).flat();
+    async function deleteChildren(table,index,id) {
+      const rows = store(table);
+      for (const key of await result(rows.index(index).getAllKeys(id))) rows.delete(key);
+    }
+    await Promise.all([
+      ...chapters.map(id=>deleteChildren('pages','chapterId',id)),
+      ...[...series,globalScope].map(id=>deleteChildren('glossary','seriesId',id))
+    ]);
+    for (const id of chapters) store('chapters').delete(id);
+    for (const id of series) store('series').delete(id);
+    for (const name of ['ocrCache','txCache']) store(name).delete(shelfCacheRange());
+    const archives = store('vault').openCursor();
+    archives.onsuccess = () => {
+      const row = archives.result;
+      if (!row) return;
+      if (row.value.privateSpace === privateSpace) row.delete();
+      row.continue();
+    };
+    return {series,chapters};
   });
-  globalThis.dispatchEvent?.(new Event('hanru-clear-cache'));
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(QUEUE_PREFIX) || key.startsWith('hanru.daily.') || key.startsWith('hanru.background.') || key.startsWith('hanru.update.')) localStorage.removeItem(key);
+  for (const id of ids.chapters) {
+    setChapterQueue(id,null);
+    localStorage.removeItem('hanru.background.'+id);
   }
+  for (const id of ids.series) localStorage.removeItem('hanru.update.'+id);
+  localStorage.removeItem(privateSpace ? 'hanru.daily.private' : 'hanru.daily.main');
+  globalThis.dispatchEvent?.(new Event('hanru-clear-cache'));
 }

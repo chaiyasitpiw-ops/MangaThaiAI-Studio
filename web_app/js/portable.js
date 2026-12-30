@@ -124,7 +124,43 @@ function installReaderLock() {
     }
   };
 }
+let switchInput = '';
+export function offerPrivateShelf(input = '') {
+  const dialog = document.getElementById('shelfSwitch');
+  if (privateSpace || dialog.open) return;
+  switchInput = input;
+  document.getElementById('shelfHint').textContent = input
+    ? 'รายการนี้อาจเป็นเนื้อหา 18+ เปิดชั้นส่วนตัวเพื่อตรวจลิงก์หรือคำค้นก่อนเริ่ม'
+    : 'คุณกำลังใช้ชั้นทั่วไป';
+  const pin = document.getElementById('switchPin');
+  pin.hidden = !localStorage.getItem(pinKey);
+  pin.value = document.getElementById('switchError').textContent = '';
+  dialog.showModal();
+  if (!pin.hidden) pin.focus();
+}
+
 export function installPin(run) {
+  const dialog = document.getElementById('shelfSwitch');
+  const pin = document.getElementById('switchPin');
+  document.getElementById('chooseShelf').onclick = () => offerPrivateShelf();
+  document.getElementById('cancelSwitch').onclick = () => dialog.close();
+  dialog.onclose = () => { pin.value = switchInput = ''; };
+  document.getElementById('shelfSwitchForm').onsubmit = async e => {
+    e.preventDefault();
+    const submit = e.currentTarget.querySelector('[type=submit]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      await verifyPin(pin.value);
+      if (dialog.open && !document.hidden) changeShelf(true,switchInput);
+    } catch (err) {
+      document.getElementById('switchError').textContent = err.message;
+      pin.focus();
+    } finally {
+      pin.value = '';
+      submit.disabled = false;
+    }
+  };
   if (privateSpace) installReaderLock();
   const field = document.getElementById('shelfPin');
   const next = document.getElementById('newPin');

@@ -1,5 +1,7 @@
 // Local estimates, based on the per-request rate chosen by the reader.
-const key = 'hanru.usage.v1';
+import { privateSpace } from './private-space.js';
+const key = privateSpace ? 'hanru.private.usage.v1' : 'hanru.usage.v1';
+export const diagnosticsKey = privateSpace ? 'hanru.private.diagnostics' : 'hanru.diagnostics';
 export function usage() {
   const date = new Date().toISOString().slice(0, 10);
   const empty = { date, day: 0, month: 0, calls: 0, hits: 0 };
@@ -20,7 +22,7 @@ export function cacheHit() {
 export function logIssue(error, area = 'app') {
   try {
     // Keep only categories. URLs, keys and private dialogue must never reach reports.
-    const items = JSON.parse(localStorage.getItem('hanru.diagnostics') || '[]');
+    const items = JSON.parse(localStorage.getItem(diagnosticsKey) || '[]');
     const code = String(error?.code || error?.name || 'Error');
     items.unshift({
       at: new Date().toISOString(),
@@ -28,6 +30,6 @@ export function logIssue(error, area = 'app') {
       code: /^[a-z0-9_]{1,40}$/i.test(code) ? code : 'Error',
       status: Number(error?.status) || 0
     });
-    localStorage.setItem('hanru.diagnostics', JSON.stringify(items.slice(0, 80)));
+    localStorage.setItem(diagnosticsKey, JSON.stringify(items.slice(0, 80)));
   } catch {}
 }

@@ -11,6 +11,7 @@
  *  Layer 4: Honest Cloudflare / anti-bot detection -> guides user to 1-tap Safari Bookmarklet
  */
 
+import { privateSpace } from './private-space.js';
 import { uniqueChapterImageUrls } from './translation-reliability.js';
 
 const MANGADEX_CHAPTER_RE = /mangadex\.org\/chapter\/([0-9a-f-]{36})/i;
@@ -664,7 +665,7 @@ async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000, readBody = nu
   }
 }
 
-export const IMAGE_CACHE_NAME = 'mangathai-images-v1';
+export const IMAGE_CACHE_NAME = privateSpace ? 'mangathai-images-private-v2' : 'mangathai-images-general-v2';
 const MAX_CACHED_IMAGES = 140;
 
 const directBlockedHosts = new Set();

@@ -57,7 +57,8 @@ const {chromium,webkit}=require('playwright');
    assert.equal(tabs.tabs.find(t=>t.id==='current').url,'https://current.example.test/');
    assert.equal(await page.locator('.browser-history-item').count(),0);
    assert.ok((await raw(fixture.privateKey)).includes('Private'));
-   assert.deepEqual(await page.evaluate(async()=>{const d=await import('./js/db.js');return [d.getSettings().searchHistory,d.getSettings().privateHistory]}),[[],['private import']]);
+   assert.deepEqual(await page.evaluate(async()=>{const d=await import('./js/db.js');return [d.getSettings().searchHistory,d.getSettings().privateHistory,
+     JSON.parse(localStorage.getItem('hanru.private.settings.v1')).searchHistory]}),[[],undefined,['private import']]);
    await page.evaluate(()=>window.histBrowser.openUrl('https://new.example.test/'));
    assert.ok((await raw(fixture.mainKey)).includes('new.example.test'));
    assert.ok(!(await raw(fixture.mainKey)).includes('old.example.test'));

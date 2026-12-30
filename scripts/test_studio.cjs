@@ -61,7 +61,7 @@ async function main() {
       await db.deleteSeries(series.id);
       const glossary = await db.getGlossary();
       if (glossary.length !== 1 || glossary[0].source !== 'a') throw Error('global deleted');
-      await db.clearAllData();
+      await db.clearShelfData();
       const content=await readLibraryBackup(archive);
       if (await restoreLibrary(content)!==1 || await restoreLibrary(content)!==0) throw Error('restore count');
       if ((await db.getPagesByChapter(chapter.id))[0].imageBlob.size !== file.size) throw Error('image lost');

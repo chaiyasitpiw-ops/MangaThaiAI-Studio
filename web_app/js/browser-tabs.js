@@ -233,8 +233,8 @@ export function parseSearchEngineNavUrl(rawUrl) {
   return null;
 }
 
-function includeAdultResults(tab, query) {
-  return tab?.includeAdult ?? (privateSpace || adultLabel(query));
+function includeAdultResults(tab) {
+  return privateSpace && (tab?.includeAdult ?? true);
 }
 
 // The RSS fallback sometimes returns a generic provider homepage for every hit.
@@ -322,6 +322,7 @@ export function createBrowserTabs({
   showToast,
   onOpenChapterUrl,
   onBrowserPageSaved,
+  offerPrivateShelf = () => showToast('เปิดจากชั้นส่วนตัวเพื่อดูรายการนี้'),
   onOverlayVisibilityChanged
 }) {
   const overlay = document.getElementById('browserOverlay');
@@ -698,7 +699,7 @@ export function createBrowserTabs({
     if (!suggestList) return;
     const q = String(raw || '').trim();
     const norm = normalizeBrowserOmnibox(q);
-    if (!q || q.length < 2 || norm.kind === 'url') {
+    if (!q || q.length < 2 || norm.kind === 'url' || (!privateSpace && adultLabel(q))) {
       hideSuggestions();
       return;
     }
@@ -714,7 +715,7 @@ export function createBrowserTabs({
       const data = await res.json();
       if (seq !== suggestSeq || document.activeElement !== addressInput) return;
       const list = (Array.isArray(data?.suggestions) ? data.suggestions : [])
-        .filter((s) => includeAdultResults(getActiveTab(), q) || !adultLabel(s))
+        .filter((s) => includeAdultResults(getActiveTab()) || !adultLabel(s))
         .slice(0, 7);
       if (!list.length) {
         hideSuggestions();
@@ -773,7 +774,7 @@ export function createBrowserTabs({
       if (!listEl) return;
       const q = String(raw || '').trim();
       const norm = normalizeBrowserOmnibox(q);
-      if (!q || q.length < 2 || norm.kind === 'url') {
+      if (!q || q.length < 2 || norm.kind === 'url' || (!privateSpace && adultLabel(q))) {
         hide();
         return;
       }
@@ -789,7 +790,7 @@ export function createBrowserTabs({
         const data = await res.json();
         if (mySeq !== seq || document.activeElement !== inputEl) return;
         const list = (Array.isArray(data?.suggestions) ? data.suggestions : [])
-          .filter((s) => includeAdultResults(getActiveTab(), q) || !adultLabel(s))
+          .filter((s) => includeAdultResults(getActiveTab()) || !adultLabel(s))
           .slice(0, 6);
         if (!list.length) {
           hide();
@@ -989,6 +990,7 @@ export function createBrowserTabs({
         form.elements.link.focus();
         return showToast('ใส่ที่อยู่เว็บไซต์ที่ถูกต้อง เช่น example.com');
       }
+      if (!privateSpace && [name,url].some(adultLabel)) return offerPrivateShelf(url);
       if ([...sites, ...QUICK_SITES].some(s => s.url === url)) return showToast('มีทางลัดนี้แล้ว');
       if (save([{name, url}, ...sites])) edit(false);
     };
@@ -1100,15 +1102,16 @@ export function createBrowserTabs({
       `;
       return;
     }
-    const includeAdult = includeAdultResults(tab, tab.query);
-    const items = relevantResults({ results: tab.searchResults, engine: tab.searchEngine }, tab.searchTerm || tab.query);
+    const includeAdult = includeAdultResults(tab);
+    const items = relevantResults({ results: tab.searchResults, engine: tab.searchEngine }, tab.searchTerm || tab.query)
+      .filter(r=>includeAdult || ![r.title,r.url,r.snippet,r.contentRating].some(adultLabel));
     searchMeta.innerHTML = `
       <div class="browser-search-options">
-        <label><input type="checkbox" id="browserIncludeAdult" ${includeAdult ? 'checked' : ''}> รวมผล 18+</label>
+        ${privateSpace ? `<label><input type="checkbox" id="browserIncludeAdult" ${includeAdult ? 'checked' : ''}> รวมผล 18+</label>` : '<span>ชั้นทั่วไป</span>'}
         ${directSearchLinks(tab.query, includeAdult)}
       </div>
       <span>${items.length} ผลลัพธ์สำหรับ “${escapeHtml(tab.query)}”</span>`;
-    searchMeta.querySelector('#browserIncludeAdult').addEventListener('change', e => {
+    searchMeta.querySelector('#browserIncludeAdult')?.addEventListener('change', e => {
       tab.includeAdult = e.target.checked;
       runSearchOnTab(tab, tab.query, false);
     });
@@ -1437,6 +1440,7 @@ export function createBrowserTabs({
     const q = String(query || '').trim();
     if (!q || !tab) return;
     hideSuggestions();
+    if (!privateSpace && adultLabel(q)) return offerPrivateShelf(q);
     const isAppend = Boolean(appendCursor);
     if (!isAppend) {
       cancelInPageTranslation(tab, { reset: true });
@@ -1457,7 +1461,6 @@ export function createBrowserTabs({
     tab.blocked = false;
     tab.updatedAt = Date.now();
     if (!isAppend) {
-      if (adultLabel(q) && pushHist) tab.includeAdult = true;
       tab.searchResults = [];
       tab.searchNextCursor = '';
       tab.searchTerm = q;
@@ -1488,7 +1491,7 @@ export function createBrowserTabs({
     }
 
     try {
-      const includeAdult = includeAdultResults(tab, q);
+      const includeAdult = includeAdultResults(tab);
       const search = async (term) => {
         const url = new URL(workerBase + '/search');
         url.searchParams.set('q', term);
@@ -1551,6 +1554,7 @@ export function createBrowserTabs({
     } catch {
       return;
     }
+    if (!privateSpace && adultLabel(cleanUrl)) return offerPrivateShelf(cleanUrl);
     const seNav = parseSearchEngineNavUrl(cleanUrl);
     if (seNav?.kind === 'search') {
       runSearchOnTab(tab, seNav.query, pushHist);
@@ -2576,6 +2580,21 @@ export function createBrowserTabs({
     if (!targetTab || targetTab.mode !== 'web') return;
 
     if (data.url && (typeof data.url !== 'string' || !/^https?:\/\//i.test(data.url))) return;
+    // A site can reveal its rating only after loading an unlabelled URL.
+    // Remove this visit before saving the title or allowing in-page translation.
+    if (!privateSpace && data.type === 'mangax:pageinfo' && [data.title,data.url,data.contentRating].some(adultLabel)) {
+      const url = data.url || targetTab.url;
+      const match = value => value === url || value === targetTab.url;
+      recentHistory = recentHistory.filter(row => !match(row.value));
+      try { localStorage.setItem(STORAGE_HISTORY_KEY,JSON.stringify(recentHistory)); } catch {}
+      targetTab.history = targetTab.history.filter(row => !match(row.url));
+      targetTab.historyIndex = targetTab.history.length-1;
+      if (targetTab === getActiveTab()) {
+        goHomeOnActiveTab();
+        offerPrivateShelf(url);
+      } else closeTabById(targetTab.id);
+      return;
+    }
     if (Array.isArray(data.images)) {
       const picked = data.images[data.imageIndex];
       data.images = cleanImages(data.images, targetTab);

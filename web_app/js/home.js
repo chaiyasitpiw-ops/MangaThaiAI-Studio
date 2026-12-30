@@ -1,7 +1,9 @@
+import { privateSpace } from './private-space.js';
+
 export function installScenery() {
   const controls = document.querySelector('.scenery');
   const scenes = [...controls.querySelectorAll('[data-scene]')];
-  const key = 'hanru.homeScene';
+  const key = privateSpace ? 'hanru.private.homeScene' : 'hanru.homeScene';
   let current = 0;
   function select(index) {
     current = (index + scenes.length) % scenes.length;
@@ -12,7 +14,7 @@ export function installScenery() {
   }
 
   const saved = localStorage.getItem(key);
-  select(Math.max(0, scenes.findIndex(button => button.dataset.scene === saved)));
+  select(Math.max(0, scenes.findIndex(button => button.dataset.scene === (saved || (privateSpace ? 'moonlight' : 'sunset')))));
   controls.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;

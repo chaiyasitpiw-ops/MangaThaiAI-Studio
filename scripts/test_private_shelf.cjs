@@ -55,11 +55,31 @@ const assert = require('node:assert/strict');
     await p.locator('#translationMode').selectOption('quality');
     assert.equal(await p.evaluate(async()=> (await import('./js/db.js')).getSettings().translationMode),'quality');
     assert.equal(await p.locator('#quotaChip, #setGeminiKey').count(),0);
+    await p.evaluate(async()=>{
+      const db = await import('./js/db.js');
+      db.saveSettings({sourceLang:'en', searchHistory:['general query'], privateHistory:['private query'],privateAutoBackground:false});
+      await db.setTxCache('same','public');
+      await db.setOcrCache('same','public OCR');
+      await db.saveGlossaryEntry({source:'term',target:'public'});
+      db.setChapterQueue('ordinarych',{reason:'paused'});
+    });
     await p.locator('#privateEntry > summary').click();
     await p.locator('#enterPrivate').click();
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
     await p.waitForFunction(()=>document.getElementById('heroTitle').textContent==='ชื่อเรื่องส่วนตัว');
     assert.equal(await p.locator('#homeToneSelect').inputValue(),'adult_18');
+    assert.deepEqual(await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const before=db.getSettings();
+      const snapshot = [before.sourceLang,before.translationMode,before.searchHistory,
+        await db.getTxCache('same'),await db.getOcrCache('same'),(await db.getAllSeries()).map(s=>s.id)];
+      db.saveSettings({sourceLang:'es',translationMode:'fast',autoBackground:true});
+      await db.setTxCacheBatch([{key:'same',value:'private'}]);
+      await db.setOcrCache('same','private OCR');
+      await db.saveGlossaryEntry({source:'term',target:'private'});
+      db.setChapterQueue('hiddench',{reason:'paused'});
+      return snapshot;
+    }),['auto','balanced',['private query'],null,null,['hidden']]);
     await p.click('#btnHeroResume');
     await p.waitForSelector('#readerOverlay.open');
     await p.evaluate(()=>{
@@ -95,6 +115,13 @@ const assert = require('node:assert/strict');
     await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน' && document.getElementById('heroTitle').textContent==='หนังสือทั่วไป');
     assert.equal(await p.locator('[data-tone=adult_18]').count(),0);
+    assert.deepEqual(await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const prefs=db.getSettings();
+      return [prefs.sourceLang,prefs.translationMode,prefs.searchHistory,prefs.autoBackground,
+        await db.getTxCache('same'),await db.getOcrCache('same'),await db.getCachedTranslationCount(),
+        (await db.getGlossary()).filter(g=>g.source==='term').map(g=>g.target)];
+    }),['en','quality',['general query'],false,'public','public OCR',1,['public']]);
     const checks = await p.evaluate(async()=>{
       const db=await import('./js/db.js');
       const {filterBrowserHtml}=await import('./js/browser-tabs.js');
@@ -165,7 +192,31 @@ const assert = require('node:assert/strict');
     await banner.click();
     await banner.filter({hasText:'ต้นฉบับ'}).waitFor();
     assert.deepEqual(await readProgress(),[4,2,['สวัสดี','รอก่อน'],0]);
+    // Clear the general shelf via Settings, then verify the private
+    // records using the quick switch rather than an unscoped DB lookup.
+    await p.click('#btnBrowserClose');
+    await p.click('[data-tab=settings]');
+    p.once('dialog',async d=>{assert.match(d.message(),/ชั้นทั่วไป/); await d.accept();});
+    await p.click('#btnClearStorage');
+    await p.waitForFunction(()=>document.querySelector('#toast').textContent.includes('ล้างคลังของชั้นทั่วไป'));
+    assert.deepEqual(await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      return [(await db.getAllSeries()).length,(await db.getGlossary()).length,
+        await db.getCachedTranslationCount(),await db.getOcrCache('same'),db.getChapterQueue('ordinarych')];
+    }),[0,0,0,null,null]);
+    await p.click('#chooseShelf');
+    await p.click('#shelfSwitchForm [type=submit]');
+    await p.waitForSelector('#leavePrivate');
+    assert.deepEqual(await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const prefs=db.getSettings();
+      return [prefs.sourceLang,prefs.translationMode,prefs.autoBackground,(await db.getAllSeries()).map(s=>s.id),
+        await db.getTxCache('same'),await db.getOcrCache('same'),await db.getCachedTranslationCount(),
+        (await db.getGlossary()).filter(g=>g.source==='term').map(g=>g.target),
+        (await db.getPagesByChapter('hiddench')).length,db.getChapterQueue('hiddench')?.reason];
+    }),['es','fast',true,['hidden'],'private','private OCR',1,['private'],1,'paused']);
     assert.deepEqual(errors,[]);
+    console.log('PASS isolated settings, search history, cache, queues, glossary and single-shelf clearing');
     console.log('PASS public/private shelves, legacy records, reading history, glossary, backup and auto-exit');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,6 +1,6 @@
 import { downloadBudget } from './reader-extras.js';
 import {
-  allowPrefetch, clearTranslationCaches,
+  allowPrefetch, clearTranslationCaches, shelfCacheRange,
   getSettings,
   saveSettings,
   getStorageEstimate,
@@ -24,7 +24,7 @@ import {
 } from './vault.js';
 import { lock, unlock, syncLibrary, installPin } from './portable.js';
 import { exportLibrary, readLibraryBackup, restoreLibrary } from './library-backup.js';
-import { usage, logIssue } from './usage.js';
+import { usage, logIssue, diagnosticsKey } from './usage.js';
 import { download } from './books.js';
 
 const el = (id) => document.getElementById(id);
@@ -121,7 +121,7 @@ export async function inspectLibrary(repair = false) {
     let bytes = 0;
     for (const name of ['ocrCache', 'txCache']) {
       await new Promise((resolve, reject) => {
-        const cursor = s(name).openCursor();
+        const cursor = s(name).openCursor(shelfCacheRange());
         cursor.onerror = () => reject(cursor.error);
         cursor.onsuccess = () => {
           const c = cursor.result;
@@ -146,7 +146,7 @@ export async function inspectLibrary(repair = false) {
     mb(images) +
     ' MB · บทพูดและร่าง ' +
     mb(text) +
-    ' MB · แคชข้อความและ OCR ทุกชั้น ~' +
+    ' MB · แคชข้อความและ OCR ชั้นนี้ ~' +
     mb(cache) +
     ' MB\nยังไม่มีภาพในเครื่อง ' +
     remote +
@@ -357,7 +357,7 @@ export function installCare({ notify, refresh }) {
       await stats();
     });
   run('clearTemp', async () => {
-    if (!confirm('ล้างแคชภาพชั่วคราว OCR และคำแปลทุกชั้น? ภาพที่เก็บในคลังและคำแปลบนหน้าจะยังอยู่')) return;
+    if (!confirm('ล้างแคชภาพชั่วคราว OCR และคำแปลเฉพาะชั้นนี้? ภาพที่เก็บในคลังและคำแปลบนหน้าจะยังอยู่')) return;
     await clearTranslationCaches();
     await clearImageCache();
     await stats();
@@ -370,7 +370,10 @@ export function installCare({ notify, refresh }) {
       ? 'เบราว์เซอร์อนุญาตให้เก็บข้อมูลถาวร'
       : 'เบราว์เซอร์ยังไม่อนุญาต ควรสำรองแยก'
   );
-  const flags = ['autoSummary','autoDownload','pasteStart','wifiOnly','newAlerts'];
+  const flags = privateSpace ? ['pasteStart','wifiOnly'] : ['autoSummary','autoDownload','pasteStart','wifiOnly','newAlerts'];
+  if (privateSpace) {
+    for (const id of ['autoSummary','autoDownload','newAlerts']) el(id).closest('label').hidden = true;
+  }
   const settings = getSettings();
   for (const id of flags) el(id).checked = !!settings[id];
   run('saveAutomation', async () => {
@@ -387,7 +390,7 @@ export function installCare({ notify, refresh }) {
   };
   run('exportLog', () =>
     download(
-      new Blob([localStorage.getItem('hanru.diagnostics') || '[]'], { type: 'application/json' }),
+      new Blob([localStorage.getItem(diagnosticsKey) || '[]'], { type: 'application/json' }),
       'hanru-errors.json'
     )
   );

@@ -3699,7 +3699,7 @@ export function createReaderEditor({
     bgButton.disabled = submitting;
   }
   function startRequestedTranslation() {
-    const enabled = getSettings()[privateSpace ? 'privateAutoBackground' : 'autoBackground'];
+    const enabled = getSettings().autoBackground;
     const canRunInBackground = enabled && !state.queueRunning && !['key', 'retry'].includes(queueTicket?.reason)
       && state.pages.filter(needsTranslation).every(p => p.imageUrl && !p.reviewEmpty && !p.translationDraft && !state.pageErrors.has(p.id));
     if (pendingJob(state.chapter?.id) || canRunInBackground) {

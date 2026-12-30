@@ -31,7 +31,7 @@ async function main() {
         }
         throw Error('expected rejection: ' + label);
       };
-      await db.clearAllData();
+      await db.clearShelfData();
       const image = await (await fetch('./assets/hanru-192.png')).blob();
       const owner = await db.saveSeries({ id: 'fixture', title: 'งานแปล' });
       const chapter = await db.saveChapter({ id: 'c', seriesId: owner.id, pageCount: 2 });
@@ -97,7 +97,7 @@ async function main() {
           : new Response(null, { status: 404 });
       };
       await portable.syncLibrary('https://example.invalid/file', secret);
-      await db.clearAllData();
+      await db.clearShelfData();
       await portable.syncLibrary('https://example.invalid/file', secret);
       verify((await db.getPage('p1')).imageBlob.size === image.size, 'sync device');
       db.saveSettings({ geminiApiKey: 'mock', requestPrice: 1, dailyLimit: 1, monthlyLimit: 5 });
@@ -140,6 +140,19 @@ async function main() {
     await page.fill('#shelfPin', '345678');
     await page.click('#enterPrivate');
     await page.waitForSelector('html.private-space', { state: 'attached' });
+    await page.click('#leavePrivate');
+    await page.waitForSelector('#chooseShelf');
+    await page.waitForSelector('#recentCoverRail .cover-title');
+    await page.fill('#homeUrlInput','Example 18+');
+    await page.click('#btnFetchUrl');
+    await page.fill('#switchPin','654321');
+    await page.click('#shelfSwitchForm [type=submit]');
+    await page.locator('#switchError',{hasText:'PIN ไม่ถูกต้อง'}).waitFor();
+    assert.equal(await page.locator('html.private-space').count(),0);
+    await page.fill('#switchPin','345678');
+    await page.click('#shelfSwitchForm [type=submit]');
+    await page.waitForFunction(()=>document.querySelector('#homeUrlInput').value==='Example 18+' && document.documentElement.classList.contains('private-space'));
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('hanru.pendingPrivateInput')),null);
     assert.deepEqual(errors, []);
     console.log(
       'PASS 5,002 pages, simulated quota rollback, repair, undo, trash, encrypted sync, recap, budget and PIN'

@@ -527,21 +527,32 @@ async function run() {
     await page.fill('#browserAddressInput', 'code geass โดจิน');
     await page.press('#browserAddressInput', 'Enter');
     await page.waitForSelector('#browserSearchResults .empty-hint', { timeout: 8000 });
-    assert.equal(await page.isChecked('#browserIncludeAdult'), false);
+    assert.equal(await page.locator('#browserIncludeAdult').count(), 0);
     assert.doesNotMatch(await page.innerText('#browserSearchResults'), /Microsoft|18\+/);
-    await page.click('#browserIncludeAdult');
-    await page.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({ timeout: 8000 });
-    assert.equal(await page.inputValue('#browserResultsSearchInput'), 'code geass โดจิน');
-    const direct = await page.locator('#browserSearchMeta a').evaluateAll(links => links.map(a => a.href));
+    assert.equal(await page.locator('#browserSearchMeta a[href*="safe=off"]').count(),0);
+    await page.fill('#browserAddressInput', 'code geass 18+');
+    await page.press('#browserAddressInput', 'Enter');
+    await page.waitForSelector('#shelfSwitch[open]');
+    assert.ok(!await page.evaluate(()=>localStorage.getItem('mangathai_x_browser_history_v1')?.includes('code geass 18+')));
+    await page.click('#cancelSwitch');
+    // Verify the same search with an independent private tab.
+    const personal = await context.newPage();
+    await personal.goto(appUrl);
+    await personal.click('#chooseShelf');
+    await personal.click('#shelfSwitchForm [type=submit]');
+    await personal.waitForSelector('#leavePrivate');
+    await personal.fill('#homeUrlInput', 'code geass โดจิน');
+    await personal.click('#btnFetchUrl');
+    await personal.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({timeout:8000});
+    assert.equal(await personal.inputValue('#browserResultsSearchInput'), 'code geass โดจิน');
+    assert.equal(await personal.isChecked('#browserIncludeAdult'),true);
+    const direct = await personal.locator('#browserSearchMeta a').evaluateAll(links => links.map(a => a.href));
     assert.equal(new URL(direct[0]).searchParams.get('safe'), 'off');
     assert.equal(new URL(direct[1]).searchParams.get('kp'), '-2');
     assert.equal(new URL(direct[1]).searchParams.get('q'), 'code geass โดจิน');
-    await page.click('#browserIncludeAdult');
-    await page.waitForSelector('#browserSearchResults .empty-hint', { timeout: 8000 });
-    await page.fill('#browserAddressInput', 'code geass 18+');
-    await page.press('#browserAddressInput', 'Enter');
-    await page.locator('.browser-result-title', { hasText: 'Code Geass 18+ extended' }).waitFor({ timeout: 8000 });
-    assert.equal(await page.isChecked('#browserIncludeAdult'), true);
+    await personal.click('#browserIncludeAdult');
+    await personal.waitForSelector('#browserSearchResults .empty-hint', {timeout:8000});
+    await personal.close();
 
     // Asura-style chapter numbers, a scripted dropdown, and a non-chapter page selector.
     await page.fill('#browserAddressInput','talent swallowing magician');

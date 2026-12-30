@@ -3096,3 +3096,61 @@ html:has(body.overlay-active) { overflow: hidden; overscroll-behavior: none; }
 #pagePicker #pageNumberError { color: #ffada6; font-size: 14px; }
 #pageNumberError:empty { display: none; }
 @media (hover: none) { #pageKeyHint { display: none; } }
+
+/* Keep the current shelf visible on the home, library and settings tabs. */
+.top-actions .shelf-chip {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, currentColor 32%, transparent);
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.private-space #chooseShelf { display: none; }
+.private-space { --shelf-color: #c4b4ff; }
+.private-space[data-theme="paper"], .private-space [data-theme="paper"] { --shelf-color: #6444b1; }
+.private-space .top-bar {
+  --accent: var(--shelf-color);
+  --accent-soft: #9576ff20;
+  border-bottom-color: #9576ff55;
+}
+.private-space :is(.reader-top,.browser-topbar) { box-shadow: inset 0 -2px #9576ff99; }
+.private-space :is(.reader-title,.browser-lock)::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 15px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  background: var(--shelf-color);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 24'%3E%3Cpath stroke='black' stroke-width='3' fill='none' d='M5 11V8a5 5 0 1 1 10 0v3'/%3E%3Crect y='10' width='20' height='14' rx='3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.private-space .browser-lock svg { display: none; }
+#shelfSwitch {
+  margin: auto;
+  width: min(400px, 92vw);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 16px 80px #0006;
+  text-align: left;
+}
+#shelfSwitch::backdrop { background: #070815ae; backdrop-filter: blur(5px); }
+#shelfSwitch h2 { font-size: 22px; }
+#shelfSwitch p { margin: 10px 0; line-height: 1.6; font-size: 15px; }
+#shelfHint { font-weight: 600; }
+#switchError { color: var(--danger, #ea6262); }
+.shelf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.shelf-actions .btn { flex: 1 0 auto; padding-inline: 10px; }
+@media (max-width: 700px), (min-width: 960px) and (max-width: 1150px) {
+  .top-actions .shelf-chip { padding-inline: 9px; font-size: 12px; gap: 4px; }
+  .top-actions { flex-wrap: nowrap; }
+  .top-actions #engineStatusLabel { display: none; }
+  .top-actions #engineStatusChip { width: 36px; padding: 0; }
+}
+@media (max-width: 389px) {
+  .top-bar .brand-title { display: none; }
+  .top-actions { gap: 4px; }
+}

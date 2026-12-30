@@ -1,5 +1,5 @@
 import { recordTranslatedPages } from './daily-usage.js';
-import { privateSeries } from './private-space.js';
+import { inShelf, privateSeries } from './private-space.js';
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
 import { soundEffect, fallbackDialogue, genreTerms } from './genre-guides.js';
 import { exactTerm } from './glossary-match.js';
@@ -133,9 +133,11 @@ async function advance(ticket, token, devicePromise, status) {
 
 }
 
-async function submitBackground(chapter, lang, notify, devicePromise, status, profile, group) {
+async function submitBackground(input, lang, notify, devicePromise, status, profile, group) {
   const token = getSettings().ghToken;
   if (!token) throw Error('เพิ่ม GitHub Token ที่ตั้งค่าเพื่อใช้การแปลเบื้องหลัง');
+  const chapter = await getChapter(input.id);
+  if (!chapter || !inShelf(await getSeries(chapter.seriesId))) throw Error('ไม่พบตอนในชั้นนี้');
   if (pendingJob(chapter.id)) throw Error('ตอนนี้มีงานเบื้องหลังอยู่แล้ว');
   const todo = (await getPagesByChapter(chapter.id)).filter(requiresPageTranslation);
   if (!todo.length) throw Error('ตอนนี้แปลครบแล้ว');
@@ -221,6 +223,8 @@ async function pollTickets() {
       await chapterLock(chapterId, async () => {
         const t = pendingJob(chapterId);
         if (!t) return;
+        const chapter = await getChapter(chapterId);
+        if (!chapter || !inShelf(await getSeries(chapter.seriesId))) return;
         if (t.privacy !== 2 || !t.resultKey) {
           localStorage.removeItem(key);
           window.dispatchEvent(new CustomEvent('hanru-job-message',{detail:{message:'หยุดงานรุ่นเดิมที่ไม่เข้ารหัสแล้ว กรุณาส่งเฉพาะหน้าที่เหลือใหม่ คำแปลที่บันทึกไว้ยังอยู่'}}));

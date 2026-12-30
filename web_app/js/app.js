@@ -29,7 +29,7 @@ import {
   getSettings,
   saveSettings,
   getStorageEstimate,
-  clearAllData
+  addPrivateHistory, clearShelfData, legacyPrivateTerms
 } from './db.js';
 import { createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
 import { GH_REPO } from './cloud-actions.js';
@@ -46,7 +46,8 @@ import {
   buildLibraryArchiveSnapshot,
   filterArchiveItems
 } from './translation-reliability.js';
-import { adultLabel, allowedTone, changeShelf, globalScope, inShelf, privateSeries, privateSpace, separateHistory } from './private-space.js';
+import { offerPrivateShelf } from './portable.js';
+import { pendingPrivateInput, shelfName, adultLabel, allowedTone, changeShelf, globalScope, inShelf, privateSpace, separateHistory } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 import { escapeHtml } from './dom-utils.js';
 import { installModalA11y } from './modal-a11y.js';
@@ -185,6 +186,7 @@ const readerEditor = createReaderEditor({
 
 function initBrowserTabs() {
   browserTabs = createBrowserTabs({
+    offerPrivateShelf,
     showToast,
     onBrowserPageSaved: (newChapter) => {
       if (newChapter) resetLibraryFilters();
@@ -787,7 +789,7 @@ function renderLibraryView(snapshot,limit=48) {
 }
 
 async function refreshHomeAndLibrary() {
-  const allSeries = (await getAllSeries()).filter(inShelf);
+  const allSeries = await getAllSeries();
   // Older versions seeded a demo with lastReadAt equal to createdAt.
   const seriesList = allSeries.filter(s => !s.isDemo || s.lastReadAt > s.createdAt);
   const rail = document.getElementById('recentCoverRail');
@@ -1068,8 +1070,8 @@ async function openSeriesModal(series) {
 // ─── GLOSSARY ────────────────────────────────────────────────────────────────
 
 async function refreshGlossary() {
-  const seriesList = (await getAllSeries()).filter(inShelf);
-  const entries = (await getGlossary(null)).filter(g => g.seriesId === globalScope || seriesList.some(s => s.id === g.seriesId));
+  const seriesList = await getAllSeries();
+  const entries = await getGlossary();
   const seriesMap = Object.fromEntries(seriesList.map((s) => [s.id, s.title]));
   const listEl = document.getElementById('glossaryList');
 
@@ -1113,7 +1115,7 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
   const settings = getSettings();
   if (!privateSpace && [data.seriesTitle, data.title, data.contentRating].some(adultLabel)) {
     setGlobalProgress(false);
-    showToast('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    offerPrivateShelf(data.sourceUrl || homeInput.value);
     return false;
   }
   const total = data.images.length;
@@ -1182,8 +1184,10 @@ async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTran
 
   try {
     // Check the raw title before removing site branding or reopening an existing chapter.
-    if (detected && !privateSpace && adultLabel(detected.title)) {
-      throw Error('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    if (!privateSpace && [rawUrl,detected?.title,detected?.contentRating].some(adultLabel)) {
+      setGlobalProgress(false);
+      offerPrivateShelf(rawUrl);
+      return false;
     }
     const saved = privateSpace && !detected
       ? await importGeneralSource(rawUrl, {
@@ -1312,9 +1316,8 @@ function initSettingsUI() {
   translationMode.onchange = () => { saveSettings({translationMode:translationMode.value}); explainMode(); };
   document.getElementById('backgroundRepo').textContent = GH_REPO;
   const autoBackground = document.getElementById('autoBackground');
-  const modeKey = privateSpace ? 'privateAutoBackground' : 'autoBackground';
-  autoBackground.checked = Boolean(s[modeKey]);
-  autoBackground.onchange = () => saveSettings({[modeKey]:autoBackground.checked});
+  autoBackground.checked = Boolean(s.autoBackground);
+  autoBackground.onchange = () => saveSettings({autoBackground:autoBackground.checked});
   const notify = document.getElementById('backgroundNotify');
   notify.checked = Boolean(s.backgroundNotify);
   notify.onchange = async () => {
@@ -1572,6 +1575,7 @@ function handleHomeOmniboxSubmit() {
   const raw = input?.value || '';
   const cls = classifyOmniboxInput(raw);
   if (chapterLoadPending || cls.kind === 'empty') return;
+  if (!privateSpace && adultLabel(raw)) return offerPrivateShelf(raw);
   renderShelfMatches();
   if (cls.kind === 'search') {
     browserTabs?.openSearch(cls.query);
@@ -1736,8 +1740,8 @@ document.getElementById('btnDeleteSeries').addEventListener('click', async () =>
 });
 
 document.getElementById('btnClearStorage').addEventListener('click', async () => {
-  if (!confirm('ล้างทุกชั้น รวมชั้นส่วนตัว ถังขยะ และสำเนาในเครื่องแบบถาวรใช่ไหม? (การตั้งค่าจะยังคงอยู่)')) return;
-  await clearAllData();
+  if (!confirm(`ลบหนังสือ คำแปล คลังคำ ถังขยะ และสำเนาในเครื่องของ${shelfName}อย่างถาวรหรือไม่? อีกชั้นและการตั้งค่าจะยังอยู่`)) return;
+  await clearShelfData();
   document.getElementById('dialogResults').replaceChildren();
   document.getElementById('updateResults').replaceChildren();
   document.getElementById('dialogQuery').value = '';
@@ -1745,7 +1749,7 @@ document.getElementById('btnClearStorage').addEventListener('click', async () =>
   await refreshHomeAndLibrary();
   await refreshGlossary();
   await refreshStorageInfo();
-  showToast('ล้างคลังข้อมูลเรียบร้อย');
+  showToast('ล้างคลังของ' + shelfName + ' แล้ว');
 });
 
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -1805,14 +1809,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.9)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.4.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.9)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.4.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
@@ -1829,13 +1833,13 @@ const showProfile=installLibraryTools({
 
 async function prepareHistory() {
   if (privateSpace) return;
-  const series = (await getAllSeries()).filter(privateSeries);
-  const chapters = (await Promise.all(series.map(s=>getChaptersBySeries(s.id)))).flat();
-  const terms = ['newxtoon', ...series.map(s=>s.title), ...chapters.flatMap(c=>[c.sourceUrl, c.coverUrl])].filter(Boolean);
-  const sensitive = separateHistory(terms);
+  const sensitive = separateHistory(await legacyPrivateTerms());
   const settings = getSettings();
   const moved = settings.searchHistory.filter(sensitive);
-  if (moved.length) saveSettings({searchHistory:settings.searchHistory.filter(s=>!sensitive(s)), privateHistory:[...new Set([...(settings.privateHistory || []),...moved])]});
+  if (moved.length) {
+    addPrivateHistory(moved);
+    saveSettings({searchHistory:settings.searchHistory.filter(s=>!sensitive(s))});
+  }
 }
 
 
@@ -1843,7 +1847,9 @@ document.getElementById('leavePrivate').onclick = () => changeShelf(false);
 document.getElementById('moveShelf').onclick = async () => {
   if (!activeModalSeries) return;
   const s = activeModalSeries;
-  if (privateSpace && !confirm('ย้ายเรื่องนี้ไปแสดงในคลังทั่วไป รวมถึงปกและประวัติอ่านต่อหรือไม่?')) return;
+  if (!confirm(privateSpace
+    ? 'ย้ายเรื่องนี้ไปแสดงในชั้นทั่วไป รวมถึงปก คำแปล โน้ต และประวัติอ่านต่อหรือไม่?'
+    : 'ย้ายเรื่องนี้พร้อมคำแปลและโน้ตไปชั้นส่วนตัวหรือไม่? เรื่องนี้จะหายจากชั้นทั่วไป')) return;
   await saveSeries({...s,privateShelf:!privateSpace,tone:privateSpace && s.tone==='adult_18' ? 'natural' : s.tone});
   localStorage.setItem('hanru.shelfRevision',String(Date.now()));
   changeShelf(false);
@@ -1856,12 +1862,17 @@ async function boot() {
   installModalA11y();
   if (privateSpace) {
     for (const id of ['homeToneSelect','modalToneSelect']) document.getElementById(id).add(new Option('18+ · สำหรับผู้ใหญ่','adult_18'));
-    document.getElementById('roomTitle').textContent = 'ชั้นส่วนตัว';
+    document.getElementById('roomTitle').textContent = shelfName;
+    document.querySelector('.room-copy > p').textContent = 'ชั้นส่วนตัว · หนังสือและประวัติแยกจากชั้นทั่วไป';
+    homeInput.placeholder = 'ค้นหาในชั้นส่วนตัว หรือวางลิงก์';
+    document.querySelector('.browser-start-brand span').textContent = shelfName;
+    if (pendingPrivateInput) homeInput.value = pendingPrivateInput;
     document.getElementById('moveShelf').textContent = 'ย้ายไปคลังทั่วไป';
   }
   await prepareHistory();
   initBrowserTabs();
   initSettingsUI();
+  syncHomeAction();
   installDailyUsage(getSettings);
   navigator.storage?.persist?.().catch(() => {});
   await refreshHomeAndLibrary();

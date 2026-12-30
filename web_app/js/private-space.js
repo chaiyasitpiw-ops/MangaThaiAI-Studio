@@ -2,15 +2,20 @@
 const entryKey = 'hanru.enterPrivate';
 export const privateSpace = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(entryKey) === '1';
 if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(entryKey);
+const pendingKey = 'hanru.pendingPrivateInput';
+export const pendingPrivateInput = privateSpace ? sessionStorage.getItem(pendingKey) : '';
+if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(pendingKey);
+export const shelfName = privateSpace ? 'ชั้นส่วนตัว' : 'ชั้นทั่วไป';
 export const globalScope = privateSpace ? '__private_global__' : '__global__';
 export function adultLabel(value = '') {
-  return /(?:^|[^0-9])18\s*\+|🔞|\b(?:nsfw|hentai|pornographic|erotica)\b/i.test(String(value));
+  return /(?:^|[^0-9])18\s*(?:\+|%2b)|🔞|\b(?:nsfw|hentai|pornographic|erotica|onahole|adults?[-_ ]only|newxtoon\d*)\b/i.test(String(value));
 }
 export const privateSeries = s => Boolean(s && (s.privateShelf || s.tone === 'adult_18' ||
   (s.privateShelf !== false && adultLabel(s.title))));
 export const inShelf = s => Boolean(s) && privateSeries(s) === privateSpace;
 export const allowedTone = tone => privateSpace || tone !== 'adult_18';
-export function changeShelf(enter) {
+export function changeShelf(enter, input = '') {
+  if (enter && input) sessionStorage.setItem(pendingKey,input);
   if (enter) sessionStorage.setItem(entryKey,'1');
   else sessionStorage.removeItem(entryKey);
   document.documentElement.classList.add('changing-shelf');
@@ -31,10 +36,14 @@ if (privateSpace) {
 
 // Move matching older browser entries before the browser builds its start screen.
 export function separateHistory(terms) {
-  const sensitive = row => {
-    const value = JSON.stringify(row).toLowerCase();
-    return adultLabel(value) || terms.some(term => term && value.includes(term.toLowerCase()));
+  const matches = value => {
+    const text = String(value || '').toLowerCase();
+    return adultLabel(text) || terms.has(text) || terms.has(text.split(/[?#]/)[0]);
   };
+  const sensitive = row => typeof row === 'string' ? matches(row) :
+    [row?.value,row?.label,row?.title,row?.url,row?.query,row?.contentRating,row?.name].some(matches) ||
+    (Array.isArray(row?.history) && row.history.some(sensitive)) ||
+    (Array.isArray(row?.searchResults) && row.searchResults.some(sensitive));
   const read = (key, fallback) => {
     try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; }
   };
@@ -48,6 +57,10 @@ export function separateHistory(terms) {
   const hist = read(recentKey,[]);
   const clean = split(hist,'hanru_private_history');
   if (hist !== clean) localStorage.setItem(recentKey,JSON.stringify(clean));
+  const shortcutsKey = 'hanru_browser_shortcuts';
+  const shortcuts = read(shortcutsKey,[]);
+  const visible = split(shortcuts,'hanru_private_shortcuts');
+  if (visible !== shortcuts) localStorage.setItem(shortcutsKey,JSON.stringify(visible));
   const tabsKey = 'mangathai_x_browser_tabs_v1';
   const state = read(tabsKey,{tabs:[]});
   const moved = state.tabs.filter(sensitive);
