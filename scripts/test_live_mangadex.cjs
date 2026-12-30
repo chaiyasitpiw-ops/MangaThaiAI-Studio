@@ -28,7 +28,16 @@ function routeName(url) {
   try {
     const p = await browser.newPage({ viewport:{width:1280,height:800} });
     p.setDefaultTimeout(20000);
-    p.on('response',res=>record(res.url(),res.status()));
+    const reported = new Set();
+    p.on('response',async res=>{
+      record(res.url(),res.status());
+      const name = routeName(res.url());
+      if (res.status() !== 502 || !name || reported.has(name)) return;
+      reported.add(name);
+      const message = await res.text().catch(()=>'');
+      const code = message.match(/^Upstream HTTP (\d{3})$/)?.[1];
+      if (code) console.log(name,'upstream status',code);
+    });
     p.on('requestfailed',req=>record(req.url(),req.failure()?.errorText || 'failed'));
     await p.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/',{waitUntil:'domcontentloaded'});
     await p.click('[data-tab=browser]');

@@ -12,7 +12,7 @@ function monitorContent() {
       proxy.searchParams.set('referer','https://mangadex.org/');
       return proxy.href;
     }
-    // One lookup per catalog. Use MangaDex's exact cross-references, never a title search.
+    // Prefer a single batch of MangaDex cross-references.
     let linkedCovers;
     const mangaId = src => /^https:\/\/uploads\.mangadex\.org\/covers\/([a-f0-9-]{36})\//i.exec(src)?.[1];
     async function json(url, options = {}) {
@@ -23,6 +23,53 @@ function monitorContent() {
         if (!res.ok) throw Error('Unavailable cover metadata');
         return await res.json();
       } finally { clearTimeout(timer); }
+    }
+    function anilist(query,variables) {
+      return json('https://graphql.anilist.co',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query,variables})
+      });
+    }
+    const coverSrc = media => {
+      const src = media.coverImage?.large;
+      return /^https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/manga\/cover\//i.test(src) ? src : '';
+    };
+    const normalize = title => (title || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu,'');
+    const searchBatches = new Map();
+    function byTitle(img) {
+      const images = [...document.querySelectorAll('img.md-cover,.md-detail img')];
+      const offset = Math.floor(images.indexOf(img)/6)*6;
+      if (offset < 0) return;
+      if (!searchBatches.has(offset)) {
+        searchBatches.set(offset,matchTitles(images.slice(offset,offset+6)).catch(()=>new Map()));
+      }
+      return searchBatches.get(offset).then(covers=>covers.get(img));
+    }
+    async function matchTitles(images) {
+      const entries = [];
+      const variables = {};
+      for (const img of images) {
+        const card = img.closest('.md-card,.md-detail');
+        const title = card?.querySelector('.md-card-title,h1')?.textContent.trim();
+        const meta = card?.querySelector('.md-card-meta,.md-sub')?.textContent;
+        const year = Number(meta?.match(/(?:^|·\s*)((?:19|20)\d{2})(?:\s*·|$)/)?.[1]);
+        if (!year || !title || title.length > 180 || !normalize(title)) continue;
+        const key = 'q'+entries.length;
+        variables[key] = title;
+        entries.push({img,year,title:normalize(title),key});
+      }
+      const covers = new Map();
+      if (!entries.length) return covers;
+      const params = entries.map(({key})=>'$'+key+':String').join(',');
+      const fields = entries.map(({key})=>key+':Page(perPage:5){media(type:MANGA,search:$'+key+
+        ',format_in:[MANGA,ONE_SHOT],isAdult:false){title{romaji english native} synonyms startDate{year} coverImage{large}}}').join(' ');
+      const {data} = await anilist('query('+params+'){'+fields+'}',variables);
+      for (const {img,year,title,key} of entries) {
+        const matches = (data?.[key]?.media || []).filter(media=>media.startDate?.year === year &&
+          [...Object.values(media.title || {}),...(media.synonyms || [])].some(name=>normalize(name) === title));
+        if (matches.length === 1) covers.set(img,coverSrc(matches[0]));
+      }
+      return covers;
     }
     async function getLinkedCovers() {
       if (document.readyState === 'loading') {
@@ -48,13 +95,10 @@ function monitorContent() {
       const covers = new Map();
       if (!links.size) return covers;
       const query = 'query($ids:[Int]) { Page(perPage:24) { media(type:MANGA,id_in:$ids) { id coverImage { large } } } }';
-      const result = await json('https://graphql.anilist.co',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({query,variables:{ids:[...new Set(links.values())]}})
-      });
+      const result = await anilist(query,{ids:[...new Set(links.values())]});
       for (const media of result.data?.Page?.media || []) {
-        const src = media.coverImage?.large;
-        if (!/^https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/manga\/cover\//i.test(src)) continue;
+        const src = coverSrc(media);
+        if (!src) continue;
         for (const [id,al] of links) if (media.id === al) covers.set(id,src);
       }
       return covers;
@@ -82,8 +126,9 @@ function monitorContent() {
         retries.set(img,pending);
       }
       if (pending.id && pending.urls.length === 2) {
-        linkedCovers ||= getLinkedCovers().catch(()=>new Map());
-        const alternate = (await linkedCovers).get(pending.id);
+        linkedCovers ||= getLinkedCovers().catch(()=>null);
+        const linked = await linkedCovers;
+        const alternate = linked ? linked.get(pending.id) : await byTitle(img);
         pending.id = null;
         if (!img.isConnected || img.dataset.mxTranslated === '1') return;
         if (alternate) {

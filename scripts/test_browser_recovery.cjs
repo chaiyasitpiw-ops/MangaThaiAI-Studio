@@ -16,10 +16,12 @@ const pixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUw
 const image = () => new Response(art,{headers:{'Content-Type':'image/jpeg'}});
 const requests = [];
 let recovered = false;
+let linksDown = false;
 
 async function upstream(input) {
   const u = new URL(input);
   if (u.hostname === 'api.mangadex.org') {
+    if (linksDown && u.searchParams.has('ids[]')) return new Response('',{status:400});
     if (u.pathname === '/manga') return Response.json({data:titles,total:titles.length});
     if (u.pathname.endsWith('/feed')) return Response.json({data:[],total:0});
     if (u.pathname.startsWith('/manga/')) return Response.json({data:titles[0]});
@@ -72,6 +74,13 @@ async function upstream(input) {
         const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type'};
         if (route.request().method() === 'OPTIONS') return route.fulfill({status:204,headers});
         const {variables} = route.request().postDataJSON();
+        if (linksDown) {
+          const book = (key,year) => ({title:{romaji:variables[key]},startDate:{year},
+            coverImage:{large:'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/105.jpg'}});
+          const data = {q2:{media:[book('q2',2024),book('q2',2024)]},
+            q4:{media:[book('q4',2023)]},q5:{media:[book('q5',2024)]}};
+          return route.fulfill({headers,json:{data}});
+        }
         assert.deepEqual(variables.ids,[100,101,102,104,105]);
         const media = [999,105].map(id=>({id,coverImage:{large:'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/'+id+'.jpg'}}));
         return route.fulfill({headers,json:{data:{Page:{media}}}});
@@ -119,13 +128,17 @@ async function upstream(input) {
     assert.ok(!requests.some(url=>url.includes('cover3')));
     assert.equal(await frame.locator('.md-card').count(),6);
     assert.equal(await bar.isVisible(),false);
+    linksDown = true;
     for (const mode of ['reader','off','strict']) {
       await p.selectOption('#browserShield',mode);
       await frame.locator('.md-card .hanru-cover-missing').waitFor();
       await loaded('.md-card:nth-child(1) img');
+      await loaded('.md-card:nth-child(6) img[src*="anilist.co"]');
+      await loaded('.md-card:nth-child(5) img[src*="worker.example"]');
       const sandbox = await p.locator('#browserWebView iframe:visible').getAttribute('sandbox');
       assert.ok(!sandbox.includes('allow-same-origin'));
     }
+    linksDown = false;
     await frame.locator('.md-card').first().click();
     await frame.locator('.md-detail img[src*="/image?"]').waitFor();
     await loaded('.md-detail img');
