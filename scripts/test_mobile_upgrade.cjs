@@ -157,7 +157,14 @@ async function main() {
     assert.equal(await page.locator('#setGeminiKey').count(),0);
     assert.equal(await page.evaluate(()=>localStorage.getItem('mangathai_x_settings_v2').includes('test-key')),false);
     try {
-      await page.waitForFunction(() => document.querySelector('#readerProgressSummary').textContent.includes('รออินเทอร์เน็ต'));
+      // WebKit's server-only outage leaves navigator.onLine true. Require
+      // the matching message as well as a resumable ticket in both engines.
+      await page.waitForFunction(() => {
+        const expected = navigator.onLine ? 'ติดต่อบริการแปลไม่ได้' : 'รออินเทอร์เน็ต';
+        const ticket = JSON.parse(localStorage.getItem('hanru.queue.queue'));
+        return ticket?.reason === 'offline' &&
+          document.querySelector('#readerProgressSummary').textContent.includes(expected);
+      });
     } catch (err) {
       console.error('Queue after interruption', { successes, issue, state: await page.evaluate(() => ({
         online: navigator.onLine, summary: document.getElementById('readerProgressSummary').textContent,
