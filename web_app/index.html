@@ -651,7 +651,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.3.7</span>
+            <span id="appVersionText">Hanru v12.3.8</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -676,7 +676,7 @@
         </div>
       </div>
       <details id="privateEntry" class="panel"><summary>ชั้นส่วนตัว</summary>
-        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอปจะกลับหน้าทั่วไป</p>
+        <p>แยกหนังสือและประวัติอ่านไว้ในชั้นนี้ เมื่อสลับแอประหว่างอ่าน ระบบจะล็อกหน้าอ่านไว้ ส่วนหน้าอื่นจะกลับหน้าทั่วไป</p>
         <div class="care">
         <p>PIN ล็อกทางเข้าบนเครื่องนี้เท่านั้น ข้อมูลในเครื่องยังไม่เข้ารหัส</p>
         <input class="text-input" type="password" inputmode="numeric" autocomplete="off" id="shelfPin" aria-label="PIN ปัจจุบัน" placeholder="PIN ปัจจุบัน (ถ้าตั้งไว้)">
@@ -835,6 +835,17 @@
       <button id="btnQuoteShare" type="button" class="btn btn-primary btn-sm">แชร์การ์ด</button>
     </div>
   </dialog>
+  <dialog id="privateReaderLock" aria-labelledby="readerLockTitle">
+    <form id="readerUnlockForm">
+      <h2 id="readerLockTitle">ล็อกหน้าอ่านแล้ว</h2>
+      <p>กลับมาอ่านต่อได้จากจุดเดิม</p>
+      <input id="readerUnlockPin" class="text-input" type="password" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="PIN ชั้นส่วนตัว" aria-label="PIN ชั้นส่วนตัว">
+      <div id="readerUnlockError" role="alert"></div>
+      <button type="submit" class="btn btn-primary">กลับไปอ่านต่อ</button>
+      <button type="button" id="exitLockedReader" class="btn btn-secondary">กลับหน้าทั่วไป</button>
+    </form>
+  </dialog>
+
   <div id="readerOverlay" class="reader-overlay">
     <dialog id="pagePicker" aria-labelledby="pagePickerTitle">
       <form id="pagePickerForm" novalidate>
@@ -1070,6 +1081,7 @@
             <div class="reader-more-panel">
               <strong id="readerMoreTitle"></strong>
               <div class="chapter-picker" id="readerChapterPicker" hidden></div>
+              <button type="button" data-restart-chapter>แปลใหม่ทั้งตอน</button>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
               <button type="button" id="openWorld">✦ โลกของเรื่อง · ถาม Hanru</button>
               <button type="button" id="btnGuidedMode">โฟกัสทีละบับเบิล (Spotlight)</button>
@@ -1136,7 +1148,7 @@
             <option value="itim">ฟอนต์ Itim</option>
           </select>
         </div>
-        <button id="btnReaderForceRetranslateAll" class="btn btn-secondary btn-sm btn-block">🔄 ล้างคำแปลเก่าและแปลทั้งตอนใหม่</button>
+        <button id="btnReaderForceRetranslateAll" type="button" data-restart-chapter class="btn btn-secondary btn-sm btn-block">แปลใหม่ทั้งตอน</button>
       </div>
 
       <div id="readerStreamBar" class="reader-stream-bar" style="display:none;">
@@ -1314,6 +1326,7 @@
           </div>
         </div>
         <div class="status-sheet-actions">
+          <button type="button" data-restart-chapter class="btn btn-secondary btn-sm">แปลใหม่ทั้งตอน</button>
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>
           <button id="btnStatusTranslateMissing" class="btn btn-primary btn-sm" type="button">⚡ แปลหน้าที่เหลือ</button>
           <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>

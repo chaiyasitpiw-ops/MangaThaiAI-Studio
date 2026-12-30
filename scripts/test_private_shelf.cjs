@@ -60,6 +60,21 @@ const assert = require('node:assert/strict');
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
     await p.waitForFunction(()=>document.getElementById('heroTitle').textContent==='ชื่อเรื่องส่วนตัว');
     assert.equal(await p.locator('#homeToneSelect').inputValue(),'adult_18');
+    await p.click('#btnHeroResume');
+    await p.waitForSelector('#readerOverlay.open');
+    await p.evaluate(()=>{
+      for(const value of [true,false]) {
+        Object.defineProperty(document,'hidden',{configurable:true,value});
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+    });
+    await p.waitForSelector('#privateReaderLock[open]');
+    assert.equal(await p.locator('#readerUnlockPin').isVisible(),false);
+    await p.click('#readerUnlockForm button[type=submit]');
+    await p.waitForSelector('#privateReaderLock',{state:'hidden'});
+    await p.click('#btnReaderClose');
+    await p.waitForSelector('#readerOverlay',{state:'hidden'});
+    console.log('PASS private reader stays locked across app switch and resumes without a PIN when none is set');
     await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน' && document.getElementById('heroTitle').textContent==='หนังสือทั่วไป');
     assert.equal(await p.locator('[data-tone=adult_18]').count(),0);

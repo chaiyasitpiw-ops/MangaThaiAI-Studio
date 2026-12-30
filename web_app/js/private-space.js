@@ -16,9 +16,15 @@ export function changeShelf(enter) {
   document.documentElement.classList.add('changing-shelf');
   location.replace(location.pathname);
 }
+let lockReader;
+export function registerReaderLock(lock) { lockReader = lock; }
 if (privateSpace) {
   document.documentElement.classList.add('private-space');
-  document.addEventListener('visibilitychange', () => { if (document.hidden) changeShelf(false); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (document.getElementById('readerOverlay')?.classList.contains('open') && lockReader?.()) return;
+    changeShelf(false);
+  });
   window.addEventListener('pagehide', () => document.documentElement.classList.add('changing-shelf'));
   window.addEventListener('pageshow', e => { if (e.persisted) changeShelf(false); });
 }

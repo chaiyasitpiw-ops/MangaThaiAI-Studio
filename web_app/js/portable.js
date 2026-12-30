@@ -1,5 +1,5 @@
 import { exportLibrary, readLibraryBackup, restoreLibrary } from './library-backup.js';
-import { privateSpace, changeShelf } from './private-space.js';
+import { privateSpace, changeShelf, registerReaderLock } from './private-space.js';
 
 const marker = 'HanruLocked1\n';
 const random = (n) => crypto.getRandomValues(new Uint8Array(n));
@@ -90,7 +90,42 @@ async function verifyPin(pin) {
     throw Error('PIN ไม่ถูกต้อง');
   }
 }
+// Keep the translation queue in this document. Never persist an unlocked
+// session or expose the chapter when returning from another app.
+function installReaderLock() {
+  const dialog = document.getElementById('privateReaderLock');
+  const input = document.getElementById('readerUnlockPin');
+  const error = document.getElementById('readerUnlockError');
+  let generation = 0;
+  registerReaderLock(() => {
+    if (!dialog?.showModal) return false;
+    generation++;
+    document.documentElement.classList.add('reader-locked');
+    window.speechSynthesis?.cancel();
+    input.value = error.textContent = '';
+    input.hidden = !localStorage.getItem(pinKey);
+    if (!dialog.open) dialog.showModal();
+    return true;
+  });
+  dialog.addEventListener('cancel', e => e.preventDefault());
+  document.getElementById('exitLockedReader').onclick = () => changeShelf(false);
+  document.getElementById('readerUnlockForm').onsubmit = async e => {
+    e.preventDefault();
+    const attempt = generation;
+    try {
+      await verifyPin(input.value);
+      if (document.hidden || generation !== attempt) return;
+      input.value = '';
+      dialog.close();
+      document.documentElement.classList.remove('reader-locked');
+    } catch (err) {
+      input.value = '';
+      error.textContent = err.message;
+    }
+  };
+}
 export function installPin(run) {
+  if (privateSpace) installReaderLock();
   const field = document.getElementById('shelfPin');
   const next = document.getElementById('newPin');
   run('enterPrivate', async () => {

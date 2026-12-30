@@ -101,7 +101,7 @@ export function createReaderEditor({
   onOverlayVisibilityChanged
 }) {
   const IS_MOBILE_READER = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-  const MAX_IMAGE_CACHE = IS_MOBILE_READER ? 3 : 5;
+  const MAX_IMAGE_CACHE = IS_MOBILE_READER ? 2 : 5;
   const MAX_PAINTED_CANVASES = IS_MOBILE_READER ? 3 : 5;
   const MAX_CANVAS_PIXELS = IS_MOBILE_READER ? 3600000 : 6000000;
   const MAX_CANVAS_DIM = IS_MOBILE_READER ? 4096 : 8192;
@@ -1992,6 +1992,7 @@ export function createReaderEditor({
 
   function prefetchNextPages(fromIdx, count = 2) {
     if (economy() || !allowPrefetch()) return;
+    if (IS_MOBILE_READER && [...state.imgCache.values()].some(img => img.naturalWidth*img.naturalHeight > MAX_CANVAS_PIXELS)) return;
     count = Math.min(count, smallDevice() ? 1 : 3);
     for (let k = 1; k <= count; k++) {
       const p = state.pages[fromIdx + k];
@@ -2105,7 +2106,9 @@ export function createReaderEditor({
       const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw');
       if (isUltraTall) {
         const slices = stripSlices(img.naturalHeight,drawList);
-        const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 760 : 1000);
+        // All tiles of one strip coexist. Cap their combined backing store.
+        const budgetWidth = Math.floor(Math.sqrt(MAX_CANVAS_PIXELS * img.naturalWidth / img.naturalHeight));
+        const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? Math.max(1, Math.min(760,budgetWidth)) : 1000);
         const tScale = maxTileW / img.naturalWidth;
         const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
         const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
@@ -2581,6 +2584,7 @@ export function createReaderEditor({
     const translatingSet = state.translatingSet;
     if (translatingSet.has(page.id)) return false;
     if (!needsTranslation(page) && !force) return true;
+    const fresh = state.restarting && force && !restyle;
     const rescuingLegacyZero = page.translated && needsTranslation(page);
 
     const settings = {...getSettings()};
@@ -2596,6 +2600,9 @@ export function createReaderEditor({
     const attemptController = new AbortController();
     pageRequests.add(attemptController);
     const stalled = new Promise((_, reject) => { rejectStall = reject; });
+    attemptController.signal.addEventListener('abort', () => {
+      if (accepting) rejectStall(new DOMException('หยุดการแปล', 'AbortError'));
+    }, {once:true});
     const heartbeat = () => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
@@ -2613,8 +2620,9 @@ export function createReaderEditor({
     };
     try {
       heartbeat();
-      const reuse = restyle && page.bubbles?.length && !page.translationDraft &&
-        page.bubbles.every(b=>b.original?.trim() || b.manual);
+      const keepEdits = fresh && page.bubbles?.some(b=>b.manual);
+      const reuse = keepEdits || (restyle && !page.translationDraft && page.bubbles?.length &&
+        page.bubbles.every(b=>b.original?.trim() || b.manual));
       const liveRead = (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount();
       // Warm the same OCR worker while the page image and local context load.
       // Do not wake it for already translated, partial, or economy-mode pages.
@@ -2635,7 +2643,7 @@ export function createReaderEditor({
         if (!accepting || !isCurrent()) return Promise.resolve();
         heartbeat();
         pendingWrite = pendingWrite.then(async () => {
-          if (!accepting || !isCurrent() || page.translated) return;
+          if (!accepting || !isCurrent() || page.translated || (fresh && page.bubbles?.length)) return;
           const partial = { ...page, translated: false, reviewEmpty: false, bubbles: draft.ready, translationDraft: draft, watermarks: draft.watermarks };
           const stored=await savePage({ ...partial, imageBlob: page.imageUrl ? null : page.imageBlob });
           if (isCurrent()) {
@@ -2656,6 +2664,7 @@ export function createReaderEditor({
         const live = () => isCurrent() && state.queueGeneration===queueGeneration && !state.cancelQueue
           && (state.queueRunning || state.realtimeBusy && state.realtimeScanActive);
         if (!live() || economy() || !allowPrefetch()) return null;
+        if (IS_MOBILE_READER && decodedImage?.naturalWidth * decodedImage?.naturalHeight > MAX_CANVAS_PIXELS) return null;
         const eligible = i => i!==idx && needsTranslation(state.pages[i])
           && !state.pages[i].translationDraft && !state.pages[i].reviewEmpty && !state.translatingSet.has(state.pages[i].id);
         // Choose at the instant translation begins, not at enqueue time. A
@@ -2683,12 +2692,12 @@ export function createReaderEditor({
         ocrEngine: settings.ocrEngine || 'paddle',
         detailedScan,
         force: force || detailedScan,
-        // A partial page is a continuation, even from the manual retry control.
-        resume: page.translationDraft,
+        // Only the explicit full restart ignores the old partial recognition.
+        resume: fresh ? null : page.translationDraft,
         scenePass:!!comfort.prefs.scene,
-        verifyCoverage: !page.translationDraft && (comfort.prefs.scene || (force && Boolean(page.bubbles?.length))),
+        verifyCoverage: !page.translationDraft && (comfort.prefs.scene || (force && !fresh && Boolean(page.bubbles?.length))),
         onProgress, voices, onCheckpoint, readingMode:modeSelect.value,
-        allowFallbackOcr: allowFallbackOcr || Boolean(page.translationDraft?.missing?.length && nextIdx < 0 && !state.queueRunning),
+        allowFallbackOcr: allowFallbackOcr || Boolean(!fresh && page.translationDraft?.missing?.length && nextIdx < 0 && !state.queueRunning),
         signal:attemptController.signal
       };
       const result = await Promise.race([stalled, reuse ? restylePage(page,common)
@@ -2720,7 +2729,7 @@ export function createReaderEditor({
         if (!bubble.manual) bubble.thai = applySpeakerVoice(series, bubble, voices);
       }
       const pageWatermarks = Array.isArray(result.watermarks) ? result.watermarks : (page.watermarks || []);
-      if (reuse && result.draft) throw Error('คำแปลใหม่ไม่ครบ คงคำแปลเดิมไว้');
+      if ((reuse || (fresh && page.bubbles?.length)) && result.draft) throw Error('คำแปลใหม่ไม่ครบ คงคำแปลเดิมไว้');
       if (result.draft?.missing?.length) {
         const partial = {
           ...page, reviewEmpty: false, translated: false, updatedAt: Date.now(),
@@ -3591,6 +3600,7 @@ export function createReaderEditor({
     }
     if (state.restarting) {
       state.cancelQueue = true;
+      cancelPageRequests();
       showToast('กำลังหยุดการแปลใหม่...');
       return;
     }
@@ -3619,6 +3629,7 @@ export function createReaderEditor({
     if (cloudBusy()) return submitBackgroundJob();
     if (state.restarting) {
       state.cancelQueue = true;
+      cancelPageRequests();
       showToast('กำลังหยุดการแปลใหม่...');
       return;
     }
@@ -3801,7 +3812,26 @@ export function createReaderEditor({
     onOpenTabsSwitcher?.();
   });
 
-  document.getElementById('btnReaderForceRetranslateAll')?.addEventListener('click', () => retranslateChapter(false));
+  document.querySelectorAll('[data-restart-chapter]').forEach(button => button.addEventListener('click', () => {
+    if (!state.pages.length || state.restarting || cloudBusy() || submitting) return showToast('รอให้งานปัจจุบันเสร็จก่อน');
+    if (queueTicket?.reason !== 'retry' && queueTicket?.until > Date.now()) return showToast('รอให้ครบเวลาที่บริการกำหนดก่อนแปลใหม่');
+    if (!confirm('เริ่มแปลใหม่ทั้ง ' + state.pages.length + ' หน้าจากหน้าแรก? ระบบจะหยุดคิวเดิมและเก็บคำแปลเดิมไว้จนกว่าหน้านั้นจะแปลสำเร็จ')) return;
+    readerMore.open = false;
+    closeStatusSheet();
+    clearTimeout(retryTimer);
+    queueStartRequested = false;
+    state.queueGeneration++;
+    state.queueRunning = false;
+    state.cancelQueue = true;
+    state.translatingSet = new Set();
+    if (pageRequests.size) {
+      cancelPageRequests();
+      releaseOcrWorker();
+      offlineTranslator.releaseTesseractWorker?.();
+    }
+    rememberQueue('paused',0,0,null,[]);
+    retranslateChapter(false);
+  }));
   async function retranslateChapter(restyle) {
     if (state.queueRunning || state.translatingSet.size || cloudBusy() || state.restarting) {
       return showToast('รอการแปลที่กำลังทำงานให้เสร็จก่อน');
@@ -3829,7 +3859,16 @@ export function createReaderEditor({
       for (let idx = 0; idx < pages.length; idx++) {
         if (generation !== state.readerGeneration || state.cancelQueue) break;
         prefetchNextPages(idx, 2);
-        try { if (await translateSinglePage(idx, true, false, -1, restyle)) checked++; } catch { /* Keep the previous translation. */ }
+        try {
+          if (await translateSinglePage(idx, true, false, -1, restyle)) checked++;
+        } catch (err) {
+          if (generation !== state.readerGeneration) break;
+          if (err.status === 429) {
+            rememberQueue('quota', Date.now()+1000*(err.retryAfter || 60));
+            state.cancelQueue = true;
+            break;
+          }
+        }
         if (generation === state.readerGeneration) {
           state.queueDoneThisRun++;
           updateEtaDisplay();
@@ -3848,7 +3887,8 @@ export function createReaderEditor({
         state.restarting = false;
         state.activeTranslatingPageIndex = -1;
         state.activeTranslatingStage = '';
-        stopEtaTicker(wasCanceled ? 'หยุดแปลใหม่แล้ว' : `✅ อัปเดตแล้ว ${checked}/${pages.length} หน้า`);
+        if (!restyle && checked===pages.length) rememberQueue(null);
+        stopEtaTicker(wasCanceled ? 'หยุดแปลใหม่แล้ว' : `อัปเดตแล้ว ${checked}/${pages.length} หน้า`);
         updateSubtitle();
       }
     }

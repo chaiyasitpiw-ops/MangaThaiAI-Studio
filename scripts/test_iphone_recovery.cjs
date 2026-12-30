@@ -28,6 +28,17 @@ const {chromium, webkit} = require('playwright');
       export function loadedTesseractLanguage(){return null}
       export function inferLangFromUrl(){return 'en'}
       export async function translatePageOffline(src,options){
+        if (options.tone==='adult_18') {
+          if (window.hangNext) {
+            window.hangNext=false;
+            window.waitingForRestart=true;
+            return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>{
+              window.staleAborted=true;
+              reject(new DOMException('cancelled','AbortError'));
+            }));
+          }
+          window.freshRequests.push([options.force,!!options.resume,options.sourceLang]);
+        }
         if (window.dropAfter?.[0] === (window.mockCalls || 0)) {
           window.dropAfter.shift();
           throw Object.assign(new TypeError('Connection lost'), {code:'NETWORK_UNAVAILABLE'});
@@ -77,7 +88,7 @@ const {chromium, webkit} = require('playwright');
       const c=document.createElement('canvas');
       c.width=320;
       for(let i=0;i<19;i++) {
-        c.height=i===0?9400:860;
+        c.width=i===0?540:320; c.height=i===0?9400:860;
         c.getContext('2d').fillRect(0,0,c.width,c.height);
         const imageBlob=await new Promise(resolve=>c.toBlob(resolve));
         await db.savePage({id:'p'+i,chapterId:'tall',index:i,width:c.width,height:c.height,imageBlob,translated:false});
@@ -87,6 +98,8 @@ const {chromium, webkit} = require('playwright');
     await page.tap('#btnHeroResume');
     await page.waitForSelector('.reader-canvas-tile');
     const first = page.locator('.reader-page-card').first();
+    const pixels=await first.locator('canvas').evaluateAll(tiles=>tiles.reduce((sum,c)=>sum+c.width*c.height,0));
+    assert.ok(pixels<=3600000 && pixels>3000000,'mobile strip budget: '+pixels);
     const initial = (await first.boundingBox()).height;
     for (const index of [2,5,8]) {
       await page.locator('#readerCanvas_'+index).evaluate(c=>c.scrollIntoView({block:'center'}));
@@ -124,5 +137,62 @@ const {chromium, webkit} = require('playwright');
     assert.deepEqual(await page.evaluate(()=>window.dropAfter),[]);
     assert.deepEqual(errors,[]);
     console.log('PASS 19-page stream, safe areas, eviction, stale offline hint, three intermittent failures and manual resume');
+    await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      await db.saveSeries({id:'private',privateShelf:true,tone:'adult_18',sourceLang:'es',title:'Prueba',lastReadAt:Date.now()+10000,lastChapterId:'spanish'});
+      await db.saveChapter({id:'spanish',seriesId:'private',title:'138',pageCount:19,translatedCount:5});
+      const old={id:'old',original:'Hasta luego',thai:'แล้วเจอกัน',xmin:100,xmax:800,ymin:60,ymax:130};
+      const prior=await db.getPagesByChapter('tall');
+      for (const [index,p] of prior.entries()) {
+        await db.savePage({id:'es'+index,index,chapterId:'spanish',width:p.width,height:p.height,
+          imageBlob:p.imageBlob,translated:index<5,bubbles:index<5?[old]:[],
+          translationDraft:index===5?{ready:[],missing:[old]}:null});
+      }
+    });
+    await page.tap('#btnReaderClose');
+    await page.tap('[data-tab="settings"]');
+    await page.tap('#privateEntry > summary');
+    await page.tap('#privateEntry .care details summary');
+    await page.fill('#newPin','123456');
+    await page.tap('#changePin');
+    await page.waitForFunction(()=>!!localStorage.getItem('hanru.private.pin'));
+    await page.fill('#shelfPin','123456');
+    await page.tap('#enterPrivate');
+    await page.waitForFunction(()=>heroTitle.textContent==='Prueba');
+    await page.tap('#btnHeroResume');
+    await page.waitForFunction(()=>btnReaderTranslateAll.innerText.includes('14'));
+    await page.evaluate(()=>{ window.hangNext=true; window.freshRequests=[]; });
+    await page.tap('#btnReaderTranslateAll');
+    await page.waitForFunction(()=>window.waitingForRestart);
+    const visibility=hidden=>page.evaluate(value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    await visibility(true);
+    await visibility(false);
+    await page.waitForSelector('#privateReaderLock[open]');
+    assert.equal(await page.locator('#readerOverlay').evaluate(el=>getComputedStyle(el).opacity),'0');
+    await page.keyboard.press('Escape');
+    await page.fill('#readerUnlockPin','000000');
+    await page.tap('#readerUnlockForm button[type=submit]');
+    await page.locator('#readerUnlockError',{hasText:'PIN ไม่ถูกต้อง'}).waitFor();
+    await page.fill('#readerUnlockPin','123456');
+    await page.tap('#readerUnlockForm button[type=submit]');
+    await page.waitForSelector('#privateReaderLock',{state:'hidden'});
+    await page.tap('#readerMore > summary');
+    await page.waitForSelector('#readerMore [data-restart-chapter]');
+    await page.tap('#readerMore > summary');
+    await page.tap('#readerProgressStrip');
+    await page.tap('#readerStatusSheet [data-restart-chapter]');
+    await page.waitForSelector('#btnReaderTranslateAll.done',{timeout:30000});
+    const fresh=await page.evaluate(async()=>{
+      const pages=await (await import('./js/db.js')).getPagesByChapter('spanish');
+      return [window.staleAborted,window.freshRequests,pages.filter(p=>p.translated && !p.translationDraft && p.bubbles[0]?.thai==='สวัสดี').length];
+    });
+    assert.equal(fresh[0],true);
+    assert.ok(fresh[1].length===19 && fresh[1].every(([force,resume,lang])=>force && !resume && lang==='es'));
+    assert.equal(fresh[2],19);
+    assert.deepEqual(errors,[]);
+    console.log('PASS private 18+ reader, PIN after app switch, stalled 5/19, full restart without old drafts');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
