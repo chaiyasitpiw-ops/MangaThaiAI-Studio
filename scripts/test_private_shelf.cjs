@@ -164,6 +164,9 @@ const assert = require('node:assert/strict');
       ctx.fillRect(0, 0, c.width, c.height);
       const image2 = await new Promise(r => c.toBlob(r, 'image/jpeg'));
       const realFetch = window.fetch;
+      // This fixture needs every fallback to fail on the second page,
+      // including Chromium's optional on-device translation provider.
+      Object.defineProperty(window,'Translator',{configurable:true,value:undefined});
       window.visionRequests = 0;
       window.ocrPage = 0;
       window.Worker = class {
@@ -191,7 +194,17 @@ const assert = require('node:assert/strict');
     });
     await p.click('#btnBrowserTranslatePage');
     const banner = p.locator('#btnBrowserTranslateBanner');
-    await banner.filter({hasText:'แปลส่วนที่เหลือ'}).waitFor();
+    try {
+      await banner.filter({hasText:'แปลส่วนที่เหลือ'}).waitFor();
+    } catch (err) {
+      console.error('Retry fixture',await p.evaluate(()=>({
+        scans:window.ocrPage, requests:window.visionRequests,
+        banner:document.querySelector('#btnBrowserTranslateBanner').textContent,
+        progress:document.querySelector('#browserChapterBannerText').textContent,
+        toast:document.querySelector('#toast').textContent
+      })),errors);
+      throw err;
+    }
     const readProgress = () => p.evaluate(async()=>{
       const db = await import('./js/db.js');
       const {chapter} = await db.findSavedChapter('https://comic.example/chapter/1');
