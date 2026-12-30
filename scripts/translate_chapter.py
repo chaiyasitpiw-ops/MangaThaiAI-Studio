@@ -128,8 +128,8 @@ def parse_client5_response(data):
 
 def normalize_thai_sara_am(text):
     s = str(text or '')
-    s = re.sub(r'\u0e4d([\u0e48-\u0e4b]?)\u0e32', r'\1\u0e33', s)
-    s = re.sub(r'([\u0e48-\u0e4b])\u0e4d\u0e32', r'\1\u0e33', s)
+    s = re.sub('\u0e4d([\u0e48-\u0e4b]?)\u0e32', lambda m: m.group(1) + '\u0e33', s)
+    s = re.sub('([\u0e48-\u0e4b])\u0e4d\u0e32', lambda m: m.group(1) + '\u0e33', s)
     return s
 
 
