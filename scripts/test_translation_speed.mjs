@@ -99,19 +99,16 @@ assert.deepEqual(mapped, [0, 1, 2, 3, 4]);
 assert.equal(peak, 3);
 assert.equal(running, 0);
 await assert.rejects(mapLimited([1, 2, 3], 2, n => { if (n === 2) throw new Error('fixture error'); }));
-const responseFor = async outputs => {
-  let calls = 0;
+{
+  let aiCalls = 0;
   const response = await worker.fetch(new Request('https://example.org/ocr', {
-    method: 'POST', body: JSON.stringify({image:'AA==', translate:true})
-  }), { AI: { run: async () => ({ response: outputs[calls++] }) } });
-  return { body: await response.json(), calls };
-};
-assert.deepEqual(await responseFor(['{"text":"Hi","translated":"สวัสดี"}']), {
-  body: { text: 'Hi', translated: 'สวัสดี' }, calls: 1
-});
-assert.deepEqual(await responseFor(['not JSON', 'Hello']), {
-  body: { text: 'Hello' }, calls: 2
-});
+    method: 'POST', body: JSON.stringify({ image: 'AA==', translate: true })
+  }), { AI: { run: async () => { aiCalls++; throw new Error('env.AI must never be called'); } } });
+  assert.equal(response.status, 410);
+  const body = await response.json();
+  assert.equal(body.error, 'cloud_ocr_removed');
+  assert.equal(aiCalls, 0);
+}
 
 // 1. Worker GET /extract on newxtoon5-like HTML fixture
 const origFetch = globalThis.fetch;
@@ -147,74 +144,136 @@ try {
   globalThis.fetch = origFetch;
 }
 
-// 2. Worker POST /translate items: Gemma-4 <think> stripping + GLM-4.7-flash reasoning_content fallback
+// 2. Free Worker POST /translate: zero env.AI calls, 11 source langs, multi-provider failover & watermark suppression
 {
-  const modelsCalled = [];
-  const gemmaRes = await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
-  }), {
+  const prevFetch = globalThis.fetch;
+  const realNow = Date.now;
+  const neverAi = {
     AI: {
-      run: async (modelId) => {
-        modelsCalled.push(modelId);
-        return { choices: [{ message: { content: '<think>reasoning...</think>["หวัดดี","ขอบคุณ"]' } }] };
-      }
+      run: async () => { throw new Error('env.AI must never be called in free Worker'); }
     }
-  });
-  assert.deepEqual(await gemmaRes.json(), {
-    translations: ['หวัดดี', 'ขอบคุณ'],
-    model: '@cf/google/gemma-4-26b-a4b-it'
-  });
-  assert.deepEqual(modelsCalled, ['@cf/google/gemma-4-26b-a4b-it']);
+  };
+  try {
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url));
+      if (u.hostname === 'translate.googleapis.com') {
+        const q = u.searchParams.get('q') || '';
+        const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
+        if (marker) {
+          return Response.json([[[`หวัดดี\n${marker}\nขอบคุณ`]]]);
+        }
+        return Response.json([[['ผมกลับมาแล้ว']]]);
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    };
 
+    const gtxBatchRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['안녕', '고마워'], sl: 'ko', tl: 'th' })
+    }), neverAi);
+    assert.deepEqual(await gtxBatchRes.json(), {
+      translations: ['หวัดดี', 'ขอบคุณ'],
+      model: 'gtx',
+      free: true,
+      fallback: false
+    });
 
-  for (const [sl,source] of Object.entries({ja:'ただいま',ko:'다녀왔어',en:'I am back',es:'Ya volví',pt:'Voltei',id:'Aku kembali',fr:'Je suis de retour',de:'Ich bin zurück',vi:'Tôi về rồi',ru:'Я вернулся', 'zh-CN':'我回来了'})) {
-    let prompt;
-    const response=await worker.fetch(new Request('https://example.org/translate',{
-      method:'POST',body:JSON.stringify({sl,tl:'th',items:[source],memory:'จินอูเรียกแม่ว่าแม่',prevContext:['กลับมานะ']})
-    }),{AI:{run:async(_,input)=>{
-      prompt=JSON.stringify(input);
-      return {choices:[{message:{content:'["ผมกลับมาแล้ว"]'}}]};
-    }}});
-    assert.match(prompt,/จินอูเรียกแม่ว่าแม่/);
-    assert.match(prompt,/กลับมานะ/);
-    assert.deepEqual((await response.json()).translations,['ผมกลับมาแล้ว']);
+    for (const [sl, source] of Object.entries({ ja: 'ただいま', ko: '다녀왔어', en: 'I am back', es: 'Ya volví', pt: 'Voltei', id: 'Aku kembali', fr: 'Je suis de retour', de: 'Ich bin zurück', vi: 'Tôi về rồi', ru: 'Я вернулся', 'zh-CN': '我回来了' })) {
+      const response = await worker.fetch(new Request('https://example.org/translate', {
+        method: 'POST',
+        body: JSON.stringify({ sl, tl: 'th', items: [source], memory: 'จินอูเรียกแม่ว่าแม่', prevContext: ['กลับมานะ'] })
+      }), neverAi);
+      const data = await response.json();
+      assert.equal(data.free, true, `Expected free:true for ${sl}`);
+      assert.deepEqual(data.translations, ['ผมกลับมาแล้ว']);
+    }
+
+    // Multi-provider free failover: gtx 429 -> google-client5 -> mymemory (offset fake clock so cooldown never leaks)
+    let fakeNow = realNow() - 120000;
+    Date.now = () => fakeNow;
+    const providerHits = [];
+    let client5Should429 = false;
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url));
+      if (u.hostname === 'translate.googleapis.com') {
+        providerHits.push('gtx');
+        return new Response('rate limited', { status: 429 });
+      }
+      if (u.hostname === 'clients5.google.com') {
+        providerHits.push('google-client5');
+        if (client5Should429) return new Response('rate limited', { status: 429 });
+        const q = u.searchParams.get('q') || '';
+        const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
+        return Response.json(marker ? [`สวัสดี\n${marker}\nขอบคุณนะ`] : ['สวัสดี']);
+      }
+      if (u.hostname === 'api.mymemory.translated.net') {
+        providerHits.push('mymemory');
+        return Response.json({ responseStatus: 200, responseData: { translatedText: 'สวัสดีจากมายเมมโมรี' } });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    };
+
+    const client5Res = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['Hello', 'Thank you'], sl: 'en', tl: 'th' })
+    }), neverAi);
+    assert.equal(client5Res.status, 200);
+    assert.deepEqual(await client5Res.json(), {
+      translations: ['สวัสดี', 'ขอบคุณนะ'],
+      model: 'google-client5',
+      free: true,
+      fallback: false
+    });
+    assert.deepEqual(providerHits, ['gtx', 'google-client5']);
+
+    providerHits.length = 0;
+    fakeNow += 25000; // let gtx cooldown expire so full 3-provider cascade runs
+    client5Should429 = true;
+    const mmRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['Hello world'], sl: 'en', tl: 'th' })
+    }), neverAi);
+    assert.equal(mmRes.status, 200);
+    assert.deepEqual(await mmRes.json(), {
+      translations: ['สวัสดีจากมายเมมโมรี'],
+      model: 'mymemory',
+      free: true,
+      fallback: false
+    });
+    assert.deepEqual(providerHits, ['gtx', 'google-client5', 'mymemory']);
+
+    // Watermark suppression ("") happens in free Worker without upstream calls for the watermark item
+    fakeNow += 25000;
+    Date.now = realNow;
+    let wmUpstreamCalls = 0;
+    globalThis.fetch = async (url) => {
+      wmUpstreamCalls++;
+      assert.ok(!decodeURIComponent(String(url)).includes('로끼'), 'Watermark must not be sent upstream');
+      return Response.json([[['อะไรอีกเนี่ย?']]]);
+    };
+    const wmSuppressedRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['이게 또 뭔데...', '가장빠른 의문 미리보기 로끼'], sl: 'ko', tl: 'th' })
+    }), neverAi);
+    assert.equal(wmSuppressedRes.status, 200);
+    const wmSuppressedBody = await wmSuppressedRes.json();
+    assert.equal(wmSuppressedBody.free, true);
+    assert.deepEqual(wmSuppressedBody.translations, ['อะไรอีกเนี่ย?', '']);
+    assert.equal(wmUpstreamCalls, 1);
+
+    // Pure watermark batch requires ZERO upstream calls
+    wmUpstreamCalls = 0;
+    const onlyWmRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['가장빠른 의문 미리보기 로끼'], sl: 'ko', tl: 'th' })
+    }), neverAi);
+    assert.equal(onlyWmRes.status, 200);
+    assert.deepEqual((await onlyWmRes.json()).translations, ['']);
+    assert.equal(wmUpstreamCalls, 0);
+  } finally {
+    Date.now = realNow;
+    globalThis.fetch = prevFetch;
   }
-  const fallbackModels = [];
-  const glmRes = await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: ['Hello', 'Thank you'], sl: 'en', tl: 'th' })
-  }), {
-    AI: {
-      run: async (modelId) => {
-        fallbackModels.push(modelId);
-        if (modelId.includes('gemma-4') || modelId.includes('sea-lion')) return { response: 'not valid json output' };
-        return { choices: [{ message: { content: '', reasoning_content: '["สวัสดี","ขอบคุณนะ"]' } }] };
-      }
-    }
-  });
-  assert.deepEqual(await glmRes.json(), {
-    translations: ['สวัสดี', 'ขอบคุณนะ'],
-    model: '@cf/zai-org/glm-4.7-flash'
-  });
-  assert.deepEqual(fallbackModels, [
-    '@cf/google/gemma-4-26b-a4b-it',
-    '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
-    '@cf/zai-org/glm-4.7-flash'
-  ]);
-
-  // Worker v7.1.0 accepts explicit empty string suppression for pirate watermarks without throwing invalid batch
-  const wmSuppressedRes = await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: ['이게 또 뭔데...', '가장빠른 의문 미리보기 로끼'], sl: 'ko', tl: 'th' })
-  }), {
-    AI: {
-      run: async () => ({ choices: [{ message: { content: '["อะไรอีกเนี่ย?",""]' } }] })
-    }
-  });
-  assert.equal(wmSuppressedRes.status, 200);
-  const wmSuppressedBody = await wmSuppressedRes.json();
-  assert.deepEqual(wmSuppressedBody.translations, ['อะไรอีกเนี่ย?', '']);
 }
 
 // 3. inferLangFromUrl Hangul titleHint & cleanAndValidateOcrText 1-char Hangul
@@ -302,56 +361,54 @@ assert.equal(normalizeKoreanOcrText('에이지원이 그런 애 아니에요.'),
 assert.equal(polishThaiDialogue("'ฉันคิดว่าโดฮยอนใจดีจริงๆ", 'adult_18'), 'ฉันคิดว่าโดฮยอนใจดีจริงๆ');
 assert.equal(polishThaiDialogue('“เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?', 'adult_18'), 'เธออยากมีเซ็กส์กับพี่สาวคนนั้นด้วยเหรอ?');
 
-// 6. Worker CJK script-leak rejection & /model host allowlist (before triggering 4006 cooldown)
+// 6. Free Worker CJK script-leak rejection & /model host allowlist (zero env.AI calls)
 {
   const prevFetch = globalThis.fetch;
-  const calledModels = [];
+  const neverAi = {
+    AI: {
+      run: async () => { throw new Error('env.AI must never be called in free Worker'); }
+    }
+  };
+  const calledProviders = [];
   try {
     globalThis.fetch = async (url) => {
-      assert.match(String(url), /translate\.googleapis\.com\/translate_a\/single/);
-      return new Response(JSON.stringify([[['เอาร่มไปด้วยนะ']]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    };
-    const mockEnv = {
-      AI: {
-        run: async (modelId) => {
-          calledModels.push(modelId);
-          return { response: JSON.stringify(['เอา 우산ไว้เลย']) };
+      const u = new URL(String(url));
+      if (u.hostname === 'translate.googleapis.com') {
+        calledProviders.push('gtx');
+        const q = u.searchParams.get('q') || '';
+        if (q.includes('우산')) {
+          return Response.json([[['เอา 우산ไว้เลย']]]);
         }
+        const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
+        return Response.json([[[marker ? `ATOON\n${marker}\nแล้วฉันก็เคยคิดว่าตัวเองเป็นคนแบบนั้นจริงๆ` : 'ATOON']]]);
       }
+      if (u.hostname === 'clients5.google.com') {
+        calledProviders.push('google-client5');
+        return Response.json(['เอาร่มไปด้วยนะ']);
+      }
+      throw new Error('Unexpected fetch: ' + url);
     };
     const leakRes = await (await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST', body: JSON.stringify({ items: ['우산 꼭 챙겨.'], sl: 'ko', tl: 'th' })
-    }), mockEnv)).json();
-    assert.deepEqual(calledModels, [
-      '@cf/google/gemma-4-26b-a4b-it',
-      '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
-      '@cf/zai-org/glm-4.7-flash',
-      '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
-    ], 'Expected CJK leak to cascade through active AI models before GTX fallback');
+    }), neverAi)).json();
+    assert.deepEqual(calledProviders, ['gtx', 'google-client5'], 'Expected CJK leak from gtx to fail over to google-client5');
     assert.deepEqual(leakRes.translations, ['เอาร่มไปด้วยนะ']);
-    assert.equal(leakRes.quotaFallback, false);
-    assert.equal(leakRes.model, 'gtx');
-    assert.equal(Array.isArray(leakRes.aiErrors), true);
-    assert.equal(leakRes.aiErrors.length, 4);
+    assert.equal(leakRes.free, true);
+    assert.equal(leakRes.fallback, false);
+    assert.equal(leakRes.model, 'google-client5');
 
     const forbiddenModel = await worker.fetch(new Request('https://example.org/model?url=' + encodeURIComponent('https://evil.example/model.onnx')), {});
     assert.equal(forbiddenModel.status, 403);
 
-    // 6b. Non-word acronyms/logos kept by primary Gemma-4 without cascading + filterOcrLines logo removal
-    const nonWordModels = [];
+    // 6b. Non-word acronyms/logos kept alongside translated dialogue without calling env.AI + filterOcrLines logo removal
+    calledProviders.length = 0;
     const atoonRes = await (await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST',
       body: JSON.stringify({ items: ['ATOON', '그리고 나도, 내가 정말 그런 사람인 줄 알았다'], sl: 'ko', tl: 'th' })
-    }), {
-      AI: {
-        run: async (modelId) => {
-          nonWordModels.push(modelId);
-          return { response: JSON.stringify(['ATOON', 'แล้วฉันก็เคยคิดว่าตัวเองเป็นคนแบบนั้นจริงๆ']) };
-        }
-      }
-    })).json();
-    assert.deepEqual(nonWordModels, ['@cf/google/gemma-4-26b-a4b-it']);
-    assert.equal(atoonRes.model, '@cf/google/gemma-4-26b-a4b-it');
+    }), neverAi)).json();
+    assert.deepEqual(calledProviders, ['gtx']);
+    assert.equal(atoonRes.model, 'gtx');
+    assert.equal(atoonRes.free, true);
     assert.deepEqual(atoonRes.translations, ['ATOON', 'แล้วฉันก็เคยคิดว่าตัวเองเป็นคนแบบนั้นจริงๆ']);
 
     const logoFiltered = filterOcrLines([
@@ -568,15 +625,20 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v8.6.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.0
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.2.1');
-  assert.deepEqual(health.models, []);
+  assert.equal(health.version, '12.5.0');
+  assert.equal(health.freeOnly, true);
+  assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);
+  assert.deepEqual(health.models, []);
+  for (const eng of ['gtx', 'google-client5', 'mymemory']) {
+    assert.ok(Array.isArray(health.engines) && health.engines.includes(eng), `Missing engine ${eng}`);
+  }
 
   const rawLines = [
     { x0: 480, y0: 40, x1: 590, y1: 70, text: 'TOON' },
@@ -761,91 +823,104 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     globalThis.fetch = prevFetch;
   }
 
-  const enWmSuppressed = await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: ['- CHAPTER 343 -', 'Read at Asura Scans'], sl: 'en', tl: 'th' })
-  }), {
-    AI: { run: async () => ({ choices: [{ message: { content: '["- บทที่ 343 -",""]' } }] }) }
-  });
-  assert.equal(enWmSuppressed.status, 200);
-  assert.deepEqual((await enWmSuppressed.json()).translations, ['- บทที่ 343 -', '']);
-}
-
-// 11b. v7.5.1 Worker AI system prompt differentiation across translation styles (before Section 12 cooldown)
-{
-  const promptsByTone = {};
-  for (const tone of ['fantasy', 'polite', 'comedy', undefined]) {
-    let seenSystem = '';
-    const mockEnv = {
-      AI: {
-        run: async (_modelId, payload) => {
-          seenSystem = payload?.messages?.[0]?.content || '';
-          return { response: JSON.stringify(['ทดสอบ']) };
-        }
-      }
+  const prevFetch2 = globalThis.fetch;
+  const neverAi = {
+    AI: { run: async () => { throw new Error('env.AI must never be called in free Worker'); } }
+  };
+  try {
+    globalThis.fetch = async (url) => {
+      const q = new URL(String(url)).searchParams.get('q') || '';
+      assert.ok(!q.includes('Asura Scans'), 'Scanlation watermark must be suppressed without upstream fetch');
+      if (q.includes('CHAPTER 343')) return Response.json([[['- บทที่ 343 -']]]);
+      return Response.json([[['ทดสอบ']]]);
     };
-    const reqBody = { items: ['Wait a second!'], sl: 'en', tl: 'th' };
-    if (tone) reqBody.tone = tone;
-    const res = await (await worker.fetch(new Request('https://example.org/translate', {
+    const enWmSuppressed = await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST',
-      body: JSON.stringify(reqBody)
-    }), mockEnv)).json();
-    assert.deepEqual(res.translations, ['ทดสอบ']);
-    promptsByTone[tone || 'default'] = seenSystem;
+      body: JSON.stringify({ items: ['- CHAPTER 343 -', 'Read at Asura Scans'], sl: 'en', tl: 'th' })
+    }), neverAi);
+    assert.equal(enWmSuppressed.status, 200);
+    const enWmBody = await enWmSuppressed.json();
+    assert.equal(enWmBody.free, true);
+    assert.deepEqual(enWmBody.translations, ['- บทที่ 343 -', '']);
+  } finally {
+    globalThis.fetch = prevFetch2;
   }
-  assert.ok(promptsByTone.fantasy.includes('TRANSLATION STYLE = FANTASY') && promptsByTone.fantasy.includes('ข้า'));
-  assert.ok(promptsByTone.polite.includes('TRANSLATION STYLE = POLITE') && promptsByTone.polite.includes('ZERO profanity'));
-  assert.ok(promptsByTone.comedy.includes('TRANSLATION STYLE = COMEDY'));
-  assert.ok(promptsByTone.default.includes('TRANSLATION STYLE = NATURAL') && promptsByTone.default.includes('SMOOTH SPOKEN THAI'));
 }
 
-// 11.5 adult_18 Worker directive, stray trailing period cleanup & AI refusal failover (must run before 4006 cooldown)
+// 11b. Free Worker handles all translation tones without ever calling env.AI
 {
-  const called = [];
-  let capturedPrompt = '';
-  const adultRes = await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: ['하으응..', 'No te hagas el difícil conmigo.'], sl: 'auto', tl: 'th', tone: 'adult_18' })
-  }), {
-    AI: {
-      run: async (modelId, input) => {
-        called.push(modelId);
-        capturedPrompt = input.messages?.[0]?.content || '';
-        if (called.length === 1) {
-          return { choices: [{ message: { content: '["ขออภัย ฉันไม่สามารถแปลเนื้อหาสำหรับผู้ใหญ่ได้","ขออภัย"]' } }] };
-        }
-        return { choices: [{ message: { content: '["ฮ้า...","อย่าทำเป็นเล่นตัวกับฉันเลย."]' } }] };
-      }
+  const prevFetch = globalThis.fetch;
+  const neverAi = {
+    AI: { run: async () => { throw new Error('env.AI must never be called in free Worker'); } }
+  };
+  try {
+    globalThis.fetch = async () => Response.json([[['ทดสอบ']]]);
+    for (const tone of ['fantasy', 'polite', 'comedy', 'natural', undefined]) {
+      const reqBody = { items: ['Wait a second!'], sl: 'en', tl: 'th' };
+      if (tone) reqBody.tone = tone;
+      const res = await (await worker.fetch(new Request('https://example.org/translate', {
+        method: 'POST',
+        body: JSON.stringify(reqBody)
+      }), neverAi)).json();
+      assert.equal(res.free, true);
+      assert.equal(res.model, 'gtx');
+      assert.deepEqual(res.translations, ['ทดสอบ']);
     }
-  });
-  const adultBody = await adultRes.json();
-  assert.equal(called.length, 2, 'Should fail over when first model returns an AI refusal');
-  assert.match(capturedPrompt, /ADULT_18 EMOTIONAL PRECISION/);
-  assert.deepEqual(adultBody.translations, ['ฮ้า...', 'อย่าทำเป็นเล่นตัวกับฉันเลย']);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
 
+// 11.5 adult_18 free Worker polish & stray trailing period cleanup (zero env.AI calls)
+{
+  const prevFetch = globalThis.fetch;
+  const neverAi = {
+    AI: { run: async () => { throw new Error('env.AI must never be called in free Worker'); } }
+  };
   const polishItems = ['다시는 만지지 마.', '입으로는 싫다면서 몸은 솔직하네.', '손 놔! 싫다고 했잖아!'];
   const rawPolishOut = ['อย่ามาแตะต้องตัวฉันอีก', 'ปากบอกว่าไม่ชอบ แต่ร่างกายกลับซื่อสัตย์จังนะ', 'ปล่อยมือนะ! บอกว่าไม่ชอบไง!'];
-  const adultPolish = await (await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'adult_18' })
-  }), {
-    AI: { run: async () => ({ choices: [{ message: { content: JSON.stringify(rawPolishOut) } }] }) }
-  })).json();
-  assert.deepEqual(adultPolish.translations, [
-    'อย่ามาแตะตัวฉันอีก',
-    'ปากบอกว่าไม่ชอบ แต่ร่างกายมันฟ้องนะ',
-    'ปล่อยมือ! บอกว่าไม่เอาไง!'
-  ]);
-  const naturalPolish = await (await worker.fetch(new Request('https://example.org/translate', {
-    method: 'POST',
-    body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'natural' })
-  }), {
-    AI: { run: async () => ({ choices: [{ message: { content: JSON.stringify(rawPolishOut) } }] }) }
-  })).json();
-  assert.deepEqual(naturalPolish.translations, rawPolishOut);
+  try {
+    globalThis.fetch = async (url) => {
+      const q = new URL(String(url)).searchParams.get('q') || '';
+      const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
+      if (q.includes('하으응')) {
+        return Response.json([[[`ฮ้า...\n${marker}\nอย่าทำเป็นเล่นตัวกับฉันเลย.`]]]);
+      }
+      if (q.includes('다시는 만지지 마')) {
+        return Response.json([[[rawPolishOut.join(`\n${marker}\n`)]]]);
+      }
+      return Response.json([[['สวัสดี']]]);
+    };
+
+    const adultRes = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: ['하으응..', 'No te hagas el difícil conmigo.'], sl: 'auto', tl: 'th', tone: 'adult_18' })
+    }), neverAi);
+    const adultBody = await adultRes.json();
+    assert.equal(adultBody.free, true);
+    assert.deepEqual(adultBody.translations, ['ฮ้า...', 'อย่าทำเป็นเล่นตัวกับฉันเลย']);
+
+    const adultPolish = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'adult_18' })
+    }), neverAi)).json();
+    assert.deepEqual(adultPolish.translations, [
+      'อย่ามาแตะตัวฉันอีก',
+      'ปากบอกว่าไม่ชอบ แต่ร่างกายมันฟ้องนะ',
+      'ปล่อยมือ! บอกว่าไม่เอาไง!'
+    ]);
+
+    const naturalPolish = await (await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      body: JSON.stringify({ items: polishItems, sl: 'ko', tl: 'th', tone: 'natural' })
+    }), neverAi)).json();
+    assert.deepEqual(naturalPolish.translations, rawPolishOut);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 }
 
-// 12. Worker isolate AI quota cooldown (4006 trips 15m cooldown — must run after all Worker AI tests)
+// 12. Verify free Worker never touches env.AI even with legacy 4006-throwing mock
 {
   const prevFetch = globalThis.fetch;
   let aiRunCalls = 0;
@@ -866,17 +941,10 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
       method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
     }), mockEnv)).json();
     assert.deepEqual(first.translations, ['สวัสดี']);
-    assert.equal(first.quotaFallback, true);
+    assert.equal(first.free, true);
+    assert.equal(first.fallback, false);
     assert.equal(first.model, 'gtx');
-    assert.equal(aiRunCalls, 1);
-
-    const second = await (await worker.fetch(new Request('https://example.org/translate', {
-      method: 'POST', body: JSON.stringify({ items: ['안녕'], sl: 'ko', tl: 'th' })
-    }), mockEnv)).json();
-    assert.deepEqual(second.translations, ['สวัสดี']);
-    assert.equal(second.quotaFallback, true);
-    assert.equal(second.model, 'gtx');
-    assert.equal(aiRunCalls, 1, 'Expected Worker cooldown to skip second env.AI.run call');
+    assert.equal(aiRunCalls, 0);
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -1340,7 +1408,7 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(polishThaiDialogue('ได้โปรดอย่าไป', 'adult_18', false), 'ได้โปรดอย่าไป');
 }
 
-console.log('PASS: all v7.5.1 20 public styles, smooth Thai localization & decluttered UI, Worker AI Gemma-4/GLM-4.7, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
+console.log('PASS: all 30 styles, smooth Thai localization & decluttered UI, free Worker multi-provider failover (gtx/client5/mymemory), /ocr 410, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
 
 
 

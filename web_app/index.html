@@ -525,7 +525,7 @@
         <button type="button" class="settings-jump-pill" data-settings-jump="setGrpAdvanced">ขั้นสูง</button>
       </nav>
 
-        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลวันนี้"></button>
       <div id="setGrpTheme" class="setting-group-title">ธีมการแสดงผล</div>
       <div class="panel">
         <div id="settingsThemePicker" class="theme-picker-grid" role="radiogroup" aria-label="เลือกธีมการแสดงผล">
@@ -633,7 +633,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>แปลต่อเนื่องอัตโนมัติเมื่อเปิดอ่าน</strong>
-            <span>จัดหน้าใกล้ที่อ่านก่อน แปลล่วงหน้า 5–8 หน้า หรือ 1 หน้าในโหมดประหยัด; อ่านข้อความหน้าถัดไประหว่างรอแปล</span>
+            <span>เปิดไว้เพื่อแปลล่วงหน้าอัตโนมัติขณะเลื่อนอ่านและต่อเนื่องข้ามตอน (ฟรี 100%)</span>
           </div>
           <input id="setAutoAhead" type="checkbox" class="toggle-switch" aria-label="แปลต่อเนื่องอัตโนมัติเมื่อเปิดอ่าน">
         </div>
@@ -661,7 +661,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.4.0</span>
+            <span id="appVersionText">Hanru v12.5.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -980,7 +980,7 @@
               <option value="">ตามการตั้งค่าหลัก</option><option value="fast">แปลเร็ว</option>
               <option value="balanced">อ่านธรรมชาติ</option><option value="quality">คุณภาพสูง</option>
             </select></label>
-            <small>ใช้กับหน้าที่แปลครั้งถัดไป โหมดคุณภาพสูงอาจส่งตรวจซ้ำกับตัวแปลที่ตั้งไว้ไม่เกิน 2 กล่องต่อหน้า</small>
+            <small>ใช้กับหน้าที่แปลครั้งถัดไป โหมดคุณภาพสูงจะตรวจ OCR และเช็กสำนวนด้วยกฎภาษาบนเครื่องเพิ่มเติม (ฟรี 100%)</small>
             <label>งานภาพ<select id="artMode">
               <option value="all">แสดงคำแปลทั้งหมด</option><option value="speech">เฉพาะบทพูด</option>
               <option value="keep">คงเสียงต้นฉบับ</option><option value="labels">เสียงไทยข้างภาพ · แตะป้าย</option>
@@ -1011,7 +1011,7 @@
             <label><input type="checkbox" data-pref="continuous"> เตรียมและเปิดตอนถัดไปเมื่อเลื่อนถึงท้ายตอน</label>
             <label><input type="checkbox" data-pref="adaptive"> แปลล่วงหน้าตามความเร็วในการอ่าน</label>
             <label>เครือข่าย<select data-pref="network"><option value="">ตรวจอัตโนมัติ</option><option value="wifi">Wi-Fi</option><option value="cellular">มือถือ</option></select></label>
-            <p>อาจใช้เน็ต พื้นที่ และโควตาตัวแปลที่เลือก เมื่อไม่ทราบเครือข่ายจะใช้ระยะมือถือ การเปิดอ่านต่อจะดึงลิงก์ตอนถัดไปและเก็บในคลัง</p>
+            <p>อาจใช้เน็ตและพื้นที่จัดเก็บ เมื่อไม่ทราบเครือข่ายจะใช้ระยะมือถือ การเปิดอ่านต่อจะดึงลิงก์ตอนถัดไปและเก็บในคลัง</p>
             <div class="ease-pair"><button id="easeBackChapter">ตอนก่อนหน้า</button><button id="easeNextChapter">ตอนถัดไป</button></div>
           </details>
           <details><summary>คุณภาพและความจำคำแปล</summary>
@@ -1339,7 +1339,7 @@
           <select class="mini-btn" id="bookFormat" aria-label="รูปแบบส่งออก"><option>CBZ</option><option>ZIP</option><option>PDF</option></select>
           <button class="btn btn-secondary btn-sm" id="exportBook">ส่งออกตอน</button>
         </div>
-        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลวันนี้"></button>
         <div id="readerStatusBanner" class="status-verdict-banner">
           <div id="readerStatusVerdictText" class="status-verdict-text">⏳ กำลังตรวจสอบ...</div>
           <div id="readerStatusVerdictSub" class="status-verdict-sub"></div>
@@ -1660,7 +1660,7 @@
           <button id="btnCloseBrowserTabsModal" type="button" class="mini-btn">✕ ปิด</button>
         </div>
       </div>
-        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลวันนี้"></button>
       <div id="browserTabsGrid" class="browser-tabs-grid"></div>
       <div style="margin-top:10px; display:flex; justify-content:flex-end;">
         <button id="btnBrowserCloseAllTabs" type="button" class="btn btn-secondary btn-sm">🧹 ปิดทุกแท็บ</button>

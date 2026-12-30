@@ -1,4 +1,4 @@
-// Local estimates, based on the per-request rate chosen by the reader.
+// Local cache-hit and diagnostic tracking (100% free, zero billing).
 import { privateSpace } from './private-space.js';
 const key = privateSpace ? 'hanru.private.usage.v1' : 'hanru.usage.v1';
 export const diagnosticsKey = privateSpace ? 'hanru.private.diagnostics' : 'hanru.diagnostics';

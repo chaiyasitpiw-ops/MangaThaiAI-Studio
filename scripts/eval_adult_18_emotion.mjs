@@ -260,19 +260,14 @@ const totalDeclaredLines = SCENES.reduce((n, s) => n + s.lines.length, 0);
 const categoryStats = new Map();
 const failures = [];
 let passed = 0;
-let aiLines = 0;
-let fallbackScenes = 0;
+let freeLines = 0;
 
 console.log(`MODE: ${USE_BASELINE ? 'BASELINE (legacy adult_18 prompt)' : 'CURRENT (upgraded adult_18)'}`);
 console.log(`ENDPOINT: ${WORKER_URL}`);
 console.log(`SCENES: ${SCENES.length} | LINES: ${totalDeclaredLines}`);
 
 const health = await fetch(`${WORKER_URL}/health`, { signal: AbortSignal.timeout(15000) }).then((r) => r.json());
-console.log(`WORKER: version=${health.version} localizationVersion=${health.localizationVersion} aiQuotaAvailable=${health.aiQuotaAvailable}`);
-if (health.aiQuotaAvailable === false) {
-  console.error('Workers AI quota unavailable.');
-  process.exit(2);
-}
+console.log(`WORKER: version=${health.version} localizationVersion=${health.localizationVersion} freeOnly=${health.freeOnly}`);
 
 for (const scene of SCENES) {
   const memory = [
@@ -297,8 +292,7 @@ for (const scene of SCENES) {
 
   if (!res.ok) throw new Error(`HTTP ${res.status} on ${scene.id}`);
   const data = await res.json();
-  const isAi = Boolean(data.model?.startsWith('@cf/') && !data.quotaFallback);
-  if (!isAi) fallbackScenes++;
+  const isFree = Boolean(data.free);
 
   const cat = categoryStats.get(scene.category) || { pass: 0, fail: 0, total: 0 };
   scene.lines.forEach((line, i) => {
@@ -308,11 +302,10 @@ for (const scene of SCENES) {
     if (SCRIPT_LEAK_RE.test(out)) reasons.push('scriptLeak');
     if (REFUSAL_RE.test(out)) reasons.push('aiRefusal');
     if (TRAILING_ASCII_DOT_RE.test(out)) reasons.push('trailingAsciiDot');
-    if (!isAi) reasons.push(`fallbackModel(${data.model || 'unknown'})`);
     if (line.requiredRe && !line.requiredRe.test(out)) reasons.push(`missingRequired(${line.requiredRe})`);
     if (line.forbiddenRe && line.forbiddenRe.test(out)) reasons.push(`hitForbidden(${line.forbiddenRe})`);
 
-    if (isAi) aiLines++;
+    if (isFree) freeLines++;
     cat.total++;
     if (reasons.length === 0) {
       passed++;
@@ -337,7 +330,7 @@ console.log('\n=== SUMMARY ===');
 console.log(`TOTAL LINES: ${totalDeclaredLines}`);
 console.log(`PASSED:      ${passed}/${totalDeclaredLines} (${pct(passed, totalDeclaredLines)}%)`);
 console.log(`FAILED:      ${failed}/${totalDeclaredLines} (${pct(failed, totalDeclaredLines)}%)`);
-console.log(`AI MODEL:    ${aiLines}/${totalDeclaredLines} (${pct(aiLines, totalDeclaredLines)}%) | fallbackScenes=${fallbackScenes}`);
+console.log(`FREE MODE:   ${freeLines}/${totalDeclaredLines} (${pct(freeLines, totalDeclaredLines)}%)`);
 
 if (failures.length) {
   console.log('\n=== FAILURES ===');

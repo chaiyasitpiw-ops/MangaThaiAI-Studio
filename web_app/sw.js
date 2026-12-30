@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v12.4.0
-const CACHE_NAME = 'hanru-v12.4.0';
+// Hanru — Offline-First Service Worker v12.5.0
+const CACHE_NAME = 'hanru-v12.5.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -243,6 +243,7 @@ self.addEventListener('fetch', (event) => {
   const isApi =
     url.hostname === 'api.github.com' ||
     url.hostname.includes('translate.googleapis.com') ||
+    url.hostname.includes('clients5.google.com') ||
     url.hostname.includes('api.mymemory.translated.net') ||
     url.hostname.includes('api.mangadex.org') ||
     url.hostname.includes('mangadex.network') ||

@@ -179,44 +179,59 @@ assert.ok(alternatives({ original: 'thình thịch', thai: 'ทิงทิก' 
 assert.ok(alternatives({ original: 'Boum!', thai: 'บูม' }).includes('ตูม!'));
 assert.ok(languageGuide('jp', 'auto', { jpHonorific: 'keep' }).includes('-ซัง'));
 
-// 7. Worker prompt scoping & GTX quota fallback term preservation + fallback tagging.
-const capturedPrompts = [];
-const mockAi = {
-  async run(model, input) {
-    capturedPrompts.push(input.messages[0].content);
-    return { response: JSON.stringify(['โดฮยอนไปห้อง 3']) };
+// 7. Free Worker glossary pre-apply, genrePolish, cleanGtxScriptLeaks & zero env.AI calls.
+const savedFetch = globalThis.fetch;
+const neverAi = {
+  AI: {
+    async run() {
+      throw new Error('env.AI must never be called in 100% free Worker');
+    }
   }
 };
-const krRes = await (await worker.fetch(new Request('https://example.org/translate', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    items: ['도현이는 3반이야'],
-    sl: 'ko',
-    tl: 'th',
-    tone: 'school',
-    style: { krRomanize: 'royal' },
-    glossary: [{ source: '도현|Dohyun', target: 'โดฮยอน' }]
-  })
-}), { AI: mockAi })).json();
-assert.equal(krRes.translations[0], 'โดฮยอนไปห้อง 3');
-const krPrompt = capturedPrompts[0];
-assert.ok(krPrompt.includes('Korean particles:') && krPrompt.includes('ราชบัณฑิตฯ'));
-assert.ok(krPrompt.includes('โดฮยอน'), 'Worker must include particle-matched glossary entry');
-assert.ok(!krPrompt.includes('Vietnamese SFX:') && !krPrompt.includes('German SFX:'), 'Worker must not include unrelated language SFX walls');
-
-// Test Worker GTX fallback preserves CJK terms via preApplyTerms + genrePolish + fallback:true.
-const savedFetch = globalThis.fetch;
 try {
-  let gtxQuery = '';
+  const seenGtxQueries = [];
   globalThis.fetch = async (url) => {
     const u = new URL(String(url));
     if (u.hostname === 'translate.googleapis.com') {
-      gtxQuery = u.searchParams.get('q') || '';
-      return Response.json([[[`ขั้นลูกกลอนทอง ${gtxQuery.includes('ศิษย์พี่') ? 'ศิษย์พี่' : 'พี่ชาย'}`, gtxQuery]]]);
+      const q = u.searchParams.get('q') || '';
+      seenGtxQueries.push(q);
+      if (q.includes('3반')) return Response.json([[['โดฮยอนไป 3반']]]);
+      if (q.includes('金丹') || q.includes('แก่นทองคำ')) {
+        return Response.json([[[`ขั้นลูกกลอนทอง ${q.includes('ศิษย์พี่') ? 'ศิษย์พี่' : 'พี่ชาย'}`, q]]]);
+      }
+      if (q.includes('epinephrine')) {
+        const m = q.match(/\[\[\[\d+\]\]\]/);
+        const sep = m ? ` ${m[0]} ` : '\n';
+        return Response.json([[[`เตรียมอะดรีนาลีน 1 มก.${sep}สวัสดี.`]]]);
+      }
+      if (q.includes('21:15')) {
+        return Response.json([[['เวลาก่อเหตุคือ 21:15 น.']]]);
+      }
+      if (q.includes('만지지')) {
+        return Response.json([[['อย่ามาแตะต้องตัวฉันอีก.']]]);
+      }
+      return Response.json([[['สวัสดี.']]]);
     }
     return new Response('not found', { status: 404 });
   };
+
+  const krRes = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      items: ['도현이는 3반이야'],
+      sl: 'ko',
+      tl: 'th',
+      tone: 'school',
+      style: { krRomanize: 'royal' },
+      glossary: [{ source: '도현|Dohyun', target: 'โดฮยอน' }]
+    })
+  }), neverAi)).json();
+  assert.equal(krRes.free, true);
+  assert.equal(krRes.model, 'gtx');
+  assert.equal(krRes.translations[0], 'โดฮยอนไป ห้อง 3');
+  assert.ok(seenGtxQueries[0].includes('โดฮยอน'), 'Free Worker must pre-apply particle-matched glossary entry');
+
   const gtxRes = await (await worker.fetch(new Request('https://example.org/translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -228,27 +243,42 @@ try {
       style: { blend: 'wuxia' },
       glossary: [{ source: '師兄', target: 'ศิษย์พี่' }]
     })
-  }), {})).json();
+  }), neverAi)).json();
   assert.equal(gtxRes.model, 'gtx');
-  assert.equal(gtxRes.fallback, true);
-  assert.ok(gtxQuery.includes('ศิษย์พี่'), 'GTX query must pre-apply Traditional/Simplified glossary term');
+  assert.equal(gtxRes.free, true);
+  assert.equal(gtxRes.fallback, false);
+  assert.ok(seenGtxQueries[1].includes('ศิษย์พี่'), 'GTX query must pre-apply Traditional/Simplified glossary term');
   assert.ok(gtxRes.translations[0].includes('แก่นทองคำ'), 'GTX output must run genrePolish (ลูกกลอนทอง -> แก่นทองคำ)');
+
+  // 8. Regression checks from live benchmarks (Hanru v9.1.1 / v12.5.0 free Worker).
+  assert.equal(polishThaiDialogue('เตรียมอะดรีนาลีน 1 มก.', 'medical', true), 'เตรียมอะดรีนาลีน 1 มก.');
+  assert.equal(polishThaiDialogue('เวลา 21:15 น.', 'mystery', true), 'เวลา 21:15 น.');
+  assert.equal(polishThaiDialogue('สวัสดี.', 'natural', true), 'สวัสดี');
+  assert.ok(buildLanguagePrompt('kr', '누나, 도와줘').includes('반말') && buildLanguagePrompt('kr', '누나, 도와줘').includes('NEVER add polite Thai endings'));
+
+  const abbrevRes = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: ['Prepare 1mg of epinephrine.', 'Hello.'], sl: 'en', tl: 'th', tone: 'medical' })
+  }), neverAi)).json();
+  assert.deepEqual(abbrevRes.translations, ['เตรียมอะดรีนาลีน 1 มก.', 'สวัสดี']);
+
+  const timeRes = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: ['Time of crime 21:15'], sl: 'en', tl: 'th', tone: 'mystery' })
+  }), neverAi)).json();
+  assert.deepEqual(timeRes.translations, ['เวลาก่อเหตุคือ 21:15 น.']);
+
+  const adultRes = await (await worker.fetch(new Request('https://example.org/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: ['다시는 만지지 마.'], sl: 'ko', tl: 'th', tone: 'adult_18' })
+  }), neverAi)).json();
+  assert.deepEqual(adultRes.translations, ['อย่ามาแตะตัวฉันอีก']);
 } finally {
   globalThis.fetch = savedFetch;
 }
-
-// 8. Regression checks from live benchmarks (Hanru v9.1.1).
-assert.equal(polishThaiDialogue('เตรียมอะดรีนาลีน 1 มก.', 'medical', true), 'เตรียมอะดรีนาลีน 1 มก.');
-assert.equal(polishThaiDialogue('เวลา 21:15 น.', 'mystery', true), 'เวลา 21:15 น.');
-assert.equal(polishThaiDialogue('สวัสดี.', 'natural', true), 'สวัสดี');
-assert.ok(buildLanguagePrompt('kr', '누나, 도와줘').includes('반말') && buildLanguagePrompt('kr', '누나, 도와줘').includes('NEVER add polite Thai endings'));
-
-const abbrevRes = await (await worker.fetch(new Request('https://example.org/translate', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ items: ['Prepare 1mg of epinephrine.', 'Hello.'], sl: 'en', tl: 'th', tone: 'medical' })
-}), { AI: { async run() { return { response: JSON.stringify(['เตรียมอะดรีนาลีน 1 มก.', 'สวัสดี.']) }; } } })).json();
-assert.deepEqual(abbrevRes.translations, ['เตรียมอะดรีนาลีน 1 มก.', 'สวัสดี']);
 
 for (const tone of allTones) {
   if (tone === 'bl' || tone === 'gl') continue;

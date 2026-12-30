@@ -222,7 +222,12 @@ async function main() {
       // No OCR required for a saved page whose only remaining operation is draft validation.
       const empty=await translatePageOffline(jpg,{resume:{version:'github_cloud',missing:[],ready:[]}});
       const replies=['Retry the translation','ลองแปลอีกครั้ง'];
-      window.fetch=async()=>Response.json([[[replies.shift()]]]);
+      window.fetch=async(url)=>{
+        const s=String(url);
+        if (s.includes('api.mymemory.translated.net')) return Response.json({responseData:{translatedText:''}});
+        if (s.includes('translate.googleapis.com')) return Response.json([[[replies.shift()]]]);
+        return realFetch(url);
+      };
       try {
         const ask=()=>translateSingleClient('Retry the translation','en','natural',[]);
         return [empty.bubbles.length,await ask(),await ask()];
@@ -273,8 +278,9 @@ async function main() {
       const image = await (await realFetch('./assets/demo_page_1.jpg')).blob();
       window.fetch = async (url, init) => {
         if (String(url) !== workerUrl+'/translate') return realFetch(url, init);
-        calls.push(JSON.parse(init.body));
-        return Response.json({ model:'scene-fixture', translations:['ดีจัง','มือถือพัง','เจริญละ'] });
+        const body = JSON.parse(init.body);
+        calls.push(body);
+        return Response.json({ model:'scene-fixture', translations: body.items.map(t => t === 'Great.' ? 'ดีจัง' : 'มือถือพัง') });
       };
       try {
         const options = { sourceLang:'en', workerUrl, voices:pairs, resume:{ version, ready:[], missing } };
@@ -294,8 +300,8 @@ async function main() {
         };
       } finally { window.fetch = realFetch; }
     });
-    assert.deepEqual(lang.thai, ['ดีจัง','มือถือพัง','เจริญละ']);
-    assert.equal(lang.items[0],lang.items[2]);
+    assert.deepEqual(lang.thai, ['ดีจัง','มือถือพัง','ดีจัง']);
+    assert.deepEqual(lang.items, ['Great.','My phone broke.']);
     assert.ok(lang.context.some(line => line.includes('มิน → ครู')));
     assert.deepEqual(lang.meaning, [['ผู้กระทำและผู้รับการกระทำ'],['ยังไม่','คำปฏิเสธ'],[],['จำนวนหรือตัวเลข']]);
     assert.deepEqual(lang.rtl,[2,1]);

@@ -17,9 +17,14 @@ try {
     const res = await worker.fetch(new Request('https://worker.test/health'), {});
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.version, '12.2.1');
+    assert.equal(data.version, '12.5.0');
+    assert.equal(data.freeOnly, true);
     assert.equal(data.aiConfigured, false);
     assert.equal(data.aiQuotaAvailable, false);
+    assert.deepEqual(data.models, []);
+    for (const eng of ['gtx', 'google-client5', 'mymemory']) {
+      assert.ok(Array.isArray(data.engines) && data.engines.includes(eng), `Missing engine ${eng}`);
+    }
   }
 
   // 2. Worker numeric batch marker, rejection of corrupted marker [[[ข]]], CJK chunking & HTTP 429 propagation
@@ -52,6 +57,20 @@ try {
         }
         return Response.json([[['คำแปล']]]);
       }
+      if (u.hostname === 'clients5.google.com') {
+        const q = u.searchParams.get('q') || '';
+        if (q.includes('RATE_LIMIT_ME')) {
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '7' } });
+        }
+        return new Response('unexpected client5 call', { status: 500 });
+      }
+      if (u.hostname === 'api.mymemory.translated.net') {
+        const q = u.searchParams.get('q') || '';
+        if (q.includes('RATE_LIMIT_ME')) {
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '7' } });
+        }
+        return new Response('unexpected mymemory call', { status: 500 });
+      }
       return new Response('not found', { status: 404 });
     };
 
@@ -79,14 +98,20 @@ try {
     assert.ok(seenGtxQueries.length >= 2, `Expected CJK items split across >=2 GTX calls, got ${seenGtxQueries.length}`);
     assert.ok(seenGtxQueries.every((q) => encodeURIComponent(q).length <= 3600));
 
-    // HTTP 429 + Retry-After propagation (must not return HTTP 200 raw source)
-    const rlRes = await worker.fetch(new Request('https://worker.test/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: ['RATE_LIMIT_ME'], webPageText: true, sl: 'en', tl: 'th' })
-    }), {});
-    assert.equal(rlRes.status, 429);
-    assert.equal(rlRes.headers.get('Retry-After'), '7');
+    // HTTP 429 + Retry-After propagation when ALL 3 free providers return 429
+    const realNow = Date.now;
+    Date.now = () => realNow() - 60000;
+    try {
+      const rlRes = await worker.fetch(new Request('https://worker.test/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: ['RATE_LIMIT_ME'], webPageText: true, sl: 'en', tl: 'th' })
+      }), {});
+      assert.equal(rlRes.status, 429);
+      assert.equal(rlRes.headers.get('Retry-After'), '7');
+    } finally {
+      Date.now = realNow;
+    }
   }
 
   // 3. Worker /extract BLOCKED_KEYWORDS boundary regex & wrapsPrimary = false
@@ -284,20 +309,24 @@ try {
     }
   }
 
-  // An unconfigured or failed analytics endpoint must not look like a fresh allowance.
+  // /quota always reports 100% free unlimited with zero outbound GraphQL billing fetches.
   {
+    let quotaFetchCount = 0;
+    globalThis.fetch = async () => {
+      quotaFetchCount++;
+      throw new Error('Unexpected outbound fetch on /quota');
+    };
     const quota = async env => (await worker.fetch(new Request('https://worker.test/quota'), env)).json();
-    assert.equal((await quota({})).aiConfigured, false);
-    const env = {AI:{}, CF_API_TOKEN:'fixture', CF_ACCOUNT_ID:'fixture'};
-    for (const [used, remaining] of [[0,10000], [2759,7241], [11000,0], [null,undefined]]) {
-      globalThis.fetch = async () => Response.json({data:{viewer:{accounts:[
-        {aiInferenceAdaptiveGroups:[{sum:{totalNeurons:used}}]}
-      ]}}});
-      const result = await quota(env);
-      assert.equal(result.remaining, remaining);
-      assert.equal(result.available, remaining !== undefined);
-      assert.ok(result.resetAt.endsWith('T00:00:00.000Z'));
-    }
+    const expectedQuota = {
+      freeOnly: true,
+      unlimited: true,
+      aiConfigured: false,
+      available: false,
+      reason: 'free_only_unlimited'
+    };
+    assert.deepEqual(await quota({}), expectedQuota);
+    assert.deepEqual(await quota({ AI: {}, CF_API_TOKEN: 'fixture', CF_ACCOUNT_ID: 'fixture' }), expectedQuota);
+    assert.equal(quotaFetchCount, 0);
   }
 
   // 10. sw.js CORE_ASSETS completeness, version, CacheStorage migration, and dead asset removal

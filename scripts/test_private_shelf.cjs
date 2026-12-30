@@ -157,20 +157,31 @@ const assert = require('node:assert/strict');
       const db = await import('./js/db.js');
       db.saveSettings({translationMode:'fast',economy:true});
       const image = await (await fetch('./assets/demo_page_1.jpg')).blob();
+      const c = document.createElement('canvas');
+      c.width = 240; c.height = 320;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#336699';
+      ctx.fillRect(0, 0, c.width, c.height);
+      const image2 = await new Promise(r => c.toBlob(r, 'image/jpeg'));
       const realFetch = window.fetch;
       window.visionRequests = 0;
+      window.ocrPage = 0;
       window.Worker = class {
         postMessage({bitmap}) {
           bitmap.close();
-          const box = {xmin:100,ymin:100,xmax:400,ymax:230,original:'Hello',confidence:.99};
-          this.onmessage({data:{result:{regions:[box,{...box,ymin:500,ymax:680,original:'Wait'}]}}});
+          const pg = ++window.ocrPage;
+          const suffix = pg === 1 ? '' : ` ${pg}`;
+          const box = {xmin:100,ymin:100,xmax:400,ymax:230,original:'Hello'+suffix,confidence:.99};
+          this.onmessage({data:{result:{regions:[box,{...box,ymin:500,ymax:680,original:'Wait'+suffix}]}}});
         }
         terminate(){}
       };
       window.fetch = async (url,init)=>{
-        if (String(url).startsWith('https://comic.example/')) return new Response(image);
-        if (String(url).startsWith('https://translate.googleapis.com/')) return new Response('[]');
-        if (!String(url).endsWith('/translate')) return realFetch(url,init);
+        const s = String(url);
+        if (s.startsWith('https://comic.example/')) return new Response(s.endsWith('b.jpg') ? image2 : image);
+        if (s.startsWith('https://translate.googleapis.com/')) return new Response('[]');
+        if (s.includes('api.mymemory.translated.net')) return Response.json({responseData:{translatedText:''}});
+        if (!s.endsWith('/translate')) return realFetch(url,init);
         const n = ++window.visionRequests;
         const {items,webPageText} = JSON.parse(init.body);
         if (!webPageText) throw Error('Expected basic translation only');

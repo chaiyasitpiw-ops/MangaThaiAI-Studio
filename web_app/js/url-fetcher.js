@@ -41,15 +41,26 @@ const COVER_BLOCKED_KEYWORDS = [
 
 const COVER_BLOCKED_WORD_RE = /(?:^|[\/._?&=-])(?:avatar|icon|logo|banner|emoji)\d*(?:[\/._?&=]|$)/i;
 
-function isValidMangaImage(url) {
+function isValidMangaImage(url, inReaderContainer = false) {
   if (!url || !/^https?:\/\//i.test(url)) return false;
   const lower = url.toLowerCase();
   if (BLOCKED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
   if (BLOCKED_WORD_RE.test(lower)) return false;
-  return (
+  if (
     /\.(jpg|jpeg|png|webp|avif)(\?.*)?$/i.test(lower) ||
-    /[?&](format|type)=(webp|jpg|jpeg|png|q90)/i.test(lower)
-  );
+    /(?:^|[?&])(?:format|fm|type|output|ext)=(?:webp|jpg|jpeg|png|avif|q\d+|auto)\b/i.test(lower) ||
+    /\/(?:_next\/image|cdn-cgi\/image|image\/upload|download\/resource)\b/i.test(lower) ||
+    /lh\d+\.googleusercontent\.com\//i.test(lower)
+  ) {
+    return true;
+  }
+  if (
+    inReaderContainer &&
+    !/\.(?:gif|svg|ico|js|mjs|css|html?|xml|json|woff2?|ttf|eot|mp4|webm|mp3|pdf)(?:\?.*)?$/i.test(lower)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isValidCoverImage(url) {
@@ -393,26 +404,32 @@ export function extractImagesFromHtml(html, pageUrl) {
     '#image-container, .image-container, #img-wrapper, .viewer-img, .view_img, #main-image, .comic-page, .gallery-image, #toon_content_imgs, .board-view-img'
   );
 
+  const LAZY_IMG_ATTRS = [
+    'data-url', 'data-src', 'data-lazy-src', 'data-lazy', 'data-original-src',
+    'data-original', 'data-full-url', 'data-image', 'data-img', 'data-echo',
+    'data-page-src', 'data-actualsrc', 'data-cfsrc', 'src'
+  ];
+
   const found = [];
   const seen = new Set();
-  const add = (raw) => {
+  const add = (raw, inReaderContainer = false) => {
     if (!raw || raw.startsWith('data:')) return;
     const cleaned = raw.replace(/\\\//g, '/').replace(/&amp;/gi, '&').trim();
     const abs = resolveUrl(cleaned, pageUrl);
-    if (abs && isValidMangaImage(abs) && !seen.has(abs)) {
+    if (abs && isValidMangaImage(abs, inReaderContainer) && !seen.has(abs)) {
       seen.add(abs);
       found.push(abs);
     }
   };
 
-  function scanImages(scope) {
+  function scanImages(scope, inReaderContainer = false) {
     for (const image of scope.querySelectorAll('img')) {
       if (image.closest?.('.rd-sb, .rd-scan, .rd-sb-av, .rd-end, .rd-side')) continue;
       let addedThisImg = false;
-      for (const attr of ['data-url', 'data-src', 'data-lazy-src', 'data-original', 'data-cfsrc', 'src']) {
+      for (const attr of LAZY_IMG_ATTRS) {
         const before = found.length;
         const value = image.getAttribute(attr);
-        if (value) add(value);
+        if (value) add(value, inReaderContainer);
         if (found.length > before) {
           addedThisImg = true;
           break;
@@ -427,18 +444,46 @@ export function extractImagesFromHtml(html, pageUrl) {
         const srcset = image.getAttribute('data-srcset') || image.getAttribute('srcset');
         if (srcset) {
           const best = parseSrcsetBestUrl(srcset);
-          if (best) add(best);
+          if (best) add(best, inReaderContainer);
+        }
+      }
+    }
+    for (const sourceEl of scope.querySelectorAll('source')) {
+      if (sourceEl.closest?.('.rd-sb, .rd-scan, .rd-sb-av, .rd-end, .rd-side')) continue;
+      const srcset = sourceEl.getAttribute('data-srcset') || sourceEl.getAttribute('srcset');
+      if (srcset) {
+        const best = parseSrcsetBestUrl(srcset);
+        if (best) add(best, inReaderContainer);
+      }
+    }
+    for (const ns of scope.querySelectorAll('noscript')) {
+      if (ns.closest?.('.rd-sb, .rd-scan, .rd-sb-av, .rd-end, .rd-side')) continue;
+      const raw = ns.textContent || ns.innerHTML || '';
+      if (!/<img\b/i.test(raw)) continue;
+      const innerDoc = new DOMParser().parseFromString(raw, 'text/html');
+      for (const image of innerDoc.querySelectorAll('img')) {
+        for (const attr of LAZY_IMG_ATTRS) {
+          const val = image.getAttribute(attr);
+          if (val) {
+            const before = found.length;
+            add(val, inReaderContainer);
+            if (found.length > before) break;
+          }
         }
       }
     }
   }
 
+  let fromDedicatedReader = false;
+
   if (readerFrames.length) {
-    for (const frame of readerFrames) scanImages(frame);
+    for (const frame of readerFrames) scanImages(frame, true);
+    if (found.length) fromDedicatedReader = true;
   } else if (container) {
-    scanImages(container);
+    scanImages(container, true);
+    if (found.length) fromDedicatedReader = true;
   } else if (galleryContainer) {
-    scanImages(galleryContainer);
+    scanImages(galleryContainer, true);
   } else {
     const mainScope = doc.querySelector('main, article, figure');
     if (mainScope) scanImages(mainScope);
@@ -454,8 +499,38 @@ export function extractImagesFromHtml(html, pageUrl) {
           const ordered = parsedPages
             .filter((p) => p && typeof p.page_image === 'string')
             .sort((a, b) => (Number(a.page_slug) || 0) - (Number(b.page_slug) || 0));
-          for (const p of ordered) add(p.page_image);
+          for (const p of ordered) add(p.page_image, true);
+          if (found.length) fromDedicatedReader = true;
         }
+      } catch {}
+    }
+  }
+
+  // JS-hydrated manga reader arrays (MangaThemesia ts_reader.run & Madara WP chapter_preloaded_images)
+  if (!found.length) {
+    const tsReaderMatch = html.match(/ts_reader\.run\s*\(\s*(\{[\s\S]*?\})\s*\)/i);
+    if (tsReaderMatch) {
+      try {
+        const parsed = JSON.parse(tsReaderMatch[1]);
+        const imgs = parsed?.sources?.[0]?.images;
+        if (Array.isArray(imgs)) {
+          for (const u of imgs) add(u, true);
+          if (found.length) fromDedicatedReader = true;
+        }
+      } catch {}
+    }
+  }
+
+  if (!found.length) {
+    const madaraMatch = html.match(/\bchapter_preloaded_images\s*=\s*(\[[\s\S]*?\]|\{[\s\S]*?\})\s*;/i);
+    if (madaraMatch) {
+      try {
+        const parsed = JSON.parse(madaraMatch[1]);
+        const list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? Object.values(parsed) : []);
+        for (const u of list) {
+          if (typeof u === 'string') add(u, true);
+        }
+        if (found.length) fromDedicatedReader = true;
       } catch {}
     }
   }
@@ -463,7 +538,7 @@ export function extractImagesFromHtml(html, pageUrl) {
   // Only fall back when the reader/gallery itself supplied no pages.
   if ((readerFrames.length || container || galleryContainer) && !found.length) scanImages(doc);
   if (!found.length) {
-    const attrRe = /(?:data-url|data-src|data-lazy-src|data-original|src)\s*=\s*["']([^"']+)["']/gi;
+    const attrRe = /(?:data-url|data-src|data-lazy-src|data-lazy|data-original-src|data-original|data-full-url|data-image|data-echo|data-actualsrc|src)\s*=\s*["']([^"']+)["']/gi;
     let m;
     while ((m = attrRe.exec(html)) !== null) add(m[1]);
 
@@ -471,7 +546,8 @@ export function extractImagesFromHtml(html, pageUrl) {
     while ((m = jsonUrlRe.exec(html)) !== null) add(m[0]);
   }
 
-  const finalImages = filterDominantHost(uniqueChapterImageUrls(found));
+  const uniqueFound = uniqueChapterImageUrls(found);
+  const finalImages = fromDedicatedReader ? uniqueFound : filterDominantHost(uniqueFound);
   const { nextUrl, prevUrl } = detectNextPrevUrls(doc, pageUrl, finalImages);
 
   return {
@@ -737,29 +813,29 @@ export function getImageFetchCandidates(imageUrl, referer = '', workerUrl = '') 
     route: 'worker',
     url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
     opts: { mode: 'cors' },
-    timeout: 7500,
+    timeout: 11000,
     isDirect: false
   } : null;
   const wsrvCand = {
     route: 'wsrv',
     url: `https://wsrv.nl/?url=${enc}&w=1400&we&output=jpg&q=85`,
     opts: { mode: 'cors' },
-    timeout: 8000,
+    timeout: 10000,
     isDirect: false
   };
   const weservCand = {
     route: 'weserv',
     url: `https://images.weserv.nl/?url=${enc}&w=1100&we&output=jpg&q=80`,
     opts: { mode: 'cors' },
-    timeout: 7500,
+    timeout: 9500,
     isDirect: false
   };
 
   if (health?.preferred === 'wsrv') {
-    return [wsrvCand, ...(workerCand ? [workerCand] : []), weservCand];
+    return [wsrvCand, ...(workerCand ? [workerCand] : []), weservCand, ...(!health?.directFailed ? [directCand] : [])];
   }
   if (health?.preferred === 'worker' && workerCand) {
-    return [workerCand, wsrvCand, weservCand];
+    return [workerCand, wsrvCand, weservCand, ...(!health?.directFailed ? [directCand] : [])];
   }
   if ((health?.directFailed || (host && directBlockedHosts.has(host)))) {
     if (workerCand && !health?.workerFailed) {

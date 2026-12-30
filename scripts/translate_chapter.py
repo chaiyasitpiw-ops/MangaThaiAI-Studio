@@ -2,6 +2,7 @@
 import io, json, os, re, unicodedata, time
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 import requests
 from PIL import Image, ImageStat
 import pytesseract
@@ -56,35 +57,186 @@ def valid_thai(value):
     return isinstance(value, str) and re.search(r'[ก-๙]', value) and not re.search(r'[가-힣ぁ-ヿ一-龯\u0400-\u04ff]', value)
 
 
-provider_pause = 0
+CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+DEFAULT_COOLDOWN_S = 20.0
+MAX_COOLDOWN_S = 45.0
+provider_cooldown_until = {}
 pause_lock = Lock()
-def translate_text(t):
-    global provider_pause
-    for attempt in range(2):
-        wait = provider_pause - time.monotonic()
-        if wait > 0:
-            time.sleep(max(0.0, min(30.0, wait)))
+
+
+def ordered_providers(providers):
+    now = time.monotonic()
+    with pause_lock:
+        fresh = [p for p in providers if provider_cooldown_until.get(p, 0.0) <= now]
+        cooled = [p for p in providers if provider_cooldown_until.get(p, 0.0) > now]
+    return fresh + cooled
+
+
+def cooldown_seconds(retry_after=''):
+    raw = str(retry_after or '').strip()
+    if raw:
         try:
-            response = requests.get('https://translate.googleapis.com/translate_a/single',
-                params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': t}, timeout=15)
+            delay = float(raw)
+            if delay > 0:
+                return max(1.0, min(MAX_COOLDOWN_S, delay))
+        except ValueError:
+            pass
+    return DEFAULT_COOLDOWN_S
+
+
+def mark_provider_failure(provider, seconds=DEFAULT_COOLDOWN_S):
+    with pause_lock:
+        provider_cooldown_until[provider] = max(
+            provider_cooldown_until.get(provider, 0.0),
+            time.monotonic() + max(1.0, min(MAX_COOLDOWN_S, seconds)),
+        )
+
+
+def clear_provider_cooldown(provider):
+    with pause_lock:
+        provider_cooldown_until.pop(provider, None)
+
+
+def detect_mymemory_sl(text):
+    if SL and SL.lower() != 'auto':
+        return SL
+    s = str(text or '')
+    if re.search(r'[\uac00-\ud7af]', s):
+        return 'ko'
+    if re.search(r'[\u3040-\u30ff]', s):
+        return 'ja'
+    if re.search(r'[\u4e00-\u9fff]', s):
+        return 'zh-CN'
+    if re.search(r'[\u0400-\u04ff]', s):
+        return 'ru'
+    return 'en'
+
+
+def parse_client5_response(data):
+    if isinstance(data, str):
+        return data.strip()
+    if isinstance(data, list):
+        parts = []
+        for item in data:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, list) and item and isinstance(item[0], str):
+                parts.append(item[0])
+        return ''.join(parts).strip()
+    return ''
+
+
+def call_provider(provider, text):
+    try:
+        if provider == 'gtx':
+            response = requests.get(
+                'https://translate.googleapis.com/translate_a/single',
+                params={'client': 'gtx', 'sl': SL, 'tl': 'th', 'dt': 't', 'q': text},
+                timeout=15,
+            )
             if response.status_code == 429:
-                try: delay = float(response.headers.get('Retry-After','10'))
-                except ValueError: delay = 10
-                bounded = max(1.0, min(30.0, delay))
-                with pause_lock:
-                    provider_pause = max(provider_pause, time.monotonic() + bounded)
-                if attempt == 0:
-                    time.sleep(bounded)
-                    continue
+                mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
+                return ''
+            if response.status_code >= 500:
+                mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
                 return ''
             response.raise_for_status()
-            value = ''.join(p[0] for p in response.json()[0] if p[0])
-            if valid_thai(value):
-                return value
-            return ''
-        except (requests.RequestException, ValueError, TypeError, IndexError):
-            return ''
+            data = response.json()
+            value = ''.join(p[0] for p in (data[0] or []) if p and p[0]).strip()
+            if value:
+                clear_provider_cooldown(provider)
+            return value
+
+        if provider == 'google-client5':
+            response = requests.get(
+                'https://clients5.google.com/translate_a/t',
+                params={'client': 'dict-chrome-ex', 'sl': SL, 'tl': 'th', 'q': text},
+                headers={'User-Agent': CHROME_UA, 'Accept': 'application/json,text/plain,*/*'},
+                timeout=15,
+            )
+            if response.status_code == 429:
+                mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
+                return ''
+            if response.status_code >= 500:
+                mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
+                return ''
+            response.raise_for_status()
+            value = parse_client5_response(response.json())
+            if value:
+                clear_provider_cooldown(provider)
+            return value
+
+        if provider == 'mymemory':
+            src_lang = detect_mymemory_sl(text)
+            response = requests.get(
+                'https://api.mymemory.translated.net/get',
+                params={'q': text, 'langpair': f'{src_lang}|th'},
+                headers={'User-Agent': 'Mozilla/5.0'},
+                timeout=15,
+            )
+            if response.status_code == 429:
+                mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
+                return ''
+            if response.status_code >= 500:
+                mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
+                return ''
+            response.raise_for_status()
+            data = response.json()
+            resp_status = int(data.get('responseStatus') or 0)
+            if resp_status == 429 or data.get('quotaFinished'):
+                mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
+                return ''
+            if resp_status >= 400:
+                return ''
+            value = str((data.get('responseData') or {}).get('translatedText') or '').strip()
+            if not value or 'MYMEMORY WARNING' in value.upper():
+                if 'MYMEMORY WARNING' in value.upper():
+                    mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
+                return ''
+            clear_provider_cooldown(provider)
+            return value
+    except requests.Timeout:
+        mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
+        return ''
+    except (requests.RequestException, ValueError, TypeError, IndexError):
+        return ''
     return ''
+
+
+def translate_text(t):
+    for provider in ordered_providers(('gtx', 'google-client5', 'mymemory')):
+        value = call_provider(provider, t)
+        if valid_thai(value):
+            return value
+    return ''
+
+
+def make_batch_marker(items):
+    mid = 987654321
+    while any(str(mid) in str(item) for item in items):
+        mid += 1
+    return f'[[[{mid}]]]', str(mid)
+
+
+def split_batch_output(raw, digits, expected_len):
+    parts = [p.strip() for p in re.split(rf'\[\[\[\s*{re.escape(digits)}\s*\]\]\]', str(raw or ''))]
+    if len(parts) != expected_len:
+        return None
+    return parts
+
+
+def chunk_texts(items, max_items=12, max_bytes=2400):
+    chunks, cur, cur_len = [], [], 0
+    for item in items:
+        enc_len = len(quote(item, safe='')) + 36
+        if cur and (len(cur) >= max_items or cur_len + enc_len > max_bytes):
+            chunks.append(cur)
+            cur, cur_len = [], 0
+        cur.append(item)
+        cur_len += enc_len
+    if cur:
+        chunks.append(cur)
+    return chunks
 
 
 # Scoped to one job; never cache failures or share dialogue between chapters.
@@ -93,10 +245,39 @@ def translate_regions(regions):
     texts = list(dict.fromkeys(r['original'] for r in regions))
     numeric = re.compile(r'[+−-]?\d+(?:[.,:/]\d+)*(?:\s*%)?')
     missing = [t for t in texts if t not in translation_cache and not numeric.fullmatch(t)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for text, thai in zip(missing, pool.map(translate_text, missing)):
-            if thai:
-                translation_cache[text] = thai
+    if len(missing) == 1:
+        thai = translate_text(missing[0])
+        if thai:
+            translation_cache[missing[0]] = thai
+    elif len(missing) >= 2:
+        unmatched = []
+        for chunk in chunk_texts(missing, max_items=12, max_bytes=2400):
+            if len(chunk) == 1:
+                unmatched.append(chunk[0])
+                continue
+            marker, digits = make_batch_marker(chunk)
+            joined = f'\n{marker}\n'.join(chunk)
+            parts = None
+            for provider in ordered_providers(('gtx', 'google-client5')):
+                raw = call_provider(provider, joined)
+                if raw:
+                    cand = split_batch_output(raw, digits, len(chunk))
+                    if cand is not None:
+                        parts = cand
+                        break
+            if parts is not None:
+                for src, thai in zip(chunk, parts):
+                    if valid_thai(thai):
+                        translation_cache[src] = thai
+                    else:
+                        unmatched.append(src)
+            else:
+                unmatched.extend(chunk)
+        if unmatched:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for text, thai in zip(unmatched, pool.map(translate_text, unmatched)):
+                    if thai:
+                        translation_cache[text] = thai
     for region in regions:
         source = region['original']
         # Preserve pure numbers (including punctuation) even if the free endpoint

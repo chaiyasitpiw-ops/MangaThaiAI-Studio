@@ -20,7 +20,8 @@ import {
   normalizeKoreanOcrText
 } from './slang.js';
 import { styleProfile, styleOptions } from './translation-style.js';
-import { exactTerm } from './glossary-match.js';
+import { exactTerm, relevantTerms } from './glossary-match.js';
+import { devicePair, deviceTranslation } from './local-review.js';
 import { contextSize, genreTerms, preApplyTerms, soundEffect } from './genre-guides.js';
 import { dialogueLanguage, languageGuide } from './language-review.js';
 import { nearbyContext, sceneLine, readingOrder } from './scene-language.js';
@@ -830,36 +831,28 @@ function prepareBubbleCropForOcr(sliceCanvas, region, isCloud = false) {
   return out;
 }
 
-let cloudQuotaExhaustedUntil = 0;
-export function isCloudQuotaAvailable() { return Date.now() >= cloudQuotaExhaustedUntil; }
-function markCloudQuotaExhausted() { cloudQuotaExhaustedUntil = Date.now() + 15 * 60 * 1000; }
-function isQuotaError(err) {
-  return err?.status === 429 || err?.apiCode === 4006
-    || /quota_exceeded|4006|daily free allocation|neurons/i.test(`${err?.apiError || ''} ${err?.message || ''}`);
+const translationCache = new Map();
+const liveRoute = createLiveRoutePolicy();
+const workerRateLimitUntil = new Map();
+
+function workerAvailable(base, live) {
+  return Boolean(base && liveRoute.available(base, live) && (workerRateLimitUntil.get(base) || 0) <= Date.now());
 }
 
-const translationCache = new Map();
-const liveFreeCache=new Map();
-const liveRoute=createLiveRoutePolicy();
+function noteWorkerRateLimit(base, err) {
+  if (!base || err?.status !== 429) return;
+  const waitMs = Math.min(45000, Math.max(15000, (Number(err.retryAfter) || 20) * 1000));
+  workerRateLimitUntil.set(base, Date.now() + waitMs);
+}
+
 export function retryReaderRoute(url) {
-  liveRoute.succeeded((url || '').trim().replace(/\/+$/, ''));
+  const base = (url || '').trim().replace(/\/+$/, '');
+  liveRoute.succeeded(base);
+  workerRateLimitUntil.delete(base);
 }
-globalThis.addEventListener?.('hanru-clear-cache', () => {translationCache.clear();liveFreeCache.clear();});
-// Free results are reused only for the identical context/profile/request and
-// only briefly in live mode. They retain the fallback flag, never masquerade as
-// a contextual model translation or a durable high-quality cache.
-function getLiveFree(key,meta) {
-  if(!meta.liveRead || meta.force)return '';
-  const hit=liveFreeCache.get(key);
-  if(!hit || hit.until<Date.now()){liveFreeCache.delete(key);return '';}
-  return hit.value;
-}
-function putLiveFree(key,value,source,meta) {
-  if(!meta.liveRead || !isValidTranslatedBubble({original:source,thai:value}))return;
-  liveFreeCache.set(key,{value,until:Date.now()+180000});
-  while(liveFreeCache.size>512)liveFreeCache.delete(liveFreeCache.keys().next().value);
-}
-const MAX_TRANSLATION_CACHE = 800;
+
+globalThis.addEventListener?.('hanru-clear-cache', () => { translationCache.clear(); });
+const MAX_TRANSLATION_CACHE = 2500;
 
 function normalizeSourceForLang(text, sourceLang) {
   const raw = String(text || '').trim();
@@ -868,6 +861,39 @@ function normalizeSourceForLang(text, sourceLang) {
     return normalizeKoreanOcrText(raw);
   }
   return normalizeEnglishComicText(raw, sourceLang);
+}
+
+function resolveFreeSourceLang(text, sourceLang = 'auto') {
+  const raw = String(sourceLang || '').toLowerCase();
+  const mapped = LANG_PRESETS[raw]?.apiCode || raw;
+  if (mapped && mapped !== 'auto' && mapped !== 'autodetect') return mapped;
+  const s = String(text || '');
+  if (/[\uAC00-\uD7AF]/.test(s)) return 'ko';
+  if (/[\u3040-\u30FF]/.test(s)) return 'ja';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'zh-CN';
+  if (/[\u0400-\u04FF]/.test(s)) return 'ru';
+  if (/[ăâđêôơưĂÂĐÊÔƠƯạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/.test(s)) return 'vi';
+  if (/[¿¡ñÑ]/.test(s)) return 'es';
+  if (/[ãõçÃÕÇ]/.test(s)) return 'pt';
+  if (/[äöüßÄÖÜ]/.test(s)) return 'de';
+  if (/[àâæéèêëîïôœùûüÿ]/i.test(s)) return 'fr';
+  return 'en';
+}
+
+function deviceLangKey(text, sourceLang = 'auto') {
+  const raw = String(sourceLang || '').toLowerCase();
+  if (raw && raw !== 'auto') {
+    if (raw === 'ja') return 'jp';
+    if (raw === 'ko') return 'kr';
+    if (raw === 'zh' || raw === 'zh-cn' || raw === 'zh-tw') return 'cn';
+    return raw;
+  }
+  const s = String(text || '');
+  if (/[\uAC00-\uD7AF]/.test(s)) return 'kr';
+  if (/[\u3040-\u30FF]/.test(s)) return 'jp';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'cn';
+  if (/[\u0400-\u04FF]/.test(s)) return 'ru';
+  return 'en';
 }
 
 function getCompactGlossary(glossary) {
@@ -885,10 +911,11 @@ function finishTranslation(raw, glossary, tone, isLlm, speakerGender, source, st
   return after;
 }
 
-function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, context) {
-  const glossarySig = compactGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  const revision = 'tx_v20';
-  return `${revision}|${JSON.stringify(context)}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
+function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, style) {
+  const scopedGlossary = relevantTerms(compactGlossary, normalizedText);
+  const glossarySig = scopedGlossary.map((g) => `${g.source}=${g.target}`).join(';');
+  const revision = 'tx_v21';
+  return `${revision}|${JSON.stringify(styleOptions(style))}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
 function hasSourceScriptLeak(text, langKey = 'auto') {
@@ -908,12 +935,10 @@ function needsThaiOutput(src) {
 }
 
 function unwrapCachedTranslation(entry) {
-  if (!entry) return { thai: '', free: false };
-  if (typeof entry === 'string') return { thai: entry, free: false };
-  if (typeof entry === 'object' && typeof entry.thai === 'string') {
-    return { thai: entry.thai, free: Boolean(entry.free) };
-  }
-  return { thai: '', free: false };
+  if (!entry) return '';
+  if (typeof entry === 'string') return entry;
+  if (typeof entry === 'object' && typeof entry.thai === 'string') return entry.thai;
+  return '';
 }
 
 function rememberTranslation(key, value) {
@@ -925,25 +950,18 @@ function rememberTranslation(key, value) {
   translationCache.set(key, value);
 }
 
-function setTranslationCache(key, value) {
-  rememberTranslation(key, value);
-  setTxCache(key, value).catch(() => {});
-}
-
-function setFreeTranslationCache(key, thai) {
+function setTranslationCache(key, thai) {
   if (!key || !thai) return;
-  const entry = { thai, free: true };
-  rememberTranslation(key, entry);
-  setTxCache(key, entry).catch(() => {});
+  rememberTranslation(key, thai);
+  setTxCache(key, thai).catch(() => {});
 }
 
-function setFreeTranslationCacheBatch(items) {
+function setTranslationCacheBatch(items) {
   const entries = [];
   for (const item of items) {
     if (!item?.key || !item?.thai) continue;
-    const entry = { thai: item.thai, free: true };
-    rememberTranslation(item.key, entry);
-    entries.push({ key: item.key, value: entry });
+    rememberTranslation(item.key, item.thai);
+    entries.push({ key: item.key, value: item.thai });
   }
   if (entries.length) setTxCacheBatch(entries).catch(() => {});
 }
@@ -1096,12 +1114,117 @@ function workerContext(lines, memory, limit = 8) {
   return [...notes.map(note => 'Story reference: ' + note), ...recent.slice(Math.max(0, recent.length - Math.max(1, maxLines - notes.length)))];
 }
 
+async function translateWithMyMemory(text, sourceLang, signal) {
+  const sl = resolveFreeSourceLang(text, sourceLang);
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(sl)}|th`;
+  const json = await fetchJsonWithTimeout(url, { signal }, 6000);
+  const status = Number(json?.responseStatus || 0);
+  if (status === 429) throw Object.assign(new Error('HTTP 429'), { status: 429 });
+  const raw = String(json?.responseData?.translatedText || '').trim();
+  if ((status && status !== 200) || !raw || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(raw)) {
+    return '';
+  }
+  return raw;
+}
+
+async function translateSingleDirectFree(rawText, normalized, sourceLang, tone, glossary, meta = {}, cacheKey = '') {
+  const preGlossary = applyGlossary(normalized, glossary);
+  const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
+  const speakerGender = meta?.speakerGender || 'auto';
+  const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
+  const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
+
+  let attempted = 0;
+  let allFailedWith429 = true;
+  let last429 = null;
+
+  const commit = (rawThai) => {
+    const out = finishTranslation(rawThai, glossary, tone, false, speakerGender, rawText, meta.style);
+    if (meta.fallback) meta.fallback.used = true;
+    if (cacheKey && isValidTranslatedBubble({ original: rawText, thai: out })) {
+      setTranslationCache(cacheKey, out);
+    }
+    return out;
+  };
+
+  // Layer 3a: Direct GTX single
+  if (meta.skipGtx) {
+    attempted++;
+    last429 = meta.gtx429Error || Object.assign(new Error('HTTP 429'), { status: 429 });
+  } else {
+    attempted++;
+    try {
+      const gtxInput = preApplyTerms(gtxGlossaryText.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
+      const json = await fetchJsonWithTimeout(gtxUrl, { signal: meta.signal }, 6000);
+      if (Array.isArray(json?.[0])) {
+        let translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
+        // A multilingual provider response can contain an untranslated sentence.
+        // Retry only those fragments once, keeping the rest of the translation.
+        if (hasForeignSentence(translated) && !meta.repairLeak) {
+          const segments = translated.split(/(?<=[!?.。！？])\s+/u);
+          const foreign = segments.filter(hasForeignSentence);
+          if (foreign.length && foreign.length <= 2 && foreign.every(part => !/[ก-๙]/u.test(part))) {
+            for (const part of foreign) {
+              const fix = await translateSingleClient(part, 'auto', tone, glossary, '', [], { ...meta, repairLeak: true });
+              if (isValidTranslatedBubble({ original: part, thai: fix })) translated = translated.replace(part, () => fix);
+            }
+          }
+        }
+        if (isValidTranslatedBubble({ original: normalized, thai: translated })) {
+          return commit(translated);
+        }
+      }
+      allFailedWith429 = false;
+    } catch (err) {
+      if (meta.signal?.aborted) throw err;
+      if (err.code === 'NETWORK_UNAVAILABLE' && !translationOnline()) throw err;
+      if (err.status === 429) last429 = err;
+      else allFailedWith429 = false;
+    }
+  }
+
+  // Layer 3b: Free MyMemory
+  attempted++;
+  try {
+    const mmThai = await translateWithMyMemory(normalized, sourceLang, meta.signal);
+    if (isValidTranslatedBubble({ original: normalized, thai: mmThai })) {
+      return commit(mmThai);
+    }
+    allFailedWith429 = false;
+  } catch (err) {
+    if (meta.signal?.aborted) throw err;
+    if (err.code === 'NETWORK_UNAVAILABLE' && !translationOnline()) throw err;
+    if (err.status === 429) last429 = err;
+    else allFailedWith429 = false;
+  }
+
+  // Layer 3c: On-device Browser Translator API (only when already 'available')
+  const localLang = deviceLangKey(normalized, sourceLang);
+  const pair = await devicePair(localLang);
+  if (pair) {
+    attempted++;
+    try {
+      const localThai = await deviceTranslation(normalized, localLang);
+      if (isValidTranslatedBubble({ original: normalized, thai: localThai })) {
+        return commit(localThai);
+      }
+      allFailedWith429 = false;
+    } catch {
+      allFailedWith429 = false;
+    }
+  }
+
+  if (attempted > 0 && last429 && allFailedWith429) throw last429;
+  return preGlossary;
+}
+
 export async function translateSingleClient(text, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
   const normalized = normalizeSourceForLang(text, sourceLang);
   const preGlossary = applyGlossary(normalized, glossary);
   const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-  if (!meta.reviewOnly && slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !translationOnline())) {
+  if (slangHit && (!meta.force || !cloudBase || !translationOnline())) {
     if (meta.fallback) meta.fallback.used = true;
     return applyGlossary(slangHit, glossary);
   }
@@ -1110,35 +1233,33 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
   const ctxLimit = contextSize(tone, meta.style?.blend);
-  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, prevContext.slice(-ctxLimit)]);
+  const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style);
   if (!meta.force && translationCache.has(cacheKey)) {
     const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
-    if (isValidTranslatedBubble({original: normalized, thai: cached.thai})) {
-      if (cached.free && meta.fallback) meta.fallback.used = true;
+    if (isValidTranslatedBubble({ original: normalized, thai: cached })) {
       cacheHit();
-      return cached.thai;
+      return cached;
     }
   }
-  const recentFree=!meta.reviewOnly && getLiveFree(cacheKey,meta);
-  if(recentFree){cacheHit();if(meta.fallback)meta.fallback.used=true;return recentFree;}
-  const persisted = !meta.force && unwrapCachedTranslation(await getTxCache(cacheKey));
-  if (persisted && isValidTranslatedBubble({original: normalized, thai: persisted.thai})) {
-    rememberTranslation(cacheKey, persisted.free ? { thai: persisted.thai, free: true } : persisted.thai);
-    if (persisted.free && meta.fallback) meta.fallback.used = true;
-    cacheHit(); return persisted.thai;
+  const persisted = !meta.force ? unwrapCachedTranslation(await getTxCache(cacheKey)) : '';
+  if (persisted && isValidTranslatedBubble({ original: normalized, thai: persisted })) {
+    rememberTranslation(cacheKey, persisted);
+    cacheHit();
+    return persisted;
   }
 
   const langCode = (LANG_PRESETS[sourceLang] || LANG_PRESETS.auto).apiCode;
   const gtxSl = langCode === 'autodetect' ? 'auto' : langCode;
 
-  if (cloudBase && isCloudQuotaAvailable() && liveRoute.available(cloudBase,meta.liveRead)) {
+  // Layer 1: Configured free Worker route
+  if (workerAvailable(cloudBase, meta.liveRead)) {
     try {
       const json = await fetchJsonWithTimeout(cloudBase + '/translate', {
-        method: 'POST', signal:meta.signal,
+        method: 'POST', signal: meta.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: [preApplyTerms(gtxGlossaryText.slice(0,800),genreTerms(tone,meta.style,normalized,glossary))],
-          webPageText: !meta.reviewOnly, sl: gtxSl,
+          items: [preApplyTerms(gtxGlossaryText.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary))],
+          webPageText: true, sl: gtxSl,
           tl: 'th',
           tone, style: styleOptions(meta.style),
           speakerGender,
@@ -1149,72 +1270,39 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
           prevContext: workerContext(prevContext, meta.memory, ctxLimit)
         })
       }, liveRoute.timeout(meta.liveRead));
-      if (json?.quotaFallback) markCloudQuotaExhausted();
       const cand = Array.isArray(json?.translations) ? json.translations[0] : json?.translated;
-      const isLlm = Boolean(json?.model && !json.model.startsWith('gtx') && !json?.fallback);
-      if (meta.reviewOnly && !isLlm) return '';
       if (typeof cand === 'string' && /[\u0E00-\u0E7F]/.test(cand) && !hasSourceScriptLeak(cand, sourceLang)) {
-        const out = finishTranslation(cand, glossary, tone, isLlm, speakerGender, normalized, meta.style);
+        const out = finishTranslation(cand, glossary, tone, false, speakerGender, normalized, meta.style);
         liveRoute.succeeded(cloudBase);
-        if (isLlm) setTranslationCache(cacheKey, out);
-        else {
-          if (meta.fallback) meta.fallback.used = true;
-          putLiveFree(cacheKey, out, normalized, meta);
-          if (isValidTranslatedBubble({original: normalized, thai: out})) setFreeTranslationCache(cacheKey, out);
+        workerRateLimitUntil.delete(cloudBase);
+        if (json?.fallback && meta.fallback) meta.fallback.used = true;
+        if (isValidTranslatedBubble({ original: normalized, thai: out })) {
+          setTranslationCache(cacheKey, out);
         }
         return out;
       }
     } catch (err) {
-      if(meta.signal?.aborted)throw err;
-      liveRoute.failed(cloudBase,err,meta.liveRead);
-      if (err.status === 429 && err.retryAfter) throw err;
-      if (isQuotaError(err)) markCloudQuotaExhausted();
+      if (meta.signal?.aborted) throw err;
+      if (err.status === 429) noteWorkerRateLimit(cloudBase, err);
+      else liveRoute.failed(cloudBase, err, meta.liveRead);
     }
   }
 
-  if (meta.reviewOnly) return '';
-  try {
-    const gtxInput = preApplyTerms(gtxGlossaryText.slice(0, 800), genreTerms(tone, meta.style, normalized, glossary));
-    const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(gtxInput)}`;
-    const json = await fetchJsonWithTimeout(gtxUrl,{signal:meta.signal});
-    if (Array.isArray(json?.[0])) {
-      let translated = json[0].map((seg) => seg?.[0] || '').join('').trim();
-      // A multilingual provider response can contain an untranslated sentence.
-      // Retry only those fragments once, keeping the rest of the translation.
-      if (hasForeignSentence(translated) && !meta.repairLeak) {
-        const segments=translated.split(/(?<=[!?.。！？])\s+/u);
-        const foreign=segments.filter(hasForeignSentence);
-        if (foreign.length && foreign.length<=2 && foreign.every(part=>!/[ก-๙]/u.test(part))) {
-          for (const part of foreign) {
-            const fix=await translateSingleClient(part,'auto',tone,glossary,'',[],{...meta,repairLeak:true});
-            if (isValidTranslatedBubble({original:part,thai:fix})) translated=translated.replace(part,()=>fix);
-          }
-        }
-      }
-      if (isValidTranslatedBubble({original: normalized, thai: translated})) {
-        const out = finishTranslation(translated, glossary, tone, false, speakerGender, normalized, meta.style);
-        if (meta.fallback) meta.fallback.used = true;
-        putLiveFree(cacheKey, out, normalized, meta);
-        setFreeTranslationCache(cacheKey, out);
-        return out;
-      }
-    }
-  } catch (err) {
-    if(meta.signal?.aborted || err.status === 429 || err.code === 'NETWORK_UNAVAILABLE') throw err;
-  }
-
-  return preGlossary;
+  return translateSingleDirectFree(text, normalized, sourceLang, tone, glossary, meta, cacheKey);
 }
 
 /**
  * MangaX Whole-Page Contextual Batch Translator:
- * Sends all dialogue bubbles of a page in ONE structured LLM request (with fallback to Google GTX).
+ * Deduplicates within-page phrases, uses durable phrase cache, tries configured free Worker,
+ * then fails over seamlessly to batched direct GTX -> per-item GTX -> MyMemory -> Browser Translator.
  */
 async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase = '', prevContext = [], meta = {}) {
   const results = new Array(texts.length).fill('');
   const pendingIndices = [];
   const pendingTexts = [];
+  const pendingNormalized = [];
   const pendingCacheKeys = [];
+  const pendingByKey = new Map();
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
   const ctxLimit = contextSize(tone, meta.style?.blend);
@@ -1242,48 +1330,62 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     const sfx = soundEffect(normalized) || (scene[position(i)]?.role === 'sfx' && koreanEffect(normalized));
     if (sfx) {
       const line = scene[position(i)];
-      if (line && (!line.role || line.role === 'auto')) line.role='sfx';
-      const cue = scene.slice(Math.max(0,position(i)-2),position(i)+3).map(b=>b.original).join(' ');
+      if (line && (!line.role || line.role === 'auto')) line.role = 'sfx';
+      const cue = scene.slice(Math.max(0, position(i) - 2), position(i) + 3).map(b => b.original).join(' ');
       results[i] = /^(?:ドン|쿵|轰)[ッ!！…]*$/u.test(normalized) && /爆発|폭발|爆炸|explosion/i.test(cue) ? 'ตูม!' : sfx;
       continue;
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-    if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !translationOnline())) {
+    if (slangHit && (!meta.force || !cloudBase || !translationOnline())) {
       meta.fallback.used = true;
       meta.fallbackSet?.add(i);
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, [styleOptions(meta.style), meta.seriesTitle, meta.memory, meta.chapterTitle, position(i), contextFor(i, i), sceneLine(scene[position(i)])]);
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style);
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
-      if (isValidTranslatedBubble({original: normalized, thai: cached.thai})) {
-        if (cached.free) { meta.fallback.used = true; meta.fallbackSet?.add(i); }
-        cacheHit(); results[i] = cached.thai;
+      if (isValidTranslatedBubble({ original: normalized, thai: cached })) {
+        cacheHit();
+        results[i] = cached;
         continue;
       }
     }
-    const recentFree=getLiveFree(cacheKey,meta);
-    if(recentFree){cacheHit();meta.fallback.used=true;meta.fallbackSet?.add(i);results[i]=recentFree;continue;}
     lookups.push({ i, cacheKey, normalized, preGlossary, gtxGlossaryText });
   }
   const hits = meta.force ? [] : await getCachedLines(lookups.map(item => item.cacheKey));
   for (const [offset, { i, cacheKey, normalized, preGlossary, gtxGlossaryText }] of lookups.entries()) {
     const persisted = unwrapCachedTranslation(hits[offset]);
-    if (isValidTranslatedBubble({original: normalized, thai: persisted.thai})) {
-      rememberTranslation(cacheKey, persisted.free ? { thai: persisted.thai, free: true } : persisted.thai);
-      if (persisted.free) { meta.fallback.used = true; meta.fallbackSet?.add(i); }
-      cacheHit(); results[i] = persisted.thai;
+    if (isValidTranslatedBubble({ original: normalized, thai: persisted })) {
+      rememberTranslation(cacheKey, persisted);
+      cacheHit();
+      results[i] = persisted;
       continue;
     }
     if (!translationOnline()) {
       results[i] = preGlossary;
+      continue;
+    }
+    if (pendingByKey.has(cacheKey)) {
+      pendingByKey.get(cacheKey).push(i);
     } else {
+      pendingByKey.set(cacheKey, [i]);
       pendingIndices.push(i);
       pendingTexts.push(gtxGlossaryText);
+      pendingNormalized.push(normalized);
       pendingCacheKeys.push(cacheKey);
     }
   }
+
+  const assignPending = (entryIdx, value, { fallback = false } = {}) => {
+    const repIdx = pendingIndices[entryIdx];
+    const indices = pendingByKey.get(pendingCacheKeys[entryIdx]) || [repIdx];
+    for (const idx of indices) {
+      results[idx] = value;
+      if (fallback) meta.fallbackSet?.add(idx);
+      if (idx !== repIdx && value && value !== '__WM_SKIP__') cacheHit();
+    }
+  };
 
   await meta.checkpoint?.(results);
   if (!pendingTexts.length) return results;
@@ -1298,20 +1400,20 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     return parts.length === length && parts.every(cleanThaiText) ? parts : null;
   };
 
-  // 1. Try MangaX Whole-Page Contextual JSON Array via Cloudflare Worker
+  // Layer 1: Try configured free Worker batch route
   const remainingAfterAi = [];
-  if (cloudBase && isCloudQuotaAvailable() && liveRoute.available(cloudBase,meta.liveRead)) {
+  if (workerAvailable(cloudBase, meta.liveRead)) {
     const aiGroups = splitTranslationBatches(pendingTexts, meta.liveRead && !meta.economy ? 8 : 20, meta.liveRead && !meta.economy ? 1400 : 3200, 3400);
     await mapLimited(aiGroups, meta.economy ? 1 : 2, async (group) => {
-      if(!liveRoute.available(cloudBase,meta.liveRead)){remainingAfterAi.push(...group);return;}
+      if (!workerAvailable(cloudBase, meta.liveRead)) { remainingAfterAi.push(...group); return; }
       let parts = null;
-      let isLlm = false;
+      let workerFallback = false;
       try {
         const result = await fetchJsonWithTimeout(cloudBase + '/translate', {
-          method: 'POST', signal:meta.signal,
+          method: 'POST', signal: meta.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            items: group.map(g=>preApplyTerms(g.text,genreTerms(tone,meta.style,texts[pendingIndices[g.index]],glossary))),
+            items: group.map(g => preApplyTerms(g.text, genreTerms(tone, meta.style, texts[pendingIndices[g.index]], glossary))),
             webPageText: true, sl: gtxSl,
             tl: 'th',
             tone, style: styleOptions(meta.style),
@@ -1323,54 +1425,42 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
             prevContext: workerContext(contextFor(pendingIndices[group[0].index], pendingIndices[group[group.length - 1].index]), meta.memory, ctxLimit)
           })
         }, liveRoute.timeout(meta.liveRead));
-        if (result?.reviewAvailable && meta.fallback) meta.fallback.reviewAvailable=true;
-        if (result?.quotaFallback) markCloudQuotaExhausted();
-        isLlm = Boolean(result?.model && !result.model.startsWith('gtx') && !result?.fallback);
+        workerFallback = Boolean(result?.fallback);
         if (Array.isArray(result?.translations) && result.translations.length === group.length) {
           parts = result.translations;
         } else if (typeof result?.translated === 'string') {
           parts = parse(result.translated, group.length);
         }
       } catch (err) {
-        if(meta.signal?.aborted)throw err;
-        liveRoute.failed(cloudBase,err,meta.liveRead);
-        if (err.status === 429 && err.retryAfter) throw err;
-        if (isQuotaError(err)) markCloudQuotaExhausted();
+        if (meta.signal?.aborted) throw err;
+        if (err.status === 429) noteWorkerRateLimit(cloudBase, err);
+        else liveRoute.failed(cloudBase, err, meta.liveRead);
       }
       if (parts) {
-        const freeBatch = [];
+        const cacheBatch = [];
         let accepted = 0;
         group.forEach((entry, i) => {
           const origIdx = pendingIndices[entry.index];
           const rawPart = String(parts[i] ?? '').trim();
-          const validPart = rawPart
-            ? !hasSourceScriptLeak(rawPart, sourceLang) && (needsThaiOutput(entry.text) ? thaiText(rawPart) : true)
-            : isLlm;
+          const validPart = Boolean(rawPart)
+            && !hasSourceScriptLeak(rawPart, sourceLang)
+            && (needsThaiOutput(entry.text) ? thaiText(rawPart) : true);
           if (!validPart) {
             remainingAfterAi.push(entry);
             return;
           }
           accepted++;
-          if (!rawPart && isLlm) {
-            results[origIdx] = '__WM_SKIP__';
-            return;
-          }
-          if (!isLlm) meta.fallbackSet?.add(origIdx);
-          const polished = finishTranslation(rawPart, glossary, tone, isLlm, speakerGender, texts[origIdx], meta.style);
-          results[origIdx] = polished;
-          if (isLlm && isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
-            setTranslationCache(pendingCacheKeys[entry.index], polished);
-          } else if (!isLlm) {
-            putLiveFree(pendingCacheKeys[entry.index], polished, texts[origIdx], meta);
-            if (isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
-              freeBatch.push({ key: pendingCacheKeys[entry.index], thai: polished });
-            }
+          const polished = finishTranslation(rawPart, glossary, tone, false, speakerGender, texts[origIdx], meta.style);
+          assignPending(entry.index, polished, { fallback: workerFallback });
+          if (isValidTranslatedBubble({ original: texts[origIdx], thai: polished })) {
+            cacheBatch.push({ key: pendingCacheKeys[entry.index], thai: polished });
           }
         });
         if (accepted > 0) {
           liveRoute.succeeded(cloudBase);
-          if (!isLlm) meta.fallback.used = true;
-          if (freeBatch.length) setFreeTranslationCacheBatch(freeBatch);
+          workerRateLimitUntil.delete(cloudBase);
+          if (workerFallback && meta.fallback) meta.fallback.used = true;
+          if (cacheBatch.length) setTranslationCacheBatch(cacheBatch);
           await meta.checkpoint?.(results);
         }
       } else {
@@ -1385,62 +1475,66 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
   if (!remainingAfterAi.length) return results;
 
   meta.fallback.used = true;
-  // 2. Client-side Google GTX batch fallback -> per-item fallback
+  // Layer 2: Direct client Google GTX batched fallback (concurrency 3)
   const fallback = [];
   const remTexts = remainingAfterAi.map((g) => g.text);
-  await mapLimited(splitTranslationBatches(remTexts, 6, 950, 2400), meta.economy ? 1 : 2, async (group) => {
+  await mapLimited(splitTranslationBatches(remTexts, 12, 1800, 3000), meta.economy ? 1 : 3, async (group) => {
     if (group.length === 1) {
-      fallback.push(remainingAfterAi[group[0].index]);
+      fallback.push({ item: remainingAfterAi[group[0].index], batch429: false, batch429Err: null });
       return;
     }
     const origItems = group.map((g) => remainingAfterAi[g.index]);
-    const sourceLines=origItems.map(item=>texts[pendingIndices[item.index]]);
-    const sendLines=origItems.map((item)=>preApplyTerms(item.text,genreTerms(tone,meta.style,texts[pendingIndices[item.index]],glossary)));
-    const marker=stableBatchMarker([...sourceLines,...sendLines]);
-    const joined=sendLines.join('\n'+marker+'\n');
+    const sourceLines = origItems.map(item => texts[pendingIndices[item.index]]);
+    const sendLines = origItems.map((item) => preApplyTerms(item.text, genreTerms(tone, meta.style, texts[pendingIndices[item.index]], glossary)));
+    const marker = stableBatchMarker([...sourceLines, ...sendLines]);
+    const joined = sendLines.join('\n' + marker + '\n');
     let parts = null;
+    let batch429 = false;
+    let batch429Err = null;
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(gtxSl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
-      const json = await fetchJsonWithTimeout(url,{signal:meta.signal});
+      const json = await fetchJsonWithTimeout(url, { signal: meta.signal }, 6000);
       if (Array.isArray(json?.[0])) {
-        parts = parseStableBatch(json[0].map((seg)=>seg?.[0]||'').join(''),marker,sourceLines);
+        parts = parseStableBatch(json[0].map((seg) => seg?.[0] || '').join(''), marker, sourceLines);
       }
     } catch (err) {
-      if(meta.signal?.aborted || err.status === 429) throw err;
+      if (meta.signal?.aborted) throw err;
+      if (err.code === 'NETWORK_UNAVAILABLE' && !translationOnline()) throw err;
+      if (err.status === 429) {
+        batch429 = true;
+        batch429Err = err;
+      }
     }
     if (!parts) {
-      fallback.push(...origItems);
+      for (const item of origItems) fallback.push({ item, batch429, batch429Err });
       return;
     }
-    const freeBatch = [];
+    const cacheBatch = [];
     origItems.forEach(({ index }, i) => {
       const origIdx = pendingIndices[index];
-      meta.fallbackSet?.add(origIdx);
       const polished = finishTranslation(parts[i], glossary, tone, false, speakerGender, texts[origIdx], meta.style);
-      results[origIdx] = polished;
-      putLiveFree(pendingCacheKeys[index], polished, texts[origIdx], meta);
-      if (isValidTranslatedBubble({original: texts[origIdx], thai: polished})) {
-        freeBatch.push({ key: pendingCacheKeys[index], thai: polished });
+      assignPending(index, polished, { fallback: true });
+      if (isValidTranslatedBubble({ original: texts[origIdx], thai: polished })) {
+        cacheBatch.push({ key: pendingCacheKeys[index], thai: polished });
       }
     });
-    if (freeBatch.length) setFreeTranslationCacheBatch(freeBatch);
+    if (cacheBatch.length) setTranslationCacheBatch(cacheBatch);
     await meta.checkpoint?.(results);
   });
 
-  // The final GTX fallback uses the same context for all lines in this batch.
+  // Layer 3: Per-item multi-provider failover (GTX single -> MyMemory -> Browser Translator API)
   const fallbackRequests = new Map();
-  await mapLimited(fallback, meta.economy ? 1 : 2, async ({ index, text }) => {
-    const origIdx = pendingIndices[index];
-    meta.fallbackSet?.add(origIdx);
+  await mapLimited(fallback, meta.economy ? 1 : 2, async ({ item, batch429, batch429Err }) => {
+    const origIdx = pendingIndices[item.index];
     const srcText = texts[origIdx];
+    const normText = pendingNormalized[item.index];
+    const cacheKey = pendingCacheKeys[item.index];
     if (!fallbackRequests.has(srcText)) {
-      fallbackRequests.set(srcText, translateSingleClient(srcText, sourceLang, tone, glossary, '', prevContext, meta));
+      const itemMeta = batch429 ? { ...meta, skipGtx: true, gtx429Error: batch429Err } : meta;
+      fallbackRequests.set(srcText, translateSingleDirectFree(srcText, normText, sourceLang, tone, glossary, itemMeta, cacheKey));
     }
-    results[origIdx] = await fallbackRequests.get(srcText);
-    putLiveFree(pendingCacheKeys[index], results[origIdx], srcText, meta);
-    if (isValidTranslatedBubble({original: srcText, thai: results[origIdx]})) {
-      setFreeTranslationCache(pendingCacheKeys[index], results[origIdx]);
-    }
+    const value = await fallbackRequests.get(srcText);
+    assignPending(item.index, value, { fallback: true });
     await meta.checkpoint?.(results);
   });
 
@@ -1985,7 +2079,6 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
     watermarks: safeWatermarks,
     width: imgW,
     height: imgH,
-    reviewAvailable:meta.fallback.reviewAvailable,
     translationFallback: meta.fallback.used,
     draft: missing.length ? { version, profile:meta.profile, missing, ready, watermarks: safeWatermarks } : null
   };

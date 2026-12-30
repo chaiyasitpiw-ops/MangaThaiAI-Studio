@@ -7,7 +7,6 @@ import {readFileSync} from 'node:fs';
 import {languageGuide,mismatchedNumbers} from '../web_app/js/language-review.js';
 import {LANG_PRESETS} from '../web_app/js/slang.js';
 const endpoint = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
-const requireAi = process.env.REQUIRE_AI === '1';
 const scenes = [
   ['fantasy','en',['You got away last time,','but this time you cannot escape.'], 'A mage has cornered a fugitive.'],
   ['school','kr',['오빠, 아직 안 갔어?','같이 가자.'], 'A girl speaks to an older boy she knows well.'],
@@ -86,15 +85,12 @@ for (let attempt=0;attempt<=18;attempt++) {
   if (attempt<18) await wait(10000);
 }
 assert.equal(state.version,expectedVersion,'Public Worker has not updated');
-assert.equal(typeof state.aiConfigured,'boolean');
-let meaningPassed=0,numberChecks=0;
-const freeMode = state.aiQuotaAvailable === false;
-console.log('HEALTH',state.status,state.version,'AI configured',state.aiConfigured,'AI available',state.aiQuotaAvailable,'freeMode',freeMode);
 assert.equal(state.status,'online');
-if (freeMode && requireAi) assert.fail('AI quota unavailable');
+assert.equal(state.freeOnly,true);
+console.log('HEALTH',state.status,state.version,'freeOnly',state.freeOnly,'engines',state.engines);
+let meaningPassed=0,numberChecks=0;
 const times = [];
-let aiBatches = 0;
-let gtxBatches = 0;
+let freeBatches = 0;
 let errors = 0;
 for (const [tone,lang,items,scene] of scenes) {
   if (times.length || errors) await wait(1200);
@@ -103,7 +99,6 @@ for (const [tone,lang,items,scene] of scenes) {
     const request = () => fetch(endpoint+'/translate',{
       method:'POST',signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json'},
       body:JSON.stringify({items,sl:LANG_PRESETS[lang].apiCode,tl:'th',tone,prevContext:[scene],
-        ...(freeMode ? { webPageText: true } : {}),
         memory:[styleProfile(tone),languageGuide(lang)].join('\n')})
     });
     let response = await request();
@@ -115,7 +110,7 @@ for (const [tone,lang,items,scene] of scenes) {
       response=await request();
     }
     if (!response.ok) throw Error('HTTP '+response.status);
-    const {translations,model,quotaFallback} = await response.json();
+    const {translations,model,free} = await response.json();
     const ms = Math.round(performance.now()-start);
     const valid = Array.isArray(translations) && translations.length === items.length &&
       translations.every(t=>typeof t==='string' && /[ก-๙]/u.test(t) && !/[가-힣ぁ-ヿ一-龯А-я]/u.test(t));
@@ -128,16 +123,13 @@ for (const [tone,lang,items,scene] of scenes) {
       return !mismatchedNumbers(source,translations[i]);
     });
     const ok=valid && detail && numbers;
-    const ai = model?.startsWith('@cf/') && !quotaFallback;
-    console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,translations,detail,numbers,ok,ai}));
+    console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,free,translations,detail,numbers,ok}));
     if (ok) {
       times.push(ms);
-      if (ai) aiBatches++;
-      else gtxBatches++;
+      if (free) freeBatches++;
     } else {
       errors++;
     }
-    if (requireAi && (!ai || quotaFallback)) errors++;
   } catch (error) {
     errors++;
     console.log('ERROR',tone,error.message);
@@ -147,11 +139,10 @@ for (const [tone,lang,items,scene] of scenes) {
 }
 times.sort((a,b)=>a-b);
 const n = times.length;
-console.log('RESULT',JSON.stringify({aiBatches,gtxBatches,meaningPassed,numberChecks,okBatches:n,expected:scenes.length,errors,
+console.log('RESULT',JSON.stringify({freeBatches,meaningPassed,numberChecks,okBatches:n,expected:scenes.length,errors,
   medianMs:n?(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2:null,
   p95Ms:n?times[Math.ceil(.95*n)-1]:null}));
 assert.equal(errors,0,'Some translation requests failed');
 assert.equal(meaningPassed,scenes.length);
 assert.equal(numberChecks,scenes.flatMap(s=>s[2]).filter(t=>/\d/.test(t)).length);
 assert.equal(n,scenes.length,'Not all 29 styles returned leak-free Thai');
-if (requireAi) assert.equal(aiBatches,scenes.length,'Some translation requests used fallback');

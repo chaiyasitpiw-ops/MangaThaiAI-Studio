@@ -111,16 +111,23 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
     }
     if (!active() || !target || target.seriesId !== series.id || target.id === chapter.id) return;
     if (prepare && !seen.has(target.id)) {
-      const [first] = await getPagesByChapter(target.id);
-      if (first?.imageUrl && !first.imageBlob && active()) {
-        try {
-          const blob = await fetchImageAsBlob(
-            first.imageUrl,
-            first.referer || target.sourceUrl,
-            getSettings().workerUrl
-          );
-          if (blob?.size && blob.size < await downloadBudget(16 * 1048576) && active()) await pinPageImage(first.id, blob);
-        } catch {} // Opening the chapter can still load this image on demand.
+      const firstPages = await getPagesByChapter(target.id);
+      let remainingBudget = await downloadBudget(16 * 1048576);
+      for (const page of firstPages.slice(0, 2)) {
+        if (!active() || remainingBudget <= 0) break;
+        if (page?.imageUrl && !page.imageBlob) {
+          try {
+            const blob = await fetchImageAsBlob(
+              page.imageUrl,
+              page.referer || target.sourceUrl,
+              getSettings().workerUrl
+            );
+            if (blob?.size && blob.size < remainingBudget && active()) {
+              await pinPageImage(page.id, blob);
+              remainingBudget -= blob.size;
+            }
+          } catch {} // Opening the chapter can still load this image on demand.
+        }
       }
     }
     return target;
@@ -172,7 +179,12 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
       const owner = await getSeries(chapter.seriesId);
       if (!inShelf(owner) || generation !== state.readerGeneration) return false;
       stopScroll();
-      await openChapter(owner, chapter, { startPageIndex: 0, continuation: automatic });
+      const keepTranslating = Boolean(automatic && (prefs.continuous || getSettings().autoTranslateAhead));
+      await openChapter(owner, chapter, {
+        startPageIndex: 0,
+        continuation: automatic,
+        ...(keepTranslating ? { autoTranslateAheadOnOpen: true } : {})
+      });
       if (scrolling && state.chapter?.id === chapter.id) startScroll();
       return true;
     } catch (error) {

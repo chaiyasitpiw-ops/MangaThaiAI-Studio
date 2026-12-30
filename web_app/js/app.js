@@ -529,7 +529,7 @@ function syncHeaderEngineStatus() {
   ocr.textContent = loaded
     ? `อ่านข้อความบนเครื่องได้แล้ว (${ocrName} · ${loaded})`
     : `อ่านข้อความบนเครื่องด้วย ${ocrName} · เตรียมโมเดลเมื่อใช้ครั้งแรก`;
-  translation.textContent = 'Google Translate ออนไลน์ · ไม่ต้องใช้คีย์แปลภาษา';
+  translation.textContent = 'แปลฟรี 100% ไม่จำกัด (หลายแหล่งอัตโนมัติ) · ไม่ต้องใช้คีย์หรือโควตา';
   const chipLabel = document.getElementById('engineStatusLabel');
   if (chipLabel) {
     const safeTone = getSafeToneKey(s.tone);
@@ -1307,9 +1307,9 @@ function initSettingsUI() {
   translationMode.value = s.translationMode || 'balanced';
   const explainMode = () => {
     document.getElementById('modeNotice').textContent = ({
-      fast: 'ลดการตรวจซ้ำ ยังตรวจซ้ำหน้าว่าง',
-      balanced: 'ตรวจภาพซ้ำเมื่ออ่านไม่ชัดหรือไม่พบข้อความ',
-      quality: 'ตรวจ OCR เพิ่มและขอคำแนะนำ AI เฉพาะจุดเสี่ยง สูงสุด 2 กล่องต่อหน้าเมื่อใช้ตัวแปลที่รองรับ'
+      fast: 'แปลเร็วที่สุด ลดการตรวจซ้ำ ยังตรวจซ้ำหน้าว่าง (ฟรี 100%)',
+      balanced: 'สมดุล รวดเร็วและตรวจภาพซ้ำเมื่ออ่านไม่ชัดหรือไม่พบข้อความ (ฟรี 100%)',
+      quality: 'ตรวจ OCR เพิ่มและเช็กสำนวนด้วยกฎภาษาบนเครื่อง (ฟรี 100% ไม่ใช้โควตา)'
     })[translationMode.value];
   };
   explainMode();
@@ -1474,9 +1474,7 @@ async function refreshWorkerHealth() {
     const data = await res.json();
     const ver = data?.version ? `v${data.version}` : 'Online';
     el.className = 'health-status-pill ok';
-    const ai=data.aiConfigured===false ? 'ไม่ได้เปิด Workers AI' :
-      data.aiQuotaAvailable ? 'Workers AI พร้อม' : data.aiConfigured ? 'โควตา AI ไม่พร้อม' : 'ไม่ทราบสถานะ AI';
-    el.textContent = '🟢 Edge Worker '+ver+' ออนไลน์ · Google Translate · OCR บนเครื่อง · '+ai;
+    el.textContent = '🟢 Edge Worker ' + ver + ' ออนไลน์ · แปลฟรีไม่จำกัดหลายแหล่ง · OCR บนเครื่อง';
   } catch (err) {
     el.className = 'health-status-pill err';
     el.textContent = `🔴 เชื่อมต่อ Worker ชั่วคราวไม่ได้ (${err?.name === 'AbortError' ? 'หมดเวลา' : 'ออฟไลน์'})`;
@@ -1809,14 +1807,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.4.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.4.0)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

@@ -762,7 +762,7 @@ export const DEFAULT_SETTINGS = {
   autoBackground: false,
   backgroundNotify: false,
   ghToken: '',
-  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free Worker for web crawling and basic translation
+  workerUrl: 'https://mangathai-x-worker.chaiyasit120354.workers.dev', // Free Worker for web crawling and fast multi-provider free translation
   sourceLang: 'auto',           // LANG_PRESETS key
   tone: 'natural',              // 'natural' | 'shonen' | 'fantasy' | 'shojo' | 'comedy' | 'seinen' | 'polite' | 'adult_18'
   speakerGender: 'auto',        // 'auto' | 'male' | 'female'
@@ -777,7 +777,7 @@ export const DEFAULT_SETTINGS = {
   economy: false,
   learnEdits: false,
   watchFavorites: false,
-  autoTranslateAhead: false,
+  autoTranslateAhead: true,
   hidePageBars: true,           // Seamless MangaX webtoon mode
   hideReaderAddress: false,
   autoHideReaderBars: false,
@@ -790,6 +790,9 @@ export const DEFAULT_SETTINGS = {
 function freeSettings(settings) {
   delete settings.geminiApiKey;
   delete settings.geminiModel;
+  delete settings.requestPrice;
+  delete settings.dailyLimit;
+  delete settings.monthlyLimit;
   settings.engine = 'offline';
   return settings;
 }
@@ -808,7 +811,9 @@ function readPreferences(key) {
 
 function preferences() {
   const main = readPreferences(SETTINGS_KEY);
-  let dirty = 'geminiApiKey' in main || 'geminiModel' in main || main.engine === 'gemini';
+  let dirty = 'geminiApiKey' in main || 'geminiModel' in main ||
+    'requestPrice' in main || 'dailyLimit' in main || 'monthlyLimit' in main ||
+    main.engine === 'gemini';
   const legacy = {privateTone:'tone', privateHistory:'searchHistory',
     privateAutoBackground:'autoBackground', autoBackuptrue:'autoBackuptrue'};
   if (Object.keys(legacy).some(k => k in main)) {

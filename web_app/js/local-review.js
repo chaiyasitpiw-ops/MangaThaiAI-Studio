@@ -37,7 +37,7 @@ export function ruleSuggestion(line,series,terms=[]) {
 
 export function suggestionFor(line) {
   if (line?.manual) return null;
-  return [line?.aiSuggestion,line?.ruleSuggestion].find(p=>
+  return [line?.ruleSuggestion,line?.aiSuggestion].find(p=>
     p?.thai && p.before===line.thai && p.source===line.original) || null;
 }
 

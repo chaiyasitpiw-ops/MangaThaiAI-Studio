@@ -6,7 +6,7 @@ import { scopedSeries } from './chronology.js';
  */
 
 import { adultLabel, globalScope, privateSpace, inShelf } from './private-space.js';
-import { formatMissingPagesTh, isCompleteImageTranslation, retryableTranslationError } from './translation-reliability.js';
+import { fetchJsonWithTimeout, formatMissingPagesTh, isCompleteImageTranslation, mapLimited, retryableTranslationError, splitTranslationBatches, stableBatchMarker } from './translation-reliability.js';
 import { getSettings, saveSettings } from './db.js';
 import { chapterBridge, validChapters, renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
 import { escapeHtml } from './dom-utils.js';
@@ -1922,28 +1922,87 @@ export function createBrowserTabs({
     return l;
   }
 
+  function resolveMyMemoryLang(text, sl = 'auto') {
+    const l = normalizeWebGtxLangCode(sl);
+    if (l && l !== 'auto') return l;
+    const s = String(text || '');
+    if (/[\uAC00-\uD7AF]/.test(s)) return 'ko';
+    if (/[\u3040-\u30FF]/.test(s)) return 'ja';
+    if (/[\u4E00-\u9FFF]/.test(s)) return 'zh-CN';
+    if (/[\u0400-\u04FF]/.test(s)) return 'ru';
+    return 'en';
+  }
+
+  async function translateWebTextMyMemory(raw, sl, signal) {
+    const mmSl = resolveMyMemoryLang(raw, sl);
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(raw.slice(0, 500))}&langpair=${encodeURIComponent(mmSl)}|th`;
+    const d = await fetchJsonWithTimeout(url, { signal }, 6000);
+    const status = Number(d?.responseStatus || 0);
+    const th = String(d?.responseData?.translatedText || '').trim();
+    if ((status && status !== 200) || !th || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(th)) return '';
+    return th;
+  }
+
   async function translateWebTextsDirectGtx(textList, sl = 'auto', signal = null) {
     const out = new Array(textList.length).fill('');
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, textList.length) }, async () => {
-      while (cursor < textList.length) {
-        if (signal?.aborted) return;
-        const idx = cursor++;
-        const raw = String(textList[idx] || '');
-        if (!raw.trim()) continue;
-        try {
-          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=th&dt=t&q=${encodeURIComponent(raw)}`;
-          const r = await fetch(url, { signal });
-          if (!r.ok) continue;
-          const d = await r.json();
-          const th = Array.isArray(d?.[0]) ? d[0].map((seg) => seg?.[0] || '').join('').trim() : '';
-          if (th) out[idx] = th;
-        } catch (err) {
-          if (err?.name === 'AbortError') return;
+    const nonEmpty = [];
+    for (let i = 0; i < textList.length; i++) {
+      const raw = String(textList[i] || '');
+      if (raw.trim()) nonEmpty.push({ origIdx: i, text: raw });
+    }
+    if (!nonEmpty.length) return out;
+
+    const perItemFallback = [];
+    const batches = splitTranslationBatches(nonEmpty.map((item) => item.text), 12, 1800, 2400);
+    await mapLimited(batches, 3, async (group) => {
+      if (signal?.aborted) return;
+      const items = group.map((g) => nonEmpty[g.index]);
+      if (items.length === 1) {
+        perItemFallback.push({ ...items[0], batch429: false });
+        return;
+      }
+      const groupTexts = items.map((item) => item.text);
+      const marker = stableBatchMarker(groupTexts);
+      const joined = groupTexts.join('\n' + marker + '\n');
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=th&dt=t&q=${encodeURIComponent(joined)}`;
+        const d = await fetchJsonWithTimeout(url, { signal }, 6000);
+        const text = Array.isArray(d?.[0]) ? d[0].map((seg) => seg?.[0] || '').join('') : '';
+        const parts = text ? text.split(marker).map((s) => s.trim()) : [];
+        if (parts.length === items.length && parts.every((p) => p && !/\[\[\[\s*[^\]]*\s*\]\]\]/.test(p))) {
+          for (let k = 0; k < items.length; k++) out[items[k].origIdx] = parts[k];
+          return;
         }
+        for (const item of items) perItemFallback.push({ ...item, batch429: false });
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') return;
+        const batch429 = err?.status === 429;
+        for (const item of items) perItemFallback.push({ ...item, batch429 });
       }
     });
-    await Promise.all(workers);
+
+    await mapLimited(perItemFallback, 3, async ({ origIdx, text, batch429 }) => {
+      if (signal?.aborted) return;
+      if (!batch429) {
+        try {
+          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=th&dt=t&q=${encodeURIComponent(text)}`;
+          const d = await fetchJsonWithTimeout(url, { signal }, 6000);
+          const th = Array.isArray(d?.[0]) ? d[0].map((seg) => seg?.[0] || '').join('').trim() : '';
+          if (th) {
+            out[origIdx] = th;
+            return;
+          }
+        } catch (err) {
+          if (signal?.aborted || err?.name === 'AbortError') return;
+        }
+      }
+      try {
+        const th = await translateWebTextMyMemory(text, sl, signal);
+        if (th) out[origIdx] = th;
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') return;
+      }
+    });
     return out;
   }
 
@@ -2127,6 +2186,16 @@ export function createBrowserTabs({
           titleHint:tab.title, workerUrl:workerBase, signal:abortCtrl.signal});
       }
 
+      const sleepAbortable = (ms) => new Promise((resolve) => {
+        if (abortCtrl.signal.aborted) { resolve(); return; }
+        const onAbort = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          abortCtrl.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
+      });
+
       const translateDomTexts = async () => {
         if (!texts.length) return;
         let idx = 0;
@@ -2140,10 +2209,17 @@ export function createBrowserTabs({
             idx++;
           }
           let translatedArr = [];
-          try {
-            translatedArr = await translateWebTextsChunk(batch, webSourceLang, workerBase, abortCtrl.signal);
-          } catch (err) {
-            if (isStale() || err?.name === 'AbortError') return;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              translatedArr = await translateWebTextsChunk(batch, webSourceLang, workerBase, abortCtrl.signal);
+              break;
+            } catch (err) {
+              if (isStale() || err?.name === 'AbortError') return;
+              if (attempt === 0) {
+                await sleepAbortable(800);
+                if (isStale()) return;
+              }
+            }
           }
           if (isStale()) return;
           const applyItems = [];
@@ -2206,18 +2282,23 @@ export function createBrowserTabs({
           return isStale() ? null : image;
         };
         let ahead = null;
+        const rateRetried = new Map();
+        const transientFailed = new Set();
 
-        for (let i = 0; i < images.length; i++) {
-          if (isStale()) return;
+        const processImageAt = async (i, { isCatchUp = false } = {}) => {
+          if (isStale()) return 'stale';
           const imgUrl = images[i];
-          if (progress.done.has(i+1)) {
-            rollingContext.push(...progress.done.get(i+1));
-            if (rollingContext.length > 24) rollingContext.splice(0,rollingContext.length-24);
-            continue;
+          if (progress.done.has(i + 1)) {
+            rollingContext.push(...progress.done.get(i + 1));
+            if (rollingContext.length > 24) rollingContext.splice(0, rollingContext.length - 24);
+            transientFailed.delete(i);
+            return 'done';
           }
-          const draft = previous.get(imgUrl)?.draft || progress.drafts.get(i+1);
-          const next = images[i+1] && !progress.done.has(i+2) ? images[i+1] : null;
-          tab.inPagePhase = `กำลังแปลรูปที่ ${i + 1}/${images.length}...`;
+          const draft = previous.get(imgUrl)?.draft || progress.drafts.get(i + 1);
+          const next = !isCatchUp && images[i + 1] && !progress.done.has(i + 2) ? images[i + 1] : null;
+          tab.inPagePhase = isCatchUp
+            ? `กำลังตามเก็บตกหน้า ${i + 1}/${images.length}...`
+            : `กำลังแปลรูปที่ ${i + 1}/${images.length}...`;
           if (tab.id === state.activeTabId) {
             syncNavButtons(tab);
             syncChapterBanner(tab);
@@ -2239,9 +2320,9 @@ export function createBrowserTabs({
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
               prevContext: rollingContext.slice(-contextSize(activeTone, profile?.style?.blend)), workerUrl: workerBase,
-              resume: draft, force: Boolean(retry), allowFallbackOcr: Boolean(retry && !draft),
+              resume: draft, force: Boolean(retry || isCatchUp), allowFallbackOcr: Boolean((retry && !draft) || isCatchUp),
               ocrEngine: settings.ocrEngine || 'paddle',
-              economy, liveRead: mode !== 'quality' && !retry,
+              economy, liveRead: mode !== 'quality' && !retry && !isCatchUp,
               nextImage: async () => {
                 if (isStale() || economy || !next) return null;
                 ahead ??= load(next).catch(() => null);
@@ -2250,27 +2331,28 @@ export function createBrowserTabs({
               },
               signal: abortCtrl.signal, onProgress
             };
-            let current = await ahead;
-            ahead = null;
-            if (isStale()) return;
+            let current = isCatchUp ? null : await ahead;
+            if (!isCatchUp) ahead = null;
+            if (isStale()) return 'stale';
             let res;
             for (let attempt = 0; attempt < 2; attempt++) {
               try {
                 current ??= await load(imgUrl);
-                if (isStale()) return;
+                if (isStale()) return 'stale';
                 common.decodedImage = current.decodedImage;
-                if (!economy && !ahead && next) ahead = load(next).catch(() => null);
+                if (!isCatchUp && !economy && !ahead && next) ahead = load(next).catch(() => null);
                 res = await queueMod.translateWithReview({
                   src: current.blob, common, settings:{...settings, translationMode:mode}, isCurrent: () => !isStale()
                 });
-                if (isStale()) return;
+                if (isStale()) return 'stale';
                 if (attempt || !res.draft?.missing?.length) break;
                 common.resume = res.draft;
                 common.force = true;
                 common.allowFallbackOcr = Boolean(draft);
                 onProgress('ลองแปลกล่องที่เหลืออีกครั้ง');
               } catch (err) {
-                if (isStale()) return;
+                if (isStale()) return 'stale';
+                if (err?.code === 'IMAGE_UNAVAILABLE') fetcherMod.resetImageHostRoutes?.();
                 if (attempt && res?.draft) break; // Keep the first pass if the retry failed.
                 if (attempt || err.status === 429 || !retryableTranslationError(err)) throw err;
                 common.allowFallbackOcr = ['OCR_RETRYABLE', 'TIMEOUT'].includes(err.code);
@@ -2284,7 +2366,7 @@ export function createBrowserTabs({
             for (const b of bubbles) if (!b.manual) b.thai = applySpeakerVoice(profile, b, voices);
             if (res.draft) progress.drafts.set(i+1,res.draft);
             await saveResult(imgUrl, blob, res);
-            if (isStale()) return;
+            if (isStale()) return 'stale';
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
             if (needsRender) {
               const outBlob = await canvasMod.renderPageToBlob(blob, bubbles, {
@@ -2295,9 +2377,9 @@ export function createBrowserTabs({
                 mimeType: 'image/jpeg',
                 quality: 0.88
               });
-              if (isStale()) return;
+              if (isStale()) return 'stale';
               const buffer = await outBlob.arrayBuffer();
-              if (isStale()) return;
+              if (isStale()) return 'stale';
               frame.contentWindow?.postMessage({
                 type: 'mangax:applyImage',
                 url: imgUrl,
@@ -2317,16 +2399,58 @@ export function createBrowserTabs({
               progress.done.set(i+1,bubbles.map(b=>b.original + ' → ' + b.thai));
               tab.inPagePending.delete(i + 1);
               tab.inPageDoneImages += 1;
+              transientFailed.delete(i);
             }
             tab.inPageTranslatedBubbles += bubbles.length;
             if (tab.id === state.activeTabId) {
               syncNavButtons(tab);
               syncChapterBanner(tab);
             }
+            return 'ok';
           } catch (err) {
-            if (isStale()) return;
+            if (isStale()) return 'stale';
             console.warn('[BrowserInPage] Incomplete image', i + 1, err);
-            if (err.status === 429 || err.code === 'API_KEY_INVALID' || !navigator.onLine) break;
+            const rateCount = rateRetried.get(i) || 0;
+            if (err.status === 429 && navigator.onLine && rateCount < 2) {
+              rateRetried.set(i, rateCount + 1);
+              const delay = Math.min(12000, Math.max(1000, (Number(err.retryAfter) || 4) * 1000));
+              tab.inPagePhase = `รูป ${i + 1}/${images.length}: พักรอจังหวะสักครู่แล้วลองใหม่...`;
+              if (tab.id === state.activeTabId) syncChapterBanner(tab);
+              await sleepAbortable(delay);
+              if (isStale()) return 'stale';
+              return 'retry_now';
+            }
+            if (err.status === 429 || err.code === 'NETWORK_UNAVAILABLE' || retryableTranslationError(err)) {
+              transientFailed.add(i);
+            }
+            if (!navigator.onLine || err?.name === 'AbortError') return 'break';
+            return 'failed';
+          }
+        };
+
+        for (let i = 0; i < images.length; i++) {
+          if (isStale()) return;
+          const status = await processImageAt(i);
+          if (status === 'stale' || status === 'break') break;
+          if (status === 'retry_now') {
+            i--;
+            continue;
+          }
+        }
+
+        // Catch-up sweeps recover transiently failed images so no page is silently skipped.
+        for (let sweep = 0; sweep < 2 && transientFailed.size > 0 && navigator.onLine && !isStale(); sweep++) {
+          fetcherMod.resetImageHostRoutes?.();
+          offlineMod.retryReaderRoute?.(workerBase);
+          await sleepAbortable(1200);
+          if (isStale()) return;
+          for (const idx of [...transientFailed]) {
+            if (isStale() || !navigator.onLine) break;
+            const status = await processImageAt(idx, { isCatchUp: true });
+            if (status === 'stale' || status === 'break') break;
+            if (status === 'retry_now') {
+              await processImageAt(idx, { isCatchUp: true });
+            }
           }
         }
       };
