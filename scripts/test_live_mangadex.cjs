@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 function routeName(url) {
   const u = new URL(url);
   if (u.pathname === '/browse') return 'catalog';
+  if (u.hostname === 'api.jikan.moe') return 'other-edition';
+  if (u.hostname === 'cdn.myanimelist.net') return 'mal';
   if (u.hostname === 'graphql.anilist.co') return 'linked-covers';
   if (/^s\d+\.anilist\.co$/.test(u.hostname)) return 'anilist';
   if (u.searchParams.get('url')?.startsWith('https://api.mangadex.org/manga?')) return 'links';
@@ -46,7 +48,7 @@ function routeName(url) {
     const cards = p.frameLocator('#browserWebView iframe:visible').locator('.md-card');
     await cards.nth(5).waitFor();
     const covers = await cards.evaluateAll(async cards => {
-      const sample = cards.slice(0,6);
+      const sample = cards.slice(0,12);
       const read = () => sample.map(card => {
         const img = card.querySelector('img');
         if (!img) return 'missing';
@@ -58,7 +60,8 @@ function routeName(url) {
       }
       return read();
     });
-    const loaded = covers.filter(url=>url && url !== 'missing');
+    console.log('First twelve by position:', covers.map(url=>url && url !== 'missing' ? routeName(url) : 'missing'));
+    const loaded = covers.slice(0,6).filter(url=>url && url !== 'missing');
     console.log('MangaDex covers decoded: '+loaded.length+'/6',loaded.map(routeName));
     assert.equal(new Set(loaded).size,6,'Expected six distinct, visible cover images');
   } finally {

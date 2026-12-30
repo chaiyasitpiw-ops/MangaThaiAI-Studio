@@ -34,16 +34,39 @@ function monitorContent() {
       const src = media.coverImage?.large;
       return /^https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/manga\/cover\//i.test(src) ? src : '';
     };
-    const normalize = title => (title || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu,'');
+    // Match only a full title/alias and the same publication year.
+    const normalize = title => (title || '').normalize('NFKC').toLowerCase()
+      .replace(/\bwo\b/g,'o').replace(/ō/g,'ou').replace(/ū/g,'uu').replace(/[^\p{L}\p{N}\p{M}]+/gu,'');
     const searchBatches = new Map();
-    function byTitle(img) {
-      const images = [...document.querySelectorAll('img.md-cover,.md-detail img')];
-      const offset = Math.floor(images.indexOf(img)/6)*6;
+    let catalogImages;
+    async function byTitle(img) {
+      catalogImages ||= [...document.querySelectorAll('img.md-cover,.md-detail img')];
+      const offset = Math.floor(catalogImages.indexOf(img)/6)*6;
       if (offset < 0) return;
       if (!searchBatches.has(offset)) {
-        searchBatches.set(offset,matchTitles(images.slice(offset,offset+6)).catch(()=>new Map()));
+        searchBatches.set(offset,matchTitles(catalogImages.slice(offset,offset+6)).catch(()=>new Map()));
       }
-      return searchBatches.get(offset).then(covers=>covers.get(img));
+      const candidates = await searchBatches.get(offset);
+      return candidates.get(img)?.();
+    }
+    // Bound secondary requests per page, staying under Jikan's three requests/second.
+    let nextLookup = 0, lookups = 0;
+    async function otherEdition(name,year) {
+      if (++lookups > 6) return '';
+      const wait = Math.max(0,nextLookup-Date.now());
+      nextLookup = Date.now()+wait+500;
+      if (wait) await new Promise(resolve=>setTimeout(resolve,wait));
+      const url = new URL('https://api.jikan.moe/v4/manga');
+      url.searchParams.set('q',name);
+      url.searchParams.set('sfw','true');
+      url.searchParams.set('limit','10');
+      const {data} = await json(url);
+      const matches = (data || []).filter(book=>
+        ['Manga','Manhwa','Manhua','One-shot'].includes(book.type) &&
+        book.published?.prop?.from?.year === year &&
+        book.titles?.some(entry=>normalize(entry.title) === normalize(name)));
+      const src = matches.length === 1 && matches[0].images?.jpg?.image_url;
+      return /^https:\/\/cdn\.myanimelist\.net\/images\/manga\//.test(src) ? src : '';
     }
     async function matchTitles(images) {
       const entries = [];
@@ -55,7 +78,7 @@ function monitorContent() {
         const year = Number(meta?.match(/(?:^|·\s*)((?:19|20)\d{2})(?:\s*·|$)/)?.[1]);
         if (!year || !title || title.length > 180 || !normalize(title)) continue;
         const key = 'q'+entries.length;
-        variables[key] = title;
+        variables[key] = title.replace(/[-:!]+/g,' ').trim() || title;
         entries.push({img,year,title:normalize(title),key});
       }
       const covers = new Map();
@@ -67,7 +90,8 @@ function monitorContent() {
       for (const {img,year,title,key} of entries) {
         const matches = (data?.[key]?.media || []).filter(media=>media.startDate?.year === year &&
           [...Object.values(media.title || {}),...(media.synonyms || [])].some(name=>normalize(name) === title));
-        if (matches.length === 1) covers.set(img,coverSrc(matches[0]));
+        if (matches.length === 1) covers.set(img,()=>coverSrc(matches[0]));
+        if (!matches.length) covers.set(img,()=>otherEdition(variables[key],year).catch(()=>''));
       }
       return covers;
     }
@@ -93,7 +117,7 @@ function monitorContent() {
         if (ids.has(item.id) && /^[1-9]\d{0,8}$/.test(al)) links.set(item.id,Number(al));
       }
       const covers = new Map();
-      if (!links.size) return covers;
+      if (!links.size) return null;
       const query = 'query($ids:[Int]) { Page(perPage:24) { media(type:MANGA,id_in:$ids) { id coverImage { large } } } }';
       const result = await anilist(query,{ids:[...new Set(links.values())]});
       for (const media of result.data?.Page?.media || []) {

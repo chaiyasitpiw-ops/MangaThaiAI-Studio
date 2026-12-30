@@ -85,6 +85,14 @@ async function upstream(input) {
         const media = [999,105].map(id=>({id,coverImage:{large:'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/'+id+'.jpg'}}));
         return route.fulfill({headers,json:{data:{Page:{media}}}});
       }
+      if (u.hostname === 'api.jikan.moe') {
+        const title = u.searchParams.get('q');
+        assert.notEqual(title,titles[2].attributes.title.th,'ambiguous matches must not be retried');
+        const data = [{type:'Manga',published:{prop:{from:{year:2024}}},titles:[{title}],
+          images:{jpg:{image_url:'https://cdn.myanimelist.net/images/manga/1/7.jpg'}}}];
+        return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{data}});
+      }
+      if (u.hostname === 'cdn.myanimelist.net') return route.fulfill({contentType:'image/jpeg',body:art});
       if (u.hostname === 's4.anilist.co' && u.pathname.endsWith('/105.jpg')) {
         return route.fulfill({contentType:'image/jpeg',body:art});
       }
@@ -134,7 +142,7 @@ async function upstream(input) {
       await frame.locator('.md-card .hanru-cover-missing').waitFor();
       await loaded('.md-card:nth-child(1) img');
       await loaded('.md-card:nth-child(6) img[src*="anilist.co"]');
-      await loaded('.md-card:nth-child(5) img[src*="worker.example"]');
+      await loaded('.md-card:nth-child(5) img[src*="myanimelist.net"]');
       const sandbox = await p.locator('#browserWebView iframe:visible').getAttribute('sandbox');
       assert.ok(!sandbox.includes('allow-same-origin'));
     }
