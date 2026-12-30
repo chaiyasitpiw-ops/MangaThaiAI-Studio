@@ -1,5 +1,5 @@
-// Hanru — Offline-First Service Worker v12.2.5
-const CACHE_NAME = 'hanru-v12.2.5';
+// Hanru — Offline-First Service Worker v12.2.6
+const CACHE_NAME = 'hanru-v12.2.6';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,7 @@ const CORE_ASSETS = [
   './js/vault.js',
   './js/portable.js',
   './js/usage.js',
+  './js/daily-usage.js',
   './js/story.js',
   './js/library-care.js',
   './js/books.js',
@@ -249,6 +250,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('wsrv.nl') ||
     url.hostname.includes('weserv.nl') ||
     url.pathname.startsWith('/api/') ||
+    url.pathname.endsWith('/quota') ||
     url.pathname.startsWith('/image') ||
     url.pathname.startsWith('/extract');
 

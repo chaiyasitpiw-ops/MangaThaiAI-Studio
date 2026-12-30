@@ -512,6 +512,7 @@
         <button type="button" class="settings-jump-pill" data-settings-jump="setGrpAdvanced">ขั้นสูง</button>
       </nav>
 
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
       <div id="setGrpTheme" class="setting-group-title">ธีมการแสดงผล</div>
       <div class="panel">
         <div id="settingsThemePicker" class="theme-picker-grid" role="radiogroup" aria-label="เลือกธีมการแสดงผล">
@@ -647,7 +648,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.2.5</span>
+            <span id="appVersionText">Hanru v12.2.6</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -1112,11 +1113,11 @@
       </div>
 
       <div id="readerStreamBar" class="reader-stream-bar" style="display:none;">
-        <button id="btnStreamPrev" class="mini-btn" type="button" title="รูปก่อนหน้า">◀ รูปก่อน</button>
+        <button id="btnStreamPrev" class="mini-btn" type="button" title="รูปก่อนหน้า">◀ ก่อน</button>
         <span id="streamCounterText" class="stream-counter-pill">รูปที่ 1</span>
-        <button id="btnStreamAutoNext" class="mini-btn" type="button" title="โหลดและแปลรูปถัดไปอัตโนมัติไม่จำกัด">♾️ อัตโนมัติ</button>
-        <button id="btnStreamBackWeb" class="mini-btn" type="button" title="กลับหน้าเว็บเพื่อเลือกรูปอื่น">🌐 เว็บ</button>
-        <button id="btnStreamNext" class="mini-btn accent" type="button" title="โหลดและแปลรูปถัดไปไม่จำกัด">ดูรูปต่อไป ▶</button>
+        <button id="btnStreamAutoNext" class="mini-btn" type="button" title="โหลดและแปลรูปถัดไปอัตโนมัติไม่จำกัด">อัตโนมัติ</button>
+        <button id="btnStreamBackWeb" class="mini-btn" type="button" title="กลับหน้าเว็บเพื่อเลือกรูปอื่น">เว็บ</button>
+        <button id="btnStreamNext" class="mini-btn accent" type="button" title="โหลดและแปลรูปถัดไปไม่จำกัด">ต่อไป ▶</button>
       </div>
 
       <div id="readerPagedNav" class="reader-paged-nav" style="display:none;">
@@ -1276,6 +1277,7 @@
           <select class="mini-btn" id="bookFormat" aria-label="รูปแบบส่งออก"><option>CBZ</option><option>ZIP</option><option>PDF</option></select>
           <button class="btn btn-secondary btn-sm" id="exportBook">ส่งออกตอน</button>
         </div>
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
         <div id="readerStatusBanner" class="status-verdict-banner">
           <div id="readerStatusVerdictText" class="status-verdict-text">⏳ กำลังตรวจสอบ...</div>
           <div id="readerStatusVerdictSub" class="status-verdict-sub"></div>
@@ -1567,6 +1569,7 @@
       </div>
     </div>
 
+    <input id="browserImageFile" type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/avif">
     <div class="browser-bottom-bar">
       <div style="display:flex; gap:6px; align-items:center;">
         <button id="btnBrowserBottomBack" type="button" class="browser-icon-btn" title="ย้อนกลับ" aria-label="ย้อนกลับ"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
@@ -1594,6 +1597,7 @@
           <button id="btnCloseBrowserTabsModal" type="button" class="mini-btn">✕ ปิด</button>
         </div>
       </div>
+        <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลและโควตาวันนี้"></button>
       <div id="browserTabsGrid" class="browser-tabs-grid"></div>
       <div style="margin-top:10px; display:flex; justify-content:flex-end;">
         <button id="btnBrowserCloseAllTabs" type="button" class="btn btn-secondary btn-sm">🧹 ปิดทุกแท็บ</button>

@@ -284,10 +284,27 @@ try {
     }
   }
 
+  // An unconfigured or failed analytics endpoint must not look like a fresh allowance.
+  {
+    const quota = async env => (await worker.fetch(new Request('https://worker.test/quota'), env)).json();
+    assert.equal((await quota({})).aiConfigured, false);
+    const env = {AI:{}, CF_API_TOKEN:'fixture', CF_ACCOUNT_ID:'fixture'};
+    for (const [used, remaining] of [[0,10000], [2759,7241], [11000,0], [null,undefined]]) {
+      globalThis.fetch = async () => Response.json({data:{viewer:{accounts:[
+        {aiInferenceAdaptiveGroups:[{sum:{totalNeurons:used}}]}
+      ]}}});
+      const result = await quota(env);
+      assert.equal(result.remaining, remaining);
+      assert.equal(result.available, remaining !== undefined);
+      assert.ok(result.resetAt.endsWith('T00:00:00.000Z'));
+    }
+  }
+
   // 10. sw.js CORE_ASSETS completeness, version, CacheStorage migration, and dead asset removal
   {
     const sw = fs.readFileSync(path.resolve('web_app/sw.js'), 'utf8');
-    assert.ok(sw.includes("const CACHE_NAME = 'hanru-v12.2.5';"));
+    const {version} = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+    assert.ok(sw.includes(`const CACHE_NAME = 'hanru-v${version}';`));
     assert.ok(!sw.includes('openShellDatabase'), 'Legacy monolithic IDB shell store should be removed');
     assert.ok(sw.includes("indexedDB.deleteDatabase('hanru-app-shell')"));
     assert.ok(sw.includes('./js/dom-utils.js'));
@@ -299,7 +316,7 @@ try {
     assert.ok(!fs.existsSync(path.resolve('web_app/assets/reading-desk.webp')), 'Dead asset reading-desk.webp should be deleted');
   }
 
-  console.log('PASS: v11.2.0 improvements (Worker markers/chunking/429/keywords/browse, slang, partial batch recovery, vertical OCR, restoreInk bounds, URL fallback, SW v12.2.5)');
+  console.log('PASS: v11.2.0 improvements (Worker markers/chunking/429/keywords/browse, slang, partial batch recovery, vertical OCR, restoreInk bounds, URL fallback, SW version)');
 } finally {
   globalThis.fetch = origFetch;
   if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);

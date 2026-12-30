@@ -1,3 +1,4 @@
+import { installDailyUsage } from './daily-usage.js';
 import { installScenery, installShelfSearch } from './home.js';
 import {readingLibrary, clearReadingHistory} from './reading-library.js';
 import {sceneTagLabel, openQuoteCardModal} from './reading-fun.js';
@@ -100,7 +101,7 @@ function setGlobalProgress(show, text = '', pct = 0) {
   }
 }
 
-function showUrlNotice(message = '') {
+function showUrlNotice(message = '', url = '') {
   const box = document.getElementById('urlErrorNotice');
   if (!message) {
     box.style.display = 'none';
@@ -110,11 +111,23 @@ function showUrlNotice(message = '') {
   box.innerHTML = `
     <div>${escapeHtml(message)}</div>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+      <button type="button" id="btnNoticeTranslateImage" class="btn btn-primary btn-sm">แปลจากภาพหน้าจอ</button>
       <button type="button" id="btnNoticeCopyBm" class="btn btn-primary btn-sm">📋 คัดลอกบุ๊กมาร์ก Safari</button>
       <button type="button" id="btnNoticeGoSettings" class="btn btn-secondary btn-sm">⚙️ ตั้งค่า Worker ฟรี</button>
     </div>
   `;
   box.style.display = 'block';
+  const imageButton = box.querySelector('#btnNoticeTranslateImage');
+  imageButton.onclick = () => document.getElementById('browserImageFile').click();
+  if (/^https?:\/\//i.test(url)) {
+    const link = document.createElement('a');
+    link.className = 'btn btn-secondary btn-sm';
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'เปิดเว็บต้นฉบับ ↗';
+    imageButton.before(link);
+  }
   box.querySelector('#btnNoticeCopyBm')?.addEventListener('click', () => {
     document.getElementById('btnCopyBookmarklet')?.click();
   });
@@ -1180,7 +1193,7 @@ async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTran
   } catch (err) {
     setGlobalProgress(false);
     if (err?.isCorsOrCloudflare) {
-      showUrlNotice(err.message);
+      showUrlNotice(err.message, rawUrl);
     } else {
       showToast(err.message || 'ดึงลิงก์ไม่สำเร็จ', 4200);
     }
@@ -1766,14 +1779,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.5)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.6)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.5)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.6)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');
@@ -1823,6 +1836,7 @@ async function boot() {
   await prepareHistory();
   initBrowserTabs();
   initSettingsUI();
+  installDailyUsage(getSettings);
   navigator.storage?.persist?.().catch(() => {});
   await refreshHomeAndLibrary();
   await refreshGlossary();

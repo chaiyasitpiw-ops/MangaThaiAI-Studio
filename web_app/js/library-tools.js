@@ -94,7 +94,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
     el(id).onchange = () => saveSettings({ [id]: el(id).checked });
   }
   el('favoritesOnly').onchange = refresh;
-  for (const id of ['bookFile', 'chapterFile'])
+  for (const id of ['bookFile', 'chapterFile', 'browserImageFile'])
     run(
       id,
       async (files) => {
@@ -113,7 +113,7 @@ export function installLibraryTools({ reader, refresh, notify, progress, openNex
         );
         el('seriesModal').classList.remove('open');
         await refresh();
-        await reader.openChapter(book.series, book.chapter);
+        await reader.openChapter(book.series, book.chapter, { autoTranslateMissing: id === 'browserImageFile' });
       },
       'change'
     );

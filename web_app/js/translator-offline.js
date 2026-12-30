@@ -30,7 +30,7 @@ import * as ocrDispatch from './ocr-dispatch.js';
 const {scanPage} = ocrDispatch;
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
 import { loadImageElement } from './canvas-renderer.js';
-import { isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError, createLiveRoutePolicy, stableBatchMarker, parseStableBatch } from './translation-reliability.js';
+import { translationOnline, isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError, createLiveRoutePolicy, stableBatchMarker, parseStableBatch } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
 let cachedWorker = null;
@@ -841,6 +841,9 @@ function isQuotaError(err) {
 const translationCache = new Map();
 const liveFreeCache=new Map();
 const liveRoute=createLiveRoutePolicy();
+export function retryReaderRoute(url) {
+  liveRoute.succeeded((url || '').trim().replace(/\/+$/, ''));
+}
 globalThis.addEventListener?.('hanru-clear-cache', () => {translationCache.clear();liveFreeCache.clear();});
 // Free results are reused only for the identical context/profile/request and
 // only briefly in live mode. They retain the fallback flag, never masquerade as
@@ -1098,11 +1101,11 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
   const preGlossary = applyGlossary(normalized, glossary);
   const gtxGlossaryText = applyGlossary(normalized, glossary, { preserveKoreanParticles: true });
   const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-  if (!meta.reviewOnly && slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+  if (!meta.reviewOnly && slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !translationOnline())) {
     if (meta.fallback) meta.fallback.used = true;
     return applyGlossary(slangHit, glossary);
   }
-  if (!navigator.onLine) return preGlossary;
+  if (!translationOnline()) return preGlossary;
 
   const compactGlossary = getCompactGlossary(glossary);
   const speakerGender = meta?.speakerGender || 'auto';
@@ -1245,7 +1248,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       continue;
     }
     const slangHit = lookupSlang(preGlossary) || lookupSlang(normalized);
-    if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !navigator.onLine)) {
+    if (slangHit && (!meta.force || !cloudBase || !isCloudQuotaAvailable() || !translationOnline())) {
       meta.fallback.used = true;
       meta.fallbackSet?.add(i);
       results[i] = applyGlossary(slangHit, glossary);
@@ -1273,7 +1276,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       cacheHit(); results[i] = persisted.thai;
       continue;
     }
-    if (!navigator.onLine) {
+    if (!translationOnline()) {
       results[i] = preGlossary;
     } else {
       pendingIndices.push(i);
@@ -1662,7 +1665,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
       if (err.status || ['NETWORK_UNAVAILABLE','TIMEOUT'].includes(err.code)) throw err;
       paddleFailed = true;
       console.warn('PaddleOCR error:', err?.message || err);
-      if (!options.allowFallbackOcr && (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && navigator.onLine))) {
+      if (!options.allowFallbackOcr && (err?.code === 'OCR_RETRYABLE' || (typeof navigator !== 'undefined' && translationOnline()))) {
         throw Object.assign(new Error(err?.message || 'ตัวอ่าน Neural OCR ขัดข้องชั่วคราว กำลังรีเช็คใหม่'), { code: 'OCR_RETRYABLE' });
       }
       onProgress?.('สลับไปตัวอ่านสำรองบนเครื่อง...');

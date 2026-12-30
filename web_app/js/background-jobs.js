@@ -1,3 +1,5 @@
+import { recordTranslatedPages } from './daily-usage.js';
+import { privateSeries } from './private-space.js';
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
 import { soundEffect, fallbackDialogue, genreTerms } from './genre-guides.js';
 import { exactTerm } from './glossary-match.js';
@@ -177,6 +179,7 @@ async function mergeResult(ticket,result) {
       ? candidate : b;
   }
   return new Promise((resolve,reject)=>{
+    let completed = 0;
     const tx = db.transaction(['pages','chapters'],'readwrite');
     const pages = tx.objectStore('pages');
     const chs = tx.objectStore('chapters');
@@ -191,12 +194,16 @@ async function mergeResult(ticket,result) {
         const merged = mergeCloudPageResult(p,raw[0],localize);
         if (!merged) continue;
         Object.assign(p,merged,{translatedStyle:ticket.profile || '',updatedAt:Date.now()});
+        if (merged.translated && merged.bubbles.length) completed++;
         pages.put(p);
       }
       const ch = chs.get(ticket.chapterId);
       ch.onsuccess = () => { if(ch.result) chs.put({...ch.result,translatedCount:all.result.filter(p=>!requiresPageTranslation(p)).length,updatedAt:Date.now()}); };
     };
-    tx.oncomplete=resolve;
+    tx.oncomplete = () => {
+      if (completed && series) recordTranslatedPages(completed, privateSeries(series));
+      resolve();
+    };
     tx.onabort=()=>reject(tx.error);
   });
 }

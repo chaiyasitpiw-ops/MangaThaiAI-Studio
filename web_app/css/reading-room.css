@@ -2907,7 +2907,7 @@ body:has(.mx-modal-overlay.open) .toast.show {
   border: 1px solid var(--g-border);
 }
 @media (max-width: 768px) {
-  .text-input, .browser-address-input { font-size: 16px; }
+  .text-input, .browser-address-input, .browser-start-search-input { font-size: 16px; }
 }
 
 #edOverlaps:not([hidden]) {
@@ -2921,4 +2921,94 @@ body:has(.mx-modal-overlay.open) .toast.show {
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+[data-daily-usage] {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 10px 0;
+  padding: 12px 14px;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  border: 1px solid rgba(208, 148, 67, .45);
+  border-radius: 14px;
+  background: rgba(208, 148, 67, .09);
+  touch-action: manipulation;
+}
+[data-daily-usage] strong { font-size: 15px; }
+[data-daily-usage] small { opacity: .8; font-size: 12px; }
+[data-daily-usage] progress { width: 100%; height: 8px; accent-color: #d19441; }
+[data-daily-usage] progress[hidden] { display: none; }
+
+@media (max-width: 600px) {
+  .browser-bottom-bar { padding-inline: 6px; gap: 4px; }
+  .browser-bottom-bar > div { gap: 3px !important; }
+  .browser-bottom-bar :is(.browser-icon-btn, .browser-tabs-pill) {
+    min-width: 34px;
+    width: 34px;
+    padding-inline: 0;
+    height: 44px;
+  }
+  .browser-bottom-bar .browser-tabs-pill svg, .browser-bottom-bar .browser-tabs-label { display: none; }
+  .browser-bottom-bar .browser-translate-pill { min-width: 0; height: 44px; padding-inline: 4px; }
+  .browser-chapter-banner { flex-wrap: wrap; gap: 4px; padding: 6px 10px; }
+  #browserChapterBannerText { flex-basis: 100%; overflow-wrap: anywhere; }
+  .browser-banner-actions { flex-wrap: wrap; justify-content: flex-end; width: 100%; }
+  #btnReaderTranslateAll { min-height: 44px; }
+}
+.browser-bottom-bar button, #btnReaderTranslateAll { touch-action: manipulation; }
+.browser-bottom-bar .browser-tabs-pill { justify-content: center; }
+.browser-blocked-bar p {
+  width: 100%;
+  max-width: 420px;
+  padding: 12px;
+  background: var(--g-surface);
+  color: var(--g-text);
+  border-radius: 12px;
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (max-width: 374px) {
+  .browser-bottom-bar .browser-translate-pill {
+    white-space: normal;
+    line-height: 1.25;
+    font-size: 12px;
+  }
+}
+
+/* The installed iPhone app can resume with the keyboard's old viewport offset. */
+html:has(body.overlay-active) { overflow: hidden; overscroll-behavior: none; }
+#readerOverlay.open {
+  top: var(--reader-visible-top, 0px);
+  bottom: auto;
+  height: var(--reader-visible-height, 100dvh);
+}
+@media (display-mode: standalone) and (orientation: portrait) {
+  @supports (-webkit-touch-callout: none) {
+    #readerOverlay { --safe-top: max(44px, env(safe-area-inset-top, 0px)); }
+  }
+}
+#readerOverlay .reader-stage { min-height: 0; overscroll-behavior-y: contain; }
+#readerOverlay .reader-pages:not(.mode-paged) {
+  padding-bottom: var(--reader-dock-space, calc(124px + var(--safe-bottom))) !important;
+}
+.reader-stream-bar .stream-counter-pill {
+  color: #f9ebd7;
+  background: #312c29;
+  border-color: #665343;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  #readerStreamBar { gap: 4px; padding-inline: 0; width: 100%; }
+  #readerStreamBar .mini-btn {
+    flex: 1 1 0; min-width: 0; min-height: 44px; padding-inline: 2px;
+    font-size: 12px; touch-action: manipulation;
+  }
+  #readerStreamBar .stream-counter-pill {
+    padding-inline: 4px; font-size: 12px; text-align: center;
+  }
 }

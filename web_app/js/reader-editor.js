@@ -8,6 +8,7 @@ import {installComfort} from './comfort.js';
 import {recordReading} from './reading-library.js';
 import {enhanceArt, moodFont, trimCanvas} from './reading-art.js';
 import {rememberPhrasing,phrasing} from './reading-study.js';
+import { recordTranslatedPages } from './daily-usage.js';
 import {logIssue} from './usage.js';
 import { STYLE_OPTIONS, styleOptions, cloudStyle } from './translation-style.js';
 import { guideFor, suggestGenres } from './genre-guides.js';
@@ -55,6 +56,7 @@ import {
 } from './canvas-renderer.js';
 import { startBackground, pendingJob, collectBackground, backgroundStatus } from './background-jobs.js';
 import {
+  translationOnline, checkTranslationConnection,
   CURRENT_OCR_VERSION,
   retryableTranslationError,
   summarizeTranslation,
@@ -438,7 +440,7 @@ export function createReaderEditor({
 
   async function enqueueRealtimeWindow(centerIdx) {
     if (!state.realtimeScanActive || state.realtimeBusy || state.queueRunning || cloudBusy() || state.restarting
-        || !navigator.onLine || Date.now()<state.realtimeBlockedUntil) {
+        || !translationOnline() || Date.now()<state.realtimeBlockedUntil) {
       return;
     }
     const generation = state.readerGeneration;
@@ -447,7 +449,7 @@ export function createReaderEditor({
     syncRealtimeButton();
     updateSubtitle();
     try {
-      while (!document.hidden && navigator.onLine && state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !cloudBusy() && !state.restarting) {
+      while (!document.hidden && translationOnline() && state.realtimeScanActive && generation === state.readerGeneration && !state.queueRunning && !cloudBusy() && !state.restarting) {
         const cur = Math.max(0, Math.min(state.pages.length - 1, getVisiblePageIndex()));
         state.currentPageIndex = cur;
         const canTry = (i) => {
@@ -476,7 +478,7 @@ export function createReaderEditor({
             showToast(String(err.message), 4000);
             break;
           }
-          if (!navigator.onLine || err?.code==='NETWORK_UNAVAILABLE') break;
+          if (!translationOnline() || err?.code==='NETWORK_UNAVAILABLE') break;
           if (err?.status===429) {
             state.realtimeBlockedUntil = Date.now()+1000*(err.retryAfter || 60);
             showToast('ระบบแปลกำลังจำกัดคำขอ จะเริ่มต่อเมื่อครบเวลารอ',4000);
@@ -1382,6 +1384,7 @@ export function createReaderEditor({
     setDockButton(btnToggleOrig, 'ต้นฉบับ', false);
     drawer.classList.remove('open');
     overlay.classList.add('open');
+    syncVisibleViewport();
     syncAutoHide();
     setReaderBarsVisible(true);
     const prevReadAt = series.lastReadAt || 0;
@@ -1441,7 +1444,7 @@ export function createReaderEditor({
         await advanceQueue();
       }
     } else if (generation === state.readerGeneration && queueTicket) {
-      if (queueTicket.reason === 'running' && !navigator.onLine) {
+      if (queueTicket.reason === 'running' && !translationOnline()) {
         rememberQueue('offline', 0, queueTicket.retryRound, queueTicket.retryIds);
         updateSubtitle();
       }
@@ -1589,12 +1592,13 @@ export function createReaderEditor({
     const canAdvanceLoaded = cur < total - 1;
 
     if (streamCounterText) {
-      streamCounterText.textContent = `รูปที่ ${cur + 1} / ${total}${hasMore ? ' • ไม่จำกัด' : ''}`;
+      streamCounterText.textContent = `${cur + 1} / ${total}`;
+      streamCounterText.setAttribute('aria-label', `รูปที่ ${cur+1} จาก ${total} รูปที่โหลดแล้ว`);
     }
     if (btnStreamPrev) btnStreamPrev.disabled = cur <= 0;
     if (btnStreamNext) {
       btnStreamNext.disabled = state.loadingNextImage || (!canAdvanceLoaded && !hasMore);
-      btnStreamNext.textContent = state.loadingNextImage ? '⏳ กำลังโหลด...' : 'ดูรูปต่อไป ▶';
+      btnStreamNext.textContent = state.loadingNextImage ? 'รอ…' : 'ต่อไป ▶';
     }
     if (btnStreamAutoNext) {
       btnStreamAutoNext.classList.toggle('accent', Boolean(state.autoStreamNext));
@@ -1606,7 +1610,7 @@ export function createReaderEditor({
     if (btnNext) {
       const isPaged = (modeSelect?.value || 'webtoon') !== 'webtoon';
       if (isPaged && !canAdvanceLoaded && hasMore) {
-        btnNext.textContent = state.loadingNextImage ? '⏳ กำลังโหลด...' : 'ดูรูปต่อไป ▶';
+        btnNext.textContent = state.loadingNextImage ? 'รอ…' : 'ต่อไป ▶';
         btnNext.classList.add('accent');
         btnNext.disabled = state.loadingNextImage;
       } else {
@@ -1862,7 +1866,9 @@ export function createReaderEditor({
       btnTranslateAll.textContent = cloudJob.phase === 'submitted' ? 'ปิดแอปได้' : 'ดูสถานะงาน';
     }
     if (!cloudJob && !isBusy && queueTicket && progressSummaryEl && !info.isComplete) {
-      if (queueTicket.reason === 'offline') progressSummaryEl.textContent = `รออินเทอร์เน็ต · เหลือ ${info.remainingCount} หน้า`;
+      if (queueTicket.reason === 'offline') progressSummaryEl.textContent = translationOnline()
+        ? 'ติดต่อบริการแปลไม่ได้ · แตะแปลต่อ'
+        : 'รออินเทอร์เน็ต · แตะแปลต่อเพื่อลองใหม่';
       if (queueTicket.reason === 'quota') progressSummaryEl.textContent = `รอโควตาถึง ${new Date(queueTicket.until).toLocaleTimeString('th-TH')} · เหลือ ${info.remainingCount} หน้า`;
       if (queueTicket.reason === 'retry') {
         const targets = queueTicket.retryIds && new Set(queueTicket.retryIds);
@@ -1945,15 +1951,10 @@ export function createReaderEditor({
       if (generation !== state.readerGeneration) return img;
       cache.set(page.id, img);
       while (cache.size > (economy() ? Math.min(3,MAX_IMAGE_CACHE) : MAX_IMAGE_CACHE)) {
-        let evictKey = null;
-        for (const key of cache.keys()) {
-          const kIdx = state.pages.findIndex((p) => p.id === key);
-          if (kIdx < 0 || Math.abs(kIdx - (state.currentPageIndex || 0)) > 2) {
-            evictKey = key;
-            break;
-          }
-        }
-        if (!evictKey) evictKey = cache.keys().next().value;
+        // Reserve the visible image and the latest decode. Evicting a new
+        // offscreen image immediately also discarded its speculative OCR.
+        const visibleId = state.pages[state.currentPageIndex]?.id;
+        const evictKey = [...cache.keys()].find(id => id !== page.id && id !== visibleId);
         cache.delete(evictKey);
         const evicted = state.pages.find((p) => p.id === evictKey);
         if (evicted) delete evicted._runtimeBlob;
@@ -1984,32 +1985,43 @@ export function createReaderEditor({
     return r.bottom >= stageRect.top - marginPx && r.top <= stageRect.bottom + marginPx;
   }
 
+  function releasePageCanvas(canvas) {
+    // Keep the entire strip in the scroll layout, not just the first tile.
+    if (canvas.dataset.stripRatio) canvas.style.aspectRatio = canvas.dataset.stripRatio;
+    const card = canvas.closest('.reader-page-card');
+    clearCanvasTiles(card);
+    card?.classList.remove('is-loading');
+    canvas._paintToken = (canvas._paintToken || 0) + 1;
+    canvas.dataset.painted = '0';
+    canvas.dataset.bubblesSig = '';
+    canvas.width = canvas.height = 0;
+  }
+
   function pruneOffscreenCanvases(keepCard = null, maxPainted = 10) {
     if (!pagesEl) return;
     const cards = Array.from(pagesEl.querySelectorAll('.reader-page-card'));
     const painted = [];
     const stageRect = stageEl ? stageEl.getBoundingClientRect() : { top: 0, height: 844 };
-    const centerY = stageRect.top + stageRect.height / 2;
+    let visible = 0;
     for (const card of cards) {
       if (card === keepCard) continue;
       const c = card.querySelector('canvas');
       if (c && (c.width > 1 || c.height > 1) && c.dataset.painted === '1') {
         const ra = card.getBoundingClientRect();
-        painted.push({ card, canvas: c, dist: Math.abs((ra.top + ra.bottom) / 2 - centerY) });
+        // A tall webtoon can fill the screen with its midpoint far off screen.
+        if (ra.bottom > stageRect.top && ra.top < stageRect.bottom) {
+          visible++;
+          continue;
+        }
+        painted.push({canvas: c, dist: Math.max(stageRect.top - ra.bottom, ra.top - stageRect.bottom)});
       }
     }
-    const limit = Math.max(0, maxPainted - (keepCard ? 1 : 0));
+    const limit = Math.max(0, maxPainted - visible - (keepCard ? 1 : 0));
     if (painted.length <= limit) return;
     painted.sort((a, b) => b.dist - a.dist);
     const toDrop = painted.length - limit;
     for (let i = 0; i < toDrop; i++) {
-      const c = painted[i].canvas;
-      clearCanvasTiles(painted[i].card);
-      c._paintToken = (c._paintToken || 0) + 1;
-      c.dataset.painted = '0';
-      c.dataset.bubblesSig = '';
-      c.width = 0;
-      c.height = 0;
+      releasePageCanvas(painted[i].canvas);
     }
   }
 
@@ -2047,7 +2059,7 @@ export function createReaderEditor({
         ensureBubbleFontLoaded(defaultFont, '700', 500).catch(() => {});
       }
       const img = await ensurePageImage(page);
-      if (canvas._paintToken !== paintToken) return;
+      if (!canvas.isConnected || canvas._paintToken !== paintToken) return;
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
         page.width = img.naturalWidth;
         page.height = img.naturalHeight;
@@ -2070,6 +2082,7 @@ export function createReaderEditor({
         const tScale = maxTileW / img.naturalWidth;
         const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
         const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
+        canvas.dataset.stripRatio = renderW + ' / ' + fullRenderH;
         let anchor = canvas;
         for (const [t,{top:sy,height:sh}] of slices.entries()) {
           const tileTop = Math.round(sy * tScale);
@@ -2122,6 +2135,7 @@ export function createReaderEditor({
         canvas.dataset.painted = '1';
         canvas.dataset.bubblesSig = expectedSig;
       } else {
+        delete canvas.dataset.stripRatio;
         delete canvas.dataset.tileTop;
         delete canvas.dataset.tileHeight;
         // HiDPI-aware render capped safely by MAX_CANVAS_DIM and MAX_CANVAS_PIXELS.
@@ -2171,10 +2185,7 @@ export function createReaderEditor({
       }
     } catch {
       if (canvas._paintToken !== paintToken) return;
-      canvas.dataset.painted = '0';
-      canvas.dataset.bubblesSig = '';
-      canvas.width = 0;
-      canvas.height = 0;
+      releasePageCanvas(canvas);
       // Visual Fallback: render native <img> with no-referrer so the user ALWAYS sees the artwork even if CORS blocked canvas!
       if (page.imageUrl && card) {
         const status = card.querySelector('.reader-page-bar b');
@@ -2221,9 +2232,10 @@ export function createReaderEditor({
       if (r.bottom < stageRect.top - 500 || r.top > stageRect.bottom + 500) continue;
       const idx = Number(card.dataset.pageIndex);
       const page = state.pages[idx];
-      if (!page?.translated) continue;
+      if (!page || card.classList.contains('is-loading')) continue;
       const canvas = card.querySelector('canvas');
-      if (!canvas) continue;
+      if (!canvas || card.querySelector('.reader-fallback-img')) continue;
+      if (!page.translated && (canvas.dataset.painted === '1' || r.bottom <= stageRect.top || r.top >= stageRect.bottom)) continue;
       const expectedSig = buildPageRenderSig(page, state.showOriginal, s, defaultFont, fontScale);
       if (canvas.dataset.painted !== '1' || canvas.dataset.bubblesSig !== expectedSig || canvas.style.display === 'none') {
         paintPageCanvas(canvas, page);
@@ -2239,15 +2251,15 @@ export function createReaderEditor({
     if (!lazyIO) {
       lazyIO = new IntersectionObserver((entries) => {
         for (const e of entries) {
-          const c = e.target;
-          if (e.isIntersecting) {
+          const c = e.target.querySelector('.reader-canvas');
+          if (e.isIntersecting && c?.isConnected && !e.target.classList.contains('is-loading')) {
             if (c.dataset.painted !== '1' && c._page) paintPageCanvas(c, c._page);
           }
         }
         pruneOffscreenCanvases(null, MAX_PAINTED_CANVASES);
       }, { root: stageEl || null, rootMargin: '850px 0px' });
     }
-    lazyIO.observe(canvas);
+    lazyIO.observe(canvas.closest('.reader-page-card'));
   }
 
   function translatedLabel(page) {
@@ -2570,8 +2582,8 @@ export function createReaderEditor({
       const liveRead = (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount();
       // Warm the same OCR worker while the page image and local context load.
       // Do not wake it for already translated, partial, or economy-mode pages.
-      if (liveRead && !reuse && !force && !allowFallbackOcr && !page.translationDraft
-        && !economy() && navigator.onLine && (settings.ocrEngine || 'paddle') === 'paddle') {
+      if ((liveRead || !state.queueRunning) && !reuse && !force && !allowFallbackOcr && !page.translationDraft
+        && !economy() && translationOnline() && (settings.ocrEngine || 'paddle') === 'paddle') {
         warmReaderOcr?.({sourceLang:series.sourceLang || settings.sourceLang, sourceUrl:chapter.sourceUrl || '',
           titleHint:[series.title,chapter.title].join(' '),workerUrl:settings.workerUrl,
           signal:attemptController.signal,onProgress});
@@ -2701,6 +2713,7 @@ export function createReaderEditor({
         width: result.width || page.width, height: result.height || page.height,
         engineUsed: verifiedBlank ? 'verified_blank' : result.translationFallback ? 'gtx_fallback' : 'smart_auto' };
       await savePage({ ...updated, imageBlob: page.imageUrl ? null : page.imageBlob });
+      if (result.bubbles.length && !reuse) recordTranslatedPages();
       await rememberSpokenExamples(series.id, result.bubbles,chapter);
       if (!isCurrent()) return false;
       state.pageErrors.delete(page.id);
@@ -2739,11 +2752,7 @@ export function createReaderEditor({
         if (isPaged || isCardNearViewport(canvas.closest('.reader-page-card'), 1100)) {
           await paintPageCanvas(canvas, page);
         } else {
-          canvas._paintToken = (canvas._paintToken || 0) + 1;
-          canvas.dataset.painted = '0';
-          canvas.dataset.bubblesSig = '';
-          canvas.width = 0;
-          canvas.height = 0;
+          releasePageCanvas(canvas);
         }
       }
       if (!isCurrent()) return false;
@@ -2784,14 +2793,14 @@ export function createReaderEditor({
 
   function scheduleQueueResume(reconnected = false) {
     clearTimeout(retryTimer);
-    if (!overlay.classList.contains('open') || !queueTicket || !navigator.onLine) return;
+    if (!overlay.classList.contains('open') || !queueTicket) return;
     if (!['quota', 'offline', 'running', 'retry'].includes(queueTicket.reason)) return;
-    const delay = queueTicket.reason === 'offline' && !reconnected
+    const delay = (queueTicket.reason === 'offline' || !translationOnline()) && !reconnected
       ? 15000
       : Math.max(0, queueTicket.until - Date.now());
     retryTimer = setTimeout(() => {
       if (delay > 2147483647) return scheduleQueueResume();
-      if (edOverlay.classList.contains('open')) return;
+      if (edOverlay.classList.contains('open') || (document.hidden && !translationOnline())) return;
       queueTicket = getChapterQueue(state.chapter.id);
       if (!queueTicket || !['running','retry','offline','quota'].includes(queueTicket.reason)) return;
       if (queueTicket.until > Date.now()) return scheduleQueueResume();
@@ -2802,9 +2811,9 @@ export function createReaderEditor({
   window.addEventListener('online', () => scheduleQueueResume(true));
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !state.queueRunning) scheduleQueueResume();
+    if (!document.hidden && !state.queueRunning) scheduleQueueResume(true);
   });
-  window.addEventListener('pageshow', () => { if (!state.queueRunning) scheduleQueueResume(); });
+  window.addEventListener('pageshow', () => { if (!state.queueRunning) scheduleQueueResume(true); });
 
   function startQueuedTranslation() {
     if (!queueStartRequested || state.translatingSet.size || lockRequestGeneration === state.readerGeneration) return;
@@ -2848,6 +2857,14 @@ export function createReaderEditor({
         queueTicket = getChapterQueue(chapterId);
         await runTranslationQueue(automatic);
       });
+    } catch (error) {
+      if (generation !== state.readerGeneration) return;
+      logIssue(error, 'queue');
+      state.queueRunning = false;
+      stopEtaTicker();
+      rememberQueue('paused');
+      updateSubtitle();
+      showToast('คิวแปลสะดุด ลองแตะแปลต่ออีกครั้ง');
     } finally {
       if (lockRequestGeneration === generation) lockRequestGeneration = null;
       if (generation === state.readerGeneration) startQueuedTranslation();
@@ -2885,6 +2902,8 @@ export function createReaderEditor({
 
     if (queueTicket?.reason !== 'retry' && queueTicket?.until > Date.now()) {
       rememberQueue('quota', queueTicket.until);
+      if (!automatic) showToast('บริการจำกัดการแปลชั่วคราว จะลองอีกครั้งเวลา ' +
+        new Date(queueTicket.until).toLocaleTimeString('th-TH'));
       updateSubtitle();
       scheduleQueueResume();
       return;
@@ -2902,6 +2921,7 @@ export function createReaderEditor({
     // Finish each pass before retrying, so a bad page never blocks the next one.
     let pass = order.filter(idx => !targets || targets.has(state.pages[idx].id));
     startEtaTicker(pass.length);
+    let connectionRetried = false;
     const fallback = new Set();
     const initialMissing = new Map(pass.map(i => [i, state.pages[i].translationDraft?.missing?.length]));
     for (let attempt = 0; attempt < 3 && pass.length; attempt++) {
@@ -2914,10 +2934,17 @@ export function createReaderEditor({
         const idx=nextReadingTarget(remaining,visible,aheadCount(),choose,true);
         if (idx===undefined) break;
         remaining.splice(remaining.indexOf(idx),1);
-        if (!navigator.onLine) {
-          rememberQueue('offline', 0, retryRound, retryIds);
-          state.cancelQueue = true;
-          break;
+        if (!translationOnline()) {
+          btnTranslateAll.textContent = 'ตรวจเน็ต…';
+          const reachable = await checkTranslationConnection(getSettings().workerUrl);
+          if (!active()) return;
+          btnTranslateAll.textContent = 'หยุดแปล';
+          if (!reachable) {
+            rememberQueue('offline', 0, retryRound, retryIds);
+            if (!automatic) showToast('ติดต่อบริการแปลไม่ได้ จะลองเชื่อมต่ออีกครั้ง');
+            state.cancelQueue = true;
+            break;
+          }
         }
         const next=nextReadingTarget(remaining,visible,aheadCount(),choose,true);
         if (next!==undefined) prefetchNextPages(next-1,2);
@@ -2926,7 +2953,16 @@ export function createReaderEditor({
           if (!done && active() && needsTranslation(state.pages[idx])) retry.push(idx);
         } catch (err) {
           if (!active()) return;
-          if (!navigator.onLine || err.code === 'NETWORK_UNAVAILABLE') rememberQueue('offline', 0, retryRound, retryIds);
+          if (err.code === 'NETWORK_UNAVAILABLE') {
+            // Retry the configured Worker if the direct fallback also failed.
+            offlineTranslator.retryReaderRoute?.(getSettings().workerUrl);
+            if (translationOnline() && !connectionRetried) {
+              connectionRetried = true;
+              remaining.push(idx);
+              continue;
+            }
+            rememberQueue('offline', 0, retryRound, retryIds);
+          } else if (!translationOnline()) rememberQueue('offline', 0, retryRound, retryIds);
           else if (err.status === 429) rememberQueue('quota', Date.now() + 1000 * (err.retryAfter || 60), retryRound, retryIds);
           else if (err.code === 'API_KEY_INVALID') rememberQueue('paused');
           else {
@@ -3422,6 +3458,33 @@ export function createReaderEditor({
       saveReadingProgress().catch(() => {});
     }
   });
+  const dock = overlay.querySelector('.reader-bottom');
+  new ResizeObserver(() => {
+    if (dock.offsetHeight) overlay.style.setProperty('--reader-dock-space', (dock.offsetHeight + 12) + 'px');
+  }).observe(dock);
+
+  function syncVisibleViewport() {
+    const viewport = window.visualViewport;
+    if (!viewport || viewport.scale !== 1 || !viewport.height) return;
+    overlay.style.setProperty('--reader-visible-top', Math.max(0, viewport.offsetTop) + 'px');
+    overlay.style.setProperty('--reader-visible-height', viewport.height + 'px');
+  }
+  window.visualViewport?.addEventListener('scroll', syncVisibleViewport);
+  window.visualViewport?.addEventListener('resize', syncVisibleViewport);
+  // Recheck the visible cards after Safari resumes or the viewport rotates.
+  let viewportTimer;
+  function restoreViewport() {
+    clearTimeout(viewportTimer);
+    viewportTimer = setTimeout(() => {
+      if (document.hidden || !overlay.classList.contains('open')) return;
+      syncVisibleViewport();
+      pruneOffscreenCanvases(null, MAX_PAINTED_CANVASES);
+      repaintVisibleTranslatedPages();
+    }, 120);
+  }
+  window.addEventListener('resize', restoreViewport);
+  window.addEventListener('pageshow', restoreViewport);
+  document.addEventListener('visibilitychange', restoreViewport);
   let scrollSyncTimer = null, lastScrollSync = 0;
   stageEl?.addEventListener('scroll', () => {
     if (!overlay.classList.contains('open') || (modeSelect.value || 'webtoon') !== 'webtoon') return;

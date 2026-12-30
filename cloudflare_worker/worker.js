@@ -597,7 +597,7 @@ const AI_DAILY_NEURON_LIMIT = 10000;
 async function handleQuota(env) {
   const resetAt = new Date();
   resetAt.setUTCHours(24, 0, 0, 0);
-  const base = { limit: AI_DAILY_NEURON_LIMIT, resetAt: resetAt.toISOString(), exhaustedByWorker: !isAiQuotaAvailable() };
+  const base = { aiConfigured: Boolean(env.AI), limit: AI_DAILY_NEURON_LIMIT, resetAt: resetAt.toISOString(), exhaustedByWorker: !isAiQuotaAvailable() };
   const token = env.CF_API_TOKEN;
   const account = env.CF_ACCOUNT_ID;
   if (!token || !account) return jsonResponse({ ...base, available: false, reason: 'CF_API_TOKEN/CF_ACCOUNT_ID not configured' });
@@ -612,7 +612,10 @@ async function handleQuota(env) {
     });
     const json = await res.json();
     const groups = json?.data?.viewer?.accounts?.[0]?.aiInferenceAdaptiveGroups;
-    if (!Array.isArray(groups)) return jsonResponse({ ...base, available: false, reason: 'analytics_unavailable' });
+    if (!res.ok || json.errors?.length || !Array.isArray(groups) ||
+        groups.some(g => !Number.isFinite(g?.sum?.totalNeurons) || g.sum.totalNeurons < 0)) {
+      return jsonResponse({ ...base, available: false, reason: 'analytics_unavailable' });
+    }
     const byModel = groups.map((g) => ({ model: g.dimensions?.modelId, neurons: Math.round(g.sum?.totalNeurons || 0) }));
     const used = byModel.reduce((a, b) => a + b.neurons, 0);
     return jsonResponse({

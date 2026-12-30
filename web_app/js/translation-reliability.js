@@ -158,6 +158,25 @@ export function retryAfterSeconds(value) {
 }
 
 import {logIssue} from './usage.js';
+// iOS can keep navigator.onLine false after switching between Wi-Fi and cellular.
+// Only a fresh response from the configured translation service overrides that hint.
+let reachableUntil = 0;
+export function translationOnline() {
+  return navigator.onLine || Date.now() < reachableUntil;
+}
+globalThis.addEventListener?.('offline', () => { reachableUntil = 0; });
+
+export async function checkTranslationConnection(workerUrl) {
+  if (translationOnline()) return true;
+  const base = (workerUrl || '').trim().replace(/\/+$/, '');
+  if (!base) return false;
+  try {
+    const data = await fetchJsonWithTimeout(base + '/health', {cache:'no-store', credentials:'omit'}, 4000);
+    if (data?.status === 'online') reachableUntil = Date.now() + 60000;
+  } catch { /* The normal offline queue remains available. */ }
+  return translationOnline();
+}
+
 export async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 15000) {
   const upstream = init.signal;
   const checkCancelled = () => {
