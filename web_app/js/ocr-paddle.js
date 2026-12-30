@@ -1687,7 +1687,20 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
 export function resolveBubbleCollisions(bubbles, minW = 40, minH = 22) {
   if (!Array.isArray(bubbles) || bubbles.length < 2) return bubbles || [];
   const out = bubbles.map((b) => ({ ...b }));
-  const pad = 4;
+  // Normalized rows on long strips can be much shorter than minH.
+  // Trim only the overlap. Never enlarge a box or round away a thin row.
+  function separate(first, second, start, end, minimum) {
+    const size = Math.min(first[end]-first[start], second[end]-second[start]);
+    const keep = Math.min(minimum, size*.4);
+    const gap = Math.min(4, size*.1);
+    const low = Math.max(first[start]+keep, second[start]);
+    const high = Math.min(second[end]-keep, first[end]);
+    if (high < low) return;
+    const pad = Math.min(gap, high-low);
+    const cut = Math.max(low, Math.min(high-pad, (first[end]+second[start]-pad)/2));
+    first[end] = cut;
+    second[start] = cut+pad;
+  }
 
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < out.length; i++) {
@@ -1715,28 +1728,12 @@ export function resolveBubbleCollisions(bubbles, minW = 40, minH = 22) {
           const topFirst = (a.ymin + a.ymax) / 2 <= (b.ymin + b.ymax) / 2;
           const top = topFirst ? a : b;
           const bot = topFirst ? b : a;
-          const midY = Math.round((top.ymax + bot.ymin) / 2);
-          const newTopMax = Math.max(top.ymin + minH, midY - Math.floor(pad / 2));
-          const newBotMin = Math.min(bot.ymax - minH, midY + Math.ceil(pad / 2));
-          if (newTopMax <= newBotMin) {
-            top.ymax = newTopMax;
-            bot.ymin = newBotMin;
-          } else {
-            top.ymax = Math.max(top.ymin + minH, bot.ymin - 2);
-          }
+          separate(top, bot, 'ymin', 'ymax', minH);
         } else {
           const leftFirst = (a.xmin + a.xmax) / 2 <= (b.xmin + b.xmax) / 2;
           const left = leftFirst ? a : b;
           const right = leftFirst ? b : a;
-          const midX = Math.round((left.xmax + right.xmin) / 2);
-          const newLeftMax = Math.max(left.xmin + minW, midX - Math.floor(pad / 2));
-          const newRightMin = Math.min(right.xmax - minW, midX + Math.ceil(pad / 2));
-          if (newLeftMax <= newRightMin) {
-            left.xmax = newLeftMax;
-            right.xmin = newRightMin;
-          } else {
-            left.xmax = Math.max(left.xmin + minW, right.xmin - 2);
-          }
+          separate(left, right, 'xmin', 'xmax', minW);
         }
       }
     }

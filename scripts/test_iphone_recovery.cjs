@@ -28,8 +28,8 @@ const {chromium, webkit} = require('playwright');
       export function loadedTesseractLanguage(){return null}
       export function inferLangFromUrl(){return 'en'}
       export async function translatePageOffline(src,options){
-        if (window.failOnce) {
-          window.failOnce = false;
+        if (window.dropAfter?.[0] === (window.mockCalls || 0)) {
+          window.dropAfter.shift();
           throw Object.assign(new TypeError('Connection lost'), {code:'NETWORK_UNAVAILABLE'});
         }
         window.mockCalls=(window.mockCalls||0)+1;
@@ -117,11 +117,12 @@ const {chromium, webkit} = require('playwright');
       }), 'toolbar overflow or inaccessible translate button at '+width);
     }
     reachable = true;
-    await page.evaluate(()=>{ window.failOnce=true; });
+    await page.evaluate(()=>{ window.dropAfter=[0,5,12]; });
     await page.tap('#btnReaderTranslateAll');
     await page.waitForSelector('#btnReaderTranslateAll.done',{timeout:30000});
     assert.equal(await page.evaluate(()=>window.mockCalls),19);
+    assert.deepEqual(await page.evaluate(()=>window.dropAfter),[]);
     assert.deepEqual(errors,[]);
-    console.log('PASS 19-page stream, safe areas, eviction, stale offline hint, transient failure and manual resume');
+    console.log('PASS 19-page stream, safe areas, eviction, stale offline hint, three intermittent failures and manual resume');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

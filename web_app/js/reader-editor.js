@@ -49,7 +49,7 @@ import {
   saveSettings
 } from './db.js';
 import {
-  drawBubbleOnCanvas, drawingRevision, stripSlices, tileBubble,
+  drawBubbleOnCanvas, drawingRevision, layoutBubbles, stripSlices, tileBubble,
   ensureBubbleFontLoaded,
   eraseWatermarksOnCanvas,
   loadImageElement,
@@ -1891,7 +1891,7 @@ export function createReaderEditor({
     }
     if (!cloudJob && !isBusy && queueTicket && progressSummaryEl && !info.isComplete) {
       if (queueTicket.reason === 'offline') progressSummaryEl.textContent = translationOnline()
-        ? 'ติดต่อบริการแปลไม่ได้ · แตะแปลต่อ'
+        ? 'ติดต่อบริการแปลไม่ได้ · จะลองใหม่อัตโนมัติ'
         : 'รออินเทอร์เน็ต · แตะแปลต่อเพื่อลองใหม่';
       if (queueTicket.reason === 'quota') progressSummaryEl.textContent = `รอโควตาถึง ${new Date(queueTicket.until).toLocaleTimeString('th-TH')} · เหลือ ${info.remainingCount} หน้า`;
       if (queueTicket.reason === 'retry') {
@@ -2102,8 +2102,9 @@ export function createReaderEditor({
       const isUltraTall = img.naturalHeight > MAX_CANVAS_DIM && (img.naturalHeight / Math.max(1, img.naturalWidth)) > 4.5;
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
 
+      const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw');
       if (isUltraTall) {
-        const slices = stripSlices(img.naturalHeight,page.bubbles || []);
+        const slices = stripSlices(img.naturalHeight,drawList);
         const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 760 : 1000);
         const tScale = maxTileW / img.naturalWidth;
         const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
@@ -2142,7 +2143,7 @@ export function createReaderEditor({
             tctx.restore();
           }
           if (!useOrig && page.bubbles?.length) {
-            for (const b of page.bubbles) {
+            for (const b of drawList) {
               const action=artAction(b,artMode.value);
               if (action==='label') {
                 tctx.save();
@@ -2193,7 +2194,7 @@ export function createReaderEditor({
           eraseWatermarksOnCanvas(ctx, page.watermarks, canvas.width, canvas.height);
         }
         if (!useOrig && page.bubbles && page.bubbles.length) {
-          for (const b of page.bubbles) {
+          for (const b of drawList) {
             const action=artAction(b,artMode.value);
             if(action==='label') soundLabel(ctx,b,canvas.width,canvas.height,page.bubbles);
             if (action==='draw') {
@@ -2956,7 +2957,7 @@ export function createReaderEditor({
     // Finish each pass before retrying, so a bad page never blocks the next one.
     let pass = order.filter(idx => !targets || targets.has(state.pages[idx].id));
     startEtaTicker(pass.length);
-    let connectionRetried = false;
+    let consecutiveNetworkFailures = 0;
     const fallback = new Set();
     const initialMissing = new Map(pass.map(i => [i, state.pages[i].translationDraft?.missing?.length]));
     for (let attempt = 0; attempt < 3 && pass.length; attempt++) {
@@ -2985,15 +2986,18 @@ export function createReaderEditor({
         if (next!==undefined) prefetchNextPages(next-1,2);
         try {
           const done = await translateSinglePage(idx, false, fallback.has(idx) || attempt === 2, next);
+          if (done) consecutiveNetworkFailures = 0;
           if (!done && active() && needsTranslation(state.pages[idx])) retry.push(idx);
         } catch (err) {
           if (!active()) return;
           if (err.code === 'NETWORK_UNAVAILABLE') {
             // Retry the configured Worker if the direct fallback also failed.
             offlineTranslator.retryReaderRoute?.(getSettings().workerUrl);
-            if (translationOnline() && !connectionRetried) {
-              connectionRetried = true;
-              remaining.push(idx);
+            // A dropped request on one page should not consume the retry
+            // budget for the rest of a chapter. Try another page first.
+            if (translationOnline() && ++consecutiveNetworkFailures < 2) {
+              if (remaining.length) retry.push(idx);
+              else remaining.push(idx);
               continue;
             }
             rememberQueue('offline', 0, retryRound, retryIds);
@@ -3131,7 +3135,7 @@ export function createReaderEditor({
     if (s.eraseWatermarks !== false && (page.bubbles?.length || page.watermarks?.length)) {
       eraseWatermarksOnCanvas(ctx, page.watermarks, edCanvas.width, edCanvas.height);
     }
-    for (const b of state.editingBubbles) {
+    for (const b of layoutBubbles(state.editingBubbles)) {
       if (!b.hidden) {
         drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont, fontScale);
       }

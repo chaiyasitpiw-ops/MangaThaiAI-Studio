@@ -115,3 +115,32 @@ assert.equal(Math.round(tile.obbH*2.4),80);
 assert.equal(Math.round(tile.eraseLines[0].ymin*2.4)+slices[1].top,2350);
 assert.equal(firstBox.eraseLines[0].ymin,235);
 console.log('PASS rescan overlap, render invalidation, strip boundaries and OCR mask projection');
+
+import {layoutBubbles} from '../web_app/js/canvas-renderer.js';
+import {resolveBubbleCollisions} from '../web_app/js/ocr-paddle.js';
+const rows=[
+  {xmin:100,xmax:420,ymin:201.2,ymax:204.8},
+  {xmin:105,xmax:425,ymin:204.2,ymax:207.7}
+];
+const [above,below]=resolveBubbleCollisions(rows);
+assert.ok(above.ymin<above.ymax && above.ymax<below.ymin && below.ymin<below.ymax);
+assert.ok(above.ymax<=rows[0].ymax && below.ymin>=rows[1].ymin);
+const sentence={id:'px_1',xmin:80,xmax:450,ymin:200,ymax:210,
+  original:'¿Estás aquí desde ayer?',thai:'อยู่ที่นี่ตั้งแต่เมื่อวานเหรอ',eraseLines:rows};
+const fragments=rows.map((row,i)=>({...row,id:'sb_'+i,eraseLines:[row],
+  original:['Estás aquí','desde ayer'][i],thai:['อยู่ที่นี่','ตั้งแต่เมื่อวาน'][i]}));
+for (const sequence of [[sentence,...fragments],[...fragments,sentence]]) {
+  const result=layoutBubbles(sequence);
+  assert.equal(result.length,1);
+  assert.equal(result[0].thai,sentence.thai);
+  assert.equal(sentence.eraseLines.length,2);
+}
+assert.equal(layoutBubbles(fragments).length,2);
+for (const flag of [{manual:true},{hidden:true},{manualShape:true},{kind:'sfx'},{role:'sign'},{angleDeg:12}]) {
+  assert.equal(layoutBubbles([sentence,{...fragments[0],...flag}]).length,2);
+}
+const different={...fragments[0],original:'Hola',thai:'สวัสดี'};
+const joined=layoutBubbles([sentence,different]);
+assert.equal(joined.length,1);
+assert.equal(joined[0].thai,sentence.thai+'\n'+different.thai);
+console.log('PASS fractional webtoon rows and repeated OCR of the same Spanish speech balloon');

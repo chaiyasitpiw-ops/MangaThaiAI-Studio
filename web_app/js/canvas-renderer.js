@@ -633,7 +633,12 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     }
     // OCR often stops just inside the last stroke. Search a narrow halo for
     // connected ink, but never flood through the border of a speech bubble.
-    const halo = Math.min(18, Math.max(6, Math.round(imgW*.014)));
+    // Bold italic capitals can overhang a tight Latin OCR box by half a
+    // line height. Grow the inspection area, not the area we paint.
+    const latin = /\p{Script=Latin}{3}/u.test(bubble.original || '') &&
+      !['sfx','sign'].includes(bubble.role) && bubble.kind !== 'sfx' && !bubble.manual;
+    const overhang = latin ? pxBoxes.reduce((pad,box)=>Math.max(pad,Math.min(32,Math.ceil((box.h-4)*.65))),0) : 0;
+    const halo = Math.max(overhang, Math.min(18, Math.max(6, Math.round(imgW*.014))));
     const rx0 = Math.max(0, minX - halo);
     const ry0 = Math.max(0, minY - halo);
     const rx1 = Math.min(imgW, maxX + halo);
@@ -684,7 +689,12 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     samples.sort((a, b) => a.l - b.l);
     const lo = Math.floor(samples.length * 0.20);
     const hi = Math.max(lo + 1, Math.ceil(samples.length * 0.80));
-    const mid = samples.slice(lo, hi);
+    // Heavy capitals can cross both sampling rows. If two thirds still
+    // agree on the paper colour, exclude those strokes from the estimate.
+    const paper = samples[Math.floor(samples.length/2)];
+    const plain = latin && (paper.l>245 || paper.l<20) ? samples.filter(s =>
+      Math.max(Math.abs(s.r-paper.r),Math.abs(s.g-paper.g),Math.abs(s.b-paper.b))<=5) : [];
+    const mid = plain.length>=samples.length*2/3 ? plain : samples.slice(lo, hi);
     const mCnt = mid.length;
     let lSum = 0, rSum = 0, gSum = 0, bSum = 0;
     for (const s of mid) {
@@ -709,10 +719,12 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     const b = medianChannel(mid.map((s) => s.b));
     const avgLum = 0.299 * r + 0.587 * g + 0.114 * b;
     const bgHex = '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
-    const flat=stdC<=9 && (avgLum>=185 || avgLum<=65) && Math.max(r,g,b)-Math.min(r,g,b)<36;
+    const flat=stdC<=9 && (avgLum>=185 || avgLum<=65) && Math.max(r,g,b)-Math.min(r,g,b)<60;
     if (flat) {
       const count=rw*rh, ink=new Uint8Array(count), queue=new Int32Array(count);
-      const threshold=Math.max(10,stdC*3);
+      // On plain paper the antialiased fringe can be only a few shades
+      // darker than the background. Keep the higher cutoff on textured art.
+      const threshold=Math.max(stdC<2 && (avgLum>245 || avgLum<20) ? 2 : 10,stdC*3);
       for(let k=0;k<count;k++) {
         const i=k*4, red=data[i], green=data[i+1], blue=data[i+2];
         if (!data[i+3] || Math.max(red,green,blue)-Math.min(red,green,blue)>60) continue;
@@ -752,7 +764,42 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
           if(ink[seed]!==1) continue;
           const {x0,y0,x1,y1,end}=collect(seed);
           if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>box.w*box.h*.65) continue;
+          if (overhang && y1-y0+1 > box.h*1.8) continue;
           clearInk(queue,end);
+        }
+      }
+      // OCR sometimes skips an entire bold middle line between two
+      // recognized rows. Only remove an aligned run of isolated glyphs
+      // on plain paper, never a continuous contour or a single drawing.
+      if (latin && !bubble.manualShape && ['ellipse','rounded','seamless'].includes(bubble.shape) &&
+          Math.abs(bubble.angleDeg||0)<4 && (avgLum>235 || avgLum<25) && stdC<4) {
+        const rows = [...pxBoxes].sort((a,b)=>a.y0-b.y0);
+        for (let i=1; i<rows.length; i++) {
+          const a=rows[i-1], b=rows[i];
+          const height=(a.h+b.h)/2-4, gap=b.y0-a.y1;
+          if (height<8 || gap<height*.65 || gap>height*2.5 ||
+              Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0)<Math.min(a.w,b.w)*.5) continue;
+          const left=Math.min(a.x0,b.x0)-rx0, right=Math.max(a.x1,b.x1)-rx0;
+          const top=a.y1-ry0, bottom=b.y0-ry0;
+          const glyphs=[];
+          for (let y=top; y<bottom; y++) for (let x=left; x<right; x++) {
+            const seed=y*rw+x;
+            if (ink[seed]!==1) continue;
+            const part=collect(seed);
+            const {x0,x1,y0,y1,w,h,end}=part;
+            if (!x0 || x1===rw-1 || y0<top || y1>=bottom || h>height*1.6 ||
+                w>height*2.5 || end<2 || glyphs.length>=80) continue;
+            glyphs.push({...part,indices:queue.slice(0,end)});
+          }
+          const middle=(top+bottom)/2;
+          const letters=glyphs.filter(g=>g.h>=height*.45 && Math.abs((g.y0+g.y1)/2-middle)<height*.45);
+          if (letters.length<3) continue;
+          const start=Math.min(...letters.map(g=>g.x0)), end=Math.max(...letters.map(g=>g.x1));
+          if (end-start<height*1.5 || Math.abs(start+end-left-right)>(right-left)*.45) continue;
+          for (const g of glyphs) {
+            if (g.x0>=start-height && g.x1<=end+height && Math.abs((g.y0+g.y1)/2-middle)<height*.7)
+              clearInk(g.indices,g.end);
+          }
         }
       }
       if (tailBottom > maxY + lineH*.45) {
@@ -916,6 +963,51 @@ export function drawingRevision(bubbles=[]) {
   return (hash>>>0).toString(36);
 }
 
+// A saved page can contain both a cropped recognition and a second pass
+// over the same lettering. Lay them out once, without editing the saved OCR.
+export function layoutBubbles(bubbles, visible = b => !b.hidden) {
+  const output = [];
+  const automatic = b => !b.manual && !b.manualBg && !b.manualShape && !b.cleanupRects?.length &&
+    !String(b.id).startsWith('manual_') && !b.peekOnly && b.thai?.trim() && b.eraseLines?.length &&
+    !['sfx','sign'].includes(b.role) && !['sfx','sign'].includes(b.kind) && Math.abs(b.angleDeg||0)<4;
+  const covers = (a,b) => {
+    const w = Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
+    const h = Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin);
+    return w>0 && h>0 && w*h >= .7*(b.xmax-b.xmin)*(b.ymax-b.ymin);
+  };
+  const includesLines = (a,b) => b.eraseLines.every(line => a.eraseLines.some(other => covers(other,line)));
+  const compact = text => (text || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
+  function combine(a,b) {
+    const first = compact(a.original), second = compact(b.original);
+    const same = compact(a.thai) === compact(b.thai) ||
+      (first && second && (first.includes(second) || second.includes(first)));
+    const best = second.length>first.length || (second.length===first.length && b.confidence>a.confidence) ? b : a;
+    const ordered = a.ymin<=b.ymin ? [a,b] : [b,a];
+    return {
+      ...best, thai: same ? best.thai : ordered.map(item=>item.thai).join('\n'),
+      xmin: Math.min(a.xmin,b.xmin), xmax: Math.max(a.xmax,b.xmax),
+      ymin: Math.min(a.ymin,b.ymin), ymax: Math.max(a.ymax,b.ymax),
+      eraseLines: [...a.eraseLines,...b.eraseLines]
+    };
+  }
+  for (const item of bubbles) {
+    let merged = item, position = output.length;
+    // A full crop may arrive after several individually recognized lines.
+    if (visible(item) && automatic(item)) {
+      for (let i=output.length-1; i>=0; i--) {
+        const a = output[i];
+        if (!(covers(a,item) || covers(item,a)) || !visible(a) || !automatic(a)) continue;
+        if (!includesLines(a,item) && !includesLines(item,a)) continue;
+        merged = combine(a,merged);
+        output.splice(i,1);
+        position = i;
+      }
+    }
+    output.splice(position,0,merged);
+  }
+  return output;
+}
+
 /**
  * Draw a single cleaned bubble + auto-fitted Thai typography onto ctx.
  * Bubble coordinates are normalized 0..1000 (ymin, xmin, ymax, xmax).
@@ -949,8 +1041,8 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   // The fallback OCR used transparent rectangles even for ordinary dialogue.
   // Only clean these when the underlying pixels confirm a plain background.
   if (shape==='transparent' && !isManual && !bubble.manualShape && (!bubble.manual || bubble.cleanupRects?.length) &&
-      bubble.id?.toString().startsWith('sb_') && bubble.eraseLines?.length &&
-      !['sfx','sign'].includes(bubble.role) && bubble.kind!=='sfx') {
+      bubble.eraseLines?.length &&
+      !['sfx','sign'].includes(bubble.role) && !['sfx','sign'].includes(bubble.kind)) {
     const erased=eraseBubbleLinesSafely(ctx,bubble,imgW,imgH);
     if (erased) textColor=erased.avgLum>142?'#111111':'#ffffff';
   }
@@ -1422,7 +1514,7 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     eraseWatermarksOnCanvas(ctx, watermarks, canvas.width, canvas.height);
   }
 
-  for (const b of bubbles) {
+  for (const b of layoutBubbles(bubbles)) {
     if (!b.hidden) {
       drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont, fontScale);
     }

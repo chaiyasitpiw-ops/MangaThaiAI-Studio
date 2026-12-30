@@ -966,7 +966,7 @@ function computeImageHashKey(img, imgW, imgH, langKey, ocrEngine) {
       h = Math.imul(h, 16777619);
     }
     if (!hasAlpha) return '';
-    const cacheVersion = 'v10';
+    const cacheVersion = 'v11';
     return `ocr_${cacheVersion}_${ocrEngine}_${langKey}_${imgW}x${imgH}_${(h >>> 0).toString(16)}`;
   } catch {
     return '';
@@ -1794,13 +1794,14 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
               detectedRegions.splice(matchIndices[k], 1);
             }
             for (let k = hits.length - 1; k >= 0; k--) {
-              if (hits[k] && replaced.includes(hits[k].reg)) hits.splice(k, 1);
+              if (replaced.includes(hits[k].sourceRegion)) hits.splice(k, 1);
             }
             sliceRegions.push(candidate);
           }
         }
 
         for (let i = 0; i < sliceRegions.length; i++) {
+          if (!detectedRegions.includes(sliceRegions[i])) continue;
           onProgress?.(`อ่านบอลลูนช่วง ${sIdx + 1}/${slices.length} (${i + 1}/${sliceRegions.length})...`);
           const reg = sliceRegions[i];
           const cropCanvas = prepareBubbleCropForOcr(canvas, reg, false);
@@ -1817,8 +1818,10 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
             cropCanvas.height = 0;
           }
           const extracted = extractTesseractRegionHit(reg, data, imgW, imgH, upscale, pad);
+          // The crop may have been tightened to new bounds. Retain the
+          // detector identity so a better slice can replace its OCR too.
           if (extracted.watermark) watermarks.push(extracted.watermark);
-          else if (extracted.hit) hits.push(extracted.hit);
+          else if (extracted.hit) hits.push({ ...extracted.hit, sourceRegion: reg });
         }
 
         // Balloon crops exclude captions printed directly on artwork and many site stamps.

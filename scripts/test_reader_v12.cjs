@@ -134,6 +134,68 @@ const assert=require('node:assert/strict');
     assert.ok(ink.l<ink.r && ink.t<ink.b && Math.abs((ink.l+ink.r)/2-205)<4 &&
       Math.abs((ink.t+ink.b)/2-300)<4,JSON.stringify(ink));
     console.log('PASS sampled light/dark ink removal, preserved contours and colours, local touch-up, Thai centring');
+    const spanish=await page.evaluate(async()=>{
+      const {drawBubbleOnCanvas,layoutBubbles}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=c.height=500;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      const line={xmin:300,xmax:700,ymin:400,ymax:460};
+      const crop={id:'review_1',xmin:200,xmax:800,ymin:320,ymax:550,shape:'transparent',
+        original:'¿Desde ayer?',thai:'ตั้งแต่เมื่อวานเหรอ',eraseLines:[line]};
+      const drawn=[];
+      const sample=x=>[...g.getImageData(x,212,1,1).data].slice(0,3);
+      g.fillText=text=>drawn.push(text);
+      g.strokeText=()=>{};
+      function paint(bg,fg,extra={}) {
+        g.fillStyle=bg; g.fillRect(0,0,500,500);
+        g.fillStyle=fg;
+        g.fillRect(136,204,23,19); // left overhang exceeds the old 7px inspection area
+        g.fillRect(351,140,2,145); // balloon outline inside the padded OCR mask
+        if (bg==='#fff') {
+          // Bold stems occupy more than 20% of the background sampling ring.
+          for (const x of [195,215,235,282,307]) g.fillRect(x,194,12,42);
+        }
+        g.fillStyle='#fafafa'; g.fillRect(182,204,7,19);
+        g.fillStyle='#e03030'; g.fillRect(260,200,12,27);
+        const boxes=layoutBubbles([{...crop,...extra},{...crop,...extra,id:'sb_2',original:'ayer',thai:'เมื่อวาน'}]);
+        for (const b of boxes) drawBubbleOnCanvas(g,b,500,500);
+        return [sample(139),sample(185),sample(351),sample(265),sample(199)];
+      }
+      const white=paint('#fff','#111');
+      const navy=paint('#142941','#fff');
+      const manual=paint('#fff','#111',{manualShape:true});
+      return {white,navy,manual,drawn,thai:crop.thai};
+    });
+    assert.deepEqual(spanish.white,[[255,255,255],[255,255,255],[17,17,17],[224,48,48],[255,255,255]]);
+    assert.deepEqual(spanish.navy,[[20,41,65],[20,41,65],[255,255,255],[224,48,48],[20,41,65]]);
+    assert.deepEqual(spanish.manual[0],[17,17,17]);
+    assert.equal(spanish.drawn.join(''),spanish.thai.repeat(3)+'เมื่อวาน');
+    console.log('PASS clipped Latin ink, pale edges, dark captions, single Thai layout and manual transparency');
+    const missingRow=await page.evaluate(async()=>{
+      const {eraseBubbleLinesSafely}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=c.height=500;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      const bubble={original:'¡Llegaste … jajaja!',shape:'ellipse',xmin:120,xmax:880,ymin:230,ymax:710,
+        eraseLines:[{xmin:275,xmax:725,ymin:360,ymax:410},{xmin:370,xmax:630,ymin:490,ymax:540}]};
+      function paint(text,options={}) {
+        g.fillStyle='white';g.fillRect(0,0,500,500);
+        g.fillStyle='black';g.font='italic bold 26px sans-serif';g.textAlign='center';
+        g.fillText('¡LLEGASTE',250,203);
+        g.fillText(text,250,234);
+        g.fillText('JAJAJA',250,267);
+        g.fillRect(142,170,2,123);
+        g.fillStyle='#f04a37';g.fillRect(151,220,6,8);
+        eraseBubbleLinesSafely(g,{...bubble,...options},500,500);
+        const pixels=g.getImageData(160,211,180,30).data;
+        return {ink:pixels.some((v,i)=>i%4===0 && v<100),
+          border:g.getImageData(142,215,1,1).data[0],art:g.getImageData(153,222,1,1).data[0]};
+      }
+      return [paint('RAPIDÍSIMO...!'),paint('★'),paint('RAPIDÍSIMO...!',{role:'sfx'})];
+    });
+    assert.deepEqual(missingRow.map(x=>x.ink),[false,true,true]);
+    for(const sample of missingRow) { assert.equal(sample.border,0); assert.equal(sample.art,240); }
+    console.log('PASS skipped middle Spanish row, preserved border, single symbol, colour and effects');
     const originalImage=await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
