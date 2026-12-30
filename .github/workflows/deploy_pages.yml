@@ -43,6 +43,7 @@ on:
       - "scripts/test_library_care.cjs"
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
+      - "scripts/test_browser_recovery.cjs"
       - "scripts/test_reading_library.cjs"
       - "scripts/test_reading_fun.cjs"
       - "scripts/test_universe.cjs"
@@ -89,6 +90,7 @@ on:
       - "scripts/test_library_care.cjs"
       - "scripts/test_library_care_ui.cjs"
       - "scripts/test_browser_and_stream.cjs"
+      - "scripts/test_browser_recovery.cjs"
       - "scripts/test_reading_library.cjs"
       - "scripts/test_reading_fun.cjs"
       - "scripts/test_universe.cjs"
@@ -191,6 +193,7 @@ jobs:
             node scripts/test_library_care.cjs
             node scripts/test_library_care_ui.cjs
             node scripts/test_browser_and_stream.cjs
+            node scripts/test_browser_recovery.cjs
             node scripts/test_background_reader.cjs
             node scripts/test_reading_library.cjs
             node scripts/test_reading_fun.cjs

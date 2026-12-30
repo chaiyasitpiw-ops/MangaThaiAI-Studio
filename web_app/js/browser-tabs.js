@@ -1,3 +1,4 @@
+import { addContentMonitor } from './browser-recovery.js';
 import { recordTranslatedPages } from './daily-usage.js';
 import { scopedSeries } from './chronology.js';
 /**
@@ -29,6 +30,8 @@ export function blockedResource(raw, base, mode = 'normal') {
   try {
     let url = new URL(raw, base);
     if (url.pathname === '/image' && url.searchParams.has('url')) url = new URL(url.searchParams.get('url'), base);
+    // Base64 image bytes can coincidentally contain path fragments like /AD/.
+    if (url.protocol === 'data:' && /^image\//i.test(url.pathname)) return false;
     const host = url.hostname.replace(/\.$/, '');
     return BLOCKED_AD_NAV_HOST_RE.test(host) || AD_NETWORK.test(host)
       || /\/(?:ads?|adserver|adverts?|advertising|popunder|adshow\.php)(?:\/|$)/i.test(url.pathname)
@@ -65,10 +68,14 @@ function watchPageAds(selector, mode) {
 }
 
 // Parse in a detached document. The result must only run in an opaque sandbox.
-export function filterBrowserHtml(html, target, mode) {
-  if (mode === 'off') return html;
+export function filterBrowserHtml(html, target, mode, imageEndpoint = '') {
+  if (mode === 'off' && !imageEndpoint) return html;
   const doc = document.implementation.createHTMLDocument('');
   doc.documentElement.innerHTML = html;
+  if (mode === 'off') {
+    addContentMonitor(doc, imageEndpoint);
+    return '<!doctype html>' + doc.documentElement.outerHTML;
+  }
   const selector = AD_ELEMENTS + (mode === 'normal' ? '' : STRICT_ELEMENTS);
   const remove = query => doc.querySelectorAll(query).forEach(node => node.remove());
   remove(selector);
@@ -105,6 +112,7 @@ export function filterBrowserHtml(html, target, mode) {
     ',BLOCKED_AD_NAV_HOST_RE=' + BLOCKED_AD_NAV_HOST_RE + ';' + blockedResource.toString() +
     ';(' + watchPageAds.toString() + ')(' + JSON.stringify(selector) + ',' + JSON.stringify(safeMode) + ')})();';
   doc.head.prepend(watcher);
+  addContentMonitor(doc, imageEndpoint);
   return '<!doctype html>' + doc.documentElement.outerHTML;
 }
 
@@ -1158,6 +1166,7 @@ export function createBrowserTabs({
     // The translations and their blob URLs live in this frame only.
     const owner = state.tabs.find(t => t.id === f.dataset.tabId);
     if (owner) cancelInPageTranslation(owner);
+    clearTimeout(f.contentTimer);
     try { f.cancelLoad?.(); } catch {}
     try {
       f.removeAttribute('srcdoc');
@@ -1188,7 +1197,7 @@ export function createBrowserTabs({
   function syncBlockedOverlay(tab) {
     if (!webView) return;
     let bar = webView.querySelector('.browser-blocked-bar');
-    const shouldShow = Boolean(tab && tab.mode === 'web' && tab.blocked && tab.url);
+    const shouldShow = Boolean(tab && tab.mode === 'web' && (tab.blocked || tab.empty) && tab.url);
     if (!shouldShow) {
       if (bar) bar.style.display = 'none';
       return;
@@ -1198,11 +1207,24 @@ export function createBrowserTabs({
       bar.className = 'browser-blocked-bar';
       webView.appendChild(bar);
     }
-    bar.innerHTML = `<p>เปิดเว็บในแอปไม่ได้ ลองเปิดใน Safari แล้วเลือกภาพหน้าจอที่ต้องการแปล</p><a class="btn btn-primary btn-sm" href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer">เปิดเว็บต้นฉบับ ↗</a><button type="button" class="btn btn-secondary btn-sm" data-act="retry-blocked">ลองโหลดใหม่</button>`;
+    const key = JSON.stringify([tab.id,tab.url,Boolean(tab.blocked)]);
+    if (bar.dataset.key === key && bar.style.display === 'flex') return;
+    bar.dataset.key = key;
+    const hint = tab.blocked ? 'เปิดเว็บในแอปไม่ได้ ลองเปิดเว็บต้นฉบับแล้วเลือกภาพหน้าจอที่ต้องการแปล'
+      : 'ยังไม่พบเนื้อหา ลองโหลดใหม่หรือเปิดเว็บต้นฉบับ';
+    bar.innerHTML = `<p role="status">${hint}</p><a class="btn btn-primary btn-sm" href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer">เปิดเว็บต้นฉบับ ↗</a><button type="button" class="btn btn-secondary btn-sm" data-act="retry-blocked">ลองโหลดใหม่</button>`;
     bar.querySelector('[data-act="retry-blocked"]')?.addEventListener('click', () => {
       cancelInPageTranslation(tab, { reset: true });
       loadUrlOnTab(tab, tab.url, { pushHist: false, forceReload: true });
     });
+    if (tab.empty && !tab.blocked) {
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'btn btn-secondary btn-sm';
+      dismiss.textContent = 'ซ่อน';
+      dismiss.onclick = () => { tab.empty = false; syncBlockedOverlay(tab); };
+      bar.append(dismiss);
+    }
     bar.style.display = 'flex';
   }
 
@@ -1228,7 +1250,20 @@ export function createBrowserTabs({
 
   async function loadFilteredFrame(frame, url, mode, tab) {
     const proxy = getBrowseProxyUrl(url);
-    if (mode === 'off' || proxy === url) {
+    const mangaDex = getHostname(url) === 'mangadex.org';
+    // A blocked document can fire load just like a successful page.
+    const expectContent = () => {
+      frame.contentTimer = setTimeout(() => {
+        if (!frame.isConnected || tab.mode !== 'web' || tab.blocked) return;
+        tab.empty = true;
+        if (tab === getActiveTab()) {
+          setLoadingProgress(false);
+          syncBlockedOverlay(tab);
+        }
+      }, 15000);
+    };
+    if (proxy === url || (mode === 'off' && !mangaDex)) {
+      if (proxy !== url) expectContent();
       frame.src = proxy;
       return;
     }
@@ -1237,19 +1272,22 @@ export function createBrowserTabs({
     const timer = setTimeout(frame.cancelLoad, 25000);
     try {
       const res = await fetch(proxy, {signal:controller.signal, credentials:'omit'});
-      if ([401, 403, 429, 451].includes(res.status)) {
+      if (!res.ok || !res.headers.get('Content-Type')?.toLowerCase().includes('text/html')) {
         if (frame.isConnected) showWebFallback(tab);
         return;
       }
-      if (!res.ok || !res.headers.get('Content-Type')?.includes('text/html')) throw Error('browse');
       const html = await res.text();
       if (!frame.isConnected) return;
-      const filtered = filterBrowserHtml(html, url, mode);
+      if (!html.trim()) return showWebFallback(tab);
+      const filtered = filterBrowserHtml(html, url, mode, mangaDex ? getWorkerBase() + '/image' : '');
+      expectContent();
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
       // Never combine srcdoc and allow-same-origin with third-party scripts.
       frame.srcdoc = filtered;
     } catch {
       if (!frame.isConnected) return;
-      if (mode === 'normal') {
+      if (mode === 'normal' && !controller.signal.aborted) {
+        expectContent();
         frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
         frame.src = proxy;
         showToast('ใช้ตัวกรองพื้นฐานของเว็บแทนชั่วคราว');
@@ -1272,13 +1310,14 @@ export function createBrowserTabs({
       }
     }
     if (!frame) {
+      tab.empty = false;
       frame = document.createElement('iframe');
       frame.className = 'browser-frame';
       frame.dataset.tabId = tab.id;
       frame.setAttribute('sandbox', modeFor(tab) === 'off' ? 'allow-scripts allow-forms allow-same-origin' : 'allow-scripts allow-forms');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.addEventListener('load', () => {
-        if (!frame.isConnected) return;
+        if (!frame.isConnected || (!frame.hasAttribute('srcdoc') && !frame.hasAttribute('src'))) return;
         if (tab.id === state.activeTabId) setLoadingProgress(false);
         try {
           frame.contentWindow?.postMessage({ type: 'mangax:extract' }, '*');
@@ -2542,6 +2581,15 @@ export function createBrowserTabs({
       data.images = cleanImages(data.images, targetTab);
       if (picked) data.imageIndex = data.images.indexOf(picked);
     }
+    if (data.type === 'mangax:content' && filtered && typeof data.empty === 'boolean') {
+      clearTimeout(senderFrame.contentTimer);
+      targetTab.empty = data.empty;
+      if (targetTab === getActiveTab()) {
+        setLoadingProgress(false);
+        syncBlockedOverlay(targetTab);
+      }
+      return;
+    }
     if (data.type === 'mangax:chapters') {
       const links = validChapters(data.items,targetTab.url).filter(item =>
         !isBlockedAdNavUrl(item.url) && !blockedResource(item.url,targetTab.url,modeFor(targetTab)));
@@ -2559,6 +2607,8 @@ export function createBrowserTabs({
         loadUrlOnTab(targetTab, data.url, { pushHist: true });
       }
     } else if (data.type === 'mangax:pageinfo') {
+      clearTimeout(senderFrame.contentTimer);
+      if (!filtered) targetTab.empty = false;
       if (targetTab.inPageUrl && data.url && targetTab.inPageUrl !== data.url) {
         cancelInPageTranslation(targetTab, { reset: true });
       }
@@ -2653,6 +2703,7 @@ export function createBrowserTabs({
         runSearchOnTab(targetTab, q, true);
       }
     } else if (data.type === 'mangax:blocked') {
+      clearTimeout(senderFrame.contentTimer);
       if (data.url && /\/edge\/challenge/i.test(targetTab.url || '')) {
         targetTab.url = data.url;
         if (targetTab === getActiveTab() && addressInput && document.activeElement !== addressInput) {
