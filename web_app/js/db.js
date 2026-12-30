@@ -224,58 +224,88 @@ export function chapterSourceKey(raw) {
   } catch { return ''; }
 }
 
-function matchingChapter(chapters, key) {
-  if (!key) return null;
+// A source URL identifies a chapter within a shelf. A more complete copy
+// on the other shelf must never win the ranking or expose its reading data.
+function chapterMatches(chapters, key) {
+  if (!key) return [];
   return chapters.filter(ch => (ch.importKey || chapterSourceKey(ch.sourceUrl)) === key)
-    .sort((a,b) => b.translatedCount - a.translatedCount || b.updatedAt - a.updatedAt)[0];
+    .sort((a,b) => b.translatedCount - a.translatedCount || b.updatedAt - a.updatedAt);
 }
 
 export async function findSavedChapter(raw) {
   const key = chapterSourceKey(raw);
   if (!key) return null;
-  let hits = await tx('chapters', 'readonly', (s) => s.index('importKey').getAll(key));
-  let ch = hits && hits.length ? matchingChapter(hits, key) : null;
-  if (!ch) {
-    ch = matchingChapter(await tx('chapters', 'readonly', (s) => s.getAll()), key);
-  }
-  if (!ch) return null;
-  const series = await getSeries(ch.seriesId);
-  return series && { series, chapter: ch };
+  const {transaction, result} = await import('./vault.js');
+  return transaction(['chapters','series'], 'readonly', async store => {
+    const chapters = store('chapters');
+    const indexed = await result(chapters.index('importKey').getAll(key));
+    const owners = new Map();
+    async function lookup(records) {
+      for (const chapter of chapterMatches(records,key)) {
+        if (!owners.has(chapter.seriesId)) {
+          owners.set(chapter.seriesId, await result(store('series').get(chapter.seriesId)));
+        }
+        const series = owners.get(chapter.seriesId);
+        if (inShelf(series)) return {series,chapter};
+      }
+      return null;
+    }
+    // Older chapters may have only sourceUrl, even when another shelf
+    // already has an indexed copy of the link.
+    return await lookup(indexed) || lookup(await result(chapters.getAll()));
+  });
 }
 
-// Search again under the write lock so simultaneous imports cannot create two copies.
-export async function importChapter(data, seriesDefaults, preferredId) {
+export function importChapter(data, seriesDefaults, preferredId) {
+  return storeChapter(data,seriesDefaults,preferredId,false);
+}
+
+// When the user opens a general-shelf link in the private reader, use the
+// original pages locally. Never carry over translations, edits or history.
+export async function importGeneralSource(raw, defaults, preferredId) {
+  if (!privateSpace) return null;
+  return storeChapter({sourceUrl:raw},defaults,preferredId,true);
+}
+
+async function storeChapter(data, defaults, preferredId, fromGeneral) {
   const key = chapterSourceKey(data.importSource || data.sourceUrl);
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tr = db.transaction(['chapters','series','pages'], 'readwrite');
-    const chapters = tr.objectStore('chapters');
-    const seriesStore = tr.objectStore('series');
-    const seriesRequest = seriesStore.getAll();
-    const chapterRequest = chapters.getAll();
-    let result;
-    chapterRequest.onsuccess = () => {
-      const saved = matchingChapter(chapterRequest.result, key);
-      const all = seriesRequest.result;
-      const owner = saved && all.find(s => s.id === saved.seriesId);
-      if (owner && !inShelf(owner)) { tr.abort(); return; }
-      if (owner) {
-        result = { series: owner, chapter: saved, reused: true };
-        return;
-      }
-      const series = all.find(s => s.id === preferredId && inShelf(s))
-        || all.find(s => inShelf(s) && !s.isDemo && s.title === seriesDefaults.title)
-        || seriesRecord(seriesDefaults);
-      if (!series.coverDataUrl) series.coverDataUrl = seriesDefaults.coverDataUrl;
-      seriesStore.put(series);
-      const chapter = chapterRecord({ ...data, seriesId: series.id, importKey: key, pageCount: data.images.length });
-      chapters.add(chapter);
-      const pages = tr.objectStore('pages');
-      data.images.forEach((imageUrl,index) => pages.add(pageRecord({chapterId:chapter.id, imageUrl, index, referer:data.referer})));
-      result = { series, chapter, reused: false };
-    };
-    tr.oncomplete = () => resolve(result);
-    tr.onabort = () => reject(tr.error || new Error('บันทึกตอนไม่สำเร็จ'));
+  const {transaction, result} = await import('./vault.js');
+  return transaction(['chapters','series','pages'], 'readwrite', async store => {
+    const [seriesList, chapters] = await Promise.all([
+      result(store('series').getAll()), result(store('chapters').getAll())
+    ]);
+    const owners = new Map(seriesList.map(s=>[s.id,s]));
+    const matches = chapterMatches(chapters,key);
+    const saved = matches.find(ch=>inShelf(owners.get(ch.seriesId)));
+    if (saved) return {series:owners.get(saved.seriesId), chapter:saved, reused:true};
+
+    let sources;
+    if (fromGeneral) {
+      const source = matches.find(ch=>owners.has(ch.seriesId) && !privateSeries(owners.get(ch.seriesId)));
+      if (!source) return null;
+      const owner = owners.get(source.seriesId);
+      const pages = await result(store('pages').index('chapterId').getAll(source.id));
+      pages.sort((a,b)=>a.index-b.index);
+      if (!pages.length || pages.length < source.pageCount ||
+          pages.some((p,i)=>p.index!==i || (!p.imageBlob?.size && !p.imageUrl))) return null;
+      sources = pages.map(({imageBlob,imageUrl,referer,width,height})=>({imageBlob,imageUrl,referer,width,height}));
+      const {title,sourceUrl,coverUrl,nextChapterUrl,prevChapterUrl,nextPageUrl,prevPageUrl,streamMode,streamEnded,visitedPageUrls} = source;
+      data = {title,sourceUrl,coverUrl,nextChapterUrl,prevChapterUrl,nextPageUrl,prevPageUrl,streamMode,streamEnded,visitedPageUrls};
+      defaults = {...defaults, title:owner.title, coverDataUrl:owner.coverDataUrl, privateShelf:true};
+    } else {
+      sources = data.images.map(imageUrl=>({imageUrl,referer:data.referer}));
+    }
+    const preferred = owners.get(preferredId);
+    if (preferredId && !inShelf(preferred)) throw Error('ไม่พบเรื่องในชั้นนี้');
+    const series = preferred || seriesList.find(s=>inShelf(s) && !s.isDemo && s.title===defaults.title)
+      || seriesRecord({...defaults, id:undefined, privateShelf:privateSpace});
+    if (!inShelf(series)) throw Error('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
+    if (!series.coverDataUrl) series.coverDataUrl = defaults.coverDataUrl;
+    store('series').put(series);
+    const chapter = chapterRecord({...data, id:undefined, seriesId:series.id, importKey:key, pageCount:sources.length});
+    store('chapters').add(chapter);
+    sources.forEach((source,index)=>store('pages').add(pageRecord({...source,chapterId:chapter.id,index})));
+    return {series,chapter,reused:false};
   });
 }
 

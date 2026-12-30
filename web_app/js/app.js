@@ -16,6 +16,7 @@ import {
   getSeries,
   findSavedChapter,
   importChapter,
+  importGeneralSource,
   getChaptersBySeries,
   saveSeries,
   deleteSeries,
@@ -1155,9 +1156,7 @@ async function openChapterFromImageList(data, appendToSeriesId = null, readerOpt
     return true;
   } catch (err) {
     setGlobalProgress(false);
-    const msg = err?.message === 'บันทึกตอนไม่สำเร็จ'
-      ? 'ตอนนี้อยู่ในอีกชั้นหนึ่ง (สลับชั้นทั่วไป/ชั้นส่วนตัวในตั้งค่า)'
-      : (err?.message || 'เปิดตอนไม่สำเร็จ');
+    const msg = err?.message || 'เปิดตอนไม่สำเร็จ';
     showToast(msg, 4000);
     return false;
   }
@@ -1186,13 +1185,21 @@ async function handleFetchUrl({ url, detected, appendToSeriesId = null, autoTran
     if (detected && !privateSpace && adultLabel(detected.title)) {
       throw Error('เปิดลิงก์นี้จากชั้นส่วนตัวในหน้าตั้งค่า');
     }
-    const saved = await findSavedChapter(rawUrl);
-    if (saved && !inShelf(saved.series)) throw Error('ตอนนี้อยู่ในชั้นอื่น');
+    const saved = privateSpace && !detected
+      ? await importGeneralSource(rawUrl, {
+          sourceLang: document.getElementById('homeLangSelect').value,
+          tone: document.getElementById('homeToneSelect').value
+        }, appendToSeriesId)
+      : await findSavedChapter(rawUrl);
     if (saved) {
       setGlobalProgress(false);
+      if (saved.reused === false) {
+        resetLibraryFilters();
+        await refreshHomeAndLibrary();
+      }
       await readerEditor.openChapter(saved.series, saved.chapter, readerOptions);
       if (!url) urlInput.value = '';
-      showToast('เปิดตอนเดิมจากคลังแล้ว');
+      showToast(saved.reused === false ? 'เพิ่มภาพต้นฉบับในชั้นส่วนตัวแล้ว' : 'เปิดตอนเดิมจากคลังแล้ว');
       return true;
     }
     const data = detected
@@ -1798,14 +1805,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.8)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.9)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.8)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.9)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

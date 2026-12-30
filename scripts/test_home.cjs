@@ -52,6 +52,76 @@ const { chromium } = require('playwright');
     await page.waitForSelector('#readerOverlay', {state: 'visible'});
     assert.deepEqual(errors, []);
     console.log('Home scenes, responsive navigation, offline shelf search and demo passed');
+    // The home button must open an independent private chapter even if a
+    // higher-ranked general copy already exists. Only OCR and HTTP are stubbed.
+    const sourceUrl=process.env.HANRU_FIXTURE_URL || 'https://submanhwa-mock.example/serie/demo/138';
+    await page.close();
+    const home=await browser.newPage({viewport:{width:1917,height:885},serviceWorkers:'block'});
+    home.setDefaultTimeout(12000);
+    home.on('pageerror',err=>errors.push(err.message));
+    const requests=[];
+    await home.route('https://**',route=>route.abort());
+    await home.route('**/fixture/health',route=>route.fulfill({json:{status:'online'}}));
+    await home.route('**/fixture/translate',route=>{
+      const {items,tone,sl}=route.request().postDataJSON();
+      requests.push({tone,sl});
+      return route.fulfill({json:{translations:items.map(()=>'คุณมาเร็วมากเลย'),model:'fixture'}});
+    });
+    await home.addInitScript(()=>{
+      window.Worker=class {
+        terminate(){}
+        postMessage({warm,bitmap}) {
+          bitmap?.close();
+          const regions=[{id:'box',original:'Llegaste muy rápido',xmin:120,xmax:700,ymin:30,ymax:145,confidence:.99}];
+          queueMicrotask(()=>this.onmessage?.({data:warm?{warmed:true}:{result:{regions,watermarks:[]}}}));
+        }
+      };
+    });
+    await home.goto(process.env.MANGA_TEST_URL || 'http://127.0.0.1:4189/');
+    await home.evaluate(async sourceUrl=>{
+      const db=await import('./js/db.js');
+      db.saveSettings({workerUrl:location.origin+'/fixture',autoHideReaderBars:false});
+      const imageBlob=await (await fetch('./assets/demo_page_1.jpg')).blob();
+      await db.saveSeries({id:'general',title:'Demo',privateShelf:false,tone:'natural',memory:'general'});
+      await db.saveChapter({id:'first',seriesId:'general',title:'138',sourceUrl,importKey:db.chapterSourceKey(sourceUrl),
+        pageCount:19,translatedCount:19,journal:{notes:['general'],visits:[]}});
+      for(let index=0;index<19;index++) await db.savePage({id:'old'+index,chapterId:'first',index,imageBlob,
+        translated:true,bubbles:[{manual:true,original:'Buenos días',thai:'คำแปลเก่า'}]});
+    },sourceUrl);
+    await home.click('[data-tab=settings]');
+    await home.click('#privateEntry > summary');
+    await home.click('#enterPrivate');
+    await home.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ชั้นส่วนตัว');
+    const submit=async link=>{
+      await home.fill('#homeUrlInput',link);
+      assert.equal(await home.innerText('#btnFetchUrl'),'แปลตอนนี้');
+      await home.click('#btnFetchUrl');
+      await home.waitForSelector('#readerOverlay.open');
+      await home.waitForSelector('#btnReaderTranslateAll.done',{timeout:45000});
+      assert.match(await home.innerText('#readerSubtitle'),/19\/19/);
+      await home.click('#btnReaderClose');
+    };
+    await submit(sourceUrl);
+    assert.ok(requests.length && requests.every(r=>r.sl==='es' && r.tone==='adult_18'));
+    const count=requests.length;
+    await submit(sourceUrl+'/?utm_source=fixture#page2');
+    assert.equal(requests.length,count);
+    const checks=await home.evaluate(async sourceUrl=>{
+      const db=await import('./js/db.js');
+      const {chapter,series}=await db.findSavedChapter(sourceUrl);
+      const pages=await db.getPagesByChapter(chapter.id);
+      const again=await db.importChapter({sourceUrl,images:['unused']},{title:'Demo',privateShelf:true});
+      return [series.privateShelf,series.memory,chapter.id!=='first',chapter.journal.notes.length,
+        (await db.getChaptersBySeries(series.id)).length,again.chapter.id===chapter.id,
+        pages.filter(p=>p.translated && p.imageBlob && p.bubbles[0]?.thai!=='คำแปลเก่า').length,
+        (await db.getPage('old0')).bubbles[0].thai,(await db.getSeries('general')).privateShelf];
+    },sourceUrl);
+    assert.deepEqual(checks,[true,'',true,0,1,true,19,'คำแปลเก่า',false]);
+    await home.click('#leavePrivate');
+    await home.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน');
+    assert.equal(await home.evaluate(async url=>(await (await import('./js/db.js')).findSavedChapter(url)).chapter.id,sourceUrl),'first');
+    assert.deepEqual(errors,[]);
+    console.log('PASS home link, independent private Spanish translation 19/19, reopen and general copy intact');
   } finally {
     await browser.close();
   }

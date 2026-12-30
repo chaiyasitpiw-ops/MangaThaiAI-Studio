@@ -129,7 +129,8 @@ export async function restoreLibrary(data, preview = false, options = {}) {
   return transaction([...stores, 'vault'], preview ? 'readonly' : 'readwrite', async (s) => {
     const existing = await result(s('chapters').getAll());
     const ids = new Map(existing.map((c) => [c.id, c]));
-    const keys = new Set(existing.map(source).filter(Boolean));
+    const shelfIds = new Set((await result(s('series').getAll())).filter(inShelf).map(row=>row.id));
+    const keys = new Set(existing.filter(ch=>shelfIds.has(ch.seriesId)).map(source).filter(Boolean));
     const incoming = new Set(data.chapters.filter(ch=>!keys.has(source(ch))).map(ch=>ch.seriesId));
     let added = 0,
       repaired = 0,

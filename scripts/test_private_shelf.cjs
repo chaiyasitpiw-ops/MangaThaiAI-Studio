@@ -75,6 +75,23 @@ const assert = require('node:assert/strict');
     await p.click('#btnReaderClose');
     await p.waitForSelector('#readerOverlay',{state:'hidden'});
     console.log('PASS private reader stays locked across app switch and resumes without a PIN when none is set');
+    // The current shelf's legacy record must still win when the other
+    // shelf has an indexed entry with more pages translated.
+    const matches=await p.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const url='https://example.test/hidden';
+      await db.saveChapter({id:'other',seriesId:'ordinary',title:'Public',sourceUrl:url,
+        importKey:db.chapterSourceKey(url),translatedCount:20,pageCount:20});
+      const saved=await db.findSavedChapter(url+'/?utm_source=reader#page4');
+      const opened=await db.importChapter({sourceUrl:url,images:['unused']},{title:'Test'});
+      const link='https://example.test/ordinary';
+      const imports=await Promise.all([1,2].map(()=>db.importChapter(
+        {sourceUrl:link,images:['https://example.test/image']},{title:'ชื่อเรื่องส่วนตัว'})));
+      return [saved.chapter.id,opened.chapter.id,imports[0].chapter.id===imports[1].chapter.id,
+        imports.every(r=>r.series.id==='hidden'),imports.filter(r=>r.reused).length];
+    });
+    assert.deepEqual(matches,['hiddench','hiddench',true,true,1]);
+    console.log('PASS legacy shelf lookup, concurrent same-link imports and separate owners');
     await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
     await p.waitForFunction(()=>document.getElementById('roomTitle').textContent==='ห้องอ่านของฉัน' && document.getElementById('heroTitle').textContent==='หนังสือทั่วไป');
     assert.equal(await p.locator('[data-tone=adult_18]').count(),0);
