@@ -2814,8 +2814,8 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.5.1',
-        localizationVersion: '12.5.1',
+        version: '12.5.2',
+        localizationVersion: '12.5.2',
         freeOnly: true,
         aiConfigured: false,
         aiQuotaAvailable: false,

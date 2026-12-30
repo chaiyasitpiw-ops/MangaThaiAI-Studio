@@ -17,7 +17,7 @@ try {
     const res = await worker.fetch(new Request('https://worker.test/health'), {});
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.version, '12.5.1');
+    assert.equal(data.version, '12.5.2');
     assert.equal(data.freeOnly, true);
     assert.equal(data.aiConfigured, false);
     assert.equal(data.aiQuotaAvailable, false);
