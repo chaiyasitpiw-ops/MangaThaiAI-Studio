@@ -346,6 +346,6 @@ export function installComfort(api) {
     reset,
     close,
     pace: () => (smart ? scrollTempo : 1),
-    blocked: () => world.blocked() || panel.open || zoom.open || guided.isOpen() || Boolean(el('quoteCardModal')?.open) || document.hidden
+    blocked: () => world.blocked() || el('pagePicker').open || panel.open || zoom.open || guided.isOpen() || Boolean(el('quoteCardModal')?.open) || document.hidden
   };
 }

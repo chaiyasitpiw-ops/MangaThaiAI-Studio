@@ -4,6 +4,7 @@ import { checkPages, readingStats, downloadBudget, artAction, soundLabel } from 
 import { renderChapterPicker, carryChapterLinks } from './chapter-picker.js';
 import { toneIdeas } from './scene-effects.js';
 import {earlierRecaps,qualityCounts,installRecap,analyzeChapter,storeRecap,extractAutoStoryNotes} from './story.js';
+import { installPagePicker } from './page-picker.js';
 import {installComfort} from './comfort.js';
 import {recordReading} from './reading-library.js';
 import {enhanceArt, moodFont, trimCanvas} from './reading-art.js';
@@ -320,12 +321,35 @@ export function createReaderEditor({
     repaintAllPaintedCanvases();
   };
   let offsetTimer;
+  let alignment = null;
+  const stillAligned = () => alignment && stageEl.scrollTop === alignment.top;
+
+  function readingPosition() {
+    const index = getVisiblePageIndex();
+    const card = pagesEl.querySelector(`[data-page-index="${index}"]`);
+    if (stillAligned() && alignment.card === card) return { index, offset: alignment.offset };
+    const rect = card?.getBoundingClientRect();
+    const offset = rect?.height ? (stageEl.getBoundingClientRect().top - rect.top) / rect.height : 0;
+    return { index, offset: Math.max(0, Math.min(1, offset)) };
+  }
+
   function captureOffset() {
-    if (!state.chapter || !overlay.classList.contains('open') || modeSelect.value!=='webtoon') return;
-    const card=pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
-    if(!card) return;
-    const rect=card.getBoundingClientRect();
-    if(rect.height>0) state.chapter.pageOffset=Math.max(0,Math.min(1,(stageEl.getBoundingClientRect().top-rect.top)/rect.height));
+    if (!state.chapter || !overlay.classList.contains('open')) return;
+    const { index, offset } = readingPosition();
+    state.currentPageIndex = index;
+    state.chapter.pageOffset = offset;
+  }
+
+  // Align in the scroll container, reserving the same space as the first page for the toolbar.
+  function alignPage(offset = 0) {
+    const card = pagesEl.querySelector(`[data-page-index="${state.currentPageIndex}"]`);
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    const start = stageEl.scrollTop + rect.top - stageEl.getBoundingClientRect().top;
+    const padding = parseFloat(getComputedStyle(pagesEl).paddingTop);
+    stageEl.scrollTop = offset > 0 ? start + rect.height * offset
+      : pagesEl.classList.contains('mode-paged') ? 0 : start - padding;
+    alignment = { card, top: stageEl.scrollTop, offset };
   }
 
   const comfort=installComfort({
@@ -355,13 +379,21 @@ export function createReaderEditor({
       return openChapter(state.series, ch, { queuedDialogue, autoTranslateMissing: true, remaining: [...remainingChapters] });
     }
   }
-  let suppressScrollPageSyncUntil = 0;
+  const pagePicker = installPagePicker({
+    state, mode: modeSelect, position: readingPosition, jump: jumpToPage,
+    step: stepViewportPage, stopScroll: stopAutoScroll,
+    blocked: () => comfort.blocked() || [drawer, statusSheet, effectsSheet, settingsModal, edOverlay]
+      .some(panel => panel?.classList.contains('open'))
+  });
 
   function getVisiblePageIndex() {
-    if ((modeSelect.value || 'webtoon') !== 'webtoon' || !stageEl) return state.currentPageIndex || 0;
-    if (Date.now() < suppressScrollPageSyncUntil || stageEl.scrollHeight <= stageEl.clientHeight + 24) {
+    // During a mode change the select already has its new value, but the cards still have the old layout.
+    if (pagesEl.classList.contains('mode-paged') || !stageEl) return state.currentPageIndex || 0;
+    // Keep explicit jumps to short pages until the reader actually scrolls.
+    if (stillAligned() || stageEl.scrollHeight <= stageEl.clientHeight + 24) {
       return state.currentPageIndex || 0;
     }
+    alignment = null;
     const stageRect = stageEl.getBoundingClientRect();
     if (!stageRect.height) return state.currentPageIndex || 0;
     const focusY = stageRect.top + Math.min(stageRect.height * 0.35, 220);
@@ -701,13 +733,14 @@ export function createReaderEditor({
       return true;
     }
     if (!stageEl) return false;
-    const stepPx = Math.max(220, Math.round(stageEl.clientHeight * 0.86));
+    const covered = overlay.classList.contains('chrome-hidden') ? 0 : bars[0].offsetHeight + bars[1].offsetHeight;
+    const stepPx = Math.max(1, Math.round((stageEl.clientHeight - covered) * 0.86));
     const maxTop = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
     const curTop = stageEl.scrollTop;
     if (dir > 0 && curTop >= maxTop - 4) return false;
     if (dir < 0 && curTop <= 2) return false;
     const target = Math.max(0, Math.min(maxTop, curTop + dir * stepPx));
-    stageEl.scrollTo({ top: target, behavior: 'smooth' });
+    stageEl.scrollTo({ top: target, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     return true;
   }
 
@@ -952,23 +985,19 @@ export function createReaderEditor({
     if (!opened && generation === state.readerGeneration) showToast('เปิดตอนนี้ไม่ได้ ลองตรวจเลขตอนหรือเปิดเว็บต้นฉบับ');
   }
 
-  function jumpToPage(idx) {
+  function jumpToPage(idx, offset = 0) {
     if (!state.pages.length) return;
-    const target = Math.max(0, Math.min(state.pages.length - 1, Number(idx) || 0));
+    const target = Math.max(0, Math.min(state.pages.length - 1, Math.trunc(Number(idx) || 0)));
     state.currentPageIndex = target;
-    prefetchNextPages(Math.max(-1,target-1),2);
-    if(state.realtimeScanActive)enqueueRealtimeWindow(target);
-    if ((modeSelect.value || 'webtoon') !== 'webtoon') {
-      renderReaderView();
-      saveReadingProgress().catch(() => {});
-      return;
+    state.chapter.pageOffset = offset;
+    if (modeSelect.value !== 'webtoon') renderReaderView();
+    alignPage(offset);
+    if (modeSelect.value === 'webtoon') {
+      updateSubtitle();
+      repaintVisibleTranslatedPages();
     }
-    suppressScrollPageSyncUntil = Date.now() + 800;
-    const card = pagesEl?.querySelector(`.reader-page-card[data-page-index="${target}"]`);
-    card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    updateSubtitle();
-    syncStreamBar();
-    repaintVisibleTranslatedPages();
+    prefetchNextPages(Math.max(-1,target-1),2);
+    if (state.realtimeScanActive) enqueueRealtimeWindow(target);
     saveReadingProgress().catch(() => {});
   }
 
@@ -1276,6 +1305,11 @@ export function createReaderEditor({
 
   async function openChapter(series, chapter, options = {}) {
     if (!inShelf(series)) return showToast('ตอนนี้อยู่ในชั้นอื่น');
+    pagePicker.reset();
+    if (overlay.classList.contains('open') && state.chapter?.id !== chapter.id) {
+      captureOffset();
+      saveReadingProgress().catch(() => {});
+    }
     cancelPageRequests();
     window.speechSynthesis?.cancel();
     const generation = ++state.readerGeneration;
@@ -1343,7 +1377,9 @@ export function createReaderEditor({
     state.translatingSet = new Set();
     state.activeTranslatingPageIndex = -1;
     const requestedIdx = Number.isInteger(options?.startPageIndex) ? options.startPageIndex : null;
-    state.currentPageIndex = Math.min(requestedIdx !== null ? requestedIdx : (chapter.lastPageIndex || 0), Math.max(0, state.pages.length - 1));
+    const savedIdx = Number.isInteger(chapter.lastPageIndex) ? chapter.lastPageIndex : 0;
+    state.currentPageIndex = Math.max(0, Math.min(requestedIdx ?? savedIdx, pages.length - 1));
+    if (requestedIdx !== null || savedIdx !== state.currentPageIndex) chapter.pageOffset = 0;
     state.sourceTabId = options?.sourceTabId || null;
     state.hasJsNextControl = Boolean(options?.hasJsNextControl);
     state.loadingNextImage = false;
@@ -1406,20 +1442,7 @@ export function createReaderEditor({
       showToast('แตะคำแปลค้างไว้เพื่อดูต้นฉบับ ปล่อยนิ้วแล้วเลือก “แก้ตรงนี้” ได้', 4500);
       localStorage.setItem('hanru.peek.intro','1');
     }
-    if (modeSelect.value==='webtoon' && requestedIdx===null && chapter.pageOffset>0) {
-      const target=pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
-      if(target) {
-        suppressScrollPageSyncUntil=Date.now()+800;
-        await paintPageCanvas(target.querySelector('canvas'),state.pages[state.currentPageIndex]);
-        if(generation!==state.readerGeneration) return;
-        target.scrollIntoView({block:'start'});
-        stageEl.scrollTop+=target.getBoundingClientRect().height*chapter.pageOffset;
-      }
-    } else if (stageEl && state.currentPageIndex === 0) stageEl.scrollTop = 0;
-    else if (modeSelect.value === 'webtoon') {
-      suppressScrollPageSyncUntil = Date.now() + 800;
-      pagesEl.querySelector(`[data-page-index="${state.currentPageIndex}"]`)?.scrollIntoView({block:'start'});
-    }
+    alignPage(chapter.pageOffset);
     if (generation === state.readerGeneration && state.pages.length) {
       prefetchNextPages(Math.max(-1, state.currentPageIndex - 1), 3);
     }
@@ -1458,7 +1481,9 @@ export function createReaderEditor({
   }
 
   function closeReader() {
+    pagePicker.reset();
     captureOffset();
+    alignment = null;
     clearTimeout(offsetTimer);
     cancelPageRequests();
     comfort.close();
@@ -1609,12 +1634,15 @@ export function createReaderEditor({
     }
     if (btnNext) {
       const isPaged = (modeSelect?.value || 'webtoon') !== 'webtoon';
+      const rtl = modeSelect.value === 'manga_rtl';
+      pagedNavEl.style.flexDirection = rtl ? 'row-reverse' : 'row';
+      btnPrev.textContent = rtl ? 'หน้าก่อน ▶' : '◀ หน้าก่อน';
       if (isPaged && !canAdvanceLoaded && hasMore) {
-        btnNext.textContent = state.loadingNextImage ? 'รอ…' : 'ต่อไป ▶';
+        btnNext.textContent = state.loadingNextImage ? 'รอ…' : rtl ? '◀ ต่อไป' : 'ต่อไป ▶';
         btnNext.classList.add('accent');
         btnNext.disabled = state.loadingNextImage;
       } else {
-        btnNext.textContent = 'หน้าถัดไป ▶';
+        btnNext.textContent = rtl ? '◀ หน้าถัดไป' : 'หน้าถัดไป ▶';
         btnNext.classList.remove('accent');
         btnNext.disabled = false;
       }
@@ -1751,7 +1779,7 @@ export function createReaderEditor({
       }
       if (jumpToNew) {
         state.currentPageIndex = startIdx;
-        suppressScrollPageSyncUntil = Date.now() + 800;
+        state.chapter.pageOffset = 0;
       }
       state.chapter = await saveChapter({
         ...state.chapter,
@@ -1765,11 +1793,8 @@ export function createReaderEditor({
         await renderReaderView();
       } else {
         appendStreamPageCards(startIdx);
-        if (jumpToNew) {
-          const card = pagesEl.querySelector(`.reader-page-card[data-page-index="${startIdx}"]`);
-          card?.scrollIntoView({ behavior: 'instant', block: 'start' });
-        }
       }
+      if (jumpToNew) alignPage();
 
       updateSubtitle();
       syncStreamBar();
@@ -1822,6 +1847,8 @@ export function createReaderEditor({
       ? `หน้า ${curPage}/${total} · แปลแล้ว ${translatedCount}/${total}`
       : `${state.chapter?.title || ''} • 0/0 หน้า`;
 
+    subEl.parentElement.disabled = !total;
+    subEl.parentElement.setAttribute('aria-label', `${state.series?.title} · ${subEl.textContent} · เลือกหน้า`);
     progressStripEl?.classList.toggle('is-busy', isBusy);
     progressStripEl?.classList.toggle('is-complete', !isBusy && info.isComplete);
     progressStripEl?.classList.toggle('is-partial', !isBusy && !info.isComplete && translatedCount > 0);
@@ -2071,6 +2098,7 @@ export function createReaderEditor({
 
       const anchorCard=modeSelect.value==='webtoon' && pagesEl.querySelector('[data-page-index="'+state.currentPageIndex+'"]');
       const anchorTop=anchorCard && anchorCard.getBoundingClientRect().top;
+      const aligned = stillAligned();
       clearCanvasTiles(card);
       const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
       const viewW = stageEl?.clientWidth || 420;
@@ -2180,9 +2208,16 @@ export function createReaderEditor({
         canvas.dataset.painted = '1';
         canvas.dataset.bubblesSig = expectedSig;
       }
-      if(anchorCard && anchorCard.isConnected) {
+      // A placeholder may not know the image dimensions. Reapply the requested
+      // fraction after painting, unless the reader has already scrolled away.
+      if (aligned && alignment.card === card && card.isConnected) {
+        alignPage(alignment.offset);
+      } else if (anchorCard && anchorCard.isConnected) {
         const delta=anchorCard.getBoundingClientRect().top-anchorTop;
-        if(Math.abs(delta)>1) stageEl.scrollTop+=delta;
+        if (Math.abs(delta) > 1) {
+          stageEl.scrollTop += delta;
+          if (aligned) alignment.top = stageEl.scrollTop;
+        }
       }
     } catch {
       if (canvas._paintToken !== paintToken) return;
@@ -2468,6 +2503,7 @@ export function createReaderEditor({
   }
 
   async function renderReaderView() {
+    alignment = null;
     if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
     pagesEl.querySelectorAll('canvas').forEach((c) => {
       c._paintToken = (c._paintToken || 0) + 1;
@@ -2521,6 +2557,7 @@ export function createReaderEditor({
       return;
     }
     state.currentPageIndex = next;
+    state.chapter.pageOffset = 0;
     if (modeSelect.value !== 'webtoon') stageEl.scrollTop = 0;
     renderReaderView();
     saveReadingProgress().catch(() => {});
@@ -3426,7 +3463,7 @@ export function createReaderEditor({
     if (autoHideButton.getAttribute('aria-checked') !== 'true' ||
         !overlay.classList.contains('open') || overlay.classList.contains('chrome-hidden')) return;
     hideTimer = setTimeout(() => {
-      if (readerMore.open || [drawer, statusSheet, effectsSheet, settingsModal, edOverlay]
+      if (readerMore.open || overlay.querySelector('dialog[open]') || [drawer, statusSheet, effectsSheet, settingsModal, edOverlay]
           .some(panel => panel?.classList.contains('open')) ||
           overlay.querySelector('input:focus, textarea:focus, select:focus, button:focus-visible')) return;
       setReaderBarsVisible(false);
@@ -3441,7 +3478,7 @@ export function createReaderEditor({
   overlay.addEventListener('click', scheduleBarHide, true);
   overlay.addEventListener('focusout', scheduleBarHide);
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !overlay.classList.contains('open')) return;
+    if (event.key !== 'Escape' || !overlay.classList.contains('open') || document.querySelector('dialog[open]')) return;
     if (edOverlay?.classList.contains('open')) return;
     if (settingsModal?.classList.contains('open')) { closeSettingsModal(); return; }
     if (effectsSheet?.classList.contains('open')) { closeEffectsSheet(); return; }
@@ -3454,7 +3491,6 @@ export function createReaderEditor({
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && overlay.classList.contains('open')) {
-      state.currentPageIndex = getVisiblePageIndex();
       captureOffset();
       saveReadingProgress().catch(() => {});
     }
@@ -3488,19 +3524,21 @@ export function createReaderEditor({
   document.addEventListener('visibilitychange', restoreViewport);
   let scrollSyncTimer = null, lastScrollSync = 0;
   stageEl?.addEventListener('scroll', () => {
-    if (!overlay.classList.contains('open') || (modeSelect.value || 'webtoon') !== 'webtoon') return;
+    if (!overlay.classList.contains('open')) return;
+    if (!stillAligned()) alignment = null;
     clearTimeout(scrollSyncTimer);
     const generation = state.readerGeneration;
+    clearTimeout(offsetTimer);
+    offsetTimer = setTimeout(() => {
+      if (generation !== state.readerGeneration) return;
+      captureOffset();
+      saveReadingProgress().catch(() => {});
+    }, 650);
+    if (modeSelect.value !== 'webtoon') return;
     const delay = Math.max(0, Math.min(140, 450 - (Date.now() - lastScrollSync)));
     scrollSyncTimer = setTimeout(() => {
       if (generation !== state.readerGeneration || !overlay.classList.contains('open') || modeSelect.value !== 'webtoon') return;
       lastScrollSync = Date.now();
-      clearTimeout(offsetTimer);
-      offsetTimer=setTimeout(()=>{
-        if(generation!==state.readerGeneration) return;
-        captureOffset();
-        saveReadingProgress().catch(()=>{});
-      },650);
       const nextIdx = getVisiblePageIndex();
       if (nextIdx !== state.currentPageIndex) {
         state.currentPageIndex = nextIdx;
@@ -3513,7 +3551,7 @@ export function createReaderEditor({
       pruneOffscreenCanvases(null, MAX_PAINTED_CANVASES);
       prefetchNextPages(state.currentPageIndex, 2);
       if (state.realtimeScanActive) enqueueRealtimeWindow(state.currentPageIndex);
-      if(comfort.prefs.continuous && modeSelect.value==='webtoon')comfort.flow.reachedEnd();
+      if (comfort.prefs.continuous && !stillAligned()) comfort.flow.reachedEnd();
       if (state.autoStreamNext && !state.loadingNextImage && hasMoreStreamImages()) {
         const distFromBottom = stageEl.scrollHeight - (stageEl.scrollTop + stageEl.clientHeight);
         if (distFromBottom < 700) {
@@ -3913,9 +3951,11 @@ export function createReaderEditor({
   warmthInput.addEventListener('change', flushFilterSettings);
 
   modeSelect.addEventListener('change', () => {
+    captureOffset();
     savePrefs({readingMode:modeSelect.value});
-    state.chapter.pageOffset=0;
     renderReaderView();
+    alignPage(state.chapter.pageOffset);
+    saveReadingProgress().catch(() => {});
     onSettingsChanged?.();
   });
 

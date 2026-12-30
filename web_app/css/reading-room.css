@@ -3012,3 +3012,78 @@ html:has(body.overlay-active) { overflow: hidden; overscroll-behavior: none; }
     padding-inline: 4px; font-size: 12px; text-align: center;
   }
 }
+
+.library-filters .library-status-select {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  min-height: 42px;
+  text-overflow: ellipsis;
+}
+
+/* The reader preserves the active card when lazy images above it change height. */
+.reader-stage { overflow-anchor: none; }
+#openPagePicker {
+  text-align: left;
+  min-height: 44px;
+  position: relative;
+  padding-right: 14px;
+  border-radius: 8px;
+}
+#openPagePicker span { display: block; }
+#openPagePicker:not(:disabled)::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 10px;
+  width: 6px;
+  height: 6px;
+  border: solid #f3b24c;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#pagePicker {
+  margin: auto;
+  width: min(390px, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: 16px;
+  background: #171b26;
+  color: #f7f3eb;
+  border: 1px solid var(--reader-line);
+  border-radius: 20px;
+  box-shadow: 0 18px 60px #0009;
+}
+#pagePicker::backdrop { background: rgba(4, 6, 12, .7); }
+#pagePicker form { display: grid; gap: 12px; }
+#pagePicker :is(header,.page-range,.page-entry) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+#pagePicker h2 { font-size: 20px; }
+#pagePicker p, #pagePicker small { color: var(--reader-muted); overflow-wrap: anywhere; }
+#pagePicker small { text-align: center; }
+#pagePicker button {
+  min-width: 40px;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--reader-button);
+}
+#pagePicker button[type="submit"] { background: #f3b24c; color: #171207; padding-inline: 16px; }
+#pagePicker #returnToPage { color: #ffd292; background: #f3b24c17; }
+#pagePicker input { flex: 1; min-width: 0; width: 0; height: 44px; accent-color: #f3b24c; }
+#pageNumber {
+  border: 1px solid #646875;
+  background: #0d0f14;
+  border-radius: 10px;
+  font-size: 18px;
+  text-align: center;
+}
+#pagePicker #pageNumberError { color: #ffada6; font-size: 14px; }
+#pageNumberError:empty { display: none; }
+@media (hover: none) { #pageKeyHint { display: none; } }

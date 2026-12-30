@@ -335,6 +335,9 @@
             <button type="button" data-lib-view="chapters" class="active">📑 คลังตอนที่แปล</button>
             <button type="button" data-lib-view="series">📚 ตามเรื่อง</button>
           </div>
+        </div>
+        <div class="library-toolbar-row library-filters">
+          <select class="select-input library-status-select" id="libraryGenre" aria-label="หมวดหมู่หรือแนวคำแปล"><option value="">ทุกแนว</option></select>
           <select class="select-input library-status-select" id="readingFilter" aria-label="สถานะการอ่าน"><option value="">ทุกสถานะการอ่าน</option><option value="reading">กำลังอ่าน</option><option value="finished">อ่านจบ</option><option value="later">ดองไว้</option></select>
         </div>
         <div class="search-field-wrap">
@@ -648,7 +651,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.2.6</span>
+            <span id="appVersionText">Hanru v12.3.0</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -833,6 +836,29 @@
     </div>
   </dialog>
   <div id="readerOverlay" class="reader-overlay">
+    <dialog id="pagePicker" aria-labelledby="pagePickerTitle">
+      <form id="pagePickerForm" novalidate>
+        <header>
+          <h2 id="pagePickerTitle">ไปที่หน้า</h2>
+          <button type="button" id="closePagePicker" aria-label="ปิดตัวเลือกหน้า">✕</button>
+        </header>
+        <p id="pagePickerPosition"></p>
+        <div class="page-range">
+          <button type="button" id="firstPage">หน้าแรก</button>
+          <input type="range" min="1" step="1" id="pageRange" aria-label="เลื่อนเลือกหน้า">
+          <button type="button" id="lastPage">ท้ายสุด</button>
+        </div>
+        <div class="page-entry">
+          <label for="pageNumber">เลขหน้า</label>
+          <input id="pageNumber" inputmode="numeric" enterkeyhint="go" autocomplete="off"
+                 aria-describedby="pageNumberError" type="text">
+          <button type="submit">ไปที่หน้า</button>
+        </div>
+        <p id="pageNumberError" role="alert"></p>
+        <button type="button" id="returnToPage" hidden></button>
+        <small id="pageKeyHint"></small>
+      </form>
+    </dialog>
     <div id="easeRail" hidden>
       <button id="easePrev" aria-label="ย้อนหน้า">↑</button>
       <button id="easeMenu" aria-label="เปิดเมนูอ่านสบาย">•••</button>
@@ -1032,10 +1058,11 @@
         <button id="btnReaderClose" class="reader-back-btn" aria-label="กลับ">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <div class="reader-title-wrap">
-          <div id="readerTitle" class="reader-title">ชื่อเรื่อง</div>
-          <div id="readerSubtitle" class="reader-subtitle">แปลแล้ว 0/1 หน้า (0%) • หน้า 1/1</div>
-        </div>
+        <button type="button" id="openPagePicker" class="reader-title-wrap" aria-haspopup="dialog"
+                aria-controls="pagePicker" aria-keyshortcuts="G" title="เลือกหน้า (G)">
+          <span id="readerTitle" class="reader-title">ชื่อเรื่อง</span>
+          <span id="readerSubtitle" class="reader-subtitle">หน้า 1/1</span>
+        </button>
         <div class="reader-top-actions">
           <button id="btnReaderTranslateAll" class="mini-btn accent">แปลทั้งตอน</button>
           <details id="readerMore" class="reader-more">

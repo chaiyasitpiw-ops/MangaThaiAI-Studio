@@ -552,7 +552,33 @@ function getStatusBadgeInfo(st) {
   return { cls: 'is-partial', label: `⏳ เหลือ ${st.remaining} หน้า (${st.pct}%)` };
 }
 
+const libraryGenre = document.getElementById('libraryGenre');
+const categoryOf = series => String(series.category || '').trim();
+
+// Use only the active shelf. A custom category can share a name with a tone.
+function refreshGenreOptions(seriesList) {
+  const selected = libraryGenre.value;
+  libraryGenre.replaceChildren(new Option('ทุกแนว', ''));
+  const categories = [...new Set(seriesList.map(categoryOf).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'th'));
+  const tones = new Set(seriesList.map(series => getSafeToneKey(series.tone)));
+  function addGroup(label, entries) {
+    if (!entries.length) return;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const [value, name] of entries) group.append(new Option(name, value));
+    libraryGenre.append(group);
+  }
+  addGroup('หมวดหมู่ของฉัน', categories.map(name => ['category:' + name, name]));
+  addGroup('แนวคำแปล', Object.entries(TONE_PRESETS)
+    .filter(([key]) => tones.has(key))
+    .map(([key, preset]) => ['tone:' + key, preset.label]));
+  libraryGenre.value = selected;
+  if (libraryGenre.selectedIndex < 0) libraryGenre.selectedIndex = 0;
+}
+
 function resetLibraryFilters() {
+  libraryGenre.value = '';
+  document.getElementById('favoritesOnly').checked = false;
   document.getElementById('readingFilter').value = '';
   libraryStatusFilter = 'all';
   librarySearchQuery = '';
@@ -562,7 +588,7 @@ function resetLibraryFilters() {
   if (clearBtn) clearBtn.hidden = true;
 }
 
-document.getElementById('readingFilter').onchange=()=>renderLibraryView(latestLibrarySnapshot);
+libraryGenre.onchange = document.getElementById('readingFilter').onchange = () => renderLibraryView(latestLibrarySnapshot);
 function renderLibraryView(snapshot,limit=48) {
   document.getElementById('moreBooks')?.remove();
   function visible(items,host) {
@@ -628,19 +654,17 @@ function renderLibraryView(snapshot,limit=48) {
   });
 
   const isChapters = libraryViewMode === 'chapters';
-  const countMap = isChapters
-    ? {
-        all: chapterItems.length,
-        done: totals.doneChapters,
-        partial: totals.partialChapters,
-        untranslated: totals.untranslatedChapters
-      }
-    : {
-        all: seriesItems.length,
-        done: seriesItems.filter((it) => it.summary.status === 'done').length,
-        partial: seriesItems.filter((it) => it.summary.status === 'partial').length,
-        untranslated: seriesItems.filter((it) => it.summary.status === 'untranslated').length
-      };
+  const genre = libraryGenre.value;
+  const favorite = document.getElementById('favoritesOnly').checked;
+  const reading = document.getElementById('readingFilter').value;
+  const matches = filterArchiveItems(isChapters ? chapterItems : seriesItems, 'all', librarySearchQuery)
+    .filter(({ series }) =>
+      (!favorite || series.favorite) && (!reading || series.readingStatus === reading) &&
+      (!genre || genre === 'category:' + categoryOf(series) || genre === 'tone:' + getSafeToneKey(series.tone)));
+  const statusOf = item => (item.statusInfo || item.summary).status;
+  const countMap = { all: matches.length, done: 0, partial: 0, untranslated: 0 };
+  for (const item of matches) countMap[statusOf(item)]++;
+  const filtered = libraryStatusFilter === 'all' ? matches : matches.filter(item => statusOf(item) === libraryStatusFilter);
   for (const [key, val] of Object.entries(countMap)) {
     const cntEl = document.querySelector(`#libraryFilterPills [data-cnt="${key}"]`);
     if (cntEl) cntEl.textContent = String(val);
@@ -651,9 +675,6 @@ function renderLibraryView(snapshot,limit=48) {
     chapterListEl.style.display = 'flex';
     chapterListEl.innerHTML = '';
 
-    const filtered = filterArchiveItems(chapterItems, libraryStatusFilter, librarySearchQuery)
-      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite)
-      .filter(({ series }) => !document.getElementById('readingFilter').value || series.readingStatus===document.getElementById('readingFilter').value);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -713,9 +734,6 @@ function renderLibraryView(snapshot,limit=48) {
     grid.style.display = 'grid';
     grid.innerHTML = '';
 
-    const filtered = filterArchiveItems(seriesItems, libraryStatusFilter, librarySearchQuery)
-      .filter(({ series }) => !document.getElementById('favoritesOnly').checked || series.favorite)
-      .filter(({ series }) => !document.getElementById('readingFilter').value || series.readingStatus===document.getElementById('readingFilter').value);
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
@@ -792,6 +810,7 @@ async function refreshHomeAndLibrary() {
   const chaptersBySeriesId = new Map(chaptersEntries);
   const snapshot = buildLibraryArchiveSnapshot(seriesList, chaptersBySeriesId);
   latestLibrarySnapshot = snapshot;
+  refreshGenreOptions(seriesList);
   if (document.activeElement === homeInput) showShelfMatches();
   else renderShelfMatches();
   readingLibrary(seriesList,chaptersBySeriesId,readerEditor);
@@ -1779,14 +1798,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.6)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.0)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.2.6)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.3.0)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

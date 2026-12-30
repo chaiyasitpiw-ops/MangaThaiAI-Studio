@@ -189,7 +189,7 @@ export function createFlow({ state, prefs, openChapter, notify, refresh, stage, 
       document.hidden ||
       state.chapter?.streamMode ||
       !state.pages.length ||
-      document.querySelector('#ease[open],#pageZoom[open],#editorOverlay.open')
+      document.querySelector('#ease[open],#pagePicker[open],#pageZoom[open],#editorOverlay.open')
     )
       return false;
     if (stage.scrollHeight - stage.scrollTop - stage.clientHeight > 5) {
