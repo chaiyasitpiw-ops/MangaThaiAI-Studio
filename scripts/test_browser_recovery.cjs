@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const origin = 'https://worker.example';
 const catalog = 'https://mangadex.org/search';
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
-const titles = ['ดวงดาว', 'สายฝน', 'ทางกลับบ้าน', 'แสงจันทร์', 'ริมคลอง', 'ต้นไม้'].map((title,i) => ({
+const titles = ['ดวงดาว', 'สายฝน', 'ทางกลับบ้าน', 'แสงจันทร์', 'ริมคลอง', 'Otome Game Sekai wa Mob ni Kibishii Sekai desu'].map((title,i) => ({
   id: id(i), attributes: {title: {th:title},links:{al:String(100+i)},year:2024,status:'ongoing'},
   relationships: [{type:'cover_art',attributes:{fileName:'cover'+i+'.jpg'}}]
 }));
@@ -79,6 +79,8 @@ async function upstream(input) {
             coverImage:{large:'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/105.jpg'}});
           const data = {q2:{media:[book('q2',2024),book('q2',2024)]},
             q4:{media:[book('q4',2023)]},q5:{media:[book('q5',2024)]}};
+          assert.equal(variables.q5,'Sekai wa Mob ni Kibishii Sekai desu');
+          data.q5.media[0].title.romaji = 'Otomege '+variables.q5;
           return route.fulfill({headers,json:{data}});
         }
         assert.deepEqual(variables.ids,[100,101,102,104,105]);

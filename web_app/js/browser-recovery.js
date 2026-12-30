@@ -35,7 +35,9 @@ function monitorContent() {
       return /^https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/manga\/cover\//i.test(src) ? src : '';
     };
     // Match only a full title/alias and the same publication year.
+    // 乙女ゲー is published as both “Otomege” and “Otome Game”.
     const normalize = title => (title || '').normalize('NFKC').toLowerCase()
+      .replace(/\botome[\s-]*(?:game|ge(?:e|i)?|gē)(?=\s|$)/g,'otomegame')
       .replace(/\bwo\b/g,'o').replace(/ō/g,'ou').replace(/ū/g,'uu').replace(/[^\p{L}\p{N}\p{M}]+/gu,'');
     const searchBatches = new Map();
     let catalogImages;
@@ -78,8 +80,10 @@ function monitorContent() {
         const year = Number(meta?.match(/(?:^|·\s*)((?:19|20)\d{2})(?:\s*·|$)/)?.[1]);
         if (!year || !title || title.length > 180 || !normalize(title)) continue;
         const key = 'q'+entries.length;
-        variables[key] = title.replace(/[-:!]+/g,' ').trim() || title;
-        entries.push({img,year,title:normalize(title),key});
+        // Search the common portion, then require the complete normalized name below.
+        const query = title.replace(/[-:!]+/g,' ').trim();
+        variables[key] = query.replace(/^otome\s*(?:game|ge(?:e|i)?|gē)\s+(?=.{15})/i,'') || title;
+        entries.push({img,year,name:title,title:normalize(title),key});
       }
       const covers = new Map();
       if (!entries.length) return covers;
@@ -87,11 +91,11 @@ function monitorContent() {
       const fields = entries.map(({key})=>key+':Page(perPage:5){media(type:MANGA,search:$'+key+
         ',format_in:[MANGA,ONE_SHOT],isAdult:false){title{romaji english native} synonyms startDate{year} coverImage{large}}}').join(' ');
       const {data} = await anilist('query('+params+'){'+fields+'}',variables);
-      for (const {img,year,title,key} of entries) {
+      for (const {img,year,name,title,key} of entries) {
         const matches = (data?.[key]?.media || []).filter(media=>media.startDate?.year === year &&
           [...Object.values(media.title || {}),...(media.synonyms || [])].some(name=>normalize(name) === title));
         if (matches.length === 1) covers.set(img,()=>coverSrc(matches[0]));
-        if (!matches.length) covers.set(img,()=>otherEdition(variables[key],year).catch(()=>''));
+        if (!matches.length) covers.set(img,()=>otherEdition(name,year).catch(()=>''));
       }
       return covers;
     }
