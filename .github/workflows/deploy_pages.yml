@@ -28,6 +28,7 @@ on:
       - "scripts/test_live_reading.cjs"
       - "scripts/test_live_pipeline.cjs"
       - "scripts/test_iphone_read_speed.cjs"
+      - "scripts/test_iphone_recovery.cjs"
       - "scripts/test_clear_history.cjs"
       - "scripts/test_private_recovery.cjs"
       - "scripts/test_short_ocr.py"
@@ -72,6 +73,7 @@ on:
       - "scripts/test_live_reading.cjs"
       - "scripts/test_live_pipeline.cjs"
       - "scripts/test_iphone_read_speed.cjs"
+      - "scripts/test_iphone_recovery.cjs"
       - "scripts/test_clear_history.cjs"
       - "scripts/test_private_recovery.cjs"
       - "scripts/test_short_ocr.py"
@@ -175,6 +177,7 @@ jobs:
           node scripts/test_clear_history.cjs
           node scripts/test_reader_v12.cjs
           if [ "$TEST_BROWSER" = chromium ]; then
+            node scripts/test_iphone_recovery.cjs
             node scripts/test_home.cjs
             node scripts/test_translation_pipeline.cjs
             node scripts/test_reader_reliability.cjs
