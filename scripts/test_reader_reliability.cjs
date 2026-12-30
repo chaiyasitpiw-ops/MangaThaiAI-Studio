@@ -221,6 +221,8 @@ async function main() {
       const jpg=await (await realFetch('./assets/demo_page_1.jpg')).blob();
       // No OCR required for a saved page whose only remaining operation is draft validation.
       const empty=await translatePageOffline(jpg,{resume:{version:'github_cloud',missing:[],ready:[]}});
+      // A real device translator would invalidate the simulated failed response.
+      Object.defineProperty(window,"Translator",{configurable:true,value:undefined});
       const replies=['Retry the translation','ลองแปลอีกครั้ง'];
       window.fetch=async(url)=>{
         const s=String(url);
