@@ -126,8 +126,127 @@ def parse_client5_response(data):
     return ''
 
 
+def normalize_thai_sara_am(text):
+    s = str(text or '')
+    s = re.sub(r'\u0e4d([\u0e48-\u0e4b]?)\u0e32', r'\1\u0e33', s)
+    s = re.sub(r'([\u0e48-\u0e4b])\u0e4d\u0e32', r'\1\u0e33', s)
+    return s
+
+
+def map_edge_lang(code):
+    s = str(code or '').strip().lower()
+    if not s or s in ('auto', 'autodetect'):
+        return ''
+    if s in ('zh', 'zh-cn', 'cn'):
+        return 'zh-Hans'
+    if s == 'zh-tw':
+        return 'zh-Hant'
+    if s == 'jp':
+        return 'ja'
+    if s == 'kr':
+        return 'ko'
+    return s
+
+
+def map_yandex_lang(sl, tl='th'):
+    target = str(tl or 'th').strip().lower()
+    s = str(sl or '').strip().lower()
+    if not s or s in ('auto', 'autodetect'):
+        return target
+    if s == 'cn' or s.startswith('zh'):
+        return f'zh-{target}'
+    if s == 'jp':
+        return f'ja-{target}'
+    if s == 'kr':
+        return f'ko-{target}'
+    return f'{s}-{target}'
+
+
+def call_edge_batch(texts):
+    if not texts:
+        return []
+    try:
+        response = requests.post(
+            'https://edge.microsoft.com/translate/translatetext',
+            params={'from': map_edge_lang(SL), 'to': 'th', 'isEnterpriseClient': 'false'},
+            headers={'Content-Type': 'application/json', 'User-Agent': CHROME_UA},
+            json=list(texts),
+            timeout=15,
+        )
+        if response.status_code == 429:
+            mark_provider_failure('edge', cooldown_seconds(response.headers.get('Retry-After', '')))
+            return None
+        if response.status_code in (401, 403) or response.status_code >= 500:
+            mark_provider_failure('edge', DEFAULT_COOLDOWN_S)
+            return None
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, list) or len(data) != len(texts):
+            return None
+        out = []
+        for entry in data:
+            trans = (entry.get('translations') or []) if isinstance(entry, dict) else []
+            raw = str((trans[0] or {}).get('text') or '') if trans and isinstance(trans[0], dict) else ''
+            val = normalize_thai_sara_am(raw).strip()
+            if not val:
+                return None
+            out.append(val)
+        clear_provider_cooldown('edge')
+        return out
+    except requests.Timeout:
+        mark_provider_failure('edge', DEFAULT_COOLDOWN_S)
+        return None
+    except (requests.RequestException, ValueError, TypeError, IndexError):
+        return None
+
+
+def call_yandex_batch(texts):
+    if not texts:
+        return []
+    try:
+        response = requests.post(
+            'https://browser.translate.yandex.net/api/v1/tr.json/translate',
+            params={'srv': 'browser_video_translation', 'lang': map_yandex_lang(SL, 'th')},
+            headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': CHROME_UA},
+            data=[('text', t) for t in texts],
+            timeout=15,
+        )
+        if response.status_code == 429:
+            mark_provider_failure('yandex', cooldown_seconds(response.headers.get('Retry-After', '')))
+            return None
+        if response.status_code in (401, 403) or response.status_code >= 500:
+            mark_provider_failure('yandex', DEFAULT_COOLDOWN_S)
+            return None
+        response.raise_for_status()
+        data = response.json()
+        if data.get('code') == 429:
+            mark_provider_failure('yandex', cooldown_seconds(response.headers.get('Retry-After', '')))
+            return None
+        items = data.get('text')
+        if data.get('code') != 200 or not isinstance(items, list) or len(items) != len(texts):
+            return None
+        out = [normalize_thai_sara_am(t).strip() for t in items]
+        if any(not v for v in out):
+            return None
+        clear_provider_cooldown('yandex')
+        return out
+    except requests.Timeout:
+        mark_provider_failure('yandex', DEFAULT_COOLDOWN_S)
+        return None
+    except (requests.RequestException, ValueError, TypeError, IndexError):
+        return None
+
+
 def call_provider(provider, text):
     try:
+        if provider == 'edge':
+            batch = call_edge_batch([text])
+            return batch[0] if batch else ''
+
+        if provider == 'yandex':
+            batch = call_yandex_batch([text])
+            return batch[0] if batch else ''
+
         if provider == 'gtx':
             response = requests.get(
                 'https://translate.googleapis.com/translate_a/single',
@@ -137,12 +256,12 @@ def call_provider(provider, text):
             if response.status_code == 429:
                 mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
                 return ''
-            if response.status_code >= 500:
+            if response.status_code in (401, 403) or response.status_code >= 500:
                 mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
                 return ''
             response.raise_for_status()
             data = response.json()
-            value = ''.join(p[0] for p in (data[0] or []) if p and p[0]).strip()
+            value = normalize_thai_sara_am(''.join(p[0] for p in (data[0] or []) if p and p[0])).strip()
             if value:
                 clear_provider_cooldown(provider)
             return value
@@ -157,11 +276,11 @@ def call_provider(provider, text):
             if response.status_code == 429:
                 mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
                 return ''
-            if response.status_code >= 500:
+            if response.status_code in (401, 403) or response.status_code >= 500:
                 mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
                 return ''
             response.raise_for_status()
-            value = parse_client5_response(response.json())
+            value = normalize_thai_sara_am(parse_client5_response(response.json())).strip()
             if value:
                 clear_provider_cooldown(provider)
             return value
@@ -177,7 +296,7 @@ def call_provider(provider, text):
             if response.status_code == 429:
                 mark_provider_failure(provider, cooldown_seconds(response.headers.get('Retry-After', '')))
                 return ''
-            if response.status_code >= 500:
+            if response.status_code in (401, 403) or response.status_code >= 500:
                 mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
                 return ''
             response.raise_for_status()
@@ -188,7 +307,7 @@ def call_provider(provider, text):
                 return ''
             if resp_status >= 400:
                 return ''
-            value = str((data.get('responseData') or {}).get('translatedText') or '').strip()
+            value = normalize_thai_sara_am(str((data.get('responseData') or {}).get('translatedText') or '')).strip()
             if not value or 'MYMEMORY WARNING' in value.upper():
                 if 'MYMEMORY WARNING' in value.upper():
                     mark_provider_failure(provider, DEFAULT_COOLDOWN_S)
@@ -204,7 +323,7 @@ def call_provider(provider, text):
 
 
 def translate_text(t):
-    for provider in ordered_providers(('gtx', 'google-client5', 'mymemory')):
+    for provider in ordered_providers(('gtx', 'edge', 'google-client5', 'yandex', 'mymemory')):
         value = call_provider(provider, t)
         if valid_thai(value):
             return value
@@ -258,13 +377,17 @@ def translate_regions(regions):
             marker, digits = make_batch_marker(chunk)
             joined = f'\n{marker}\n'.join(chunk)
             parts = None
-            for provider in ordered_providers(('gtx', 'google-client5')):
-                raw = call_provider(provider, joined)
-                if raw:
-                    cand = split_batch_output(raw, digits, len(chunk))
-                    if cand is not None:
-                        parts = cand
-                        break
+            for provider in ordered_providers(('gtx', 'edge', 'google-client5', 'yandex')):
+                if provider == 'edge':
+                    cand = call_edge_batch(chunk)
+                elif provider == 'yandex':
+                    cand = call_yandex_batch(chunk)
+                else:
+                    raw = call_provider(provider, joined)
+                    cand = split_batch_output(raw, digits, len(chunk)) if raw else None
+                if cand is not None:
+                    parts = cand
+                    break
             if parts is not None:
                 for src, thai in zip(chunk, parts):
                     if valid_thai(thai):

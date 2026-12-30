@@ -222,6 +222,7 @@ async function main() {
       // No OCR required for a saved page whose only remaining operation is draft validation.
       const empty=await translatePageOffline(jpg,{resume:{version:'github_cloud',missing:[],ready:[]}});
       // A real device translator would invalidate the simulated failed response.
+      const origTranslator = Object.getOwnPropertyDescriptor(window, 'Translator');
       Object.defineProperty(window,"Translator",{configurable:true,value:undefined});
       const replies=['Retry the translation','ลองแปลอีกครั้ง'];
       window.fetch=async(url)=>{
@@ -233,7 +234,11 @@ async function main() {
       try {
         const ask=()=>translateSingleClient('Retry the translation','en','natural',[]);
         return [empty.bubbles.length,await ask(),await ask()];
-      } finally { window.fetch=realFetch; }
+      } finally {
+        window.fetch=realFetch;
+        if (origTranslator) Object.defineProperty(window, 'Translator', origTranslator);
+        else delete window.Translator;
+      }
     });
     releaseImage();
     assert.deepEqual(cacheRetry,[0,'Retry the translation','ลองแปลอีกครั้ง']);

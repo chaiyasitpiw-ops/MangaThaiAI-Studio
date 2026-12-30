@@ -188,16 +188,28 @@ try {
       assert.deepEqual(data.translations, ['ผมกลับมาแล้ว']);
     }
 
-    // Multi-provider free failover: gtx 429 -> google-client5 -> mymemory (offset fake clock so cooldown never leaks)
+    // Multi-provider free failover: gtx 429 -> edge (native JSON batch + Sara Am normalization) -> client5/yandex/mymemory
     let fakeNow = realNow() - 120000;
     Date.now = () => fakeNow;
     const providerHits = [];
+    let edgeShould429 = false;
     let client5Should429 = false;
-    globalThis.fetch = async (url) => {
+    let yandexShould429 = false;
+    globalThis.fetch = async (url, init) => {
       const u = new URL(String(url));
       if (u.hostname === 'translate.googleapis.com') {
         providerHits.push('gtx');
         return new Response('rate limited', { status: 429 });
+      }
+      if (u.hostname === 'edge.microsoft.com') {
+        providerHits.push('edge');
+        if (edgeShould429) return new Response('rate limited', { status: 429 });
+        const arr = JSON.parse(String(init?.body || '[]'));
+        assert.deepEqual(arr, ['Hello', 'Curse']);
+        return Response.json([
+          { translations: [{ text: 'สวัสดี', to: 'th' }] },
+          { translations: [{ text: 'ค\u0E4D\u0E32สาป', to: 'th' }] }
+        ]);
       }
       if (u.hostname === 'clients5.google.com') {
         providerHits.push('google-client5');
@@ -206,6 +218,13 @@ try {
         const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
         return Response.json(marker ? [`สวัสดี\n${marker}\nขอบคุณนะ`] : ['สวัสดี']);
       }
+      if (u.hostname === 'browser.translate.yandex.net') {
+        providerHits.push('yandex');
+        if (yandexShould429) return new Response('rate limited', { status: 429 });
+        const params = new URLSearchParams(String(init?.body || ''));
+        const texts = params.getAll('text');
+        return Response.json({ code: 200, text: texts.map(() => 'แปลจากยานเดกซ์') });
+      }
       if (u.hostname === 'api.mymemory.translated.net') {
         providerHits.push('mymemory');
         return Response.json({ responseStatus: 200, responseData: { translatedText: 'สวัสดีจากมายเมมโมรี' } });
@@ -213,22 +232,24 @@ try {
       throw new Error('Unexpected fetch: ' + url);
     };
 
-    const client5Res = await worker.fetch(new Request('https://example.org/translate', {
+    const edgeRes = await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST',
-      body: JSON.stringify({ items: ['Hello', 'Thank you'], sl: 'en', tl: 'th' })
+      body: JSON.stringify({ items: ['Hello', 'Curse'], sl: 'en', tl: 'th' })
     }), neverAi);
-    assert.equal(client5Res.status, 200);
-    assert.deepEqual(await client5Res.json(), {
-      translations: ['สวัสดี', 'ขอบคุณนะ'],
-      model: 'google-client5',
+    assert.equal(edgeRes.status, 200);
+    assert.deepEqual(await edgeRes.json(), {
+      translations: ['สวัสดี', 'คำสาป'],
+      model: 'edge',
       free: true,
       fallback: false
     });
-    assert.deepEqual(providerHits, ['gtx', 'google-client5']);
+    assert.deepEqual(providerHits, ['gtx', 'edge']);
 
     providerHits.length = 0;
-    fakeNow += 25000; // let gtx cooldown expire so full 3-provider cascade runs
+    fakeNow += 25000; // let cooldowns expire so full 5-provider cascade runs
+    edgeShould429 = true;
     client5Should429 = true;
+    yandexShould429 = true;
     const mmRes = await worker.fetch(new Request('https://example.org/translate', {
       method: 'POST',
       body: JSON.stringify({ items: ['Hello world'], sl: 'en', tl: 'th' })
@@ -240,7 +261,7 @@ try {
       free: true,
       fallback: false
     });
-    assert.deepEqual(providerHits, ['gtx', 'google-client5', 'mymemory']);
+    assert.deepEqual(providerHits, ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory']);
 
     // Watermark suppression ("") happens in free Worker without upstream calls for the watermark item
     fakeNow += 25000;
@@ -625,18 +646,18 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.0
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.1
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.5.0');
+  assert.equal(health.version, '12.5.1');
   assert.equal(health.freeOnly, true);
   assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);
   assert.deepEqual(health.models, []);
-  for (const eng of ['gtx', 'google-client5', 'mymemory']) {
+  for (const eng of ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory']) {
     assert.ok(Array.isArray(health.engines) && health.engines.includes(eng), `Missing engine ${eng}`);
   }
 

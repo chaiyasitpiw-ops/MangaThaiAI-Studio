@@ -254,7 +254,7 @@ export const GENRE_GUIDES = {
       T('Roger|Copy that|了解|알겠다 오버', 'รับทราบ', { check: false })],
     polish: [
       [/^(?:roger(?: that)?|copy that)[.!]?(?:\s+over[.!]?)?$/iu, /^โรเจอร์(?:\s*นั่น(?:แหละ)?)?\.?/u, 'รับทราบ'],
-      [/(?:^|[.!?]\s+)over[.!]?$/iu, /(?:^|[.!\s]+)(?:เกิน|จบ|โอเวอร์)[.!]?$/u, ' เปลี่ยน']
+      [/(?:^|[.!?]\s+)over[.!]?$/iu, /(?:^|[.!\s]+)(?:เกิน|จบการส่ง|จบ|โอเวอร์)[.!]?$/u, ' เปลี่ยน']
     ],
     detect: /소대|중대|대위|중위|소령|사령관|小隊|中隊|大尉|中尉|司令官|少佐|连长|營長|营长|sergeant|lieutenant|platoon|\broger\b|저격/iu,
     notes: 'units, ranks and positions'

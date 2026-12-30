@@ -17,12 +17,12 @@ try {
     const res = await worker.fetch(new Request('https://worker.test/health'), {});
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.equal(data.version, '12.5.0');
+    assert.equal(data.version, '12.5.1');
     assert.equal(data.freeOnly, true);
     assert.equal(data.aiConfigured, false);
     assert.equal(data.aiQuotaAvailable, false);
     assert.deepEqual(data.models, []);
-    for (const eng of ['gtx', 'google-client5', 'mymemory']) {
+    for (const eng of ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory']) {
       assert.ok(Array.isArray(data.engines) && data.engines.includes(eng), `Missing engine ${eng}`);
     }
   }
@@ -30,7 +30,7 @@ try {
   // 2. Worker numeric batch marker, rejection of corrupted marker [[[ข]]], CJK chunking & HTTP 429 propagation
   {
     const seenGtxQueries = [];
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const u = new URL(String(url));
       if (u.hostname === 'translate.googleapis.com') {
         const q = u.searchParams.get('q') || '';
@@ -57,12 +57,26 @@ try {
         }
         return Response.json([[['คำแปล']]]);
       }
+      if (u.hostname === 'edge.microsoft.com') {
+        const rawBody = String(init?.body || '');
+        if (rawBody.includes('RATE_LIMIT_ME')) {
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '7' } });
+        }
+        return new Response('unexpected edge call', { status: 500 });
+      }
       if (u.hostname === 'clients5.google.com') {
         const q = u.searchParams.get('q') || '';
         if (q.includes('RATE_LIMIT_ME')) {
           return new Response('rate limited', { status: 429, headers: { 'Retry-After': '7' } });
         }
         return new Response('unexpected client5 call', { status: 500 });
+      }
+      if (u.hostname === 'browser.translate.yandex.net') {
+        const rawBody = String(init?.body || '');
+        if (rawBody.includes('RATE_LIMIT_ME')) {
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '7' } });
+        }
+        return new Response('unexpected yandex call', { status: 500 });
       }
       if (u.hostname === 'api.mymemory.translated.net') {
         const q = u.searchParams.get('q') || '';

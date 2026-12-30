@@ -129,6 +129,8 @@ function escapeHtmlText(str) {
 
 function cleanGtxScriptLeaks(text) {
   return String(text || '')
+    .replace(/\u0E4D([\u0E48-\u0E4B]?)\u0E32/g, '$1\u0E33')
+    .replace(/([\u0E48-\u0E4B])\u0E4D\u0E32/g, '$1\u0E33')
     .replace(/(\d+)\s*반/g, 'ห้อง $1')
     .replace(/\s+/g, ' ')
     .trim();
@@ -694,8 +696,8 @@ function chunkItemsForGtx(entries, maxEncodedChars = 3400, maxItems = 20) {
   return chunks;
 }
 
-const FREE_PROVIDER_ORDER = ['gtx', 'google-client5', 'mymemory'];
-const FREE_BATCH_PROVIDERS = ['gtx', 'google-client5'];
+const FREE_PROVIDER_ORDER = ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory'];
+const FREE_BATCH_PROVIDERS = ['gtx', 'edge', 'google-client5', 'yandex'];
 const DEFAULT_COOLDOWN_MS = 20000;
 const MAX_COOLDOWN_MS = 45000;
 const providerCooldownUntil = new Map();
@@ -729,7 +731,12 @@ function isTimeoutError(err) {
 function recordProviderFailure(name, err) {
   if (err?.status === 429) {
     providerCooldownUntil.set(name, Date.now() + cooldownMsForError(err));
-  } else if (isTimeoutError(err) || (err?.status >= 500 && err?.status < 600)) {
+  } else if (
+    isTimeoutError(err) ||
+    err?.status === 401 ||
+    err?.status === 403 ||
+    (err?.status >= 500 && err?.status < 600)
+  ) {
     providerCooldownUntil.set(name, Date.now() + DEFAULT_COOLDOWN_MS);
   }
 }
@@ -762,6 +769,26 @@ function makeProviderHttpError(providerName, res) {
   return err;
 }
 
+function mapEdgeLang(code) {
+  const s = String(code || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'autodetect') return '';
+  if (s === 'zh' || s === 'zh-cn' || s === 'cn') return 'zh-Hans';
+  if (s === 'zh-tw') return 'zh-Hant';
+  if (s === 'jp') return 'ja';
+  if (s === 'kr') return 'ko';
+  return s;
+}
+
+function mapYandexLang(sl, tl) {
+  const t = String(tl || 'th').trim().toLowerCase();
+  const s = String(sl || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'autodetect') return t;
+  if (s === 'cn' || s.startsWith('zh')) return `zh-${t}`;
+  if (s === 'jp') return `ja-${t}`;
+  if (s === 'kr') return `ko-${t}`;
+  return `${s}-${t}`;
+}
+
 function detectSourceLangForMyMemory(text, sl) {
   const raw = String(sl || '').trim();
   if (raw && raw.toLowerCase() !== 'auto') return raw;
@@ -789,6 +816,89 @@ async function translateGtxSingle(text, sl, tl) {
       : '';
     return cleanGtxScriptLeaks(raw);
   });
+}
+
+async function translateEdgeBatch(texts, sl, tl) {
+  const from = mapEdgeLang(sl);
+  const to = mapEdgeLang(tl || 'th') || 'th';
+  const url = `https://edge.microsoft.com/translate/translatetext?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&isEnterpriseClient=false`;
+  return await withProviderAbort(5500, 'edge', async (signal) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': DESKTOP_CHROME_UA
+      },
+      body: JSON.stringify(texts),
+      signal
+    });
+    if (!res.ok) throw makeProviderHttpError('edge', res);
+    const json = await res.json();
+    if (!Array.isArray(json) || json.length !== texts.length) {
+      const err = new Error('edge invalid_batch');
+      err.status = 502;
+      throw err;
+    }
+    const out = json.map((entry) => cleanGtxScriptLeaks(entry?.translations?.[0]?.text || ''));
+    for (let i = 0; i < texts.length; i++) {
+      if (String(texts[i] || '').trim() && !out[i]) {
+        const err = new Error('edge empty_item');
+        err.status = 502;
+        throw err;
+      }
+    }
+    return out;
+  });
+}
+
+async function translateEdgeSingle(text, sl, tl) {
+  const parts = await translateEdgeBatch([text], sl, tl);
+  return parts[0] || '';
+}
+
+async function translateYandexBatch(texts, sl, tl) {
+  const lang = mapYandexLang(sl, tl);
+  const url = `https://browser.translate.yandex.net/api/v1/tr.json/translate?srv=browser_video_translation&lang=${encodeURIComponent(lang)}`;
+  const params = new URLSearchParams();
+  for (const t of texts) params.append('text', t);
+  return await withProviderAbort(6000, 'yandex', async (signal) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': DESKTOP_CHROME_UA
+      },
+      body: params.toString(),
+      signal
+    });
+    if (!res.ok) throw makeProviderHttpError('yandex', res);
+    const json = await res.json();
+    if (Number(json?.code) === 429) {
+      const err = new Error('yandex 429');
+      err.status = 429;
+      err.retryAfter = res.headers?.get?.('Retry-After') || '';
+      throw err;
+    }
+    if (Number(json?.code) !== 200 || !Array.isArray(json?.text) || json.text.length !== texts.length) {
+      const err = new Error('yandex invalid_batch');
+      err.status = 502;
+      throw err;
+    }
+    const out = json.text.map((t) => cleanGtxScriptLeaks(t));
+    for (let i = 0; i < texts.length; i++) {
+      if (String(texts[i] || '').trim() && !out[i]) {
+        const err = new Error('yandex empty_item');
+        err.status = 502;
+        throw err;
+      }
+    }
+    return out;
+  });
+}
+
+async function translateYandexSingle(text, sl, tl) {
+  const parts = await translateYandexBatch([text], sl, tl);
+  return parts[0] || '';
 }
 
 async function translateClient5Single(text, sl, tl) {
@@ -856,7 +966,9 @@ async function translateMyMemorySingle(text, sl, tl) {
 
 function runFreeProviderSingle(name, text, sl, tl) {
   if (name === 'gtx') return translateGtxSingle(text, sl, tl);
+  if (name === 'edge') return translateEdgeSingle(text, sl, tl);
   if (name === 'google-client5') return translateClient5Single(text, sl, tl);
+  if (name === 'yandex') return translateYandexSingle(text, sl, tl);
   if (name === 'mymemory') return translateMyMemorySingle(text, sl, tl);
   return Promise.reject(new Error(`Unknown provider: ${name}`));
 }
@@ -897,12 +1009,21 @@ async function translateFreeSingle(text, sl, tl, opts = {}) {
   throw finalErr;
 }
 
-async function translateFreeBatch(joinedText, marker, expectedLen, sl, tl, errState = null) {
+async function translateFreeBatch(texts, sl, tl, errState = null) {
   const providers = orderedFreeProviders(FREE_BATCH_PROVIDERS);
+  const marker = makeWorkerBatchMarker(texts);
+  const joined = texts.join(`\n${marker}\n`);
   for (const provider of providers) {
     try {
-      const raw = await runFreeProviderSingle(provider, joinedText, sl, tl);
-      const parts = splitWorkerBatch(raw, marker, expectedLen);
+      let parts = null;
+      if (provider === 'edge') {
+        parts = await translateEdgeBatch(texts, sl, tl);
+      } else if (provider === 'yandex') {
+        parts = await translateYandexBatch(texts, sl, tl);
+      } else {
+        const raw = await runFreeProviderSingle(provider, joined, sl, tl);
+        parts = splitWorkerBatch(raw, marker, texts.length);
+      }
       if (parts) {
         providerCooldownUntil.delete(provider);
         return { parts, provider };
@@ -1206,9 +1327,7 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
       remaining.push(chunk[0]);
       return;
     }
-    const marker = makeWorkerBatchMarker(chunk.map((c) => c.text));
-    const joined = chunk.map((c) => c.text).join(`\n${marker}\n`);
-    const batch = await translateFreeBatch(joined, marker, chunk.length, sl, tl, batchErrState);
+    const batch = await translateFreeBatch(chunk.map((c) => c.text), sl, tl, batchErrState);
     if (batch) {
       chunk.forEach((group, k) => {
         if (!applyGroupResult(group, batch.parts[k], batch.provider)) {
@@ -1224,9 +1343,7 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
           remaining.push(sub[0]);
           continue;
         }
-        const subMarker = makeWorkerBatchMarker(sub.map((c) => c.text));
-        const subJoined = sub.map((c) => c.text).join(`\n${subMarker}\n`);
-        const subBatch = await translateFreeBatch(subJoined, subMarker, sub.length, sl, tl, batchErrState);
+        const subBatch = await translateFreeBatch(sub.map((c) => c.text), sl, tl, batchErrState);
         if (subBatch) {
           sub.forEach((group, k) => {
             if (!applyGroupResult(group, subBatch.parts[k], subBatch.provider)) {
@@ -2697,13 +2814,13 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.5.0',
-        localizationVersion: '12.5.0',
+        version: '12.5.1',
+        localizationVersion: '12.5.1',
         freeOnly: true,
         aiConfigured: false,
         aiQuotaAvailable: false,
         models: [],
-        engines: ['gtx', 'google-client5', 'mymemory']
+        engines: ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory']
       });
     }
 

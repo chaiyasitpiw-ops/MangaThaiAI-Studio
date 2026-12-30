@@ -41,23 +41,43 @@ export function suggestionFor(line) {
     p?.thai && p.before===line.thai && p.source===line.original) || null;
 }
 
+function withTimeout(promise, ms, onTimeout) {
+  let timer;
+  const work = Promise.resolve().then(() => promise);
+  work.catch(() => {});
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        resolve(onTimeout());
+      } catch (err) {
+        reject(err);
+      }
+    }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 export async function devicePair(lang,api=globalThis.Translator) {
   const sourceLanguage=sourceCodes[lang];
   if (!sourceLanguage || !api?.availability || !api.create) return null;
   const pair={sourceLanguage,targetLanguage:'th'};
   try {
     // Never download a language pack in the background.
-    return await api.availability(pair)==='available' ? pair : null;
+    return await withTimeout(api.availability(pair), 1500, () => 'unavailable')==='available' ? pair : null;
   } catch { return null; }
 }
 
 export async function deviceTranslation(source,lang,api=globalThis.Translator) {
   const pair=await devicePair(lang,api);
   if (!pair) throw Error('เครื่องนี้ยังไม่มีคู่ภาษาที่พร้อมใช้งาน');
-  const engine=await api.create(pair);
+  const engine=await withTimeout(api.create(pair), 6000, () => {
+    throw Error('เครื่องนี้ใช้ตัวแปลในเครื่องนานเกินกำหนด');
+  });
   try {
-    const thai=(await engine.translate(source)).trim();
+    const thai=(await withTimeout(engine.translate(source), 6000, () => {
+      throw Error('ตัวแปลในเครื่องไม่ตอบสนอง');
+    })).trim();
     if (!isValidTranslatedBubble({original:source,thai})) throw Error('ยังไม่ได้คำแปลไทยจากเครื่อง');
     return thai;
-  } finally { engine.destroy?.(); }
+  } finally { engine?.destroy?.(); }
 }

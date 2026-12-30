@@ -123,19 +123,31 @@ try {
     assert.ok(peak >= 2, `Expected concurrent chunk execution (peak >= 2), got peak=${peak}`);
   }
 
-  // 3. Worker multi-provider failover (gtx 429 -> google-client5; both 429 -> mymemory; zero 429 surfaced).
+  // 3. Worker 5-provider failover (gtx -> edge -> google-client5 -> yandex -> mymemory; zero 429 surfaced while any free engine works).
   {
-    let fakeNow = origDateNow() - 120000;
+    let fakeNow = origDateNow() - 240000;
     Date.now = () => fakeNow;
+    let edgeStatus = 200;
     let client5Status = 200;
+    let yandexStatus = 200;
     let myMemoryWarning = false;
     const hitOrder = [];
 
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const u = new URL(String(url));
       if (u.hostname === 'translate.googleapis.com') {
         hitOrder.push('gtx');
         return new Response('rate limited', { status: 429 });
+      }
+      if (u.hostname === 'edge.microsoft.com') {
+        hitOrder.push('edge');
+        if (edgeStatus === 429) return new Response('rate limited', { status: 429 });
+        const texts = JSON.parse(String(init?.body || '[]'));
+        assert.equal(texts.length, 2);
+        return Response.json([
+          { translations: [{ text: 'ค\u0E4D\u0E32สาปยังคงอยู่', to: 'th' }] },
+          { translations: [{ text: 'อยู่ในต\u0E4D\u0E32แหน่งแล้ว จบการส่ง', to: 'th' }] }
+        ]);
       }
       if (u.hostname === 'clients5.google.com') {
         hitOrder.push('google-client5');
@@ -143,6 +155,14 @@ try {
         const q = u.searchParams.get('q') || '';
         const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
         return Response.json(marker ? [`หนึ่ง\n${marker}\nสอง`] : ['หนึ่ง']);
+      }
+      if (u.hostname === 'browser.translate.yandex.net') {
+        hitOrder.push('yandex');
+        if (yandexStatus === 429) return new Response('rate limited', { status: 429 });
+        const params = new URLSearchParams(String(init?.body || ''));
+        const texts = params.getAll('text');
+        assert.equal(texts.length, 2);
+        return Response.json({ code: 200, text: ['ยานเดกซ์หนึ่ง', 'ยานเดกซ์สอง'] });
       }
       if (u.hostname === 'api.mymemory.translated.net') {
         hitOrder.push('mymemory');
@@ -154,6 +174,23 @@ try {
       throw new Error('Unexpected fetch: ' + url);
     };
 
+    // 3a. gtx 429 -> edge native batch + Thai Sara Am normalization + military "จบการส่ง" -> "เปลี่ยน"
+    const resEdge = await worker.fetch(new Request('https://worker.test/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['Curse remains', 'In position. Over.'], sl: 'en', tl: 'th', tone: 'military' })
+    }), neverAiEnv);
+    assert.equal(resEdge.status, 200);
+    const dataEdge = await resEdge.json();
+    assert.equal(dataEdge.model, 'edge');
+    assert.equal(dataEdge.free, true);
+    assert.deepEqual(dataEdge.translations, ['คำสาปยังคงอยู่', 'อยู่ในตำแหน่งแล้ว เปลี่ยน']);
+    assert.deepEqual(hitOrder, ['gtx', 'edge']);
+
+    // 3b. gtx + edge 429 -> google-client5
+    hitOrder.length = 0;
+    fakeNow += 25000;
+    edgeStatus = 429;
     const res1 = await worker.fetch(new Request('https://worker.test/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -164,11 +201,28 @@ try {
     assert.equal(data1.model, 'google-client5');
     assert.equal(data1.free, true);
     assert.deepEqual(data1.translations, ['หนึ่ง', 'สอง']);
-    assert.deepEqual(hitOrder, ['gtx', 'google-client5']);
+    assert.deepEqual(hitOrder, ['gtx', 'edge', 'google-client5']);
 
+    // 3c. gtx + edge + client5 429 -> yandex native batch
     hitOrder.length = 0;
     fakeNow += 25000;
     client5Status = 429;
+    const resYandex = await worker.fetch(new Request('https://worker.test/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['Alpha', 'Beta'], sl: 'en', tl: 'th' })
+    }), neverAiEnv);
+    assert.equal(resYandex.status, 200);
+    const dataYandex = await resYandex.json();
+    assert.equal(dataYandex.model, 'yandex');
+    assert.equal(dataYandex.free, true);
+    assert.deepEqual(dataYandex.translations, ['ยานเดกซ์หนึ่ง', 'ยานเดกซ์สอง']);
+    assert.deepEqual(hitOrder, ['gtx', 'edge', 'google-client5', 'yandex']);
+
+    // 3d. gtx + edge + client5 + yandex 429 -> mymemory
+    hitOrder.length = 0;
+    fakeNow += 25000;
+    yandexStatus = 429;
     const res2 = await worker.fetch(new Request('https://worker.test/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -179,9 +233,9 @@ try {
     assert.equal(data2.model, 'mymemory');
     assert.equal(data2.free, true);
     assert.deepEqual(data2.translations, ['แปลสำรองได้']);
-    assert.deepEqual(hitOrder, ['gtx', 'google-client5', 'mymemory']);
+    assert.deepEqual(hitOrder, ['gtx', 'edge', 'google-client5', 'yandex', 'mymemory']);
 
-    // MYMEMORY WARNING is rejected as 429 when all providers fail.
+    // 3e. MYMEMORY WARNING is rejected as 429 when all 5 providers fail.
     fakeNow += 25000;
     myMemoryWarning = true;
     const res3 = await worker.fetch(new Request('https://worker.test/translate', {
@@ -620,6 +674,9 @@ try {
     const items = Array.from({ length: 50 }, (_, i) => i === 5 ? `BROKEN_MARKER_LINE_${i}` : `Dense bubble sentence number ${i}`);
     globalThis.fetch = async (url) => {
       const u = new URL(String(url));
+      if (u.hostname === 'edge.microsoft.com' || u.hostname === 'browser.translate.yandex.net') {
+        return new Response('unavailable', { status: 503 });
+      }
       const q = u.searchParams.get('q') || '';
       const marker = q.match(/\[\[\[\d+\]\]\]/)?.[0];
       if (!marker) {
@@ -653,7 +710,12 @@ try {
     const seenPairs = [];
     globalThis.fetch = async (url) => {
       const u = new URL(String(url));
-      if (u.hostname === 'translate.googleapis.com' || u.hostname === 'clients5.google.com') {
+      if (
+        u.hostname === 'translate.googleapis.com' ||
+        u.hostname === 'edge.microsoft.com' ||
+        u.hostname === 'clients5.google.com' ||
+        u.hostname === 'browser.translate.yandex.net'
+      ) {
         return new Response('unavailable', { status: 500 });
       }
       if (u.hostname === 'api.mymemory.translated.net') {
