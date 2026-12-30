@@ -2059,7 +2059,8 @@ export function createReaderEditor({
         ensureBubbleFontLoaded(defaultFont, '700', 500).catch(() => {});
       }
       const img = await ensurePageImage(page);
-      if (!canvas.isConnected || canvas._paintToken !== paintToken) return;
+      // Compare mode builds its two canvases before attaching them.
+      if ((card && !canvas.isConnected) || canvas._paintToken !== paintToken) return;
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
         page.width = img.naturalWidth;
         page.height = img.naturalHeight;
