@@ -147,3 +147,10 @@ const joined=layoutBubbles([sentence,different]);
 assert.equal(joined.length,1);
 assert.equal(joined[0].thai,sentence.thai+'\n'+different.thai);
 console.log('PASS fractional webtoon rows and repeated OCR of the same Spanish speech balloon');
+const sharedFrame=fragments.map((fragment,i)=>({...sentence, ...fragment,
+  xmin:80,xmax:450,ymin:200,ymax:210,eraseLines:[rows[i]]}));
+const stacked=layoutBubbles([...sharedFrame].reverse());
+assert.equal(stacked.length,1);
+assert.equal(stacked[0].thai,fragments.map(b=>b.thai).join('\n'));
+assert.equal(stacked[0].eraseLines.length,2);
+console.log('PASS separate Spanish rows sharing a balloon use one Thai layout in reading order');

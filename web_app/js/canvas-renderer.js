@@ -711,8 +711,10 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     }
     const stdL = Math.sqrt(varL / mCnt);
     const stdC = Math.sqrt(varC / mCnt);
-    if (bubble.shape === 'seamless' && (stdL > 12 || stdC > 10)) return null;
-    if (stdL > 22 || stdC > 18) return null;
+    // A dark caption can span a gradient. Only select bright lettering
+    // when the surrounding samples agree on the polarity of the text.
+    const darkCaption = latin && samples[hi-1].l < 95 && stdC <= 24 && stdL <= 24;
+    if (!darkCaption && (bubble.shape === 'seamless' ? stdL > 12 || stdC > 10 : stdL > 22 || stdC > 18)) return null;
 
     const r = medianChannel(mid.map((s) => s.r));
     const g = medianChannel(mid.map((s) => s.g));
@@ -720,11 +722,11 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     const avgLum = 0.299 * r + 0.587 * g + 0.114 * b;
     const bgHex = '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
     const flat=stdC<=9 && (avgLum>=185 || avgLum<=65) && Math.max(r,g,b)-Math.min(r,g,b)<60;
-    if (flat) {
+    if (flat || darkCaption) {
       const count=rw*rh, ink=new Uint8Array(count), queue=new Int32Array(count);
       // On plain paper the antialiased fringe can be only a few shades
       // darker than the background. Keep the higher cutoff on textured art.
-      const threshold=Math.max(stdC<2 && (avgLum>245 || avgLum<20) ? 2 : 10,stdC*3);
+      const threshold=darkCaption && !flat ? 85 : Math.max(stdC<2 && (avgLum>245 || avgLum<20) ? 2 : 10,stdC*3);
       for(let k=0;k<count;k++) {
         const i=k*4, red=data[i], green=data[i+1], blue=data[i+2];
         if (!data[i+3] || Math.max(red,green,blue)-Math.min(red,green,blue)>60) continue;
@@ -755,18 +757,49 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
           data[i]=r; data[i+1]=g; data[i+2]=b;
         }
       };
-      for (const box of pxBoxes) {
-        const extra=Math.min(halo-2,Math.max(1,Math.round(Math.min(box.w,box.h)*.08)));
-        const l=Math.max(0,box.x0-rx0-extra), t=Math.max(0,box.y0-ry0-extra);
-        const right=Math.min(rw,box.x1-rx0+extra), bottom=Math.min(rh,box.y1-ry0+extra);
-        for(let y=t;y<bottom;y++) for(let x=l;x<right;x++) {
-          const seed=y*rw+x;
-          if(ink[seed]!==1) continue;
-          const {x0,y0,x1,y1,end}=collect(seed);
-          if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>box.w*box.h*.65) continue;
-          if (overhang && y1-y0+1 > box.h*1.8) continue;
-          clearInk(queue,end);
+      // JPEG ringing can connect several bold rows (or the balloon
+      // border) into one rejected component. Retry only its high-contrast
+      // cores, with exactly the same outline and size guards.
+      for (let retry=0;retry<2;retry++) {
+        let pending=false;
+        for (const box of pxBoxes) {
+          const extra=Math.min(halo-2,Math.max(1,Math.round(Math.min(box.w,box.h)*.08)));
+          const l=Math.max(0,box.x0-rx0-extra), t=Math.max(0,box.y0-ry0-extra);
+          const right=Math.min(rw,box.x1-rx0+extra), bottom=Math.min(rh,box.y1-ry0+extra);
+          for(let y=t;y<bottom;y++) for(let x=l;x<right;x++) {
+            const seed=y*rw+x;
+            if(ink[seed]!==1) continue;
+            const {x0,y0,x1,y1,end}=collect(seed);
+            if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>box.w*box.h*.65 ||
+                (overhang && y1-y0+1 > box.h*1.8)) {
+              if (latin && !retry && threshold<50) {
+                for (let i=0;i<end;i++) {
+                  const k=queue[i], p=k*4;
+                  if (Math.abs(lum(data[p],data[p+1],data[p+2])-avgLum)>50) {
+                    ink[k]=3;
+                    pending=true;
+                  } else ink[k]=4; // weak fringe, excluded from connectivity
+                }
+              }
+              continue;
+            }
+            if (retry) {
+              // Restore only the immediate fringe of accepted glyphs.
+              for (let i=0;i<end;i++) {
+                const k=queue[i];
+                for (let dy=-rw;dy<=rw;dy+=rw) for (let dx=-1;dx<=1;dx++) {
+                  const n=k+dy+dx;
+                  if (ink[n]!==4) continue;
+                  data[n*4]=r; data[n*4+1]=g; data[n*4+2]=b;
+                  ink[n]=0;
+                }
+              }
+            }
+            clearInk(queue,end);
+          }
         }
+        if (!pending) break;
+        for (let k=0;k<count;k++) if (ink[k]===3) ink[k]=1;
       }
       // OCR sometimes skips an entire bold middle line between two
       // recognized rows. Only remove an aligned run of isolated glyphs
@@ -977,12 +1010,13 @@ export function layoutBubbles(bubbles, visible = b => !b.hidden) {
   };
   const includesLines = (a,b) => b.eraseLines.every(line => a.eraseLines.some(other => covers(other,line)));
   const compact = text => (text || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
+  const firstRow = b => Math.min(...b.eraseLines.map(line=>line.ymin));
   function combine(a,b) {
     const first = compact(a.original), second = compact(b.original);
     const same = compact(a.thai) === compact(b.thai) ||
       (first && second && (first.includes(second) || second.includes(first)));
     const best = second.length>first.length || (second.length===first.length && b.confidence>a.confidence) ? b : a;
-    const ordered = a.ymin<=b.ymin ? [a,b] : [b,a];
+    const ordered = firstRow(a)<=firstRow(b) ? [a,b] : [b,a];
     return {
       ...best, thai: same ? best.thai : ordered.map(item=>item.thai).join('\n'),
       xmin: Math.min(a.xmin,b.xmin), xmax: Math.max(a.xmax,b.xmax),
@@ -997,7 +1031,10 @@ export function layoutBubbles(bubbles, visible = b => !b.hidden) {
       for (let i=output.length-1; i>=0; i--) {
         const a = output[i];
         if (!(covers(a,item) || covers(item,a)) || !visible(a) || !automatic(a)) continue;
-        if (!includesLines(a,item) && !includesLines(item,a)) continue;
+        // Separate OCR rows can share the same balloon. A second draw
+        // at the same centre would cover the Thai from the first row.
+        const sameFrame = covers(a,item) && covers(item,a);
+        if (!sameFrame && !includesLines(a,item) && !includesLines(item,a)) continue;
         merged = combine(a,merged);
         output.splice(i,1);
         position = i;

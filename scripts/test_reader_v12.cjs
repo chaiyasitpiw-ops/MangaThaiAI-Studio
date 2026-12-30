@@ -196,6 +196,42 @@ const assert=require('node:assert/strict');
     assert.deepEqual(missingRow.map(x=>x.ink),[false,true,true]);
     for(const sample of missingRow) { assert.equal(sample.border,0); assert.equal(sample.art,240); }
     console.log('PASS skipped middle Spanish row, preserved border, single symbol, colour and effects');
+    const compressed=await page.evaluate(async()=>{
+      const {drawBubbleOnCanvas}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=c.height=600;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      const words=['¿POR QUÉ','ESTABAN','EXCITADOS?'];
+      const result=[];
+      for (const dark of [false,true]) {
+        const gradient=g.createLinearGradient(60,0,360,0);
+        gradient.addColorStop(0,'#071321');gradient.addColorStop(1,'#37546a');
+        g.fillStyle=dark?gradient:'white';g.fillRect(0,0,600,600);
+        g.fillStyle=dark?'white':'black';g.font='italic 900 32px sans-serif';g.textAlign='center';
+        g.fillRect(61,140,3,200);
+        const eraseLines=words.map((word,i)=>{
+          const y=220+32*i,w=g.measureText(word).width;
+          g.fillText(word,210,y);
+          return {xmin:(210-w/2)/.6,xmax:(210+w/2)/.6,ymin:(y-25)/.6,ymax:(y+1)/.6};
+        });
+        const img=new Image();
+        img.src=c.toDataURL('image/jpeg',.65);
+        await img.decode();
+        g.drawImage(img,0,0);
+        const count=()=>g.getImageData(70,186,280,112).data.filter((v,i)=>i%4===0 && (dark?v>180:v<150)).length;
+        const before=count();
+        const bubble={original:words.join(' '),shape:dark?'transparent':'ellipse',eraseLines,
+          xmin:90,xmax:610,ymin:240,ymax:570};
+        drawBubbleOnCanvas(g,bubble,600,600);
+        result.push({before,after:count(),border:g.getImageData(62,235,1,1).data[0]});
+      }
+      return result;
+    });
+    for (const sample of compressed) {
+      assert.ok(sample.before>1000 && sample.after<sample.before*.01,JSON.stringify(sample));
+    }
+    assert.ok(compressed[0].border<40 && compressed[1].border>215);
+    console.log('PASS compressed bold Spanish rows on white and dark gradient, preserved border');
     const originalImage=await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
