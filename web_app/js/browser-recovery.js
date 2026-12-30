@@ -4,7 +4,7 @@ import { privateSpace } from './private-space.js';
 function monitorContent() {
   const imageEndpoint = document.currentScript.dataset.imageEndpoint;
   if (imageEndpoint) {
-    const resizePublicCovers = document.currentScript.dataset.resizeCovers === '1';
+    const publicCovers = document.currentScript.dataset.publicCovers === '1';
     const retries = new WeakMap();
     function workerImage(url) {
       const proxy = new URL(imageEndpoint);
@@ -12,19 +12,54 @@ function monitorContent() {
       proxy.searchParams.set('referer','https://mangadex.org/');
       return proxy.href;
     }
-    function coverUrls(source) {
-      const urls = [workerImage(source)];
-      const original = source.replace(/\.(256|512)\.jpg$/i,'');
-      if (original === source) return urls;
-      // Both thumbnails can be missing while the API's original file is intact.
-      urls.push(workerImage(original + (source.endsWith('.256.jpg') ? '.512.jpg' : '.256.jpg')));
-      if (resizePublicCovers && /^https:\/\/uploads\.mangadex\.org\/covers\/[a-f0-9-]{36}\/[\w.-]+$/i.test(original)) {
-        urls.push('https://wsrv.nl/?url=' + encodeURIComponent(original) + '&w=320&we&output=jpg&q=82');
-      }
-      urls.push(workerImage(original), original);
-      return urls;
+    // One lookup per catalog. Use MangaDex's exact cross-references, never a title search.
+    let linkedCovers;
+    const mangaId = src => /^https:\/\/uploads\.mangadex\.org\/covers\/([a-f0-9-]{36})\//i.exec(src)?.[1];
+    async function json(url, options = {}) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(),6000);
+      try {
+        const res = await fetch(url,{...options,credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal});
+        if (!res.ok) throw Error('Unavailable cover metadata');
+        return await res.json();
+      } finally { clearTimeout(timer); }
     }
-    document.addEventListener('error', event => {
+    async function getLinkedCovers() {
+      if (document.readyState === 'loading') {
+        await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+      }
+      const ids = new Set();
+      for (const img of document.querySelectorAll('img.md-cover,.md-detail img')) {
+        const id = mangaId(img.dataset.mxOrigUrl || img.src);
+        if (id) ids.add(id);
+        if (ids.size >= 24) break;
+      }
+      if (!ids.size) return new Map();
+      const meta = new URL('https://api.mangadex.org/manga');
+      meta.searchParams.set('limit',String(ids.size));
+      for (const id of ids) meta.searchParams.append('ids[]',id);
+      // The same Worker route preserves the upstream MIME type and allows CORS.
+      const catalog = await json(workerImage(meta.href));
+      const links = new Map();
+      for (const item of catalog.data || []) {
+        const al = item.attributes?.links?.al;
+        if (ids.has(item.id) && /^[1-9]\d{0,8}$/.test(al)) links.set(item.id,Number(al));
+      }
+      const covers = new Map();
+      if (!links.size) return covers;
+      const query = 'query($ids:[Int]) { Page(perPage:24) { media(type:MANGA,id_in:$ids) { id coverImage { large } } } }';
+      const result = await json('https://graphql.anilist.co',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query,variables:{ids:[...new Set(links.values())]}})
+      });
+      for (const media of result.data?.Page?.media || []) {
+        const src = media.coverImage?.large;
+        if (!/^https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/manga\/cover\//i.test(src)) continue;
+        for (const [id,al] of links) if (media.id === al) covers.set(id,src);
+      }
+      return covers;
+    }
+    document.addEventListener('error', async event => {
       const img = event.target;
       if (!(img instanceof HTMLImageElement) || !img.isConnected || img.dataset.mxTranslated === '1') return;
       let pending = retries.get(img);
@@ -35,9 +70,27 @@ function monitorContent() {
         const page = img.matches('.reading-content img') &&
           /^https:\/\/[^/]+\/data(?:-saver)?\//i.test(source);
         if (!cover && !page) return;
-        pending = { cover, urls:cover ? coverUrls(source) : [workerImage(source)] };
-        if (cover) img.dataset.mxOrigUrl = source;
+        pending = { cover, urls:[workerImage(source)] };
+        if (cover) {
+          img.dataset.mxOrigUrl = source;
+          pending.id = publicCovers && mangaId(source);
+          const original = source.replace(/\.(256|512)\.jpg$/i,'');
+          if (original !== source) {
+            pending.urls.push(workerImage(original + '.512.jpg'),workerImage(original));
+          }
+        }
         retries.set(img,pending);
+      }
+      if (pending.id && pending.urls.length === 2) {
+        linkedCovers ||= getLinkedCovers().catch(()=>new Map());
+        const alternate = (await linkedCovers).get(pending.id);
+        pending.id = null;
+        if (!img.isConnected || img.dataset.mxTranslated === '1') return;
+        if (alternate) {
+          img.referrerPolicy = 'no-referrer';
+          img.src = alternate;
+          return;
+        }
       }
       const next = pending.urls.shift();
       if (next) {
@@ -89,7 +142,7 @@ export function addContentMonitor(doc, imageEndpoint) {
   script.textContent = '(' + monitorContent.toString() + ')();';
   if (imageEndpoint) {
     script.dataset.imageEndpoint = imageEndpoint;
-    if (!privateSpace) script.dataset.resizeCovers = '1';
+    if (!privateSpace) script.dataset.publicCovers = '1';
     const style = doc.createElement('style');
     style.textContent = `
       .hanru-cover-missing,div.md-cover {

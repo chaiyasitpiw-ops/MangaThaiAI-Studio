@@ -6,7 +6,9 @@ const assert = require('node:assert/strict');
 function routeName(url) {
   const u = new URL(url);
   if (u.pathname === '/browse') return 'catalog';
-  if (u.hostname === 'wsrv.nl') return 'resized-original';
+  if (u.hostname === 'graphql.anilist.co') return 'linked-covers';
+  if (/^s\d+\.anilist\.co$/.test(u.hostname)) return 'anilist';
+  if (u.searchParams.get('url')?.startsWith('https://api.mangadex.org/manga?')) return 'links';
   if (u.hostname === 'uploads.mangadex.org' || u.pathname === '/image') {
     const file = u.searchParams.get('url') || u.pathname;
     const size = file.match(/\.(256|512)\.jpg$/i)?.[1] || 'original';

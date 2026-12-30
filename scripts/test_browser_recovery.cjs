@@ -8,7 +8,7 @@ const origin = 'https://worker.example';
 const catalog = 'https://mangadex.org/search';
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
 const titles = ['ดวงดาว', 'สายฝน', 'ทางกลับบ้าน', 'แสงจันทร์', 'ริมคลอง', 'ต้นไม้'].map((title,i) => ({
-  id: id(i), attributes: {title: {th:title},year:2024,status:'ongoing'},
+  id: id(i), attributes: {title: {th:title},links:{al:String(100+i)},year:2024,status:'ongoing'},
   relationships: [{type:'cover_art',attributes:{fileName:'cover'+i+'.jpg'}}]
 }));
 const art = fs.readFileSync(path.join(__dirname,'../web_app/assets/demo_page_1.jpg'));
@@ -68,10 +68,16 @@ async function upstream(input) {
           : Buffer.from(await res.arrayBuffer());
         return route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body});
       }
-      if (u.hostname === 'wsrv.nl') {
-        const source = u.searchParams.get('url');
-        assert.match(source,/^https:\/\/uploads\.mangadex\.org\/covers\/[\da-f-]+\/cover\d\.jpg$/);
-        if (source.endsWith('/cover5.jpg')) return route.fulfill({contentType:'image/jpeg',body:art});
+      if (u.hostname === 'graphql.anilist.co') {
+        const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type'};
+        if (route.request().method() === 'OPTIONS') return route.fulfill({status:204,headers});
+        const {variables} = route.request().postDataJSON();
+        assert.deepEqual(variables.ids,[100,101,102,104,105]);
+        const media = [999,105].map(id=>({id,coverImage:{large:'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/'+id+'.jpg'}}));
+        return route.fulfill({headers,json:{data:{Page:{media}}}});
+      }
+      if (u.hostname === 's4.anilist.co' && u.pathname.endsWith('/105.jpg')) {
+        return route.fulfill({contentType:'image/jpeg',body:art});
       }
       return route.abort();
     });
@@ -106,9 +112,10 @@ async function upstream(input) {
     await loaded('.md-card:nth-child(4) img');
     await loaded('.md-card:nth-child(5) img');
     await loaded('.md-card:nth-child(6) img');
+    assert.equal(requests.filter(url=>url.includes('api.mangadex.org/manga?')).length,1);
     assert.ok(requests.some(url=>url.endsWith('/cover4.jpg')));
     assert.equal(requests.filter(url=>url.includes('cover2')).length,3);
-    assert.equal(await frame.locator('.md-card:nth-child(6) img').evaluate(el=>new URL(el.src).hostname),'wsrv.nl');
+    assert.equal(await frame.locator('.md-card:nth-child(6) img').evaluate(el=>new URL(el.src).hostname),'s4.anilist.co');
     assert.ok(!requests.some(url=>url.includes('cover3')));
     assert.equal(await frame.locator('.md-card').count(),6);
     assert.equal(await bar.isVisible(),false);
@@ -122,7 +129,7 @@ async function upstream(input) {
     await frame.locator('.md-card').first().click();
     await frame.locator('.md-detail img[src*="/image?"]').waitFor();
     await loaded('.md-detail img');
-    console.log('PASS direct, proxy, original, resized original, alternate size, missing cover, title link');
+    console.log('PASS direct, proxy, original, linked AniList cover, alternate size, missing cover, title link');
     await go('https://mangadex.org/chapter/'+id(42));
     await frame.locator('.reading-content img[src*="/image?"]').nth(1).waitFor();
     await loaded('.reading-content img');
