@@ -1570,12 +1570,15 @@ function scanInOrder(img, options) {
   return work;
 }
 
-async function prepareNextImage(nextImage, langKey, workerUrl, mode, signal) {
+async function prepareNextImage(nextImage, langKey, workerUrl, mode, signal, freshRun) {
   const img = await nextImage();
-  if (!img || signal?.aborted || prepared.has(img)) return;
+  if (!img || signal?.aborted) return;
+  const prior = prepared.get(img);
+  if (prior && prior.freshRun === freshRun && prior.langKey === langKey &&
+      prior.workerUrl === workerUrl && prior.mode === mode) return;
   const key = computeImageHashKey(img, img.naturalWidth, img.naturalHeight, langKey, 'paddle-' + mode);
   const work = (async () => {
-    const cached = key && await getOcrCache(key);
+    const cached = !freshRun && key && await getOcrCache(key);
     if (cached?.regions?.length || cached?.watermarks?.length) return cached;
     const scanned = await scanInOrder(img,{langKey,workerUrl,mode,shouldRun:()=>!signal?.aborted});
     if (key && scanned && (scanned.regions?.length || scanned.watermarks?.length)) {
@@ -1583,9 +1586,11 @@ async function prepareNextImage(nextImage, langKey, workerUrl, mode, signal) {
     }
     return scanned;
   })();
-  prepared.set(img, {langKey, workerUrl, mode, work});
-  // A speculative failure leaves the normal page retry policy in control.
-  try { if(!(await work))prepared.delete(img); } catch { prepared.delete(img); }
+  const entry = {langKey, workerUrl, mode, freshRun, work};
+  prepared.set(img, entry);
+  // A late failure must not evict work from a newer restart.
+  const scanned = await work.catch(() => null);
+  if (!scanned && prepared.get(img) === entry) prepared.delete(img);
 }
 export function translatePageOffline(srcOrBlob, options = {}) {
   // Keep normal page work serialized. An expired attempt must not hold later retries in this lane.
@@ -1652,8 +1657,12 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
 
   const langKey = inferLangFromUrl(sourceUrl, sourceLang, titleHint);
   const cloudBase = (workerUrl || '').trim().replace(/\/+$/, '');
-  if (options.nextImage && !meta.economy && ocrEngine === 'paddle' && !options.allowFallbackOcr && !force) {
-    meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase, mode,options.signal).catch(() => {});
+  // Force still bypasses all old OCR and Thai results. Only a scan started
+  // during this exact restart, on this decoded image, is eligible for reuse.
+  const freshRun = force && !options.detailedScan ? options.freshRun : undefined;
+  const pipeline = (!force || freshRun) && !options.allowFallbackOcr && ocrEngine === 'paddle';
+  if (pipeline && options.nextImage && !meta.economy) {
+    meta.prepareNext = () => prepareNextImage(options.nextImage, langKey, cloudBase, mode,options.signal,freshRun).catch(() => {});
   }
   const version = JSON.stringify([langKey, tone, meta.speakerGender, ...(meta.memory ? [meta.memory] : []), meta.voices, cloudBase, ocrEngine, glossary.map(({ source, target }) => [source, target])]);
   // Speaker examples and nearby dialogue can change as later pages finish.
@@ -1689,7 +1698,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   const imageHashKey = computeImageHashKey(img, imgW, imgH, langKey, ocrEngine + '-' + mode);
   const ahead = prepared.get(img);
   prepared.delete(img);
-  const reuse = !force && !options.allowFallbackOcr && ocrEngine === 'paddle'
+  const reuse = pipeline && ahead?.freshRun === freshRun
     && ahead?.langKey === langKey && ahead.workerUrl === cloudBase && ahead.mode === mode;
   if (!reuse && !force && !options.allowFallbackOcr && imageHashKey) {
     const cachedOcr = await getOcrCache(imageHashKey);

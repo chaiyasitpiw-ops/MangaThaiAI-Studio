@@ -1466,8 +1466,50 @@ export function createReaderEditor({
     statusSheet.setAttribute('aria-hidden', 'true');
   }
 
+  // Keep layout for the entire strip, but allocate pixels only for the
+  // viewport and its nearest neighbours. No separate downscaled OCR preview.
+  const stripWindows = new Map();
+  let stripFrame = 0;
+  function scheduleStripRefresh() {
+    if (!stripWindows.size || stripFrame) return;
+    stripFrame = requestAnimationFrame(() => {
+      stripFrame = 0;
+      for (const [card, refresh] of stripWindows) {
+        if (card.isConnected) refresh();
+        else stripWindows.delete(card);
+      }
+    });
+  }
+  stageEl.addEventListener('scroll',scheduleStripRefresh,{passive:true});
+  window.addEventListener('resize',scheduleStripRefresh);
+  function stripWindow(canvas, tiles, renderW, paint) {
+    return () => {
+      const viewport = stageEl.getBoundingClientRect();
+      const bounds = canvas.getBoundingClientRect();
+      const ratio = bounds.width / renderW || 1;
+      const top = (viewport.top - bounds.top) / ratio;
+      const bottom = (viewport.bottom - bounds.top) / ratio;
+      const distance = t => Math.max(0,top-t.tileTop-t.dh,t.tileTop-bottom);
+      const nearest = tiles.slice().sort((a,b)=>distance(a)-distance(b));
+      const wanted = new Set();
+      let pixels = 0;
+      for (const tile of nearest) {
+        const cost = renderW * tile.dh;
+        // Never discard a visible row, including at a panel boundary.
+        if (distance(tile)>0 && pixels+cost>MAX_CANVAS_PIXELS) break;
+        wanted.add(tile);
+        pixels += cost;
+      }
+      for (const tile of tiles) {
+        if (tile.target.width && !wanted.has(tile)) tile.target.width = tile.target.height = 0;
+      }
+      for (const tile of wanted) if (!tile.target.width) paint(tile);
+    };
+  }
+
   function clearCanvasTiles(card) {
     if (!card) return;
+    stripWindows.delete(card);
     card.querySelectorAll('.reader-canvas-tile').forEach((tile) => {
       tile.width = 0;
       tile.height = 0;
@@ -2265,7 +2307,7 @@ export function createReaderEditor({
     for (const card of cards) {
       if (card === keepCard) continue;
       const c = card.querySelector('canvas');
-      if (c && (c.width > 1 || c.height > 1) && c.dataset.painted === '1') {
+      if (c && (c.width > 1 || c.height > 1 || stripWindows.has(card)) && c.dataset.painted === '1') {
         const ra = card.getBoundingClientRect();
         // A tall webtoon can fill the screen with its midpoint far off screen.
         if (ra.bottom > stageRect.top && ra.top < stageRect.bottom) {
@@ -2311,7 +2353,7 @@ export function createReaderEditor({
     const oldFallback = card?.querySelector('.reader-fallback-img');
     if (oldFallback) oldFallback.remove();
     canvas.style.display = 'block';
-    card?.classList.add('is-loading');
+    if (canvas.dataset.painted !== '1') card?.classList.add('is-loading');
 
     try {
       const [img] = await Promise.all([
@@ -2332,20 +2374,25 @@ export function createReaderEditor({
       const anchorTop=anchorCard && anchorCard.getBoundingClientRect().top;
       const aligned = stillAligned();
       clearCanvasTiles(card);
-      const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
-      const viewW = stageEl?.clientWidth || 420;
-      const isUltraTall = img.naturalHeight > MAX_CANVAS_DIM && (img.naturalHeight / Math.max(1, img.naturalWidth)) > 4.5;
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const viewW = pagesEl.clientWidth || stageEl.clientWidth || 420;
+      const preferredWidth = Math.max(IS_MOBILE_READER ? 1000 : 1200, Math.round(viewW*dpr));
+      const renderW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 1200 : 2000, preferredWidth);
+      const tScale = renderW / img.naturalWidth;
+      const fullRenderH = Math.max(1,Math.round(img.naturalHeight*tScale));
+      const windowed = card && renderW*fullRenderH > MAX_CANVAS_PIXELS;
+      const isUltraTall = img.naturalHeight > img.naturalWidth*2.5 &&
+        (img.naturalHeight > MAX_CANVAS_DIM || windowed);
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
 
       const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw', img);
       if (isUltraTall) {
-        const slices = stripSlices(img.naturalHeight, [...drawList, ...(eraseWm ? (page.watermarks || []) : [])]);
-        // All tiles of one strip coexist. Cap their combined backing store.
-        const budgetWidth = Math.floor(Math.sqrt(MAX_CANVAS_PIXELS * img.naturalWidth / img.naturalHeight));
-        const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? Math.max(1, Math.min(760,budgetWidth)) : 1000);
-        const tScale = maxTileW / img.naturalWidth;
-        const renderW = Math.max(1, Math.round(img.naturalWidth * tScale));
-        const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
+        // Aim for three full-resolution segments in the existing pixel budget.
+        const segmentH = windowed
+          ? Math.max(1, Math.min(2400,Math.floor(MAX_CANVAS_PIXELS/(3*renderW*tScale))))
+          : 2400;
+        const slices = stripSlices(img.naturalHeight, [...drawList, ...(eraseWm ? (page.watermarks || []) : [])],segmentH);
+        const tiles = [];
         canvas.dataset.stripRatio = renderW + ' / ' + fullRenderH;
         let anchor = canvas;
         for (const [t,{top:sy,height:sh}] of slices.entries()) {
@@ -2366,10 +2413,15 @@ export function createReaderEditor({
           target.dataset.ratio = (renderW / dh).toFixed(5);
           target.style.aspectRatio = target.dataset.ratio;
           target.style.minHeight = '';
+          target.width = target.height = 0;
+          tiles.push({target,sy,sh,tileTop,dh});
+        }
+        const paintTile = ({target,sy,sh,tileTop,dh}) => {
           target.width = renderW;
           target.height = dh;
           let tctx = target.getContext('2d', { willReadFrequently: true });
           if (!tctx) throw new Error('Canvas context unavailable');
+          tctx.imageSmoothingQuality = 'high';
           tctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, renderW, dh);
           if (!useOrig && comfort.prefs.cleanArt) enhanceArt(tctx);
           const tileBot = tileTop + dh;
@@ -2409,7 +2461,13 @@ export function createReaderEditor({
               if (local._overflow!==undefined) Object.defineProperty(b,'_overflow',{value:local._overflow,configurable:true});
             }
           }
-        }
+        };
+        if (windowed) {
+          const refresh = stripWindow(canvas,tiles,renderW,paintTile);
+          stripWindows.set(card,refresh);
+          refresh();
+          scheduleStripRefresh();
+        } else tiles.forEach(paintTile);
         canvas.dataset.painted = '1';
         canvas.dataset.bubblesSig = expectedSig;
       } else {
@@ -2417,8 +2475,7 @@ export function createReaderEditor({
         delete canvas.dataset.tileTop;
         delete canvas.dataset.tileHeight;
         // HiDPI-aware render capped safely by MAX_CANVAS_DIM and MAX_CANVAS_PIXELS.
-        const maxRenderW = Math.min(img.naturalWidth, Math.max(900, Math.round(viewW * dpr)));
-        let scale = maxRenderW / img.naturalWidth;
+        let scale = tScale;
         const longest = Math.max(img.naturalWidth, img.naturalHeight);
         if (longest * scale > MAX_CANVAS_DIM) scale = MAX_CANVAS_DIM / longest;
         const px = img.naturalWidth * scale * img.naturalHeight * scale;
@@ -2438,6 +2495,7 @@ export function createReaderEditor({
         if (!ctx) {
           throw new Error('Canvas context unavailable');
         }
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
         if (!useOrig && comfort.prefs.cleanArt) enhanceArt(ctx);
@@ -2759,6 +2817,7 @@ export function createReaderEditor({
       c.height = 0;
     });
     const mode = modeSelect.value || 'webtoon';
+    stripWindows.clear();
     pagesEl.innerHTML = '';
 
     const isPaged = mode !== 'webtoon';
@@ -2866,16 +2925,20 @@ export function createReaderEditor({
       heartbeat();
       state.activeTranslatingStage = msg;
       if (statusEl) statusEl.textContent = `⏳ ${msg}`;
-      updateSubtitle();
+      // Slice progress changes only the current stage. Rebuilding every page
+      // tile and recalculating language reports here stalls long chapters.
+      const stage = `แปลหน้า ${idx+1}/${state.pages.length} • ${msg}`;
+      if (progressSummaryEl) progressSummaryEl.textContent = stage;
+      if (statusVerdictSub && statusSheet?.classList.contains('open')) statusVerdictSub.textContent = 'กำลัง'+stage;
     };
     try {
       heartbeat();
       const reuse = restyle && !page.translationDraft && page.bubbles?.length &&
         page.bubbles.every(b=>b.original?.trim() || b.manual);
-      const liveRead = (state.realtimeScanActive || state.queueRunning) && Math.abs(idx-getVisiblePageIndex())<=aheadCount();
+      const liveRead = (state.realtimeScanActive || state.queueRunning || fresh) && Math.abs(idx-getVisiblePageIndex())<=aheadCount();
       // Warm the same OCR worker while the page image and local context load.
       // Do not wake it for already translated, partial, or economy-mode pages.
-      if ((liveRead || !state.queueRunning) && !reuse && !force && !allowFallbackOcr && !page.translationDraft
+      if ((liveRead || !state.queueRunning) && !reuse && (!force || newPass) && !allowFallbackOcr && !page.translationDraft
         && !economy() && translationOnline() && (settings.ocrEngine || 'paddle') === 'paddle') {
         warmReaderOcr?.({sourceLang:series.sourceLang || settings.sourceLang, sourceUrl:chapter.sourceUrl || '',
           titleHint:[series.title,chapter.title].join(' '),workerUrl:settings.workerUrl,
@@ -2889,7 +2952,9 @@ export function createReaderEditor({
 
       let pendingWrite = Promise.resolve();
       const onCheckpoint = draft => {
-        if (!accepting || !isCurrent()) return Promise.resolve();
+        // The final result follows immediately, with the language pass applied.
+        // Avoid writing and painting a complete unpolished copy first.
+        if (!accepting || !isCurrent() || (!draft.missing?.length && !draft.nextSlice)) return Promise.resolve();
         heartbeat();
         pendingWrite = pendingWrite.then(async () => {
           if (!accepting || !isCurrent() || page.translated) return;
@@ -2918,7 +2983,8 @@ export function createReaderEditor({
           && !state.pages[i].translationDraft && !state.pages[i].reviewEmpty && !state.translatingSet.has(state.pages[i].id);
         // Choose at the instant translation begins, not at enqueue time. A
         // reader who jumps ahead gets the new visible page pre-scanned first.
-        const near=nextReadingTarget(state.pages.map((_,i)=>i),getVisiblePageIndex(),aheadCount(),eligible);
+        // A full restart visits pages in chapter order even when the reader scrolls.
+        const near=fresh ? undefined : nextReadingTarget(state.pages.map((_,i)=>i),getVisiblePageIndex(),aheadCount(),eligible);
         const chosen=near ?? (eligible(nextIdx)?nextIdx:undefined);
         if (chosen===undefined) return null;
         const img=await ensurePageImage(state.pages[chosen]);
@@ -2942,6 +3008,7 @@ export function createReaderEditor({
         ocrEngine: settings.ocrEngine || 'paddle',
         detailedScan,
         force: force || detailedScan,
+        freshRun: newPass && !detailedScan ? page.translationRunAt : undefined,
         // Only the explicit full restart ignores the old partial recognition.
         resume: fresh ? null : page.translationDraft,
         scenePass:!!comfort.prefs.scene,
@@ -4165,7 +4232,7 @@ export function createReaderEditor({
       } else updateSubtitle();
       for (let idx = 0; idx < pages.length; idx++) {
         if (generation !== state.readerGeneration || state.cancelQueue) break;
-        prefetchNextPages(idx, economy() ? 1 : 4);
+        prefetchNextPages(idx, IS_MOBILE_READER ? 1 : 2);
         try {
           if (await translateSinglePage(idx, true, false, idx + 1 < pages.length ? idx + 1 : -1, restyle)) checked++;
         } catch (err) {
