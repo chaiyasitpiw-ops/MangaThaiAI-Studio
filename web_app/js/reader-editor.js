@@ -50,7 +50,7 @@ import {
 } from './db.js';
 import {
   drawBubbleOnCanvas, drawingRevision, layoutBubbles, stripSlices, tileBubble,
-  ensureBubbleFontLoaded,
+  loadPageFonts,
   eraseWatermarksOnCanvas,
   loadImageElement,
   renderPageToBlob
@@ -2148,10 +2148,10 @@ export function createReaderEditor({
     card?.classList.add('is-loading');
 
     try {
-      if (!useOrig && page.bubbles?.length) {
-        ensureBubbleFontLoaded(defaultFont, '700', 500).catch(() => {});
-      }
-      const img = await ensurePageImage(page);
+      const [img] = await Promise.all([
+        ensurePageImage(page),
+        useOrig ? null : loadPageFonts(page.bubbles || [], defaultFont, comfort.prefs.expressive ? moodFont : null)
+      ]);
       // Compare mode builds its two canvases before attaching them.
       if ((card && !canvas.isConnected) || canvas._paintToken !== paintToken) return;
       if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
@@ -3199,7 +3199,10 @@ export function createReaderEditor({
     if (record) history.record(state.editingBubbles);
     const page = state.pages[state.editingPageIndex];
     if (!page) return;
-    const img = await ensurePageImage(page);
+    const s = getSettings();
+    const defaultFont = fontSelect.value || s.fontFamily || 'mali';
+    const [img] = await Promise.all([ensurePageImage(page), loadPageFonts(state.editingBubbles, defaultFont)]);
+    if (page !== state.pages[state.editingPageIndex]) return;
 
     const maxEdPixels = IS_MOBILE_READER ? 8_000_000 : 16_000_000;
     let scale = Math.min(1, 1200 / Math.max(1, img.naturalWidth), MAX_CANVAS_DIM / Math.max(1, img.naturalWidth, img.naturalHeight));
@@ -3211,8 +3214,6 @@ export function createReaderEditor({
     const ctx = edCanvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, edCanvas.width, edCanvas.height);
 
-    const s = getSettings();
-    const defaultFont = fontSelect.value || s.fontFamily || 'mali';
     const fontScale = (Number(s.fontSize) || 16) / 16;
     if (s.eraseWatermarks !== false && (page.bubbles?.length || page.watermarks?.length)) {
       eraseWatermarksOnCanvas(ctx, page.watermarks, edCanvas.width, edCanvas.height);

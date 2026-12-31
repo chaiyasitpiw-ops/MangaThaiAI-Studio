@@ -63,6 +63,11 @@ export function segmentThaiWords(text) {
     if (out.length > 0) out[out.length - 1] += pendingPrefix;
     else out.push(pendingPrefix);
   }
+  // Some ICU dictionaries split the question particle เหรอ into เห + รอ.
+  for (let i = out.length - 1; i > 0; i--) {
+    if (out[i-1] === 'เห' && /^รอ[!?….]*$/u.test(out[i]))
+      out.splice(i-1, 2, out[i-1] + out[i]);
+  }
   // Keep short negations and polite endings with the word they modify.
   for (let i = out.length - 1; i > 0; i--) {
     if ((/^(?:ไม่|อย่า|ยัง|นะ)$/.test(out[i-1]) || /^(?:ครับ|ค่ะ|คะ|นะคะ|นะครับ|น่ะค่ะ|น่ะครับ)[!?….]*$/.test(out[i]))
@@ -922,13 +927,112 @@ export function fitThaiText(ctx, text, weight, font, width, height, upper, noSpl
   return best;
 }
 
+// Fit whole words to the chords of an ellipse. A fixed-width rectangle wastes
+// the centre of the balloon, especially for three or four lines of dialogue.
+function fitOvalDialogue(ctx, text, weight, font, w, h, upper, ratio, fallback) {
+  if (text.length > 140 || /[\r\n]/.test(text) || !/[ก-๙]/.test(text)) return null;
+  const words = segmentThaiWords(text).filter(Boolean);
+  if (words.length < 3 || words.length > 36) return null;
+  let best = null;
+  const minSize = fallback.size;
+  // Reuse measurements across all break points and line counts at this size.
+  function trySize(size) {
+    ctx.font = weight + ' ' + size + 'px ' + font;
+    const metrics = ctx.measureText(text);
+    const ink = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+    if (!(ink > 0)) return null;
+    const step = Math.max(size * ratio, ink + size * .09);
+    const cache = new Map();
+    const span = (from, to) => {
+      const key = from * (words.length + 1) + to;
+      if (!cache.has(key)) {
+        const line = words.slice(from, to).join('').trim();
+        const m = ctx.measureText(line);
+        cache.set(key, {line, width: Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight)});
+      }
+      return cache.get(key);
+    };
+    let winner = null;
+    for (let count = 2; count <= Math.min(7, words.length); count++) {
+      if ((count - 1) * step + ink > h * .9) break;
+      let states = new Map([[0, {lines: [], cost: 0}]]);
+      for (let row = 0; row < count && states.size; row++) {
+        const dy = (Math.abs(2 * row - count + 1) * step + ink) / h;
+        const limit = w * Math.sqrt(.90 ** 2 - dy ** 2);
+        const next = new Map();
+        for (const [start, state] of states) {
+          const last = row === count - 1;
+          for (let end = last ? words.length : start + 1; end <= words.length - (count - row - 1); end++) {
+            if (!words[end - 1].trim()) continue;
+            const {line, width} = span(start, end);
+            if (!(limit > 0) || width > limit) break;
+            if (!line || (row && /^(?:ๆ|[!?….,]|ครับ|ค่ะ|คะ|น่ะ)/u.test(line))) continue;
+            const hanging = !last && /(?:เพราะ|แต่|และ|จะ|ถ้า|หรือ|แค่|ไม่|ที่)$/u.test(line);
+            const pause = !last && /(?:…|\.{3}|[!?])$/u.test(line);
+            const cost = state.cost + (1 - width / limit) ** 2 + (hanging ? .85 : 0) - (pause ? .3 : 0);
+            if (!next.has(end) || next.get(end).cost > cost)
+              next.set(end, {cost, lines: [...state.lines, line]});
+          }
+        }
+        states = next;
+      }
+      const result = states.get(words.length);
+      if (!result || (winner && winner.cost <= result.cost)) continue;
+      // Optical centring shifts the baselines when tone marks differ. Verify
+      // the actual ink corners again after this shift, including descenders.
+      const {firstY} = inkOrigin(ctx, result.lines, step, 0);
+      if (result.lines.every((line, i) => {
+        const m = ctx.measureText(line), y = firstY + i * step;
+        const edge = Math.max(Math.abs(y - m.actualBoundingBoxAscent), Math.abs(y + m.actualBoundingBoxDescent));
+        return ((m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / w) ** 2 + (2 * edge / h) ** 2 <= .95 ** 2;
+      })) {
+        winner = {...result, size, lineHeight: step, fits: true};
+        if (winner.cost < .3) break;
+      }
+    }
+    return winner;
+  }
+  let low = minSize, high = Math.max(low, Math.min(upper, h / ratio));
+  for (let pass = 0; pass < 6; pass++) {
+    const size = pass === 0 ? low : (low + high) / 2;
+    const candidate = trySize(size);
+    if (!candidate && pass === 0) return null;
+    if (candidate) {
+      // Allow a slightly smaller size for an intact phrase or a natural pause.
+      if (!best || size > best.size * 1.08 || candidate.cost <= best.cost + .12) best = candidate;
+      low = size;
+    }
+    else high = size;
+    if (high - low < .3) break;
+  }
+  return best;
+}
+
+function bubbleFontCss(key, weight) {
+  // The two bundled bold faces also work on a cold, offline first paint.
+  if (weight === '700' && key === 'mali') return "'HanruMali', 'Mali', sans-serif";
+  if (weight === '700' && key === 'kanit') return "'HanruDisplay', 'Kanit', sans-serif";
+  return (FONT_PRESETS[key] || FONT_PRESETS.mali).css;
+}
+
+export async function loadPageFonts(bubbles, defaultFont, resolveFont) {
+  const fonts = new Map();
+  for (const b of bubbles) {
+    if (b.hidden || !(b.thai || b.text)) continue;
+    const key = b.fontFamily || resolveFont?.(b, defaultFont) || defaultFont;
+    const weight = b.bold === false ? '600' : '700';
+    const id = key + ':' + weight;
+    if (!fonts.has(id)) fonts.set(id, ensureBubbleFontLoaded(key, weight, 500));
+  }
+  await Promise.all(fonts.values());
+}
+
 export async function ensureBubbleFontLoaded(fontKey = 'mali', weight = '700', timeoutMs = 800) {
   if (typeof document === 'undefined' || !document.fonts?.load) return false;
-  const preset = FONT_PRESETS[fontKey] || FONT_PRESETS.mali;
   const effWeight = (fontKey === 'itim' || fontKey === 'sriracha') ? '400' : String(weight || '700');
   try {
     await Promise.race([
-      document.fonts.load(`${effWeight} 20px ${preset.css}`, 'กขคง'),
+      document.fonts.load(`${effWeight} 20px ${bubbleFontCss(fontKey, effWeight).split(',')[0]}`, 'กขคง'),
       new Promise((resolve) => setTimeout(resolve, timeoutMs))
     ]);
     return true;
@@ -1103,8 +1207,8 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
   if (!textColor || textColor === 'auto') textColor = '#111111';
 
   const fontKey = bubble.fontFamily || defaultFont || 'mali';
-  const fontCss = (FONT_PRESETS[fontKey] || FONT_PRESETS.mali).css;
   const fontWeight = (fontKey === 'itim' || fontKey === 'sriracha') ? '400' : (bubble.bold === false ? '600' : '700');
+  const fontCss = bubbleFontCss(fontKey, fontWeight);
   const scaleFactor = Math.max(0.75, Math.min(1.45, Number(fontScale) || 1));
   const text = (bubble.thai || bubble.text || '').trim();
 
@@ -1318,10 +1422,14 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
       }
     }
   }
+  const oval = ellipse && !bubble.fontSize && !isManual && !bubble.manual && !bubble.manualShape &&
+    fitted.lines.length >= 2 && !['sfx','sign'].includes(bubble.role) && !['sfx','sign'].includes(bubble.kind) &&
+    fitOvalDialogue(ctx, text, fontWeight, fontCss, w, h, preferredSize, LINE_HEIGHT_RATIO, fitted);
+  if (oval) fitted = oval;
   const {size:fontSize, lineHeight} = fitted;
   let lines = fitted.lines;
   Object.defineProperty(bubble,'_overflow',{value:!fitted.fits || fontSize < imgW * .009, configurable:true});
-  if (!bubble.fontSize && lines.length >= 2) {
+  if (!oval && !bubble.fontSize && lines.length >= 2) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontCss}`;
     const balanced = balanceWrappedLines(ctx, text, fitW, lines);
     const balWidest = Math.max(...balanced.map(line => ctx.measureText(line).width), 1);
@@ -1534,7 +1642,9 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     maxPixels = isMobile ? 12_000_000 : 24_000_000,
     maxDim = isMobile ? 4096 : 16384
   } = options;
-  const img = options.decodedImage || await loadImageElement(srcOrBlob);
+  const [img] = await Promise.all([
+    options.decodedImage || loadImageElement(srcOrBlob), loadPageFonts(bubbles, defaultFont)
+  ]);
   const srcW = Math.max(1, img.naturalWidth);
   const srcH = Math.max(1, img.naturalHeight);
   const totalPx = srcW * srcH;
