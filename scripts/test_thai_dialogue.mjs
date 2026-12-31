@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {polishThaiDialogue, LANG_PRESETS, TONE_PRESETS, lookupSlang} from '../web_app/js/slang.js';
 import {fallbackDialogue} from '../web_app/js/genre-guides.js';
-import {applySpeakerVoice, assessLine} from '../web_app/js/scene-language.js';
+import {applySpeakerVoice, assessLine, restoreDialogueSpeakers} from '../web_app/js/scene-language.js';
 import {ambiguousReading} from '../web_app/js/thai-dialogue.js';
 import {alternatives} from '../web_app/js/language-review.js';
 import {ruleSuggestion} from '../web_app/js/local-review.js';
@@ -68,6 +68,61 @@ assert.equal(applySpeakerVoice(series,{...actor,listener:'ซี'}),actor.thai);
 assert.equal(applySpeakerVoice(series,{...actor,role:'narration'}),actor.thai);
 assert.equal(applySpeakerVoice(series,{...actor,thai:'ผมจะร่วง'}),'ผมจะร่วง');
 assert.equal(applySpeakerVoice({},actor,[pair]),'หนูจะไป! คุณรอก่อน');
+for (const [thai,expected,original] of [
+  ['ฉันรักคุณ','หนูรักพี่','Te quiero.'],
+  ['คุณรอฉันก่อนนะ','พี่รอหนูก่อนนะ','Espérame.'],
+  ['ฉันคิดถึงเธอมาก','หนูคิดถึงพี่มาก','Te extraño mucho.'],
+  ['ฉันรักเธอ','หนูรักเธอ','La amo.'],
+  ['เธอรอฉันอยู่','เธอรอหนูอยู่','Ella me espera.'],
+  ['ขอบคุณนะคุณแม่','ขอบคุณนะคุณแม่'],
+  ['ผมจะร่วง! ช่วยตัดผมหน่อย','ผมจะร่วง! ช่วยตัดผมหน่อย'],
+  ['รอคุณแม่ก่อน','รอคุณแม่ก่อน'],
+  ['“คุณรอฉัน”','“คุณรอฉัน”'],
+  ['ฉันรักคุณ','ฉันรักคุณ','«Te quiero»']
+]) {
+  const line={...actor,original,thai};
+  assert.equal(applySpeakerVoice(series,line),expected,thai);
+  assert.equal(applySpeakerVoice(series,{...line,thai:expected}),expected,'repeat '+thai);
+}
+const box={original:'¿DÓNDE ESTÁS?',xmin:30,xmax:130,ymin:100,ymax:150};
+const oldBox={...box,...actor};
+const fresh={...box,original:'¿Dónde  estás?',xmin:36};
+restoreDialogueSpeakers([fresh],[oldBox]);
+assert.equal(fresh.speaker,actor.speaker);
+assert.equal(fresh.listener,actor.listener);
+assert.equal(fresh.thai,undefined);
+for(const extra of [{manual:true},{original:'Otra cosa'},{ymin:151,ymax:201},{speaker:'ซี'},{role:'narration'}]) {
+  const b={...box,...extra};
+  restoreDialogueSpeakers([b],[oldBox]);
+  assert.deepEqual(b,{...box,...extra});
+}
+const ambiguous={...box};
+restoreDialogueSpeakers([ambiguous],[oldBox,{...oldBox,speaker:'ซี'}]);
+restoreDialogueSpeakers([ambiguous,{...box}],[oldBox]);
+assert.deepEqual(ambiguous,box);
+for (const [source,raw,expected=raw] of [
+  ['¿DÓNDE ESTÁS?', 'คุณอยู่ที่ไหน?', 'อยู่ไหน?'],
+  ['Mamá, ¿qué estás haciendo?', 'แม่ คุณกำลังทำอะไรอยู่?', 'แม่ ทำอะไรอยู่?'],
+  ['Mamá, ¿dónde estás?', 'แม่คะ คุณอยู่ที่ไหน?', 'แม่คะ อยู่ไหน?'],
+  ['Papá, ¿dónde estás?', 'คุณพ่อ คุณอยู่ที่ไหนครับ?', 'คุณพ่อ อยู่ไหนครับ?'],
+  ['Hermana mayor, espera.', 'พี่สาว คุณรอก่อน', 'พี่ รอก่อน'],
+  ['¿Me puedes ayudar?', 'คุณสามารถช่วยฉันได้ไหม?', 'ช่วยฉันหน่อยได้ไหม?'],
+  ['¿Adónde vas?', 'คุณจะไปไหน?', 'จะไปไหน?'],
+  ['¿Qué te pasa?', 'คุณเป็นอะไรไป?', 'เป็นอะไรไป?'],
+  ['¡SE ME OLVIDÓ QUE MAMÁ VENÍA HOY!!','ฉันลืมไปว่าฉันเป็นแม่ มาวันนี้เลย!!','ฉันลืมไปว่าแม่จะมาวันนี้เลย!!'],
+  ['Olvidé que mi madre viene hoy','ฉันลืมไปว่าแม่ของฉันจะมาวันนี้','ฉันลืมไปว่าแม่จะมาวันนี้'],
+  ['Olvidé que soy madre','ฉันลืมไปว่าฉันเป็นแม่'],
+  ['Tu madre viene hoy','แม่ของคุณจะมาวันนี้'],
+  ['¿Dónde estás tú?', 'คุณอยู่ที่ไหน?'],
+  ['¿Dónde está usted?', 'คุณอยู่ที่ไหน?'],
+  ['¿Dónde está ella?', 'เธออยู่ที่ไหน?'],
+  ['“¿Dónde estás?”','“คุณอยู่ที่ไหน?”']
+]) for (const llm of [true,false]) {
+  const polish=text=>polishThaiDialogue(text,'natural',llm,'auto',source);
+  assert.equal(polish(raw),expected,source);
+  assert.equal(polish(expected),expected,'repeat '+source);
+}
+assert.equal(natural('¿Dónde estás?','คุณอยู่ที่ไหน?','polite'),'คุณอยู่ที่ไหน?');
 assert.ok(assessLine({original:'幅 子 まで 全部',thai:'ทุกอย่างจนถึงความกว้าง'},{}).notes.some(n=>n.includes('OCR')));
 assert.equal(natural('Lvar biasa!','เลเวลธรรมดา!'),'สุดยอดไปเลย!');
 for (const original of ['Fan-tas-tisch!','Ma-gni-fi-que !','¡Mag-ní-fi-co!','Фан-тас-ти-ка !','A-ma-zing!']) {

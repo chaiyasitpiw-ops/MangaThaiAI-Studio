@@ -48,9 +48,10 @@ export function speakerVoice(series, speaker) {
 }
 
 export function applySpeakerVoice(series, b, voices=series?.voices || []) {
+  if (/["“”「」『』«»]/u.test((b.original||'')+(b.thai||''))) return b.thai || '';
   const text = applyBaseVoice(series,b);
   if (!b.speaker || !b.listener || b.speaker===b.listener || !['auto','speech',undefined].includes(b.role)
-      || /["“”「」]/u.test(text) || !text) return text;
+      || !text) return text;
   const pair=voices.find(v=>v.speaker===b.speaker && v.listener===b.listener);
   if (!pair) return text;
   let address=pair.address;
@@ -59,15 +60,22 @@ export function applySpeakerVoice(series, b, voices=series?.voices || []) {
     const a=age(b.speaker), bAge=age(b.listener);
     if (Number.isFinite(a) && Number.isFinite(bAge) && a!==bAge) address=a<bAge?'พี่':'น้อง';
   }
-  // Only replace grammatical subjects and direct address. Keep names, hair,
-  // possessives, quotes and third-person references unchanged.
-  return text.replace(/(^|[!?…]\s*)(ดิฉัน|ฉัน|ผม|ข้า|คุณ|เธอ|ท่าน)(?=จะ(?!ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง)|อยาก|คิดว่า|ขอ(?!ง)|ต้อง|ชอบ|รัก|ไป|มา|ทำ|รู้|ช่วย|รอ|บอก|ยังไม่|ไม่ได้|ไม่ไป|อยู่|เห็น|เข้าใจ|[ ,!?])/gu,
-    (match,prefix,word)=>prefix+((/^(?:คุณ|เธอ|ท่าน)$/u.test(word)?address:pair.self)||word));
+  // เธอ can mean “she”. Preserve it in reported speech and references to a third party.
+  const thirdPerson=/(?:^|[^\p{L}])(?:ella|ellas|she|her|elle|la (?:amo|quiero|extraño|espero|vi|conozco))(?!\p{L})|彼女|그녀|她/iu.test(b.original || '');
+  const substitute=(all,prefix,word)=>{
+    if (word==='เธอ' && thirdPerson) return all;
+    return prefix+((/^(?:คุณ|เธอ|ท่าน)$/u.test(word)?address:pair.self)||word);
+  };
+  // Match complete pronouns, never the คุณ in ขอบคุณ or a title such as คุณแม่.
+  // Keep ผม after ambiguous verbs (จับผม, ตัดผม) and in descriptions of hair.
+  const subject=/(^|[!?…]\s*|^ทำไม|^ถ้า|^แต่)(ดิฉัน|ฉัน|ผม|หนู|ข้า|คุณ|เธอ|ท่าน)(?=จะ(?!ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง)|อยาก|ลืม|คิดว่า|คิดถึง|ขอ(?!ง)|ต้อง|ชอบ|รัก|ไป|มา|ทำ|รู้|ช่วย|รอ|บอก|ยังไม่|ไม่ได้|ไม่ไป|อยู่|เห็น|เข้าใจ|กลับ|พูด|ถึงไม่|[ ,!?])/gu;
+  const object=/(คิดถึง|เป็นห่วง|เชื่อใจ|เข้าใจ|บอก|ช่วย|รัก|ชอบ|รอ|ตามหา|มาหา|ไปหา|ไปกับ|อยู่กับ|คุยกับ|พูดกับ|ให้|เพื่อ)(ดิฉัน|ฉัน|ผม|หนู|คุณ|เธอ|ท่าน)(?=$|[\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน)/gu;
+  return text.replace(subject,substitute).replace(object,substitute);
 }
 
 function applyBaseVoice(series, b) {
   const text = b.thai || '';
-  if (!['auto', 'speech', undefined].includes(b.role) || /["“”「」]/.test(text)) return text;
+  if (!['auto', 'speech', undefined].includes(b.role)) return text;
   const voice = speakerVoice(series, b.speaker);
   if (voice === 'auto') return text;
   // Keep the matched boundary intact. ผม can refer to hair, and คะ can end a noun.
@@ -179,6 +187,28 @@ export function readingOrder(bubbles, rtl) {
     ordered.push(...row);
   }
   return ordered;
+}
+
+// Re-identify only unique, same-page matches. Repeated replies in adjacent
+// panels must not inherit each other's names when OCR changes the boundaries.
+export function restoreDialogueSpeakers(next, previous) {
+  if (!previous?.some(b=>b.speaker || b.listener)) return;
+  const key=b=>(b.original || '').trim().replace(/\s+/gu,' ').toLowerCase();
+  const area=b=>(b.xmax-b.xmin)*(b.ymax-b.ymin);
+  const matches=(a,b)=>{
+    const w=Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
+    const h=Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin);
+    return w>0 && h>0 && w*h>=.6*Math.max(area(a),area(b)) && key(a)===key(b);
+  };
+  for (const b of next) {
+    if (b.manual || b.hidden || b.speaker || b.listener || !key(b) || !['auto','speech',undefined].includes(b.role)) continue;
+    const hits=previous.filter(p=>matches(p,b));
+    if (hits.length!==1) continue;
+    const old=hits[0];
+    if (old.hidden || !['auto','speech',undefined].includes(old.role) || next.some(other=>other!==b && matches(old,other))) continue;
+    if (old.speaker) b.speaker=old.speaker;
+    if (old.listener) b.listener=old.listener;
+  }
 }
 
 export function preservePreviousReadings(next, previous) {

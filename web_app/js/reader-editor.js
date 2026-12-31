@@ -73,7 +73,7 @@ import * as offlineTranslator from './translator-offline.js';
 const { translatePageOffline, inferLangFromUrl, warmReaderOcr } = offlineTranslator;
 import { fetchReaderImage, fetchImageAsBlob, fetchMangaFromUrl, computeNextSequentialImageUrl, resetImageHostRoutes } from './url-fetcher.js';
 import { alternatives } from './language-review.js';
-import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, roles, sceneLine } from './scene-language.js';
+import { chapterReport, assessLine, speakerVoice, applySpeakerVoice, applySavedName, meaningChecks, nearbyContext, preservePreviousReadings, restoreDialogueSpeakers, roles, sceneLine } from './scene-language.js';
 import { allowedTone, inShelf, privateSpace } from './private-space.js';
 import { TONE_PRESETS } from './slang.js';
 
@@ -2923,6 +2923,7 @@ export function createReaderEditor({
         throw Error('ไม่พบข้อความ กรุณาตรวจสอบในสถานะตอน');
       }
       if (!verifiedBlank && !result.bubbles?.length && !result.draft) throw Error('ไม่พบข้อความ คงคำแปลเดิมไว้');
+      if (!reuse) restoreDialogueSpeakers(result.bubbles || [], page.bubbles || []);
       if (settings.learnEdits) for(const bubble of result.bubbles || []) {
         if (bubble.manual) continue;
         const learned=matchingCorrection(series, bubble, voices, common.tone);
@@ -3477,6 +3478,14 @@ export function createReaderEditor({
       renderPortraits();
     }
     edListener.value = b.listener || '';
+    const savedPairs=state.voices.filter(p=>p.kind==='voice' && (p.address || p.self || p.relation));
+    edPairBox.hidden=!savedPairs.length || !['speech','auto',undefined].includes(b.role);
+    edPair.replaceChildren(new Option('เลือกคู่สนทนา…',''));
+    for (const pair of savedPairs) {
+      const words=[pair.self || 'ตามบริบท',pair.address || 'ตามบริบท'].join(' / ');
+      const selected=pair.speaker===b.speaker && pair.listener===b.listener;
+      edPair.add(new Option(pair.speaker+' → '+pair.listener+' · '+words,pair.id,false,selected));
+    }
     edMood.value = b.mood || '';
     const pairKey = JSON.stringify([b.id, b.speaker, b.listener]);
     if (edRegister.dataset.pair !== pairKey) {
@@ -4810,6 +4819,26 @@ export function createReaderEditor({
   };
   const edMood = document.getElementById('edMood');
   const edListener = document.getElementById('edListener');
+  const edPairBox = document.getElementById('edPairBox');
+  const edPair = document.getElementById('edPair');
+  // Reuse the unstyled reading when previewing a different pair in this edit.
+  const voicePreviews = new WeakMap();
+  function previewVoice(b) {
+    const prior=voicePreviews.get(b);
+    const thai=prior && b.thai===prior.result ? prior.thai : b.thai;
+    b.thai=applySpeakerVoice(scopedSeries(state.series,state.chapter),{...b,thai},state.voices);
+    edText.value=b.thai || '';
+    voicePreviews.set(b,{thai,result:b.thai});
+  }
+  edPair.onchange=async ()=>{
+    const b=selectedBubble();
+    const pair=state.voices.find(p=>p.id===edPair.value && p.kind==='voice');
+    if (!b || !pair) return syncInspector();
+    b.speaker=pair.speaker;
+    b.listener=pair.listener;
+    if (!b.manual) previewVoice(b);
+    await repaintEditor();
+  };
   const edRegister = document.getElementById('edRegister');
   for (const [value, label] of Object.entries(roles)) edRole.add(new Option(label, value));
   const selectedBubble = () => state.editingBubbles.find(b => b.id === state.selectedBubbleId);
@@ -4898,7 +4927,7 @@ export function createReaderEditor({
     const b = selectedBubble();
     if (b) { b.original = edOriginalText.value; updateMeaning(b); }
   };
-  edRole.onchange = () => { const b = selectedBubble(); if (b) { b.role = edRole.value; updateMeaning(b); } };
+  edRole.onchange = () => { const b = selectedBubble(); if (b) { b.role = edRole.value; syncInspector(); } };
   for (const [field, key] of [[edSpeaker, 'speaker'], [edListener, 'listener'], [edMood, 'mood']]) {
     field.onchange = () => {
       if (selectedBubble()) { selectedBubble()[key] = field.value.trim(); syncInspector(); }
@@ -4912,8 +4941,8 @@ export function createReaderEditor({
       const profile = {relation:edRelation.value, self:edSelf.value.trim(), address:edAddress.value.trim()};
       await saveVoicePair(seriesId, b.speaker, b.listener, edRegister.value.trim(),state.chapter,profile);
       if (state.series?.id === seriesId) state.voices = await getVoicePairs(seriesId,state.chapter);
-      if (selectedBubble() === b && state.series?.id === seriesId && !b.manual) {
-        b.thai = applySpeakerVoice(scopedSeries(state.series,state.chapter), b, state.voices);
+      if (selectedBubble() === b && state.series?.id === seriesId) {
+        if (!b.manual) previewVoice(b);
         await repaintEditor();
       }
       showToast(edRegister.value.trim() || Object.values(profile).some(Boolean) ? 'จำวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว' : 'คืนค่าวิธีพูดของคู่นี้ตั้งแต่ตอนนี้แล้ว');

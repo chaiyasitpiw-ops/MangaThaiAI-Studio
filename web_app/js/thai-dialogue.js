@@ -231,10 +231,55 @@ function phrasing(source,t,tone) {
   return preciseTerms(s,t,tone);
 }
 
+// In informal Spanish the verb often identifies the addressee. Thai can
+// leave that subject implicit. Keep contrastive tú, usted and reported speech.
+function spokenSpanish(source, thai, tone) {
+  if (!['natural','daily','school','shojo','romance','comedy','drama','seinen','adult_18','bl','gl'].includes(tone)
+      || /[«»]/u.test(source+thai)) return thai;
+  const s=source.toLowerCase().replace(/^[¡¿]\s*|[!?…]+$/gu,'').trim();
+  if (/(?:^|[^\p{L}])(?:usted(?:es)?|tú|yo|ella|él)(?!\p{L})/u.test(s)) return thai;
+  // A parent coming over is the subject, not a statement of the speaker's identity.
+  const visit=s.match(/^(?:se me olvid[oó]|olvid[eé]) que (?:mi )?(mamá|papá|madre|padre) (?:ven[ií]a|vendr[aá]|iba a venir|viene) hoy$/u);
+  if (visit) {
+    const parent=/^m/u.test(visit[1])?'แม่':'พ่อ';
+    return thai.replace(/^((?:ฉัน|ผม|หนู)?ลืม(?:ไป)?(?:เลย)?ว่า)\s*(?:(?:ฉัน|ผม|หนู)เป็น)?(แม่|พ่อ)(?:ของ(?:ฉัน|ผม|หนู))?\s*(?:จะ)?มาวันนี้/u,
+      (all,lead,word)=>word===parent?lead+parent+'จะมาวันนี้':all);
+  }
+  const call=s.match(/^(mamá|papá|herman[oa] mayor)(?:[,!] *[¿¡]?| [¿¡]) *(.*)$/u);
+  const question=call?call[2]:s;
+  let line=thai, prefix='';
+  if (call) {
+    const title=call[1]==='mamá'?/^(?:คุณ)?แม่/u:call[1]==='papá'?/^(?:คุณ)?พ่อ/u:/^พี่(?:ชาย|สาว)?/u;
+    if (!title.test(line)) return thai;
+    const name=line.match(title)[0];
+    prefix=(name.startsWith('พี่')?'พี่':name)+' ';
+    line=line.slice(name.length);
+    const particle=line.match(/^(คะ|ครับ|จ๋า|ขา)(?=[ ,])/u)?.[1] || '';
+    if (particle) prefix=prefix.trimEnd()+particle+' ';
+    line=line.slice(particle.length).replace(/^[ ,]+/u,'');
+  }
+  const before=line;
+  if (/^qu[eé] (?:est[aá]s haciendo|haces)$/u.test(question))
+    line=line.replace(/^(?:คุณ|เธอ)?(?:กำลัง)?ทำอะไร(?:อยู่)?(?=$|เหรอ|คะ|ครับ|เนี่ย|[!?…])/u,'ทำอะไรอยู่');
+  else if (/^d[oó]nde est[aá]s$/u.test(question))
+    line=line.replace(/^(?:คุณ|เธอ)?อยู่(?:ที่)?ไหน/u,'อยู่ไหน');
+  else if (/^(?:me puedes ayudar|puedes ayudarme)(?:,? por favor)?$/u.test(question))
+    line=line.replace(/^(?:คุณ|เธอ)?(?:สามารถ)?ช่วย(ฉัน|ผม|หนู)?(?:ได้)?(?:ไหม|หรือไม่)/u,'ช่วย$1หน่อยได้ไหม');
+  else if (/^(?:a ?d[oó]nde vas|qu[eé] te pasa|me escuchas|me oyes|me entiendes|est[aá]s bien|qu[eé] (?:quieres|dices|piensas|quieres decir))$/u.test(question))
+    line=line.replace(/^(?:คุณ|เธอ)(?=จะไป|ไปไหน|ได้ยิน|เข้าใจ|ฟัง|โอเค|สบายดี|เป็นอะไร|ไม่เป็นไร|อยาก|ต้องการ|พูด|คิด|หมายความ)/u,'');
+  else if (/^por qu[eé] (?:te|me) /u.test(question))
+    line=line.replace(/^(ทำไม)?(?:คุณ|เธอ)(?=ถึง|โอเค|สบายดี|เป็นอะไร|ไม่เป็นไร|อยาก|ต้องการ|พูด|คิด)/u,'$1');
+  else if (call && /^(?:espera|esc[uú]chame|puedes |ven )/u.test(question))
+    line=line.replace(/^(?:คุณ|เธอ)(?=รอ|ฟัง|ช่วย|มา)/u,'');
+  else return thai;
+  if (line===before && !(call && /^(?:ทำอะไรอยู่|อยู่ไหน|ช่วย|รอ|ฟัง|มา)/u.test(line))) return thai;
+  return prefix+line;
+}
+
 export function contextualDialogue(source,thai,tone='natural') {
   if (!source || !thai || /["“”「」『』]/u.test(thai+source)) return thai;
   const s=clean(source);
-  let t=phrasing(source,thai,tone);
+  let t=spokenSpanish(s,phrasing(source,thai,tone),tone);
   if (notYet.test(s) && !/[?？]/u.test(s) && !/[,，;。!]/u.test(s))
     t=t.replace(/^(ฉัน|ผม|เรา|คุณ|เธอ|เขา|คำสาป)?ไม่ได้(หายไป|กลับมา|เริ่ม|ไป|ออกไป|มาถึง|ตัดสินใจ|บอก)(?=$|[.!…])/u,'$1ยังไม่ได้$2')
       .replace(/^คำสาปยังไม่ได้หายไป$/u,'คำสาปยังไม่หายไป');

@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import {TONE_PRESETS,styleProfile} from '../web_app/js/translation-style.js';
 import {readFileSync} from 'node:fs';
 import {languageGuide,mismatchedNumbers} from '../web_app/js/language-review.js';
-import {LANG_PRESETS} from '../web_app/js/slang.js';
+import {LANG_PRESETS,polishThaiDialogue} from '../web_app/js/slang.js';
 const endpoint = 'https://mangathai-x-worker.chaiyasit120354.workers.dev';
 const scenes = [
   ['fantasy','en',['You got away last time,','but this time you cannot escape.'], 'A mage has cornered a fugitive.'],
@@ -13,7 +13,7 @@ const scenes = [
   ['wuxia','cn',['师兄，别逞强了。','你受伤了。'], 'A junior disciple worries about a senior disciple.'],
   ['mystery','ru',['Вы ведь не забыли?','Он мог солгать.'], 'A detective addresses a superior.'],
   ['daily','jp',['もういいよ。','今日は帰ろう。'], 'A friend wants to end an argument.'],
-  ['comedy','es',['¿Me tomas el pelo?','¡Eso es imposible!'], 'A friend has told a ridiculous story.'],
+  ['comedy','es',['¿Me tomas el pelo?','¡Eso es imposible!', 'Mamá, ¿qué estás haciendo?', '¿Dónde estás?', 'Olvidé que mi mamá venía hoy.'], 'A friend has told a ridiculous story. The speaker then phones their mother.'],
   ['drama','pt',['A gente dá um jeito.','Não desista.'], 'A friend offers reassurance.'],
   ['shojo','fr',['Tu m’en veux encore ?','Je suis désolé.'], 'A man apologizes after a disagreement.'],
   ['polite','de',['Das dürfen Sie nicht.','Bitte warten Sie hier.'], 'An official addresses one visitor.'],
@@ -122,6 +122,14 @@ for (const [tone,lang,items,scene] of scenes) {
       numberChecks++;
       return !mismatchedNumbers(source,translations[i]);
     });
+    if (lang==='es' && valid) {
+      const spoken=translations.map((line,i)=>polishThaiDialogue(line,tone,false,'auto',items[i]));
+      console.log('SPANISH_DIALOGUE',JSON.stringify(spoken));
+      assert.match(spoken[2],/แม่|มาม้า|ม๊า/);
+      assert.match(spoken[3],/ไหน|ที่ใด/);
+      assert.match(spoken[4],/แม่.*วันนี้|วันนี้.*แม่/);
+      assert.doesNotMatch(spoken.join(' '),/แม่[ ,]+คุณกำลัง|ฉันเป็นแม่/);
+    }
     const ok=valid && detail && numbers;
     console.log('SAMPLE '+JSON.stringify({lang,tone,ms,model,free,translations,detail,numbers,ok}));
     if (ok) {

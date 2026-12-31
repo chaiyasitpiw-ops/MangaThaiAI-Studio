@@ -1226,14 +1226,21 @@ function autoDialogue(b) {
     !['sfx','sign'].includes(b.role) && !['sfx','sign'].includes(b.kind) && Math.abs(b.angleDeg||0)<4;
 }
 
+function sameParticipants(a,b) {
+  return (a.speaker || '')===(b.speaker || '') && (a.listener || '')===(b.listener || '');
+}
+
 // Collision resolution can split one sentence into adjacent, non-overlapping
 // frames. Only reunite adjacent rows confirmed on the source image.
 export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
   if (!image || bubbles.length<2 || typeof document==='undefined') return bubbles;
   const width=image.naturalWidth||image.width, height=image.naturalHeight||image.height;
   if (!width || !height) return bubbles;
-  const eligible = b=>visible(b) && autoDialogue(b) && !b.fontSize && !b.fontFamily && !b.previousThai &&
-    !['narration','thought'].includes(b.role || b.kind) && /\p{Script=Latin}{2}/u.test(b.original || '');
+  // OCR assigns kind=narration to rounded frames by shape alone. An explicit
+  // role overrides that guess. Legacy edits may have history but no manual flag.
+  const eligible = b=>visible(b) && autoDialogue(b) && !b.fontSize && !b.fontFamily && !(b.manual==null && b.previousThai) &&
+    !['narration','thought'].includes(b.role) && b.kind!=='thought' &&
+    (b.kind!=='narration' || b.shape==='rounded' || b.role==='speech') && /\p{Script=Latin}{2}/u.test(b.original || '');
   const ordered=bubbles.filter(eligible).sort((a,b)=>a.ymin-b.ymin || a.eraseLines[0].ymin-b.eraseLines[0].ymin);
   if (ordered.length<2) return bubbles;
   const replacements=new Map();
@@ -1252,7 +1259,7 @@ export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
     const a=replacements.get(first)||first;
     const overlap=Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
     const lines=[...a.eraseLines,...b.eraseLines];
-    if (Boolean(a.thai)!==Boolean(b.thai) || /[.!?…]["'”»]?$/u.test(a.original.trim()) ||
+    if (!sameParticipants(a,b) || Boolean(a.thai)!==Boolean(b.thai) || /[.!?…]["'”»]?$/u.test(a.original.trim()) ||
         overlap < Math.min(a.xmax-a.xmin,b.xmax-b.xmin)*.65 ||
         Math.abs(a.xmin+a.xmax-b.xmin-b.xmax)>100 ||
         b.ymin-a.ymax>Math.min(a.ymax-a.ymin,b.ymax-b.ymin)*.55 ||
@@ -1303,7 +1310,7 @@ export function layoutBubbles(bubbles, visible = b => !b.hidden, image = null) {
     if (visible(item) && automatic(item)) {
       for (let i=output.length-1; i>=0; i--) {
         const a = output[i];
-        if (!(covers(a,item) || covers(item,a)) || !visible(a) || !automatic(a)) continue;
+        if (!sameParticipants(a,item) || !(covers(a,item) || covers(item,a)) || !visible(a) || !automatic(a)) continue;
         // Separate OCR rows can share the same balloon. A second draw
         // at the same centre would cover the Thai from the first row.
         const sameFrame = covers(a,item) && covers(item,a);

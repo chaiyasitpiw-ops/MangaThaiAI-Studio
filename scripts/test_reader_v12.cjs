@@ -312,7 +312,7 @@ const assert=require('node:assert/strict');
       const g=c.getContext('2d',{willReadFrequently:true});
       const rect=(x,y,w,h)=>({xmin:x/.68,xmax:(x+w)/.68,ymin:y/.64,ymax:(y+h)/.64});
       const rows=[
-        {...rect(186,90,308,148),shape:'ellipse',original:'¡OLVIDÉ QUE MI MAMÁ',thai:'ฉันลืมไปว่าแม่',
+        {...rect(186,90,308,148),shape:'rounded',kind:'narration',manual:false,previousThai:'เก่า',original:'¡OLVIDÉ QUE MI MAMÁ',thai:'ฉันลืมไปว่าแม่',
           eraseLines:[rect(266,139,148,29),rect(214,183,252,31)]},
         {...rect(206,238,268,46),shape:'seamless',original:'VENÍA HOY!',thai:'จะมาวันนี้!',
           eraseLines:[rect(242,233,196,26)]}
@@ -329,7 +329,8 @@ const assert=require('node:assert/strict');
       const saved=JSON.stringify(rows);
       const original=g.getImageData(0,0,680,640);
       const separate=[];
-      for(const flag of [{manual:true},{manualShape:true},{fontSize:33},{role:'sfx'},{hidden:true}]) {
+      for(const flag of [{manual:true},{manualShape:true},{fontSize:33},{role:'sfx'},{hidden:true},
+        {role:'narration'},{speaker:'เอ'},{listener:'บี'},{previousThai:'แก้เอง'}]) {
         separate.push(layoutBubbles([rows[0],{...rows[1],...flag}],undefined,c).length);
       }
       for (const color of ['#222','#dc312f']) {
@@ -354,7 +355,7 @@ const assert=require('node:assert/strict');
       return {separate,remnant,outline,source:input.map(b=>b.original),intact:saved===JSON.stringify(rows),
         count:merged.length,thai:drawn.map(d=>d[0]).join(''),fontCount:new Set(drawn.map(d=>d[1])).size};
     });
-    assert.deepEqual(split,{separate:Array(8).fill(2),remnant:false,outline:true,
+    assert.deepEqual(split,{separate:Array(12).fill(2),remnant:false,outline:true,
       source:['¡OLVIDÉ QUE MI MAMÁ VENÍA HOY!'],intact:true,count:1,thai:'ฉันลืมไปว่าแม่จะมาวันนี้!',fontCount:1});
     console.log('PASS split Spanish sentence, saved Thai, uniform font, clean paper, preserved outlines and edits');
     const originalImage=await page.evaluate(async()=>{
@@ -487,6 +488,19 @@ const assert=require('node:assert/strict');
       return series.speakerVoices.some(p=>p.name==='มายา' && p.age===15) &&
         pairs.some(p=>p.speaker==='มายา' && p.listener==='เอม' && p.self==='หนู' && p.address==='พี่เอม' && p.relation==='พี่น้อง');
     });
+    await page.waitForSelector('#edPair');
+    assert.match(await page.locator('#edPair option').last().innerText(),/มายา → เอม.*หนู \/ พี่เอม/);
+    await page.evaluate(()=>{
+      const speaker=document.getElementById('edSpeaker');
+      speaker.value='';
+      speaker.dispatchEvent(new Event('change'));
+    });
+    await page.fill('#edBubbleText','คุณรอฉันก่อนนะ');
+    await page.selectOption('#edPair',{index:1});
+    await page.waitForFunction(()=>document.getElementById('edBubbleText').value==='พี่เอมรอหนูก่อนนะ');
+    assert.equal(await page.inputValue('#edSpeaker'),'มายา');
+    await page.fill('#edBubbleText','ดี');
+    console.log('PASS saved pair selection applies both forms of address to the selected balloon');
     await page.locator('#edOverlaps button').last().click();
     await page.waitForFunction(()=>document.getElementById('edOverlaps').innerText.includes('แสดงกล่องซ้อน'));
     await page.click('#btnEdCleanInk');

@@ -914,7 +914,7 @@ function finishTranslation(raw, glossary, tone, isLlm, speakerGender, source, st
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, style) {
   const scopedGlossary = relevantTerms(compactGlossary, normalizedText);
   const glossarySig = scopedGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  const revision = 'tx_v22';
+  const revision = 'tx_v23';
   return `${revision}|${JSON.stringify(styleOptions(style))}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
@@ -1643,7 +1643,8 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
   };
 
   const img = options.decodedImage || await loadImageElement(srcOrBlob);
-  if (!options.reuseText && mode !== 'fast') meta.panelImage = img;
+  if (!options.reuseText) meta.dialogueImage = img;
+  if (mode !== 'fast') meta.panelImage = meta.dialogueImage;
   const imgW = img.naturalWidth;
   const imgH = img.naturalHeight;
 
@@ -2013,7 +2014,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
   const unreadable = input.filter(b=>isEmptyOcrText(b.original) && b.xmax>b.xmin && b.ymax>b.ymin);
   input = input.filter((b) => !isEmptyOcrText(b.original));
-  input = joinDialogueRows(input, meta.panelImage, b=>!b.hidden && !b.thai);
+  input = joinDialogueRows(input, meta.dialogueImage, b=>!b.hidden && !b.thai);
   const panels = detectPanels(meta.panelImage,[...input,...ready],meta.rtl);
   const scene = readingOrder([...input, ...ready], meta.rtl);
   const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
