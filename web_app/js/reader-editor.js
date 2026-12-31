@@ -2294,7 +2294,7 @@ export function createReaderEditor({
       const isUltraTall = img.naturalHeight > MAX_CANVAS_DIM && (img.naturalHeight / Math.max(1, img.naturalWidth)) > 4.5;
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
 
-      const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw');
+      const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw', img);
       if (isUltraTall) {
         const slices = stripSlices(img.naturalHeight, [...drawList, ...(eraseWm ? (page.watermarks || []) : [])]);
         // All tiles of one strip coexist. Cap their combined backing store.
@@ -3355,7 +3355,7 @@ export function createReaderEditor({
     if (s.eraseWatermarks !== false && (page.bubbles?.length || page.watermarks?.length)) {
       eraseWatermarksOnCanvas(ctx, page.watermarks, edCanvas.width, edCanvas.height);
     }
-    for (const b of layoutBubbles(state.editingBubbles)) {
+    for (const b of layoutBubbles(state.editingBubbles, undefined, img)) {
       if (!b.hidden) {
         drawBubbleOnCanvas(ctx, b, edCanvas.width, edCanvas.height, defaultFont, fontScale);
       }

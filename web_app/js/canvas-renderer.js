@@ -63,9 +63,10 @@ export function segmentThaiWords(text) {
     if (out.length > 0) out[out.length - 1] += pendingPrefix;
     else out.push(pendingPrefix);
   }
-  // Some ICU dictionaries split the question particle เหรอ into เห + รอ.
+  // Some ICU dictionaries split เหรอ and วันนี้ at awkward line breaks.
   for (let i = out.length - 1; i > 0; i--) {
-    if (out[i-1] === 'เห' && /^รอ[!?….]*$/u.test(out[i]))
+    if ((out[i-1] === 'เห' && /^รอ[!?….]*$/u.test(out[i])) ||
+        (out[i-1] === 'วัน' && /^นี้[!?….]*$/u.test(out[i])))
       out.splice(i-1, 2, out[i-1] + out[i]);
   }
   // Keep short negations and polite endings with the word they modify.
@@ -916,6 +917,22 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
           if (base) for (const part of [base,stem]) clearInk(part.indices,part.end);
         }
       }
+      // JPEG echoes can be isolated from even the outermost glyphs.
+      // Only neutral, faint pixels on verified white paper may be retouched.
+      if (plainLatin && avgLum>253 && pxBoxes.length>1 && autoDialogue(bubble) &&
+          isPaperColumn(lines,imgW,imgH,(...rect)=>ctx.getImageData(...rect))) {
+        for (const box of pxBoxes) {
+          const pad=Math.min(halo,Math.ceil(box.h*.25));
+          for (let y=Math.max(0,box.y0-ry0-pad);y<Math.min(rh,box.y1-ry0+pad);y++) {
+            for (let x=Math.max(0,box.x0-rx0-pad);x<Math.min(rw,box.x1-rx0+pad);x++) {
+              const k=(y*rw+x)*4;
+              if (data[k+3]!==255 || data[k]<215 || data[k]>=r ||
+                  data[k]!==data[k+1] || data[k]!==data[k+2]) continue;
+              data[k]=r; data[k+1]=g; data[k+2]=b;
+            }
+          }
+        }
+      }
       ctx.putImageData(pixels,rx0,ry0);
     } else {
       if (bubble.shape==='transparent') return null;
@@ -980,7 +997,7 @@ function fitOvalDialogue(ctx, text, weight, font, w, h, upper, ratio, fallback) 
   const words = segmentThaiWords(text).filter(Boolean);
   if (words.length < 3 || words.length > 36) return null;
   let best = null;
-  const minSize = fallback.size;
+  const minSize = fallback.size*.93;
   // Reuse measurements across all break points and line counts at this size.
   function trySize(size) {
     ctx.font = weight + ' ' + size + 'px ' + font;
@@ -1015,7 +1032,8 @@ function fitOvalDialogue(ctx, text, weight, font, w, h, upper, ratio, fallback) 
             if (!line || (row && /^(?:ๆ|[!?….,]|ครับ|ค่ะ|คะ|น่ะ)/u.test(line))) continue;
             const hanging = !last && /(?:เพราะ|แต่|และ|จะ|ถ้า|หรือ|แค่|ไม่|ที่)$/u.test(line);
             const pause = !last && /(?:…|\.{3}|[!?])$/u.test(line);
-            const cost = state.cost + (1 - width / limit) ** 2 + (hanging ? .85 : 0) - (pause ? .3 : 0);
+            const splitVerb = row && /^(?:ไป|มา)ว่า/u.test(line);
+            const cost = state.cost + (1 - width / limit) ** 2 + (hanging || splitVerb ? .85 : 0) - (pause ? .3 : 0);
             if (!next.has(end) || next.get(end).cost > cost)
               next.set(end, {cost, lines: [...state.lines, line]});
           }
@@ -1146,13 +1164,118 @@ export function drawingRevision(bubbles=[]) {
   return (hash>>>0).toString(36);
 }
 
+// Look for a compact column of Latin lettering inside an unbroken white
+// margin. The padded crop must not cross outlines, coloured art or dividers.
+// Use original pixels both before translation and when reopening saved rows.
+function isPaperColumn(lines, width, height, read) {
+  if (lines.length < 2 || lines.length > 9) return null;
+  const rows = lines.map(l => ({
+    x:l.xmin*width/1000, right:l.xmax*width/1000,
+    y:l.ymin*height/1000, bottom:l.ymax*height/1000
+  })).sort((a,b)=>a.y-b.y);
+  const left = Math.min(...rows.map(r=>r.x)), right = Math.max(...rows.map(r=>r.right));
+  const rowH = rows.reduce((sum,r)=>sum+r.bottom-r.y,0)/rows.length;
+  if (!(rowH >= 5 && rowH <= width*.11 && right-left < width*.76)) return null;
+  for (const [i,r] of rows.entries()) {
+    const h = r.bottom-r.y, gap = i ? r.y-rows[i-1].bottom : 0;
+    if (!(h >= rowH*.55 && h <= rowH*1.55 && r.right-r.x >= rowH*1.2 &&
+        Math.abs(r.x+r.right-left-right) <= Math.max(rowH*1.6,(right-left)*.28) &&
+        gap >= -rowH*.25 && gap <= rowH*.85)) return null;
+  }
+  const pad = Math.max(4, Math.ceil(rowH*.48));
+  const x = Math.floor(left)-pad, y = Math.floor(rows[0].y)-pad;
+  const w = Math.ceil(right)+pad-x, h = Math.ceil(rows.at(-1).bottom)+pad-y;
+  if (x<0 || y<0 || x+w>width || y+h>height || w*h>600000 || h>width*.58) return null;
+  const pixels = read(x,y,w,h);
+  if (!pixels) return null;
+  const d = pixels.data;
+  let white = 0;
+  const ink = new Uint32Array(h);
+  for (let j=0;j<h;j++) {
+    let run=0;
+    for (let i=0;i<w;i++) {
+      const k=(j*w+i)*4;
+      const lo=Math.min(d[k],d[k+1],d[k+2]), hi=Math.max(d[k],d[k+1],d[k+2]);
+      if (d[k+3]<250 || hi-lo>20) return null;
+      if (lo>=245) white++;
+      if (lo<170) ink[j]++;
+      if (lo<237 && (i<2 || j<2 || i>=w-2 || j>=h-2)) return null;
+      run=lo<170 ? run+1 : 0;
+      if (run>Math.max(2.5*rowH,w*.48)) return null;
+    }
+  }
+  if (white<w*h*.45) return null;
+  // Every row must contain ink with a clear break from its neighbours.
+  // This also rejects clipped scans and vertical lines crossing a row.
+  for (const [i,row] of rows.entries()) {
+    const top=Math.floor(row.y-y), bottom=Math.ceil(row.bottom-y);
+    if (!ink.subarray(top,bottom).some(n=>n>(row.right-row.x)*.06)) return null;
+    if (i) {
+      const prior=rows[i-1].bottom-y;
+      if (!ink.subarray(Math.floor(prior-rowH*.2),Math.ceil(top+rowH*.2)).some(n=>n===0)) return null;
+      // A dashed balloon edge can have clear scanlines on both sides.
+      if (ink.subarray(Math.ceil(prior+rowH*.1),Math.floor(top-rowH*.1)).some(n=>n>w*.22)) return null;
+    }
+  }
+  return true;
+}
+
+function autoDialogue(b) {
+  return !b.manual && !b.manualBg && !b.manualShape && !b.cleanupRects?.length &&
+    !String(b.id).startsWith('manual_') && !b.peekOnly && b.eraseLines?.length &&
+    !['sfx','sign'].includes(b.role) && !['sfx','sign'].includes(b.kind) && Math.abs(b.angleDeg||0)<4;
+}
+
+// Collision resolution can split one sentence into adjacent, non-overlapping
+// frames. Only reunite adjacent rows confirmed on the source image.
+export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
+  if (!image || bubbles.length<2 || typeof document==='undefined') return bubbles;
+  const width=image.naturalWidth||image.width, height=image.naturalHeight||image.height;
+  if (!width || !height) return bubbles;
+  const eligible = b=>visible(b) && autoDialogue(b) && !b.fontSize && !b.fontFamily && !b.previousThai &&
+    !['narration','thought'].includes(b.role || b.kind) && /\p{Script=Latin}{2}/u.test(b.original || '');
+  const ordered=bubbles.filter(eligible).sort((a,b)=>a.ymin-b.ymin || a.eraseLines[0].ymin-b.eraseLines[0].ymin);
+  if (ordered.length<2) return bubbles;
+  const replacements=new Map();
+  let canvas;
+  function read(x,y,w,h) {
+    canvas ||= document.createElement('canvas');
+    canvas.width=w; canvas.height=h;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    try {
+      ctx.drawImage(image,x,y,w,h,0,0,w,h);
+      return ctx.getImageData(0,0,w,h);
+    } catch { return null; }
+  }
+  let first=ordered[0];
+  for (const b of ordered.slice(1)) {
+    const a=replacements.get(first)||first;
+    const overlap=Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
+    const lines=[...a.eraseLines,...b.eraseLines];
+    if (Boolean(a.thai)!==Boolean(b.thai) || /[.!?…]["'”»]?$/u.test(a.original.trim()) ||
+        overlap < Math.min(a.xmax-a.xmin,b.xmax-b.xmin)*.65 ||
+        Math.abs(a.xmin+a.xmax-b.xmin-b.xmax)>100 ||
+        b.ymin-a.ymax>Math.min(a.ymax-a.ymin,b.ymax-b.ymin)*.55 ||
+        !isPaperColumn(lines,width,height,read)) {
+      first=b;
+      continue;
+    }
+    const merged={...a, xmin:Math.min(a.xmin,b.xmin),xmax:Math.max(a.xmax,b.xmax),
+      ymin:Math.min(a.ymin,b.ymin),ymax:Math.max(a.ymax,b.ymax),
+      original:a.original.trim()+' '+b.original.trim(),eraseLines:lines};
+    if (a.thai) merged.thai=a.thai.trim()+(/[ก-๙]$/u.test(a.thai.trim())?'':' ')+b.thai.trim();
+    replacements.set(first,merged);
+    replacements.set(b,null);
+  }
+  if (canvas) canvas.width=canvas.height=0;
+  return bubbles.map(b=>replacements.has(b)?replacements.get(b):b).filter(Boolean);
+}
+
 // A saved page can contain both a cropped recognition and a second pass
 // over the same lettering. Lay them out once, without editing the saved OCR.
-export function layoutBubbles(bubbles, visible = b => !b.hidden) {
+export function layoutBubbles(bubbles, visible = b => !b.hidden, image = null) {
   const output = [];
-  const automatic = b => !b.manual && !b.manualBg && !b.manualShape && !b.cleanupRects?.length &&
-    !String(b.id).startsWith('manual_') && !b.peekOnly && b.thai?.trim() && b.eraseLines?.length &&
-    !['sfx','sign'].includes(b.role) && !['sfx','sign'].includes(b.kind) && Math.abs(b.angleDeg||0)<4;
+  const automatic = b => autoDialogue(b) && b.thai?.trim();
   const covers = (a,b) => {
     const w = Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
     const h = Math.min(a.ymax,b.ymax)-Math.max(a.ymin,b.ymin);
@@ -1192,7 +1315,7 @@ export function layoutBubbles(bubbles, visible = b => !b.hidden) {
     }
     output.splice(position,0,merged);
   }
-  return output;
+  return joinDialogueRows(output, image, visible);
 }
 
 /**
@@ -1839,7 +1962,7 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     eraseWatermarksOnCanvas(ctx, watermarks, canvas.width, canvas.height);
   }
 
-  for (const b of layoutBubbles(bubbles)) {
+  for (const b of layoutBubbles(bubbles, undefined, img)) {
     if (!b.hidden) {
       drawBubbleOnCanvas(ctx, b, canvas.width, canvas.height, defaultFont, fontScale);
     }

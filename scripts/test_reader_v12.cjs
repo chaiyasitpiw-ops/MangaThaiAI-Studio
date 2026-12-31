@@ -305,6 +305,53 @@ const assert=require('node:assert/strict');
     assert.ok(wmSafety.skin[0]>220 && wmSafety.skin[0]-wmSafety.skin[2]>=35,JSON.stringify(wmSafety));
     assert.ok(wmSafety.border<=30,JSON.stringify(wmSafety));
     console.log('PASS near-edge watermark cleaner preserves saturated skin artwork and black panel borders');
+    const split=await page.evaluate(async()=>{
+      const {layoutBubbles,joinDialogueRows,drawBubbleOnCanvas,loadPageFonts}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=680;c.height=640;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      const rect=(x,y,w,h)=>({xmin:x/.68,xmax:(x+w)/.68,ymin:y/.64,ymax:(y+h)/.64});
+      const rows=[
+        {...rect(186,90,308,148),shape:'ellipse',original:'¡OLVIDÉ QUE MI MAMÁ',thai:'ฉันลืมไปว่าแม่',
+          eraseLines:[rect(266,139,148,29),rect(214,183,252,31)]},
+        {...rect(206,238,268,46),shape:'seamless',original:'VENÍA HOY!',thai:'จะมาวันนี้!',
+          eraseLines:[rect(242,233,196,26)]}
+      ];
+      await loadPageFonts(rows,'mali');
+      g.fillStyle='white';g.fillRect(0,0,680,640);
+      g.setLineDash([7,4]);g.lineWidth=2;
+      g.beginPath();g.ellipse(340,196,215,176,0,0,Math.PI*2);g.stroke();
+      g.fillStyle='#111';g.textAlign='center';g.font='italic 900 36px sans-serif';
+      for (const [i,s] of ['¡OLVIDÉ','QUE MI MAMÁ','VENÍA HOY!'].entries()) g.fillText(s,340,169+i*44,244);
+      const saved=JSON.stringify(rows);
+      const original=g.getImageData(0,0,680,640);
+      const separate=[];
+      for(const flag of [{manual:true},{manualShape:true},{fontSize:33},{role:'sfx'},{hidden:true}]) {
+        separate.push(layoutBubbles([rows[0],{...rows[1],...flag}],undefined,c).length);
+      }
+      for (const color of ['#222','#dc312f']) {
+        g.fillStyle=color;g.fillRect(210,219,260,2);
+        separate.push(layoutBubbles(rows,undefined,c).length);
+        g.putImageData(original,0,0);
+      }
+      g.fillStyle='#222';
+      for(let i=230;i<450;i+=10)g.fillRect(i,220,6,2);
+      separate.push(layoutBubbles(rows,undefined,c).length);
+      g.putImageData(original,0,0);
+      const input=joinDialogueRows(rows.map(b=>({...b,thai:''})),c);
+      const merged=layoutBubbles([...rows].reverse(),undefined,c);
+      const drawn=[];
+      g.fillText=line=>drawn.push([line,g.font]);
+      g.strokeText=()=>{};
+      for(const b of merged)drawBubbleOnCanvas(g,b,680,640);
+      const remnant=g.getImageData(195,120,290,155).data.some((v,i)=>i%4===0 && v<240);
+      const outline=g.getImageData(115,120,32,155).data.some((v,i)=>i%4===0 && v<100);
+      return {separate,remnant,outline,source:input.map(b=>b.original),intact:saved===JSON.stringify(rows),
+        count:merged.length,thai:drawn.map(d=>d[0]).join(''),fontCount:new Set(drawn.map(d=>d[1])).size};
+    });
+    assert.deepEqual(split,{separate:Array(8).fill(2),remnant:false,outline:true,
+      source:['¡OLVIDÉ QUE MI MAMÁ VENÍA HOY!'],intact:true,count:1,thai:'ฉันลืมไปว่าแม่จะมาวันนี้!',fontCount:1});
+    console.log('PASS split Spanish sentence, saved Thai, uniform font, clean paper, preserved outlines and edits');
     const originalImage=await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});

@@ -30,7 +30,7 @@ import { getOcrCache, setOcrCache, getCachedLines, getTxCache, setTxCache, setTx
 import * as ocrDispatch from './ocr-dispatch.js';
 const {scanPage} = ocrDispatch;
 import { isWatermarkText, recognizeRegionWithPaddle } from './ocr-paddle.js';
-import { loadImageElement } from './canvas-renderer.js';
+import { loadImageElement, joinDialogueRows } from './canvas-renderer.js';
 import { translationOnline, isValidTranslatedBubble, fetchJsonWithTimeout, mapLimited, splitTranslationBatches, retryableTranslationError, createLiveRoutePolicy, stableBatchMarker, parseStableBatch } from './translation-reliability.js';
 
 let tesseractScriptPromise = null;
@@ -2013,6 +2013,7 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   input = [...input, ...usableSaved.filter(b => !isValidTranslatedBubble(b) && !input.some(p => p.id && p.id === b.id))];
   const unreadable = input.filter(b=>isEmptyOcrText(b.original) && b.xmax>b.xmin && b.ymax>b.ymin);
   input = input.filter((b) => !isEmptyOcrText(b.original));
+  input = joinDialogueRows(input, meta.panelImage, b=>!b.hidden && !b.thai);
   const panels = detectPanels(meta.panelImage,[...input,...ready],meta.rtl);
   const scene = readingOrder([...input, ...ready], meta.rtl);
   const outstanding = scene.filter(b => input.includes(b) && !cleanForOrig(b.thai, b.original));
