@@ -625,16 +625,11 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     if (autoDialogue(bubble) && /\p{Script=Latin}{2}/u.test(bubble.original || '')) {
       const column=readPaperColumn(lines,imgW,imgH,(...rect)=>ctx.getImageData(...rect));
       if (column?.whitePaper) {
-        const {pixels,x,y,rows,rowH}=column;
-        const pad=Math.ceil(rowH*.48);
-        for (const row of rows) {
-          const left=Math.floor(row.x-x)-pad, right=Math.ceil(row.right-x)+pad;
-          const bottom=Math.ceil(row.bottom-y)+pad;
-          for (let j=Math.floor(row.y-y)-pad;j<bottom;j++) {
-            const offset=j*pixels.width;
-            pixels.data.fill(255,4*(offset+left),4*(offset+right));
-          }
-        }
+        // A shorter row can have much larger side bearings than the
+        // others. Use the verified perimeter shared by all rows instead
+        // of clipping to a fixed padding on each individual line.
+        const {pixels,x,y}=column;
+        pixels.data.fill(255);
         ctx.putImageData(pixels,x,y);
         return {avgLum:255,bgHex:'#ffffff'};
       }
@@ -1222,7 +1217,7 @@ function readPaperColumn(lines, width, height, read) {
       if (ink.subarray(Math.ceil(prior+rowH*.1),Math.floor(top-rowH*.1)).some(n=>n>w*.22)) return null;
     }
   }
-  return {pixels,x,y,rows,rowH,whitePaper:pureWhite>=w*h*.45};
+  return {pixels,x,y,whitePaper:pureWhite>=w*h*.45};
 }
 
 function autoDialogue(b) {

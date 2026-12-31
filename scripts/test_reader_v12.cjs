@@ -323,6 +323,9 @@ const assert=require('node:assert/strict');
       g.beginPath();g.ellipse(340,196,215,176,0,0,Math.PI*2);g.stroke();
       g.fillStyle='#111';g.textAlign='center';g.font='italic 900 36px sans-serif';
       for (const [i,s] of ['¡OLVIDÉ','QUE MI MAMÁ','VENÍA HOY!'].entries()) g.fillText(s,340,169+i*44,244);
+      // Italic overhang beyond the last row, still inside the verified
+      // white margin of the wider middle row.
+      g.fillRect(453,237,4,15);
       const saved=JSON.stringify(rows);
       const original=g.getImageData(0,0,680,640);
       const separate=[];
@@ -344,7 +347,9 @@ const assert=require('node:assert/strict');
       g.fillText=line=>drawn.push([line,g.font]);
       g.strokeText=()=>{};
       for(const b of merged)drawBubbleOnCanvas(g,b,680,640);
-      const remnant=g.getImageData(195,120,290,155).data.some((v,i)=>i%4===0 && v<240);
+      const scan=g.getImageData(195,120,290,155).data;
+      const firstInk=scan.findIndex((v,i)=>i%4===0 && v<240)/4;
+      const remnant=firstInk>=0 && [195+firstInk%290,120+Math.floor(firstInk/290)];
       const outline=g.getImageData(115,120,32,155).data.some((v,i)=>i%4===0 && v<100);
       return {separate,remnant,outline,source:input.map(b=>b.original),intact:saved===JSON.stringify(rows),
         count:merged.length,thai:drawn.map(d=>d[0]).join(''),fontCount:new Set(drawn.map(d=>d[1])).size};
