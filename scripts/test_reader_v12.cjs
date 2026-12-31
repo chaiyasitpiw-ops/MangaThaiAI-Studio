@@ -232,6 +232,79 @@ const assert=require('node:assert/strict');
     }
     assert.ok(compressed[0].border<40 && compressed[1].border>215);
     console.log('PASS compressed bold Spanish rows on white and dark gradient, preserved border');
+    const dashedSpanish=await page.evaluate(async()=>{
+      const {drawBubbleOnCanvas}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=440;c.height=300;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      g.fillStyle='#ffffff';g.fillRect(0,0,440,300);
+      g.strokeStyle='#111111';g.lineWidth=1.5;g.setLineDash([4,3]);
+      g.beginPath();g.ellipse(220,150,150,115,0,0,Math.PI*2);g.stroke();
+      g.setLineDash([]);
+      g.fillStyle='#000000';g.font='italic 900 24px sans-serif';g.textAlign='center';
+      const rows=['¡SE ME OLVIDÓ','QUE MAMÁ','VENÍA HOY!!'];
+      const ys=[120,152,184];
+      const eraseLines=rows.map((txt,i)=>{
+        const m=g.measureText(txt);
+        const halfW=m.width/2;
+        g.fillText(txt,220,ys[i]);
+        // Tight Row 3 clips top/sides of bold italic strokes just like DBNet on dashed bubbles
+        const trim=i===2?3:0;
+        return {
+          xmin:(220-halfW+trim)/.44,
+          xmax:(220+halfW-trim)/.44,
+          ymin:(ys[i]-18+trim)/.30,
+          ymax:(ys[i]+1-trim)/.30
+        };
+      });
+      const img=new Image();
+      img.src=c.toDataURL('image/jpeg',.65);
+      await img.decode();
+      g.drawImage(img,0,0);
+      const countInk=(lo,hi)=>{
+        const d=g.getImageData(100,90,240,115).data;
+        let n=0;
+        for(let i=0;i<d.length;i+=4){
+          const l=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+          if(l>=lo && l<hi) n++;
+        }
+        return n;
+      };
+      const beforeDark=countInk(0,120);
+      drawBubbleOnCanvas(g,{
+        id:'es_dashed',original:rows.join(' '),thai:'',shape:'seamless',
+        xmin:220,xmax:780,ymin:300,ymax:720,eraseLines
+      },440,300);
+      const afterDark=countInk(0,120);
+      const afterGhost=countInk(120,235);
+      // Sample top dashed oval stroke near (220, 35)
+      let dashedPx=0;
+      for(let x=200;x<=240;x++) if(g.getImageData(x,35,1,1).data[0]<150) dashedPx++;
+      return {beforeDark,afterDark,afterGhost,dashedPx};
+    });
+    assert.ok(dashedSpanish.beforeDark>1200,JSON.stringify(dashedSpanish));
+    assert.equal(dashedSpanish.afterDark,0,JSON.stringify(dashedSpanish));
+    assert.ok(dashedSpanish.afterGhost<=20,JSON.stringify(dashedSpanish));
+    assert.ok(dashedSpanish.dashedPx>=5,JSON.stringify(dashedSpanish));
+    console.log('PASS dashed-outline bold italic Spanish bubble erased cleanly with intact dashed border');
+    const wmSafety=await page.evaluate(async()=>{
+      const {eraseWatermarksOnCanvas}=await import('./js/canvas-renderer.js');
+      const c=document.createElement('canvas');
+      c.width=400;c.height=500;
+      const g=c.getContext('2d',{willReadFrequently:true});
+      // Colorful skin panel + black panel border near bottom edge
+      g.fillStyle='#f4c2b2';g.fillRect(0,400,400,90);
+      g.fillStyle='#111111';g.fillRect(0,455,400,4);
+      g.fillStyle='#ffffff';g.fillRect(0,459,400,41);
+      g.fillStyle='#e06040';g.fillRect(150,430,80,22);
+      eraseWatermarksOnCanvas(g,[{xmin:350,ymin:860,xmax:620,ymax:925}],400,500,{cleanTopMargin:false,cleanBottomMargin:false});
+      const skin=Array.from(g.getImageData(120,440,1,1).data).slice(0,3);
+      const border=g.getImageData(260,457,1,1).data[0];
+      return {skin,border};
+    });
+    assert.ok(wmSafety.skin[0]>220 && wmSafety.skin[0]-wmSafety.skin[2]>=35,JSON.stringify(wmSafety));
+    assert.ok(wmSafety.border<=30,JSON.stringify(wmSafety));
+    console.log('PASS near-edge watermark cleaner preserves saturated skin artwork and black panel borders');
     const originalImage=await page.evaluate(async()=>{
       const db=await import('./js/db.js');
       db.saveSettings({readingMode:'webtoon',autoTranslateAhead:false,autoHideReaderBars:false,learnEdits:true});
@@ -300,11 +373,17 @@ const assert=require('node:assert/strict');
       const g=c.getContext('2d');
       g.fillStyle='#f7f7f7';g.fillRect(0,0,400,10000);
       g.fillStyle='#111';g.fillRect(97,2982,10,26);
+      // Tile 1 white gutter with black panel border above and stacked watermark + pink pill below
+      g.fillStyle='#ffffff';g.fillRect(0,3150,400,160);
+      g.fillStyle='#111111';g.fillRect(0,3168,400,4);
+      g.fillStyle='#333333';g.fillRect(160,3200,80,18);
+      g.fillStyle='#e585a5';g.fillRect(156,3220,88,12);
       const imageBlob=await new Promise(resolve=>c.toBlob(resolve));
       const box={xmin:180,xmax:620,ymin:294,ymax:306,original:'Hello',shape:'ellipse',
         eraseLines:[{xmin:250,xmax:500,ymin:298,ymax:301}]};
       await db.saveChapter({id:'tall',seriesId:'reader12',title:'ตอนที่ 11',pageCount:1,translatedCount:1});
       await db.savePage({id:'strip',chapterId:'tall',index:0,width:400,height:10000,imageBlob,translated:true,ocrVersion:3,
+        watermarks:[{xmin:395,ymin:319.8,xmax:605,ymax:321.9,text:'TOON'}],
         bubbles:[{...box,id:'px_5',thai:'ดี'}, {...box,id:'manual_2',thai:'เก่า'}]});
       await db.saveSeries({...await db.getSeries('reader12'),lastChapterId:'tall',lastReadAt:Date.now()});
     });
@@ -313,9 +392,21 @@ const assert=require('node:assert/strict');
     await waitForPaint();
     const inspectTile=()=>page.evaluate(()=>{
       const tile=document.querySelector('.reader-canvas-tile');
-      return tile.getContext('2d').getImageData(99,2995-Math.round(10000*Number(tile.dataset.tileTop)),1,1).data[0];
+      const top=Math.round(10000*Number(tile.dataset.tileTop));
+      const ctx=tile.getContext('2d');
+      return {
+        bubble:ctx.getImageData(99,2995-top,1,1).data[0],
+        wm:Array.from(ctx.getImageData(200,3209-top,1,1).data).slice(0,3),
+        pill:Array.from(ctx.getImageData(200,3226-top,1,1).data).slice(0,3),
+        border:ctx.getImageData(200,3170-top,1,1).data[0]
+      };
     });
-    assert.equal(await inspectTile(),247);
+    const tileBefore=await inspectTile();
+    assert.equal(tileBefore.bubble,247);
+    assert.ok(tileBefore.wm.every(v=>v>=245),`Watermark in tile 1 must erase to white, got ${JSON.stringify(tileBefore.wm)}`);
+    assert.ok(tileBefore.pill.every(v=>v>=245),`Stacked pink pill in tile 1 must erase to white, got ${JSON.stringify(tileBefore.pill)}`);
+    assert.ok(tileBefore.border<=30,`Panel border above tile 1 watermark must stay intact, got ${tileBefore.border}`);
+    console.log('PASS ultra-tall tile 1 watermark and stacked pink pill erase cleanly to white with intact border');
     await page.evaluate(()=>document.getElementById('btnReaderEditPage').click());
     await page.waitForSelector('#edOverlaps button');
     // Both settings are scoped to the active series and chapter.
@@ -359,7 +450,7 @@ const assert=require('node:assert/strict');
     assert.equal(saved[1].hidden,true);
     assert.equal(saved[0].cleanupRects.length,1);
     assert.equal(saved[0].thai,'ดี');
-    assert.equal(await inspectTile(),247);
+    assert.equal((await inspectTile()).bubble,247);
     console.log('PASS long webtoon second tile, overlap visibility and saved touch-up');
     assert.deepEqual(errors,[]);
     console.log('PASS v12 mobile reader settings, panel navigation, edits, art, cast and webtoon position');

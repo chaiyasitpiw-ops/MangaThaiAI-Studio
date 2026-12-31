@@ -2296,7 +2296,7 @@ export function createReaderEditor({
 
       const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw');
       if (isUltraTall) {
-        const slices = stripSlices(img.naturalHeight,drawList);
+        const slices = stripSlices(img.naturalHeight, [...drawList, ...(eraseWm ? (page.watermarks || []) : [])]);
         // All tiles of one strip coexist. Cap their combined backing store.
         const budgetWidth = Math.floor(Math.sqrt(MAX_CANVAS_PIXELS * img.naturalWidth / img.naturalHeight));
         const maxTileW = Math.min(img.naturalWidth, IS_MOBILE_READER ? Math.max(1, Math.min(760,budgetWidth)) : 1000);
@@ -2330,11 +2330,25 @@ export function createReaderEditor({
           tctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, renderW, dh);
           if (!useOrig && comfort.prefs.cleanArt) enhanceArt(tctx);
           const tileBot = tileTop + dh;
-          if (eraseWm && page.watermarks?.length) {
-            tctx.save();
-            tctx.translate(0, -tileTop);
-            eraseWatermarksOnCanvas(tctx, page.watermarks, renderW, fullRenderH);
-            tctx.restore();
+          const localWms = eraseWm
+            ? (page.watermarks || [])
+                .filter(wm => wm && wm.ymax * fullRenderH / 1000 > tileTop && wm.ymin * fullRenderH / 1000 < tileBot)
+                .map(wm => {
+                  const localWm = tileBubble(wm, fullRenderH, tileTop, dh);
+                  return {
+                    ...localWm,
+                    ymin: Math.max(0, localWm.ymin),
+                    ymax: Math.min(1000, localWm.ymax)
+                  };
+                })
+            : [];
+          if (eraseWm && (localWms.length || ((tileTop === 0 || tileBot >= fullRenderH) && (page.bubbles?.length || page.watermarks?.length)))) {
+            eraseWatermarksOnCanvas(tctx, localWms, renderW, dh, {
+              cleanTopMargin: tileTop === 0,
+              cleanBottomMargin: tileBot >= fullRenderH,
+              fullImgH: fullRenderH,
+              tileTop
+            });
           }
           if (!useOrig && page.bubbles?.length) {
             for (const b of drawList) {

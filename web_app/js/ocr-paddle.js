@@ -547,13 +547,31 @@ export function extractWatermarkRegions(rawLines, imgW = 720, imgH = 2500, dialo
     } else if (/(?:toon|뉴엑스|노엑스|유엑스|에툰)/i.test(box.text)) {
       const expandLeft = Math.round(Math.min(110, bh * 1.15));
       let candX0 = Math.max(0, x0 - expandLeft);
+      let candY0 = y0;
+      let candY1 = y1;
+      const hasEnToon = /toon/i.test(box.text);
+      const hasKrToon = /뉴엑스|노엑스|유엑스/.test(box.text);
+      if (hasEnToon && !hasKrToon && bh <= 52) {
+        candY1 = Math.min(imgH, y1 + Math.round(Math.min(34, Math.max(14, bh * 0.65))));
+      } else if (hasKrToon && !hasEnToon && bh <= 40) {
+        candY0 = Math.max(0, y0 - Math.round(Math.min(48, Math.max(18, bh * 1.25))));
+      }
       for (const db of dBoxes) {
-        const yOverlap = Math.min(y1 + 5, db.y1) - Math.max(y0 - 5, db.y0);
+        const yOverlap = Math.min(candY1 + 5, db.y1) - Math.max(candY0 - 5, db.y0);
         if (yOverlap > 0 && db.x1 <= x0 && db.x1 + 10 > candX0) {
           candX0 = Math.max(candX0, Math.min(x0, db.x1 + 10));
         }
+        const xOverlap = Math.min(x1 + 5, db.x1) - Math.max(candX0 - 5, db.x0);
+        if (xOverlap > 0) {
+          if (hasEnToon && !hasKrToon && db.y0 >= y1 && db.y0 - 10 < candY1) {
+            candY1 = Math.max(y1, db.y0 - 10);
+          }
+          if (hasKrToon && !hasEnToon && db.y1 <= y0 && db.y1 + 10 > candY0) {
+            candY0 = Math.min(y0, db.y1 + 10);
+          }
+        }
       }
-      candRects.push({ x0: candX0, y0, x1, y1 });
+      candRects.push({ x0: candX0, y0: candY0, x1, y1: candY1 });
     } else {
       candRects.push({ x0, y0, x1, y1 });
     }
@@ -1016,14 +1034,11 @@ function sampleBackdropAtBox(imgData, imgW, imgH, x0, y0, x1, y1) {
   const rx1 = Math.min(imgW - 1, Math.ceil(x1 + 4));
   const ry1 = Math.min(imgH - 1, Math.ceil(y1 + 4));
 
-  let rSum = 0, gSum = 0, bSum = 0, cnt = 0;
-  const lums = [];
+  const samples = [];
   const samplePx = (px, py) => {
     const idx = (py * imgW + px) * 4;
     const r = data[idx], g = data[idx + 1], b = data[idx + 2];
-    rSum += r; gSum += g; bSum += b;
-    lums.push(0.299 * r + 0.587 * g + 0.114 * b);
-    cnt++;
+    samples.push({ r, g, b, l: 0.299 * r + 0.587 * g + 0.114 * b });
   };
 
   const stepX = Math.max(1, Math.floor((rx1 - rx0) / 18));
@@ -1036,16 +1051,35 @@ function sampleBackdropAtBox(imgData, imgW, imgH, x0, y0, x1, y1) {
     samplePx(rx0, y);
     samplePx(rx1, y);
   }
-  if (!cnt) {
+  if (!samples.length) {
     return { avgLum: 255, stdDev: 0, chroma: 0, bgHex: '#ffffff', textColor: '#111111' };
   }
+  samples.sort((a, b) => a.l - b.l);
+  const paper = samples[samples.length >> 1];
+  let chosen;
+  if (paper.l >= 220 || paper.l <= 45) {
+    const matching = samples.filter((s) => Math.abs(s.l - paper.l) <= 28);
+    if (matching.length >= samples.length * 0.5) {
+      chosen = matching;
+    }
+  }
+  if (!chosen) {
+    const lo = Math.floor(samples.length * 0.25);
+    const hi = Math.max(lo + 1, Math.ceil(samples.length * 0.75));
+    chosen = samples.slice(lo, hi);
+  }
+  let rSum = 0, gSum = 0, bSum = 0;
+  for (const s of chosen) {
+    rSum += s.r; gSum += s.g; bSum += s.b;
+  }
+  const cnt = chosen.length;
   const r = Math.round(rSum / cnt);
   const g = Math.round(gSum / cnt);
   const b = Math.round(bSum / cnt);
   const avgLum = 0.299 * r + 0.587 * g + 0.114 * b;
   let varSum = 0;
-  for (const l of lums) varSum += (l - avgLum) ** 2;
-  const stdDev = Math.sqrt(varSum / lums.length);
+  for (const s of chosen) varSum += (s.l - avgLum) ** 2;
+  const stdDev = Math.sqrt(varSum / cnt);
   const chroma = Math.max(r, g, b) - Math.min(r, g, b);
   const bgHex = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
   return {
@@ -1381,6 +1415,33 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       continue;
     }
     if (Math.abs(line.angle || 0) >= 0.08 && line.obbW > 0 && line.obbH > 0) {
+      const absAngle = Math.abs(line.angle || 0);
+      const isStackedWithAxis = absAngle < 0.17 && enriched.some((other) => {
+        if (other === line || other.koreanSfx || Math.abs(other.angle || 0) >= 0.08) return false;
+        const wA = Math.max(1, line.x1 - line.x0);
+        const wB = Math.max(1, other.x1 - other.x0);
+        const hA = Math.max(1, line.y1 - line.y0);
+        const hB = Math.max(1, other.y1 - other.y0);
+        const minH = Math.min(hA, hB);
+        const refH = Math.max(hA, hB);
+        if (refH / minH > 1.7) return false;
+        const horizOv = Math.max(0, Math.min(line.x1, other.x1) - Math.max(line.x0, other.x0));
+        if (horizOv < 0.35 * Math.min(wA, wB)) return false;
+        const top = line.y0 <= other.y0 ? line : other;
+        const bot = line.y0 <= other.y0 ? other : line;
+        const gapY = bot.y0 - top.y1;
+        if (gapY < -0.45 * minH || gapY > 1.35 * refH) return false;
+        if (Math.abs((line.bgLum ?? 255) - (other.bgLum ?? 255)) >= 55) return false;
+        if (hasHorizontalDivider(imgData, imgW, imgH, Math.min(top.x0, bot.x0), top.y1, bot.y0, Math.max(top.x1, bot.x1), (line.bgLum + other.bgLum) / 2)) {
+          return false;
+        }
+        return true;
+      });
+      if (isStackedWithAxis) {
+        const { angle, obbW, obbH, cx, cy, ...axisLine } = line;
+        axisLines.push(axisLine);
+        continue;
+      }
       const bd = line._bd || (imgData
         ? sampleBackdropAtBox(imgData, imgW, imgH, line.x0, line.y0, line.x1, line.y1)
         : { avgLum: line.bgLum ?? 20, bgHex: '#111111' });
@@ -1589,6 +1650,11 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
   }
 
   // Stage 2B: Merge vertically stacked lines belonging to the same narration/dialogue block
+  const isAllCapsLatin = (s) => {
+    const l = String(s || '').match(/\p{L}/gu) || [];
+    const u = String(s || '').match(/\p{Lu}/gu) || [];
+    return l.length >= 2 && u.length / l.length >= 0.75;
+  };
   hGroups.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   const vGroups = [];
   for (const item of hGroups) {
@@ -1598,16 +1664,19 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       const g = vGroups[i];
       if (g.lines.some(l => l.isSmallSfx) || item.lines.some(l => l.isSmallSfx)) continue;
       const gapY = item.y0 - g.y1;
-      // Slightly wider spacing for wrapped dialogue on matching white
-      // backdrops only. The normal divider test still applies.
+      // Slightly wider spacing for wrapped dialogue on matching plain white or
+      // dark backdrops only. The normal divider test still applies.
       const tail = g.lines.at(-1)?.text || '';
       const head = item.lines[0]?.text || '';
-      const wrapped = imgData && Math.min(g.bgLum,item.bgLum)>218 &&
-        !/[.!?。！？…]$/u.test(tail) && /^\p{Ll}/u.test(head) &&
+      const matchingPlain = Math.min(g.bgLum, item.bgLum) > 218 || Math.max(g.bgLum, item.bgLum) < 42;
+      const continuesCase = /^\p{Ll}/u.test(head) || (isAllCapsLatin(tail) && isAllCapsLatin(head));
+      const wrapped = matchingPlain &&
+        !/[.!?。！？…]$/u.test(tail) && continuesCase &&
         Math.abs(g.x0+g.x1-item.x0-item.x1)<2*Math.max(g.lineH,item.lineH);
       const refH = Math.max(g.lineH, item.lineH);
       const minH = Math.max(1, Math.min(g.lineH, item.lineH));
-      if (gapY < -0.25 * minH || gapY > (wrapped ? 1.75 : 1.35) * refH) continue;
+      const stackedOverlap = gapY >= -0.45 * minH && item.y0 > g.y0 + 0.35 * minH && item.y1 > g.y1 + 0.20 * minH;
+      if ((gapY < -0.25 * minH && !stackedOverlap) || gapY > (wrapped ? 1.75 : 1.35) * refH) continue;
       if (refH / minH > 1.7) continue;
 
       const wA = g.x1 - g.x0;
@@ -2142,6 +2211,30 @@ async function recognizeBoxOnSlice(sliceCanvas, box, recBundle, langKey, straigh
   }
 }
 
+export function findCleanGutterCut(rowRange, imgH, targetY, minY, maxY) {
+  const probeH = rowRange?.length || 0;
+  if (!probeH || imgH <= 0) return null;
+  const bandRows = Math.max(3, Math.ceil(28 * (probeH / imgH)));
+  const half = Math.floor(bandRows / 2);
+  const isBlankBand = (cy) => {
+    const py = Math.min(probeH - 1, Math.max(0, Math.floor((cy / imgH) * probeH)));
+    const start = Math.max(0, Math.min(probeH - bandRows, py - half));
+    if (start < 0 || start + bandRows > probeH) return false;
+    for (let r = start; r < start + bandRows; r++) {
+      if (rowRange[r] > 16) return false;
+    }
+    return true;
+  };
+  for (let offset = 0; offset <= 220; offset += 2) {
+    const cands = offset === 0 ? [targetY] : [targetY - offset, targetY + offset];
+    for (const cy of cands) {
+      if (cy < minY || cy > maxY) continue;
+      if (isBlankBand(cy)) return Math.round(cy);
+    }
+  }
+  return null;
+}
+
 function buildSmartSlices(img, detailedScan = false) {
   const imgW = img.naturalWidth || img.width;
   const imgH = img.naturalHeight || img.height;
@@ -2174,18 +2267,6 @@ function buildSmartSlices(img, detailedScan = false) {
     rowRange[py] = Math.min(255, maxL - minL);
   }
 
-  const findCleanCutY = (targetY, minY, maxY) => {
-    for (let offset = 0; offset <= 220; offset += 2) {
-      const cands = offset === 0 ? [targetY] : [targetY - offset, targetY + offset];
-      for (const cy of cands) {
-        if (cy < minY || cy > maxY) continue;
-        const py = Math.min(probeH - 1, Math.max(0, Math.floor((cy / imgH) * probeH)));
-        if (rowRange[py] <= 16) return Math.round(cy);
-      }
-    }
-    return null;
-  };
-
   const slices = [];
   let y = 0;
   while (y < imgH) {
@@ -2194,7 +2275,7 @@ function buildSmartSlices(img, detailedScan = false) {
       break;
     }
     const targetY = y + sliceH;
-    const cutY = findCleanCutY(targetY, Math.max(y + 360, targetY - 220), Math.min(imgH - 1, targetY + 220));
+    const cutY = findCleanGutterCut(rowRange, imgH, targetY, Math.max(y + 360, targetY - 220), Math.min(imgH - 1, targetY + 220));
     if (cutY !== null) {
       const h = Math.min(imgH - y, cutY - y);
       slices.push({ y, h });

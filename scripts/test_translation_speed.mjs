@@ -20,7 +20,7 @@ import {
 } from '../web_app/js/translation-reliability.js';
 import { isEmptyOcrText, inferLangFromUrl, cleanAndValidateOcrText, extractTesseractRegionHit, translatePageOffline } from '../web_app/js/translator-offline.js';
 import { mergeOcrReview, recoverMissingRegions } from '../web_app/js/chapter-queue.js';
-import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes } from '../web_app/js/ocr-paddle.js';
+import { normalizePageGroups, filterOcrLines, groupOcrLinesIntoBubbles, resolveBubbleCollisions, extractWatermarkRegions, mergeSplitDetBoxes, findCleanGutterCut } from '../web_app/js/ocr-paddle.js';
 import { splitLongToken, wrapTextLinesWithInfo, balanceWrappedLines, drawBubbleOnCanvas } from '../web_app/js/canvas-renderer.js';
 import { TONE_PRESETS, koreanEffect, normalizeKoreanOcrText, polishThaiDialogue } from '../web_app/js/slang.js';
 import { classifyOmniboxInput, parseSearchEngineNavUrl } from '../web_app/js/browser-tabs.js';
@@ -646,13 +646,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.2
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.5
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.5.2');
+  assert.equal(health.version, '12.5.5');
   assert.equal(health.freeOnly, true);
   assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);
@@ -1427,6 +1427,88 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   assert.equal(polishThaiDialogue('อย่ามาแตะต้องตัวฉัน', 'adult_18', false), 'อย่ามาแตะตัวฉัน');
   assert.equal(polishThaiDialogue('คุณอยู่ไหนครับ', 'adult_18', false), 'คุณอยู่ไหนครับ');
   assert.equal(polishThaiDialogue('ได้โปรดอย่าไป', 'adult_18', false), 'ได้โปรดอย่าไป');
+}
+
+// 19. v12.5.3 Dashed-bubble ALL-CAPS grouping, tight black-stroke backdrop sampling, slight italic demotion, findCleanGutterCut & stacked TOON watermark expansion
+{
+  // 19a. 3-row ALL-CAPS Spanish bubble with overlapping vertical boxes (-0.35 * minH)
+  const overlapRows = [
+    { x0: 150, y0: 400, x1: 350, y1: 432, text: '¡SE ME OLVIDÓ', conf: 0.96, bgLum: 255 },
+    { x0: 165, y0: 424, x1: 335, y1: 456, text: 'QUE MAMÁ', conf: 0.95, bgLum: 255 },
+    { x0: 160, y0: 446, x1: 340, y1: 478, text: 'VENÍA HOY!!', conf: 0.95, bgLum: 255 }
+  ];
+  const gOverlap = groupOcrLinesIntoBubbles(overlapRows, { imgW: 500, imgH: 1000, contours: [], langKey: 'es' });
+  assert.equal(gOverlap.length, 1, `Expected overlapping ALL-CAPS rows to merge into 1 bubble, got ${JSON.stringify(gOverlap)}`);
+  assert.equal(gOverlap[0].text, '¡SE ME OLVIDÓ QUE MAMÁ VENÍA HOY!!');
+
+  // 19b. Wide ALL-CAPS gap (1.55 * refH) on white imgData
+  const iw = 500, ih = 600;
+  const whiteData = new Uint8ClampedArray(iw * ih * 4).fill(255);
+  const whiteImg = { data: whiteData, width: iw, height: ih };
+  const wideRows = [
+    { x0: 140, y0: 100, x1: 360, y1: 120, text: '¡SE ME OLVIDÓ', conf: 0.96 },
+    { x0: 160, y0: 151, x1: 340, y1: 171, text: 'QUE MAMÁ', conf: 0.95 },
+    { x0: 155, y0: 202, x1: 345, y1: 222, text: 'VENÍA HOY!!', conf: 0.95 }
+  ];
+  const gWide = groupOcrLinesIntoBubbles(wideRows, { imgW: iw, imgH: ih, contours: [], imgData: whiteImg, langKey: 'es' });
+  assert.equal(gWide.length, 1, `Expected 1.55*refH ALL-CAPS rows to merge into 1 bubble, got ${JSON.stringify(gWide)}`);
+  assert.equal(gWide[0].text, '¡SE ME OLVIDÓ QUE MAMÁ VENÍA HOY!!');
+
+  // 19c. Tight Row 3 whose perimeter touches heavy black strokes (must NOT drop bgLum by >= 55)
+  const strokeData = new Uint8ClampedArray(iw * ih * 4).fill(255);
+  for (let x = 156; x <= 215; x++) {
+    for (const y of [170, 171, 200, 201]) {
+      const idx = (y * iw + x) * 4;
+      strokeData[idx] = strokeData[idx + 1] = strokeData[idx + 2] = 0;
+    }
+  }
+  const gStroke = groupOcrLinesIntoBubbles([
+    { x0: 140, y0: 100, x1: 360, y1: 128, text: '¡SE ME OLVIDÓ', conf: 0.96 },
+    { x0: 160, y0: 136, x1: 340, y1: 164, text: 'QUE MAMÁ', conf: 0.95 },
+    { x0: 160, y0: 174, x1: 340, y1: 196, text: 'VENÍA HOY!!', conf: 0.95 }
+  ], { imgW: iw, imgH: ih, contours: [], imgData: { data: strokeData, width: iw, height: ih }, langKey: 'es' });
+  assert.equal(gStroke.length, 1, `Expected tight black-stroke Row 3 to stay merged via paper-median backdrop, got ${JSON.stringify(gStroke)}`);
+  assert.equal(gStroke[0].text, '¡SE ME OLVIDÓ QUE MAMÁ VENÍA HOY!!');
+
+  // 19d. Slight 0.10 rad false italic angle on Row 3 merges with axis rows, while isolated -0.28 rad <Status> stays tilted
+  const gTilt = groupOcrLinesIntoBubbles([
+    { x0: 140, y0: 100, x1: 360, y1: 128, text: '¡SE ME OLVIDÓ', conf: 0.96, bgLum: 255 },
+    { x0: 160, y0: 136, x1: 340, y1: 164, text: 'QUE MAMÁ', conf: 0.95, bgLum: 255 },
+    { x0: 155, y0: 172, x1: 345, y1: 200, text: 'VENÍA HOY!!', conf: 0.95, bgLum: 255, angle: 0.10, cx: 250, cy: 186, obbW: 190, obbH: 28 },
+    { x0: 210, y0: 420, x1: 340, y1: 456, text: '<Status>', conf: 0.97, bgLum: 20, angle: -0.28, cx: 275, cy: 438, obbW: 130, obbH: 36 }
+  ], { imgW: iw, imgH: ih, contours: [], langKey: 'es' });
+  assert.equal(gTilt.length, 2, `Expected 1 merged Spanish bubble + 1 tilted <Status>, got ${JSON.stringify(gTilt)}`);
+  assert.equal(gTilt[0].text, '¡SE ME OLVIDÓ QUE MAMÁ VENÍA HOY!!');
+  assert.equal(gTilt[0].angleDeg, undefined);
+  assert.equal(gTilt[1].text, '<Status>');
+  assert.ok(Math.abs(gTilt[1].angleDeg) >= 10, `Expected <Status> to stay tilted, got ${JSON.stringify(gTilt[1])}`);
+
+  // 19e. findCleanGutterCut rejects thin 10px white inter-line gap and selects 40px white inter-panel gutter
+  const rowRange = new Uint8Array(1000).fill(200);
+  // Thin 10px blank gap at y=500..509 (probe scale 1:1)
+  for (let y = 500; y < 510; y++) rowRange[y] = 0;
+  assert.equal(findCleanGutterCut(rowRange, 1000, 505, 450, 550), null, '10px inter-line gap must NOT be chosen as a slice cut');
+  // Wide 40px blank gutter at y=560..599
+  for (let y = 560; y < 600; y++) rowRange[y] = 0;
+  const cut = findCleanGutterCut(rowRange, 1000, 505, 450, 620);
+  assert.ok(cut !== null && cut >= 560 && cut < 600, `Expected cut inside 40px blank gutter 560..599, got ${cut}`);
+
+  // 19f. Stacked TOON/뉴엑스툰 vertical expansion clamped safely against dialogue
+  const enOnlyWm = extractWatermarkRegions(
+    [{ x0: 280, y0: 900, x1: 420, y1: 932, text: 'TOON' }],
+    720, 1200,
+    [{ x0: 260, y0: 950, x1: 440, y1: 1020, text: '대화' }]
+  );
+  assert.equal(enOnlyWm.length, 1);
+  assert.ok(enOnlyWm[0].y1 >= 940 && enOnlyWm[0].y1 <= 946, `Expected downward TOON expansion clamped above dialogue y0=950 (with padY), got ${JSON.stringify(enOnlyWm[0])}`);
+
+  const krOnlyWm = extractWatermarkRegions(
+    [{ x0: 280, y0: 940, x1: 420, y1: 966, text: '뉴엑스툰' }],
+    720, 1200,
+    [{ x0: 260, y0: 840, x1: 440, y1: 922, text: '대화' }]
+  );
+  assert.equal(krOnlyWm.length, 1);
+  assert.ok(krOnlyWm[0].y0 <= 932 && krOnlyWm[0].y0 >= 926, `Expected upward 뉴엑스툰 expansion clamped below dialogue y1=922 (with padY), got ${JSON.stringify(krOnlyWm[0])}`);
 }
 
 console.log('PASS: all 30 styles, smooth Thai localization & decluttered UI, free Worker multi-provider failover (gtx/client5/mymemory), /ocr 410, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');

@@ -697,9 +697,40 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
     // Heavy capitals can cross both sampling rows. If two thirds still
     // agree on the paper colour, exclude those strokes from the estimate.
     const paper = samples[Math.floor(samples.length/2)];
-    const plain = latin && (paper.l>245 || paper.l<20) ? samples.filter(s =>
-      Math.max(Math.abs(s.r-paper.r),Math.abs(s.g-paper.g),Math.abs(s.b-paper.b))<=5) : [];
-    const mid = plain.length>=samples.length*2/3 ? plain : samples.slice(lo, hi);
+    const plain = latin && (paper.l>238 || paper.l<22) ? samples.filter(s =>
+      Math.max(Math.abs(s.r-paper.r),Math.abs(s.g-paper.g),Math.abs(s.b-paper.b))<=8) : [];
+    let mid = plain.length>=samples.length*2/3 ? plain : samples.slice(lo, hi);
+    if (latin && plain.length < samples.length*2/3) {
+      const outerSamples = [];
+      const pushOuter = (gx, gy) => {
+        if (gx < rx0 || gx >= rx1 || gy < ry0 || gy >= ry1) return;
+        const idx = ((gy - ry0) * rw + (gx - rx0)) * 4;
+        if (data[idx + 3] < 128) return;
+        const red = data[idx], green = data[idx + 1], blue = data[idx + 2];
+        outerSamples.push({ l: 0.299 * red + 0.587 * green + 0.114 * blue, r: red, g: green, b: blue });
+      };
+      for (let gx = rx0 + 1; gx <= rx1 - 2; gx += 2) {
+        pushOuter(gx, ry0 + 1);
+        pushOuter(gx, ry1 - 2);
+      }
+      for (let gy = ry0 + 1; gy <= ry1 - 2; gy += 2) {
+        pushOuter(rx0 + 1, gy);
+        pushOuter(rx1 - 2, gy);
+      }
+      if (outerSamples.length >= 12) {
+        outerSamples.sort((a, b) => a.l - b.l);
+        const outerPaper = outerSamples[outerSamples.length >> 1];
+        if (outerPaper.l > 235 || outerPaper.l < 25) {
+          const matchesPaper = (s) =>
+            Math.max(Math.abs(s.r - outerPaper.r), Math.abs(s.g - outerPaper.g), Math.abs(s.b - outerPaper.b)) <= 12;
+          const outerMatch = outerSamples.filter(matchesPaper);
+          const innerMatch = samples.filter(matchesPaper);
+          if (outerMatch.length >= outerSamples.length * 0.82 && innerMatch.length >= samples.length * 0.35) {
+            mid = [...innerMatch, ...outerMatch];
+          }
+        }
+      }
+    }
     const mCnt = mid.length;
     let lSum = 0, rSum = 0, gSum = 0, bSum = 0;
     for (const s of mid) {
@@ -765,17 +796,23 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
       // JPEG ringing can connect several bold rows (or the balloon
       // border) into one rejected component. Retry only its high-contrast
       // cores, with exactly the same outline and size guards.
+      const plainLatin = overhang > 0 && flat && (avgLum > 235 || avgLum < 25) && stdC < 4;
       for (let retry=0;retry<2;retry++) {
         let pending=false;
         for (const box of pxBoxes) {
           const extra=Math.min(halo-2,Math.max(1,Math.round(Math.min(box.w,box.h)*.08)));
-          const l=Math.max(0,box.x0-rx0-extra), t=Math.max(0,box.y0-ry0-extra);
-          const right=Math.min(rw,box.x1-rx0+extra), bottom=Math.min(rh,box.y1-ry0+extra);
+          const tExtra=plainLatin ? Math.min(halo-2,Math.max(extra,Math.round(box.h*.24))) : extra;
+          const xExtra=plainLatin ? Math.min(halo-2,Math.max(extra,Math.round(box.h*.16))) : extra;
+          const l=Math.max(0,box.x0-rx0-xExtra), t=Math.max(0,box.y0-ry0-tExtra);
+          const right=Math.min(rw,box.x1-rx0+xExtra), bottom=Math.min(rh,box.y1-ry0+extra);
           for(let y=t;y<bottom;y++) for(let x=l;x<right;x++) {
             const seed=y*rw+x;
             if(ink[seed]!==1) continue;
             const {x0,y0,x1,y1,end}=collect(seed);
-            if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>box.w*box.h*.65 ||
+            const maxArea = (latin && flat && (y1-y0+1 <= box.h*1.65) && (x1-x0+1 <= box.w+overhang*1.5))
+              ? box.w*box.h*.85
+              : box.w*box.h*.65;
+            if (!x0 || !y0 || x1===rw-1 || y1===rh-1 || end>maxArea ||
                 (overhang && y1-y0+1 > box.h*1.8)) {
               if (latin && !retry && threshold<50) {
                 for (let i=0;i<end;i++) {
@@ -789,14 +826,23 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
               continue;
             }
             if (retry) {
-              // Restore only the immediate fringe of accepted glyphs.
-              for (let i=0;i<end;i++) {
-                const k=queue[i];
-                for (let dy=-rw;dy<=rw;dy+=rw) for (let dx=-1;dx<=1;dx++) {
-                  const n=k+dy+dx;
-                  if (ink[n]!==4) continue;
-                  data[n*4]=r; data[n*4+1]=g; data[n*4+2]=b;
-                  ink[n]=0;
+              // Clear immediate JPEG-ringed fringe via bounded 3-step BFS strictly inside sample margins.
+              const fringe = [];
+              for (let i=0;i<end;i++) fringe.push(queue[i], 0);
+              for (let fi=0;fi<fringe.length;fi+=2) {
+                const k=fringe[fi], depth=fringe[fi+1];
+                if (depth>=3) continue;
+                const col=k%rw, row=(k-col)/rw;
+                for (let ny=row-1;ny<=row+1;ny++) {
+                  if (ny<1 || ny>=rh-1) continue;
+                  for (let nx=col-1;nx<=col+1;nx++) {
+                    if (nx<1 || nx>=rw-1) continue;
+                    const n=ny*rw+nx;
+                    if (ink[n]!==4) continue;
+                    data[n*4]=r; data[n*4+1]=g; data[n*4+2]=b;
+                    ink[n]=0;
+                    fringe.push(n, depth+1);
+                  }
                 }
               }
             }
@@ -1344,13 +1390,13 @@ export function drawBubbleOnCanvas(ctx, bubble, imgW, imgH, defaultFont = 'mali'
         // A successful restoration of one line must not suppress the others.
         let lumSum=0, sampledLines=0, restored=false;
         for (const el of bubble.eraseLines) {
-          const lx=Math.max(0,Math.floor(el.xmin*imgW/1000)-3);
-          const ly=Math.max(0,Math.floor(el.ymin*imgH/1000)-3);
-          const lw=Math.min(imgW,Math.ceil(el.xmax*imgW/1000)+3)-lx;
-          const lh=Math.min(imgH,Math.ceil(el.ymax*imgH/1000)+3)-ly;
+          const lx=Math.max(0,Math.floor(el.xmin*imgW/1000)-4);
+          const ly=Math.max(0,Math.floor(el.ymin*imgH/1000)-4);
+          const lw=Math.min(imgW,Math.ceil(el.xmax*imgW/1000)+4)-lx;
+          const lh=Math.min(imgH,Math.ceil(el.ymax*imgH/1000)+4)-ly;
           if (!(lw>=6 && lh>=6) || oversizedFill(lw,lh,imgW)) continue;
           if (restoreArt && restoreInk(ctx,lx,ly,lw,lh)) { restored=true; continue; }
-          const res=eraseRegionSeamlessly(ctx,lx,ly,lw,lh,imgW,imgH,'seamless',{featherPx:3});
+          const res=eraseRegionSeamlessly(ctx,lx,ly,lw,lh,imgW,imgH,'seamless',{featherPx:2});
           if (res) { lumSum+=res.avgLum; sampledLines++; }
         }
         if (sampledLines) realAvgLum=lumSum/sampledLines;
@@ -1519,9 +1565,10 @@ function lum(r, g, b) { return 0.299 * r + 0.587 * g + 0.114 * b; }
 /**
  * Median colour of the ring around a box. Returns { r, g, b, flat } where flat=true when the ring is uniform.
  */
-function sampleRing(ctx, x, y, w, h, imgW, imgH, pad = 6) {
-  const x0 = Math.max(0, x - pad), y0 = Math.max(0, y - pad);
-  const x1 = Math.min(imgW, x + w + pad), y1 = Math.min(imgH, y + h + pad);
+function sampleRing(ctx, x, y, w, h, imgW, imgH, pad = 6, innerPad = 0) {
+  const x0 = Math.max(0, Math.floor(x - pad)), y0 = Math.max(0, Math.floor(y - pad));
+  const x1 = Math.min(imgW, Math.ceil(x + w + pad)), y1 = Math.min(imgH, Math.ceil(y + h + pad));
+  if (x1 <= x0 || y1 <= y0) return null;
   let data;
   try { data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data; } catch { return null; }
   const rs = [], gs = [], bs = [];
@@ -1529,8 +1576,9 @@ function sampleRing(ctx, x, y, w, h, imgW, imgH, pad = 6) {
   for (let j = 0; j < y1 - y0; j++) {
     for (let i = 0; i < W; i++) {
       const gx = x0 + i, gy = y0 + j;
-      if (gx >= x && gx < x + w && gy >= y && gy < y + h) continue;
+      if (gx >= x - innerPad && gx < x + w + innerPad && gy >= y - innerPad && gy < y + h + innerPad) continue;
       const k = (j * W + i) * 4;
+      if (data[k + 3] < 128) continue;
       rs.push(data[k]); gs.push(data[k + 1]); bs.push(data[k + 2]);
     }
   }
@@ -1540,18 +1588,26 @@ function sampleRing(ctx, x, y, w, h, imgW, imgH, pad = 6) {
   const ml = lum(r, g, b);
   let near = 0;
   for (let i = 0; i < rs.length; i++) if (Math.abs(lum(rs[i], gs[i], bs[i]) - ml) <= 18) near++;
-  return { r, g, b, flat: near / rs.length >= 0.8 };
+  const nearRatio = near / rs.length;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  return { r, g, b, lum: ml, chroma, nearRatio, flat: nearRatio >= 0.8 };
 }
 
 /**
  * Conservative cleaner for faint, speckled site watermarks sitting in the flat bottom/top margin of a page.
  * Only touches pixels slightly different from the dominant background, and only if the strip is mostly flat.
  */
-export function cleanEdgeMarginWatermark(ctx, imgW, imgH) {
+export function cleanEdgeMarginWatermark(ctx, imgW, imgH, opts = {}) {
   if (!ctx || imgW < 200 || imgH < 400) return 0;
+  const cleanTopMargin = opts?.cleanTopMargin !== false;
+  const cleanBottomMargin = opts?.cleanBottomMargin !== false;
+  const bands = [
+    ...(cleanBottomMargin ? [imgH - Math.max(24, Math.round(imgH * 0.06))] : []),
+    ...(cleanTopMargin ? [0] : [])
+  ];
   const bandH = Math.max(24, Math.round(imgH * 0.06));
   let cleaned = 0;
-  for (const y0 of [imgH - bandH, 0]) {
+  for (const y0 of bands) {
     let img;
     try { img = ctx.getImageData(0, y0, imgW, bandH); } catch { return cleaned; }
     const d = img.data;
@@ -1599,8 +1655,10 @@ export function cleanEdgeMarginWatermark(ctx, imgW, imgH) {
 /**
  * Visually erase detected site watermarks/logos on a page canvas before drawing Thai dialogue.
  */
-export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
+export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH, opts = {}) {
   if (!ctx || !imgW || !imgH) return 0;
+  const fullH = Number(opts?.fullImgH) > 0 ? Number(opts.fullImgH) : imgH;
+  const tileTop = Number(opts?.tileTop) || 0;
   let erased = 0;
   for (const wm of Array.isArray(watermarks) ? watermarks : []) {
     if (!wm) continue;
@@ -1610,20 +1668,140 @@ export function eraseWatermarksOnCanvas(ctx, watermarks = [], imgW, imgH) {
     const h = Math.min(imgH - y, Math.ceil(((Number(wm.ymax || 0) - Number(wm.ymin || 0)) / 1000) * imgH));
     if (w < 4 || h < 4) continue;
     if ((w > imgW * 0.65 && h > imgH * 0.35) || (w * h > imgW * imgH * 0.18)) continue;
-    const ring = sampleRing(ctx, x, y, w, h, imgW, imgH);
-    const nearEdge = y < imgH * 0.08 || y + h > imgH * 0.92;
-    if (ring?.flat) {
+    const ring = sampleRing(ctx, x, y, w, h, imgW, imgH, 6);
+    const outerPad = Math.min(36, Math.max(18, Math.round(h * 1.1)));
+    const outerRing = !ring?.flat
+      ? sampleRing(ctx, x, y, w, h, imgW, imgH, outerPad, Math.max(0, outerPad - 4))
+      : null;
+    const isNeutralPaper = (r) => Boolean(r && r.chroma <= 24 && (r.lum >= 225 || r.lum <= 35));
+    const bg = ring?.flat
+      ? ring
+      : (outerRing?.flat && isNeutralPaper(outerRing) ? outerRing : null);
+    const nearEdge = (tileTop + y) < fullH * 0.08 || (tileTop + y + h) > fullH * 0.92;
+    if (bg) {
+      let fx = x, fy = y, fw = w, fh = h;
+      if (isNeutralPaper(bg)) {
+        const maxGrowY = Math.min(48, Math.max(18, Math.round(h * 1.15)));
+        const maxGrowX = Math.min(36, Math.max(14, Math.round(h * 0.85)));
+        const wx0 = Math.max(0, x - maxGrowX - 3);
+        const wy0 = Math.max(0, y - maxGrowY - 3);
+        const wx1 = Math.min(imgW, x + w + maxGrowX + 3);
+        const wy1 = Math.min(imgH, y + h + maxGrowY + 3);
+        const winW = wx1 - wx0;
+        const winH = wy1 - wy0;
+        if (winW > 4 && winH > 4) {
+          let wData = null;
+          try { wData = ctx.getImageData(wx0, wy0, winW, winH).data; } catch {}
+          if (wData) {
+            const isBg = (px, py) => {
+              const cx = Math.min(wx1 - 1, Math.max(wx0, px)) - wx0;
+              const cy = Math.min(wy1 - 1, Math.max(wy0, py)) - wy0;
+              const k = (cy * winW + cx) * 4;
+              return wData[k + 3] >= 128
+                && Math.abs(wData[k] - bg.r) <= 18
+                && Math.abs(wData[k + 1] - bg.g) <= 18
+                && Math.abs(wData[k + 2] - bg.b) <= 18;
+            };
+            let ex0 = x, ey0 = y, ex1 = x + w - 1, ey1 = y + h - 1;
+            const scanL = Math.max(wx0, x - maxGrowX);
+            const scanR = Math.min(wx1 - 1, x + w - 1 + maxGrowX);
+            const maxGapY = Math.min(8, Math.max(3, Math.round(h * 0.25)));
+            const scanVerticalRow = (ny) => {
+              if (!isBg(scanL, ny) || !isBg(scanR, ny)) return null;
+              let hasInk = false;
+              for (let px = ex0; px <= ex1; px++) {
+                if (!isBg(px, ny)) { hasInk = true; break; }
+              }
+              if (!hasInk) return false;
+              let rowMinX = ex0;
+              while (rowMinX > scanL && !isBg(rowMinX - 1, ny)) rowMinX--;
+              if (rowMinX === scanL && !isBg(rowMinX, ny)) return null;
+              let rowMaxX = ex1;
+              while (rowMaxX < scanR && !isBg(rowMaxX + 1, ny)) rowMaxX++;
+              if (rowMaxX === scanR && !isBg(rowMaxX, ny)) return null;
+              return { rowMinX, rowMaxX };
+            };
+            let gap = 0, ny = ey1 + 1;
+            for (let step = 0; step < maxGrowY && ny < imgH; step++, ny++) {
+              const res = scanVerticalRow(ny);
+              if (res === null) break;
+              if (res) {
+                ey1 = ny;
+                ex0 = Math.min(ex0, res.rowMinX);
+                ex1 = Math.max(ex1, res.rowMaxX);
+                gap = 0;
+              } else if (++gap > maxGapY) break;
+            }
+            gap = 0; ny = ey0 - 1;
+            for (let step = 0; step < maxGrowY && ny >= 0; step++, ny--) {
+              const res = scanVerticalRow(ny);
+              if (res === null) break;
+              if (res) {
+                ey0 = ny;
+                ex0 = Math.min(ex0, res.rowMinX);
+                ex1 = Math.max(ex1, res.rowMaxX);
+                gap = 0;
+              } else if (++gap > maxGapY) break;
+            }
+            let colSteps = 0;
+            while (colSteps < maxGrowX && ex0 - 1 >= 0) {
+              const nx = ex0 - 1;
+              if (!isBg(nx, ey0 - 2) || !isBg(nx, ey1 + 2)) break;
+              let hasInk = false;
+              for (let py = ey0; py <= ey1; py++) {
+                if (!isBg(nx, py)) { hasInk = true; break; }
+              }
+              if (!hasInk) break;
+              ex0 = nx;
+              colSteps++;
+            }
+            colSteps = 0;
+            while (colSteps < maxGrowX && ex1 + 1 < imgW) {
+              const nx = ex1 + 1;
+              if (!isBg(nx, ey0 - 2) || !isBg(nx, ey1 + 2)) break;
+              let hasInk = false;
+              for (let py = ey0; py <= ey1; py++) {
+                if (!isBg(nx, py)) { hasInk = true; break; }
+              }
+              if (!hasInk) break;
+              ex1 = nx;
+              colSteps++;
+            }
+            const ew = ex1 - ex0 + 1;
+            const eh = ey1 - ey0 + 1;
+            if ((ew !== w || eh !== h) &&
+                !(ew > imgW * 0.65 && eh > imgH * 0.35) &&
+                ew * eh <= imgW * imgH * 0.18) {
+              const checkRing = sampleRing(ctx, ex0, ey0, ew, eh, imgW, imgH, 4);
+              if (checkRing && checkRing.nearRatio >= 0.85 && Math.abs(checkRing.lum - bg.lum) <= 18) {
+                fx = ex0; fy = ey0; fw = ew; fh = eh;
+              } else if (!ring?.flat) {
+                continue;
+              }
+            } else if (!ring?.flat) {
+              continue;
+            }
+          }
+        }
+      }
       // Flat background: solid fill with the ring colour avoids pale smears.
-      ctx.fillStyle = `rgb(${ring.r},${ring.g},${ring.b})`;
-      ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+      ctx.fillStyle = `rgb(${bg.r},${bg.g},${bg.b})`;
+      ctx.fillRect(fx - 1, fy - 1, fw + 2, fh + 2);
     } else if (nearEdge) {
-      eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless', { fullBox: true, featherPx: 10 });
+      const safeFullBox = Boolean(ring && ring.nearRatio >= 0.65 && ring.chroma <= 28);
+      eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, 'seamless', {
+        fullBox: safeFullBox,
+        featherPx: safeFullBox ? 10 : 6
+      });
     } else {
       continue; // busy artwork in the middle of a page: never smear it
     }
     erased++;
   }
-  erased += cleanEdgeMarginWatermark(ctx, imgW, imgH) ? 1 : 0;
+  erased += cleanEdgeMarginWatermark(ctx, imgW, imgH, {
+    cleanTopMargin: opts?.cleanTopMargin !== false,
+    cleanBottomMargin: opts?.cleanBottomMargin !== false
+  }) ? 1 : 0;
   return erased;
 }
 
