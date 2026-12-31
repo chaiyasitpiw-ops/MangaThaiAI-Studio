@@ -619,6 +619,26 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
   const lines = bubble?.eraseLines;
   if (!ctx || !Array.isArray(lines) || !lines.length || !imgW || !imgH) return null;
   try {
+    // On white paper the last italic capital, an accent or its dot may
+    // sit entirely outside a tight OCR mask. Read the same guarded margin
+    // used for grouping before any strokes have been removed.
+    if (autoDialogue(bubble) && /\p{Script=Latin}{2}/u.test(bubble.original || '')) {
+      const column=readPaperColumn(lines,imgW,imgH,(...rect)=>ctx.getImageData(...rect));
+      if (column?.whitePaper) {
+        const {pixels,x,y,rows,rowH}=column;
+        const pad=Math.ceil(rowH*.48);
+        for (const row of rows) {
+          const left=Math.floor(row.x-x)-pad, right=Math.ceil(row.right-x)+pad;
+          const bottom=Math.ceil(row.bottom-y)+pad;
+          for (let j=Math.floor(row.y-y)-pad;j<bottom;j++) {
+            const offset=j*pixels.width;
+            pixels.data.fill(255,4*(offset+left),4*(offset+right));
+          }
+        }
+        ctx.putImageData(pixels,x,y);
+        return {avgLum:255,bgHex:'#ffffff'};
+      }
+    }
     const pxBoxes = lines
       .map((el) => {
         const x0 = Math.max(0, Math.floor((Number(el.xmin || 0) / 1000) * imgW) - 2);
@@ -917,22 +937,6 @@ export function eraseBubbleLinesSafely(ctx, bubble, imgW, imgH) {
           if (base) for (const part of [base,stem]) clearInk(part.indices,part.end);
         }
       }
-      // JPEG echoes can be isolated from even the outermost glyphs.
-      // Only neutral, faint pixels on verified white paper may be retouched.
-      if (plainLatin && avgLum>253 && pxBoxes.length>1 && autoDialogue(bubble) &&
-          isPaperColumn(lines,imgW,imgH,(...rect)=>ctx.getImageData(...rect))) {
-        for (const box of pxBoxes) {
-          const pad=Math.min(halo,Math.ceil(box.h*.25));
-          for (let y=Math.max(0,box.y0-ry0-pad);y<Math.min(rh,box.y1-ry0+pad);y++) {
-            for (let x=Math.max(0,box.x0-rx0-pad);x<Math.min(rw,box.x1-rx0+pad);x++) {
-              const k=(y*rw+x)*4;
-              if (data[k+3]!==255 || data[k]<215 || data[k]>=r ||
-                  data[k]!==data[k+1] || data[k]!==data[k+2]) continue;
-              data[k]=r; data[k+1]=g; data[k+2]=b;
-            }
-          }
-        }
-      }
       ctx.putImageData(pixels,rx0,ry0);
     } else {
       if (bubble.shape==='transparent') return null;
@@ -1167,7 +1171,7 @@ export function drawingRevision(bubbles=[]) {
 // Look for a compact column of Latin lettering inside an unbroken white
 // margin. The padded crop must not cross outlines, coloured art or dividers.
 // Use original pixels both before translation and when reopening saved rows.
-function isPaperColumn(lines, width, height, read) {
+function readPaperColumn(lines, width, height, read) {
   if (lines.length < 2 || lines.length > 9) return null;
   const rows = lines.map(l => ({
     x:l.xmin*width/1000, right:l.xmax*width/1000,
@@ -1189,7 +1193,7 @@ function isPaperColumn(lines, width, height, read) {
   const pixels = read(x,y,w,h);
   if (!pixels) return null;
   const d = pixels.data;
-  let white = 0;
+  let white = 0, pureWhite = 0;
   const ink = new Uint32Array(h);
   for (let j=0;j<h;j++) {
     let run=0;
@@ -1198,6 +1202,7 @@ function isPaperColumn(lines, width, height, read) {
       const lo=Math.min(d[k],d[k+1],d[k+2]), hi=Math.max(d[k],d[k+1],d[k+2]);
       if (d[k+3]<250 || hi-lo>20) return null;
       if (lo>=245) white++;
+      if (lo===255) pureWhite++;
       if (lo<170) ink[j]++;
       if (lo<237 && (i<2 || j<2 || i>=w-2 || j>=h-2)) return null;
       run=lo<170 ? run+1 : 0;
@@ -1217,7 +1222,7 @@ function isPaperColumn(lines, width, height, read) {
       if (ink.subarray(Math.ceil(prior+rowH*.1),Math.floor(top-rowH*.1)).some(n=>n>w*.22)) return null;
     }
   }
-  return true;
+  return {pixels,x,y,rows,rowH,whitePaper:pureWhite>=w*h*.45};
 }
 
 function autoDialogue(b) {
@@ -1256,7 +1261,7 @@ export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
         overlap < Math.min(a.xmax-a.xmin,b.xmax-b.xmin)*.65 ||
         Math.abs(a.xmin+a.xmax-b.xmin-b.xmax)>100 ||
         b.ymin-a.ymax>Math.min(a.ymax-a.ymin,b.ymax-b.ymin)*.55 ||
-        !isPaperColumn(lines,width,height,read)) {
+        !readPaperColumn(lines,width,height,read)) {
       first=b;
       continue;
     }
