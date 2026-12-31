@@ -86,6 +86,15 @@ try {
     assert.equal(out.bubbles[0]?.thai,expected);
   }
   assert.equal(responses.length,0);
+  const repeated=[];
+  globalThis.fetch=async(url,opts)=>{
+    repeated.push(...JSON.parse(opts.body).items);
+    return Response.json({model:'context',translations:['เข้าใจครับ']});
+  };
+  const yep=line('Yep!','');
+  const expanded=await run('en',[box(yep,1),box(yep,3)],[box(q,0),box(line('Are you hungry?','หิวไหม?'),2)]);
+  assert.equal(repeated.length,1);
+  assert.deepEqual(expanded.bubbles.map(b=>b.thai),['เข้าใจไหม?','เข้าใจครับ','หิวไหม?','หิว']);
 } finally {
   globalThis.fetch=originalFetch;
   if (nav) Object.defineProperty(globalThis,'navigator',nav); else delete globalThis.navigator;

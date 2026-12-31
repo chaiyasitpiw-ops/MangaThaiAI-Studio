@@ -1,4 +1,4 @@
-import { polishConversation, replyScope } from './conversation.js';
+import { polishConversation, neutralForRepeat } from './conversation.js';
 import { hasForeignSentence } from './thai-dialogue.js';
 import { detectPanels } from './panels.js';
 /**
@@ -1277,7 +1277,8 @@ export async function translateSingleClient(text, sourceLang, tone, glossary, cl
         liveRoute.succeeded(cloudBase);
         workerRateLimitUntil.delete(cloudBase);
         if (json?.fallback && meta.fallback) meta.fallback.used = true;
-        if (isValidTranslatedBubble({ original: normalized, thai: out })) {
+        if (isValidTranslatedBubble({ original: normalized, thai: out }) &&
+            !neutralForRepeat(normalized,out,sourceLang,meta.autoLang)) {
           setTranslationCache(cacheKey, out);
         }
         return out;
@@ -1343,9 +1344,7 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const before = position(i) ? scene[position(i)-1] : meta.previousTurn;
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style)
-      + (cloudBase ? replyScope(normalized,before) : '');
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style);
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
       if (isValidTranslatedBubble({ original: normalized, thai: cached })) {
@@ -1380,11 +1379,11 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
     }
   }
 
-  const assignPending = (entryIdx, value, { fallback = false } = {}) => {
+  const assignPending = (entryIdx, value, { fallback = false, repeat = value } = {}) => {
     const repIdx = pendingIndices[entryIdx];
     const indices = pendingByKey.get(pendingCacheKeys[entryIdx]) || [repIdx];
     for (const idx of indices) {
-      results[idx] = value;
+      results[idx] = idx===repIdx ? value : repeat;
       if (fallback) meta.fallbackSet?.add(idx);
       if (idx !== repIdx && value && value !== '__WM_SKIP__') cacheHit();
     }
@@ -1454,8 +1453,9 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
           }
           accepted++;
           const polished = finishTranslation(rawPart, glossary, tone, false, speakerGender, texts[origIdx], meta.style);
-          assignPending(entry.index, polished, { fallback: workerFallback });
-          if (isValidTranslatedBubble({ original: texts[origIdx], thai: polished })) {
+          const repeat=neutralForRepeat(texts[origIdx],polished,sourceLang,meta.autoLang);
+          assignPending(entry.index, polished, { fallback: workerFallback, repeat });
+          if (!repeat && isValidTranslatedBubble({ original: texts[origIdx], thai: polished })) {
             cacheBatch.push({ key: pendingCacheKeys[entry.index], thai: polished });
           }
         });

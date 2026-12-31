@@ -25,16 +25,6 @@ const replies = {
   ru: [/^(?:да|ага)$/u, /^нет$/u, /^(?:ещ[её]|пока) нет$/u]
 };
 
-// A contextual provider may return a full predicate for an isolated reply.
-// Keep such results distinct in both the batch and the persistent cache.
-export function replyScope(source,before) {
-  if (!source || source.length>32) return '';
-  const answer=bare(source);
-  if (!Object.values(replies).some(group=>group.some(pattern=>pattern.test(answer)))) return '';
-  return '|turn:'+JSON.stringify(before && !before.hidden && !before.peekOnly ?
-    [before.original,before.thai,before.speaker,before.listener,before.role] : null);
-}
-
 // The translated predicate keeps the reply short even when the question
 // includes a name, object or time in the source. Do not echo those details.
 const predicates = [
@@ -71,6 +61,29 @@ function partners(a,b) {
   return true;
 }
 
+function replyKind(source,lang,auto) {
+  if (!source || source.length>32) return -1;
+  const answer=bare(source);
+  const classify=patterns=>patterns.findIndex(pattern=>pattern.test(answer));
+  let index=replies[lang] ? classify(replies[lang]) : -1;
+  // A page with just one short reply rarely identifies its language.
+  if (index<0 && auto) {
+    const kinds=new Set(Object.values(replies).map(classify).filter(x=>x>=0));
+    if (kinds.size===1) index=[...kinds][0];
+  }
+  return index;
+}
+
+const shortThai=/^(ใช่แล้ว|ใช่|แน่นอน|อืม|อือ|ได้|โอเค|ไม่ใช่|ไม่|เปล่า|ยังไม่ได้|ยังไม่|ยัง|ไม่เลย)?(ครับ|ค่ะ)?([!！.…]*)$/u;
+
+// A provider can expand "yes" to a full answer. That wording belongs only
+// to the first turn. Repeated turns need a neutral starting point.
+export function neutralForRepeat(source,thai,lang,auto) {
+  if (!thai || shortThai.test(thai.trim())) return;
+  const index=replyKind(source,lang,auto);
+  if (index>=0) return ['ใช่','ไม่','ยัง'][index];
+}
+
 const negativeQuestion = /\b(?:not|never|no|não|nao|tidak|nggak|pas|nicht|kein|keine)\b|n't\b|(?:^|\s)не |아니|(?:^|\s)(?:안|못)\s|지 않|ない|ません|[不没沒]|không (?!ạ\?)/iu;
 function echoQuestion(a,b,lang,auto) {
   const q=normalize(a.original);
@@ -79,18 +92,11 @@ function echoQuestion(a,b,lang,auto) {
   if (!match) return;
   const predicate=predicates.find(row=>row[0].test(match[1]));
   if (!predicate) return;
-  const answer=bare(b.original);
-  const classify=patterns=>patterns.findIndex(pattern=>pattern.test(answer));
-  let index=replies[lang] ? classify(replies[lang]) : -1;
-  // A page with just one short reply rarely identifies its language.
-  if (index<0 && auto) {
-    const kinds=new Set(Object.values(replies).map(classify).filter(x=>x>=0));
-    if (kinds.size===1) index=[...kinds][0];
-  }
+  const index=replyKind(b.original,lang,auto);
   if (index<0 || !predicate[index+1]) return;
   // A question about eating as a habit or preference is not about completion.
   if (predicate[1]==='กินแล้ว' && !/แล้ว|ยัง/u.test(match[0])) return;
-  const ending=b.thai.trim().match(/^(ใช่แล้ว|ใช่|แน่นอน|อืม|อือ|ได้|โอเค|ไม่ใช่|ไม่|เปล่า|ยังไม่ได้|ยังไม่|ยัง|ไม่เลย)?(ครับ|ค่ะ)?([!！.…]*)$/u);
+  const ending=b.thai.trim().match(shortThai);
   if (!ending) return;
   const negative=/^(?:ไม่|ยัง|เปล่า)/u.test(ending[1] || '');
   if ((index===0 && negative) || (index>0 && !negative)) return;
