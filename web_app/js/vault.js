@@ -1,5 +1,5 @@
 // Transactions keep the live library and the recycle bin consistent, including on quota failure.
-import { openDB, setChapterQueue } from './db.js';
+import { openDB, setChapterQueue, getPagesByChapter } from './db.js';
 import { inShelf, privateSpace } from './private-space.js';
 
 export const day = 86400000;
@@ -79,6 +79,52 @@ export async function archiveItem(id, remove = false) {
     return item;
   });
 }
+// Keep the previous lettering in edit history only. If any write fails, the
+// whole chapter (including the progress count) stays at its previous version.
+export async function resetChapterTranslations(chapter, pages, active) {
+  const detached = new Map();
+  // WebKit can retire the backing file of a Blob when replacing its record.
+  // Read bytes outside the write transaction and recheck each version inside.
+  const ua = globalThis.navigator?.userAgent || '';
+  if (/AppleWebKit/i.test(ua) && !/(?:Chrome|Chromium|Edg)\//i.test(ua)) {
+    for (const old of await getPagesByChapter(chapter.id)) {
+      if (!active()) throw Error('หยุดเริ่มรอบใหม่แล้ว');
+      if (!old.imageBlob) continue;
+      const bytes = await old.imageBlob.arrayBuffer();
+      if (bytes.byteLength !== old.imageBlob.size) throw Error('อ่านภาพต้นฉบับไม่ครบ');
+      detached.set(old.id, {version:old.updatedAt, blob:new Blob([bytes], {type:old.imageBlob.type})});
+    }
+  }
+  return transaction(['pages','vault','series','chapters'], 'readwrite', async store => {
+    const current = await result(store('chapters').get(chapter.id));
+    const owner = current && await result(store('series').get(current.seriesId));
+    if (!inShelf(owner) || current.seriesId !== chapter.seriesId) throw Error('ไม่พบตอนในชั้นนี้');
+    const records = store('pages');
+    const stored = await result(records.index('chapterId').getAll(chapter.id));
+    if (stored.length !== pages.length || stored.some(p => pages[p.index]?.id !== p.id))
+      throw Error('รายการหน้าเปลี่ยนไป กรุณาเปิดตอนใหม่');
+    const now = Date.now();
+    const cleared = [];
+    for (const old of stored) {
+      if (!active()) throw Error('หยุดเริ่มรอบใหม่แล้ว');
+      const image = detached.get(old.id);
+      if (image && image.version !== old.updatedAt) throw Error('หน้านี้มีการแก้ไข กรุณาเปิดตอนใหม่');
+      if (old.translated || old.bubbles?.length || old.translationDraft) {
+        await putArchive(store('vault'), 'edit',
+          owner.title+' · '+current.title+' ก่อนแปลใหม่ หน้า '+(old.index+1), {...old,imageBlob:null});
+      }
+      const next = {...old, imageBlob:image?.blob || old.imageBlob, bubbles:[], watermarks:[],
+        translated:false, translationDraft:null, translatedStyle:'', engineUsed:'', ocrVersion:0,
+        reviewEmpty:false, reviewUnavailable:false, translationRunAt:now, updatedAt:now};
+      await result(records.put(next));
+      cleared[old.index] = next;
+    }
+    if (!active()) throw Error('หยุดเริ่มรอบใหม่แล้ว');
+    await result(store('chapters').put({...current, translatedCount:0, updatedAt:now}));
+    return cleared;
+  });
+}
+
 export function undoEdit(id) {
   return transaction(['vault', 'pages', 'series', 'chapters'], 'readwrite', async (s) => {
     const item = await result(s('vault').get(id));

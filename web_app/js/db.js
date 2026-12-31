@@ -416,6 +416,7 @@ function pageRecord(page) {
     translated: Boolean(page.translated),
     ocrVersion: Number(page.ocrVersion || 0),
     translatedStyle: page.translatedStyle || '',
+    translationRunAt: page.translationRunAt || 0,
     engineUsed: page.engineUsed || '',
     translationDraft: page.translationDraft || null,
     updatedAt: Date.now()

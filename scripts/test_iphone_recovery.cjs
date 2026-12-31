@@ -41,6 +41,9 @@ const {chromium, webkit} = require('playwright');
             }));
           }
           window.freshRequests.push([options.force,!!options.resume,options.sourceLang]);
+          if (window.holdFresh && window.freshRequests.length===1)
+            await new Promise(resolve=>window.releaseFresh=resolve);
+          if (window.failFreshAt===window.freshRequests.length) throw Error('จำลองการแปลไม่สำเร็จ');
         }
         if (window.dropAfter?.[0] === (window.mockCalls || 0)) {
           window.dropAfter.shift();
@@ -145,7 +148,7 @@ const {chromium, webkit} = require('playwright');
       const prior=await db.getPagesByChapter('tall');
       for (const [index,p] of prior.entries()) {
         await db.savePage({id:'es'+index,index,chapterId:'spanish',width:p.width,height:p.height,
-          imageBlob:p.imageBlob,translated:index<5,bubbles:index<5?[old]:[],
+          imageBlob:p.imageBlob,translated:index<5,bubbles:index<5?[{...old,manual:index===1}]:[],
           translationDraft:index===5?{ready:[],missing:[old]}:null});
       }
     });
@@ -183,16 +186,61 @@ const {chromium, webkit} = require('playwright');
     await page.waitForSelector('#readerMore [data-restart-chapter]');
     await page.tap('#readerMore > summary');
     await page.tap('#readerProgressStrip');
+    await page.evaluate(()=>{window.holdFresh=true;window.failFreshAt=2;});
     await page.tap('#readerStatusSheet [data-restart-chapter]');
+    await page.waitForFunction(()=>!!window.releaseFresh);
+    await page.locator('#readerSubtitle',{hasText:'รอบใหม่ 0/19'}).waitFor();
+    const reset=await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const vault=await import('./js/vault.js');
+      const pages=await db.getPagesByChapter('spanish');
+      const backups=(await vault.listArchive()).filter(x=>x.title.includes('ก่อนแปลใหม่'));
+      return [(await db.getChapter('spanish')).translatedCount,
+        pages.filter(p=>!p.translated && !p.bubbles.length && !p.translationDraft && p.imageBlob?.size && p.translationRunAt).length,
+        backups.length,(await vault.archiveItem(backups.find(x=>x.title.endsWith('หน้า 2')).id)).data.bubbles[0].manual];
+    });
+    assert.deepEqual(reset,[0,19,6,true]);
+    await page.waitForSelector('#readerCanvas_0[data-painted="1"]');
+    assert.equal(await page.locator('#readerCanvas_0').evaluate(c=>c._page.bubbles.length),0);
+    await page.tap('#readerProgressStrip');
+    await page.locator('#translationRound',{hasText:'0/19'}).waitFor();
+    assert.equal(await page.locator('#readerStatusPageGrid .is-done').count(),0);
+    await page.evaluate(()=>window.releaseFresh());
+    await page.waitForFunction(()=>btnReaderTranslateAll.textContent.includes('แปลต่อ 1 หน้า'),null,{timeout:30000});
+    assert.match(await page.locator('#translationRound').textContent(),/18\/19/);
+    const failed=await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const p=await db.getPage('es1');
+      return [p.translated,p.bubbles.length,(await db.getChapter('spanish')).translatedCount];
+    });
+    assert.deepEqual(failed,[false,0,18]);
+    assert.match(await page.locator('#readerStatusPageGrid .status-page-tile').nth(1).innerText(),/จำลองการแปลไม่สำเร็จ/);
+    if (process.env.ROUND_SHOT) {
+      await page.waitForSelector('#toast.show',{state:'hidden'});
+      await page.locator('#readerStatusPageGrid .status-page-tile').nth(1).scrollIntoViewIfNeeded();
+      await page.screenshot({path:process.env.ROUND_SHOT});
+    }
+    await page.tap('#btnCloseReaderStatusSheet');
+    await page.tap('#btnReaderTranslateAll');
     await page.waitForSelector('#btnReaderTranslateAll.done',{timeout:30000});
     const fresh=await page.evaluate(async()=>{
       const pages=await (await import('./js/db.js')).getPagesByChapter('spanish');
       return [window.staleAborted,window.freshRequests,pages.filter(p=>p.translated && !p.translationDraft && p.bubbles[0]?.thai==='สวัสดี').length];
     });
     assert.equal(fresh[0],true);
-    assert.ok(fresh[1].length===19 && fresh[1].every(([force,resume,lang])=>force && !resume && lang==='es'));
+    assert.ok(fresh[1].length===20 && fresh[1].every(([force,resume,lang])=>force && !resume && lang==='es'));
     assert.equal(fresh[2],19);
+    await page.tap('#btnReaderClose');
+    const restored=await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const vault=await import('./js/vault.js');
+      const backup=(await vault.listArchive()).find(x=>x.title.endsWith('ก่อนแปลใหม่ หน้า 2'));
+      await vault.undoEdit(backup.id);
+      const p=await db.getPage('es1');
+      return [p.bubbles[0].thai,p.bubbles[0].manual,(await p.imageBlob.arrayBuffer()).byteLength>0];
+    });
+    assert.deepEqual(restored,['แล้วเจอกัน',true,true]);
     assert.deepEqual(errors,[]);
-    console.log('PASS private 18+ reader, PIN after app switch, stalled 5/19, full restart without old drafts');
+    console.log('PASS private 18+ reader, PIN after app switch, stalled 5/19, cleared 19 pages, failed page stayed untranslated, fresh resume, manual edit recovery');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

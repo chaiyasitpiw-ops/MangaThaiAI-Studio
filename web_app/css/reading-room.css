@@ -3199,3 +3199,5 @@ html:has(body.overlay-active) { overflow: hidden; overscroll-behavior: none; }
 #reviewChanges input { width:18px; height:18px; flex-shrink:0; accent-color:var(--accent); margin:1px 0; }
 #reviewChanges span, #reviewChanges strong, #chapterDownload #reviewChanges small { display:block; overflow-wrap:anywhere; white-space:pre-wrap; margin:0; }
 #reviewChanges strong { color:var(--accent); }
+
+#readerStatusSheet #btnPinChapter[hidden] { display:none; }
