@@ -161,6 +161,58 @@ const fs=require('node:fs/promises');
     await page.click('#saveOffline');
     await page.locator('#offlineImageStatus').filter({hasText:'3/3'}).waitFor();
     assert.ok(await page.evaluate(async()=>(await (await import('./js/db.js')).getPage('p2')).imageBlob.size>0));
+    // Reuse the chapter offline. Only explicitly accepted suggestions may be persisted.
+    await page.evaluate(async()=>{
+      const db=await import('./js/db.js');
+      const pairs=[
+        [['¿Ya comiste?','คุณได้กินข้าวแล้วหรือยัง?']],
+        [['No.','ไม่ใช่ครับ'],['Tengo hambre.','ผมหิว'],['Yo también.','ฉันด้วย']],
+        [['TENIA UNA REUNIÓN, ASI QUE PASE DE CAMINO AL SALIR TEMPRANO.','ฉันมีประชุม เลยแวะมาตอนกลับบ้านแต่เช้า'],['¿Estás listo?','คุณพร้อมแล้วหรือยัง?',true]]
+      ];
+      for (const p of await db.getPagesByChapter('chapter')) {
+        const bubbles=pairs[p.index].map(([original,thai,manual=false],i)=>({id:'b'+i,original,thai,manual,
+          xmin:100,xmax:900,ymin:60+300*i,ymax:220+300*i}));
+        await db.savePage({...p,translated:true,ocrVersion:3,bubbles});
+      }
+    });
+    await page.reload();
+    await page.click('#btnHeroResume');
+    await page.click('#readerMore summary');
+    await page.click('#readerMore [data-refine-chapter]');
+    await page.locator('#applyReview:enabled').waitFor();
+    const changes=page.locator('#reviewChanges');
+    assert.equal(await changes.locator('input:checked').count(),4);
+    const text=await changes.innerText();
+    assert.match(text,/ก่อนหน้า +คุณได้กินข้าวแล้วหรือยัง/);
+    assert.match(text,/ยังไม่ได้กินครับ/);
+    assert.match(text,/ฉันก็หิวเหมือนกัน/);
+    assert.match(text,/แวะมาระหว่างทาง/);
+    assert.doesNotMatch(text,/พร้อม/);
+    await snap('refine');
+    const initial=await read();
+    assert.equal(initial[1][0],'ไม่ใช่ครับ');
+    await page.click('#clearReview');
+    assert.ok(await page.isDisabled('#applyReview'));
+    await changes.locator('input').nth(1).check();
+    await page.click('#applyReview');
+    await page.locator('#downloadMessage').filter({hasText:'บันทึกแล้ว 1 กล่อง'}).waitFor();
+    const result=await read();
+    assert.deepEqual(result[1],['ยังไม่ได้กินครับ','ไม่ใช่ครับ',initial[1][2]]);
+    assert.deepEqual(result[0],initial[0]);
+    assert.deepEqual(result[2],initial[2]);
+    await page.click('#closeDownload');
+    await page.click('#readerProgressStrip');
+    await page.click('#readerStatusSheet [data-chapter-download]');
+    await page.locator('#personalFiles').waitFor();
+    await page.click('#reviewMode');
+    await page.locator('#exportReview').waitFor();
+    await page.evaluate(async()=>{
+      const vault=await import('./js/vault.js');
+      const history=await vault.listArchive();
+      await vault.undoEdit(history.find(item=>item.kind==='edit' && item.title.endsWith('หน้า 2')).id);
+    });
+    assert.deepEqual(await read(),initial);
+    console.log('PASS chapter conversation preview, cross-page answers, manual protection, selective apply, download mode and undo');
     assert.deepEqual(errors,[]);
     console.log('PASS ordered Thai images, full-height strips, bilingual AI bundle, JSON review, manual text, stale files, image preservation and undo');
   } finally {await browser.close();}

@@ -1,7 +1,7 @@
 import { download,exportBook } from './books.js';
 import { dialogueTranscript } from './reader-tools.js';
 import { requiresPageTranslation } from './translation-reliability.js';
-import { createReviewFile, reviewChanges, saveReview, reviewInstructions } from './dialogue-review.js';
+import { conversationChanges, createReviewFile, reviewChanges, saveReview, reviewInstructions } from './dialogue-review.js';
 
 const el=id=>document.getElementById(id);
 const hints={
@@ -12,13 +12,14 @@ const hints={
 };
 const fileName=s=>Array.from(String(s || '').replace(/[<>:"/\\|?*\u0000-\u001F]/gu,'_').trim()).slice(0,34).join('') || 'Hanru';
 
-export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOffline,busy,onSaved}) {
+export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOffline,busy,onSaved,reviewOptions}) {
   const modal=el('chapterDownload'), message=el('downloadMessage'), progress=el('downloadProgress');
   const personal=el('personalMode'),review=el('reviewMode'),preview=el('reviewPreview');
   const format=el('bookFormat'),aiFormat=el('reviewFormat'),list=el('reviewChanges');
   const file=el('reviewFile'),apply=el('applyReview'),closeButton=el('closeDownload');
   const controls=[personal,review,format,aiFormat,el('exportBook'),el('saveOffline'),el('exportReview'),el('chooseReview'),el('clearReview')];
-  let task=null, generation,changes=[];
+  const standardHelp=el('reviewHelp').textContent,privacy=el('downloadPrivacy').textContent;
+  let task=null, generation,changes=[],local=false;
   const translated=()=>state.pages.filter(p=>!requiresPageTranslation(p));
   const current=()=>modal.open && generation===state.readerGeneration;
   function notice(text='',error=false) {
@@ -48,6 +49,10 @@ export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOf
       ? (n===total?'เก็บภาพและคำแปลครบทั้งตอนแล้ว':'เก็บภาพครบแล้ว ยังแปลไม่ครบทุกหน้า')
       : 'เก็บภาพแล้ว '+stored+' จาก '+total+' หน้า ระบบจะโหลดเฉพาะภาพที่เหลือ';
     el('saveOffline').hidden=stored===total;
+    if (local) {
+      el('downloadCount').textContent='ตรวจเฉพาะหน้าที่แปลเสร็จ '+n+' จาก '+total+' หน้า';
+      return;
+    }
     el('downloadCount').textContent='แปลแล้ว '+n+' จาก '+total+' หน้า'+
       (n<total?' · ไฟล์ภาพและชุด AI จะมีเฉพาะหน้าที่แปลเสร็จ':'');
   }
@@ -61,7 +66,14 @@ export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOf
     if (!closeButton.disabled) close();
   });
   closeButton.onclick=close;
-  for (const button of document.querySelectorAll('[data-chapter-download]')) button.onclick=()=>{
+  for (const button of document.querySelectorAll('[data-chapter-download],[data-refine-chapter]')) button.onclick=()=>{
+    local=button.hasAttribute('data-refine-chapter');
+    el('downloadTitle').textContent=local?'เกลาภาษาไทยทั้งตอน':'ดาวน์โหลดทั้งตอน';
+    modal.querySelector('header svg').toggleAttribute('hidden',local);
+    modal.querySelector('.download-switch').hidden=local;
+    el('reviewHelp').textContent=local?'ตรวจบทพูดก่อนบันทึก ระบบข้ามกล่องที่คุณแก้เองแล้ว':standardHelp;
+    el('downloadPrivacy').textContent=local?'ตรวจในเครื่องโดยไม่ส่งภาพหรือบทพูดออกไป':privacy;
+    el('clearReview').textContent=local?'ล้างที่เลือก':'ย้อนกลับ';
     stopAutoScroll();
     generation=state.readerGeneration;
     mode(false);
@@ -70,14 +82,32 @@ export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOf
     aiFormat.value='bundle';
     format.onchange();
     count();
+    el('personalFiles').hidden=local;
     modal.showModal();
+    if (local) run(async active=>{
+      if (busy()) throw Error('พักงานแปลก่อนตรวจบทพูด');
+      if (!translated().length) throw Error('ยังไม่มีหน้าที่แปลเสร็จ');
+      notice('กำลังตรวจบทสนทนา…');
+      const options=await reviewOptions();
+      if (!active()) return;
+      const edits=conversationChanges(state.pages,options);
+      notice();
+      if (!edits.length) return notice('ไม่พบประโยคที่ระบบแนะนำให้แก้ในหน้าที่ตรวจ');
+      showChanges(edits);
+    });
   };
   el('saveOffline').onclick=()=>{
     close();
     saveOffline();
   };
   personal.onclick=()=>mode(false);
-  review.onclick=el('clearReview').onclick=()=>mode(true);
+  review.onclick=()=>mode(true);
+  el('clearReview').onclick=()=>{
+    if (!local) return mode(true);
+    const all=selected().length===changes.length;
+    for (const box of list.querySelectorAll('input')) box.checked=!all;
+    selection();
+  };
   format.onchange=()=>{
     el('bookHint').textContent=hints[format.value];
     el('exportBook').textContent=format.value==='txt'?'ดาวน์โหลดบทพูด TXT':'ดาวน์โหลดภาพแปล · '+format.value.toUpperCase();
@@ -90,6 +120,7 @@ export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOf
   }
   function selection() {
     const n=selected().length;
+    if (local) el('clearReview').textContent=n===changes.length?'ล้างที่เลือก':'เลือกทั้งหมด';
     apply.disabled=!n || Boolean(task);
     apply.textContent='บันทึกคำแก้ '+n+' กล่อง';
   }
@@ -169,38 +200,42 @@ export function wireChapterDownload({state,ensurePageImage,stopAutoScroll,saveOf
     run(async active=>{
       const edits=await reviewChanges(source,state.chapter,state.pages);
       if (!active()) return;
-      changes=edits;
-      el('reviewFiles').hidden=true;
-      preview.hidden=false;
-      el('reviewTotal').textContent='พบคำแก้ '+edits.length+' กล่อง';
-      list.replaceChildren();
-      for (const [i,{line,revised}] of edits.entries()) {
-        const label=document.createElement('label');
-        const check=document.createElement('input');
-        check.type='checkbox';
-        check.checked=!line.manual;
-        check.value=String(i);
-        check.onchange=selection;
-        const content=document.createElement('span');
-        for (const [tag,value] of [['small','หน้า '+line.page+(line.manual?' · เคยแก้เอง':'')+' · '+line.original],
-          ['span','เดิม  '+line.thai],['strong','ใหม่  '+revised]]) {
-          const part=document.createElement(tag);
-          part.textContent=value;
-          content.append(part);
-        }
-        label.append(check,content);
-        list.append(label);
-      }
-      modal.scrollTop=0;
+      showChanges(edits);
     });
   };
+  function showChanges(edits) {
+    changes=edits;
+    el('reviewFiles').hidden=true;
+    preview.hidden=false;
+    el('reviewTotal').textContent='พบคำแก้ '+edits.length+' กล่อง';
+    list.replaceChildren();
+    for (const [i,{line,revised,context}] of edits.entries()) {
+      const label=document.createElement('label');
+      const check=document.createElement('input');
+      check.type='checkbox';
+      check.checked=!line.manual;
+      check.value=String(i);
+      check.onchange=selection;
+      const content=document.createElement('span');
+      const prior=context ? [['small','ก่อนหน้า  '+context]] : [];
+      for (const [tag,value] of [...prior,['small','หน้า '+line.page+(line.manual?' · เคยแก้เอง':'')+' · '+line.original],
+        ['span','เดิม  '+line.thai],['strong','ใหม่  '+revised]]) {
+        const part=document.createElement(tag);
+        part.textContent=value;
+        content.append(part);
+      }
+      label.append(check,content);
+      list.append(label);
+    }
+    modal.scrollTop=0;
+  }
   apply.onclick=()=>run(async active=>{
     const edits=selected();
     if (!edits.length) return;
     if (busy()) throw Error('รอให้งานแปลหยุดก่อนบันทึกคำแก้');
     const saved=await saveReview(state.chapter,edits,()=>active() && !busy());
     if (!active()) return;
-    mode(true);
+    if (local) reset(); else mode(true);
     notice('บันทึกแล้ว '+edits.length+' กล่องใน '+saved.length+' หน้า ย้อนกลับได้ในประวัติการแก้ไข');
     await onSaved(saved);
   },true);

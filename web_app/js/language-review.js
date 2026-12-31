@@ -34,6 +34,7 @@ export function languageGuide(lang, protagonist = 'auto', style = {}, sampleText
     ...prefs,
     protagonist === 'auto' ? '' : 'Only the identified protagonist is ' + protagonist + '.',
     'Resolve each speaker separately. Never infer gender from genre, partner, addressee or turn order. Do not copy a previous speaker’s endings. Omit uncertain pronouns/endings. Never add ครับ/ค่ะ/คะ to ambiguous lines. Preserve relationships, mood, catchphrases and changes of register.',
+    'Read neighboring turns together. Link split clauses without moving facts between bubbles. For a clear short answer echo the Thai verb (เข้าใจไหม → ไม่เข้าใจ). Keep uncertain replies neutral. Preserve the order of causes and events without inventing a destination or time of day.',
     'Keep agency, double negatives, conditions, probability, time and quantities intact. Add no facts or profanity. Fit concise Thai to each bubble.'
   ].filter(Boolean).join(' ');
 }

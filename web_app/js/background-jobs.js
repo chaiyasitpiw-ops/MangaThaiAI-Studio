@@ -3,7 +3,8 @@ import { inShelf, privateSeries } from './private-space.js';
 import { GH_REPO, checkFreeRepo } from './cloud-actions.js';
 import { soundEffect, fallbackDialogue, genreTerms } from './genre-guides.js';
 import { exactTerm } from './glossary-match.js';
-import { meaningChecks, applySpeakerVoice } from './scene-language.js';
+import { polishConversation } from './conversation.js';
+import { meaningChecks, applySpeakerVoice, readingOrder } from './scene-language.js';
 import { getChapter, getSeries, getGlossary, openDB, getSettings, getPagesByChapter, setChapterQueue } from './db.js';
 import { createCloudPagePlan, mergeCloudPageResult, requiresPageTranslation, isShareableCloudUrl, isValidTranslatedBubble } from './translation-reliability.js';
 
@@ -167,6 +168,7 @@ async function mergeResult(ticket,result) {
   const series = await getSeries(chapter.seriesId);
   let style = {};
   try { style = JSON.parse(ticket.profile || '{}'); } catch {}
+  const fresh = new WeakSet();
   function localize(b) {
     if (!b.original || b.manual) return b;
     const sound = soundEffect(b.original);
@@ -177,9 +179,11 @@ async function mergeResult(ticket,result) {
     // Never impose a gender on an unattributed line or make an existing
     // number/negation warning worse during style polishing.
     candidate.thai = applySpeakerVoice(series,candidate);
+    fresh.add(candidate);
     return isValidTranslatedBubble(candidate) && meaningChecks(b.original,candidate.thai).length <= meaningChecks(b.original,b.thai).length
       ? candidate : b;
   }
+  const rtl=(series?.readerPrefs?.readingMode || getSettings().readingMode)==='manga_rtl';
   return new Promise((resolve,reject)=>{
     let completed = 0;
     const tx = db.transaction(['pages','chapters'],'readwrite');
@@ -188,13 +192,20 @@ async function mergeResult(ticket,result) {
     const all = pages.index('chapterId').getAll(ticket.chapterId);
     all.onsuccess = () => {
       const byId = new Map(all.result.map(p=>[p.id,p]));
-      for (const entry of plan) {
+      const byIndex = new Map(all.result.map(p=>[p.index,p]));
+      for (const entry of [...plan].sort((a,b)=>a.page.index-b.page.index)) {
         const p = byId.get(entry.page.id);
         if (!p || !requiresPageTranslation(p)) continue;
         const raw = result.pages.filter(r=>r.index === ticket.pages.indexOf(entry.page));
         if (raw.length !== 1) continue;
         const merged = mergeCloudPageResult(p,raw[0],localize);
         if (!merged) continue;
+        if (merged.translated) {
+          const prior=byIndex.get(p.index-1);
+          const previous=prior?.translated ? readingOrder(prior.bubbles || [],rtl).at(-1) : null;
+          polishConversation(readingOrder(merged.bubbles,rtl),{lang:ticket.lang || series?.sourceLang,
+            tone:style.tone || series?.tone,glossary,previous,canEdit:b=>fresh.has(b)});
+        }
         Object.assign(p,merged,{translatedStyle:ticket.profile || '',updatedAt:Date.now()});
         if (merged.translated && merged.bubbles.length) completed++;
         pages.put(p);

@@ -661,7 +661,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.5.11</span>
+            <span id="appVersionText">Hanru v12.5.12</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -874,7 +874,7 @@
       <header>
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
         <h2 id="downloadTitle">ดาวน์โหลดทั้งตอน</h2>
-        <button class="icon-btn" id="closeDownload" aria-label="ปิดหน้าดาวน์โหลด" type="button">✕</button>
+        <button class="icon-btn" id="closeDownload" aria-label="ปิดหน้าต่าง" type="button">✕</button>
       </header>
       <div class="download-body">
         <div id="downloadChapter"></div>
@@ -916,7 +916,7 @@
         </section>
         <section id="reviewPreview" hidden>
           <div class="review-caption"><strong id="reviewTotal"></strong><button id="clearReview" type="button" class="mini-btn">ย้อนกลับ</button></div>
-          <p>เลือกเฉพาะคำแก้ที่ต้องการ ระบบเว้นกล่องที่เคยแก้เองไว้ให้ตรวจ</p>
+          <p id="reviewHelp">เลือกเฉพาะคำแก้ที่ต้องการ ระบบเว้นกล่องที่เคยแก้เองไว้ให้ตรวจ</p>
           <div id="reviewChanges"></div>
           <button id="applyReview" class="btn btn-primary" type="button"></button>
         </section>
@@ -1160,6 +1160,7 @@
               <strong id="readerMoreTitle"></strong>
               <div class="chapter-picker" id="readerChapterPicker" hidden></div>
               <button type="button" data-restart-chapter>แปลใหม่ทั้งตอน</button>
+              <button type="button" data-refine-chapter aria-haspopup="dialog">เกลาภาษาไทยทั้งตอน</button>
               <button type="button" data-chapter-download aria-haspopup="dialog">ดาวน์โหลดทั้งตอน · เกลาภาษาด้วย AI</button>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
               <button type="button" id="openWorld">✦ โลกของเรื่อง · ถาม Hanru</button>
@@ -1420,6 +1421,7 @@
           <button id="btnStatusPauseRetry" type="button" class="btn btn-secondary btn-sm" hidden>พักการลองอัตโนมัติ</button>
           <button id="btnStatusNextMissing" class="btn btn-secondary btn-sm" type="button" hidden>ไปหน้าที่แปลไม่สำเร็จ</button>
           <button id="btnStatusRecheckZero" class="btn btn-secondary btn-sm" type="button">🔎 รีเช็คหน้าค้าง</button>
+          <button type="button" data-refine-chapter aria-haspopup="dialog" class="btn btn-secondary btn-sm">เกลาภาษาไทยทั้งตอน</button>
           <button id="btnStatusOpenLibrary" class="btn btn-secondary btn-sm" type="button">📚 ไปคลังแปล</button>
         </div>
         <div class="status-grid-hint">แตะหมายเลขหน้าเพื่อกระโดดไปอ่าน หรือแตะ ⚡ เพื่อแปลเฉพาะหน้านั้น</div>

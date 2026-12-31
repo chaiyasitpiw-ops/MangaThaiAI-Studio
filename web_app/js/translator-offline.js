@@ -1,4 +1,4 @@
-import { polishSpanishScene } from './spanish-dialogue.js';
+import { polishConversation, replyScope } from './conversation.js';
 import { hasForeignSentence } from './thai-dialogue.js';
 import { detectPanels } from './panels.js';
 /**
@@ -1343,7 +1343,9 @@ async function translateBatchClient(texts, sourceLang, tone, glossary, cloudBase
       results[i] = applyGlossary(slangHit, glossary);
       continue;
     }
-    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style);
+    const before = position(i) ? scene[position(i)-1] : meta.previousTurn;
+    const cacheKey = makeTranslationCacheKey(sourceLang || 'auto', tone, compactGlossary, normalized, speakerGender, meta.style)
+      + (cloudBase ? replyScope(normalized,before) : '');
     if (!meta.force && translationCache.has(cacheKey)) {
       const cached = unwrapCachedTranslation(translationCache.get(cacheKey));
       if (isValidTranslatedBubble({ original: normalized, thai: cached })) {
@@ -2060,11 +2062,11 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
   }
   // Run after deduplication and cache reads. Never store the context-specific
   // answer under the key of the isolated line, or change an existing draft.
-  if (langKey==='es' && byRegion.size) {
+  if (byRegion.size) {
     const localized=scene.map(b=>byRegion.has(b)?{...b,thai:byRegion.get(b)}:b);
-    const editable=new Set(localized.filter((b,i)=>byRegion.has(scene[i]) &&
-      b.thai!=='__WM_SKIP__' && !relevantTerms(glossary,b.original).length));
-    polishSpanishScene(localized,tone,b=>editable.has(b),meta.previousTurn);
+    const editable=new Set(localized.filter((b,i)=>byRegion.has(scene[i]) && b.thai!=='__WM_SKIP__'));
+    polishConversation(localized,{lang:langKey,auto:meta.autoLang,tone,glossary,
+      canEdit:b=>editable.has(b),previous:meta.previousTurn});
     localized.forEach((b,i)=>{ if (editable.has(b)) byRegion.set(scene[i],b.thai); });
   }
   const missing = [...unreadable];

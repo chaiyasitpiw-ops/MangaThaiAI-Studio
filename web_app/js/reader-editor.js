@@ -309,6 +309,10 @@ export function createReaderEditor({
   wireReaderTools({state,history,repaintEditor,ensurePageImage,showToast,getVisiblePageIndex});
   const closeDownload = wireChapterDownload({
     state, ensurePageImage, stopAutoScroll,
+    reviewOptions:async()=>({
+      lang:state.series.sourceLang || getSettings().sourceLang, tone:getActiveTone(),
+      rtl:modeSelect.value==='manga_rtl',glossary:await getGlossary(state.series.id)
+    }),
     saveOffline:()=>{
       openStatusSheet();
       if (!pinButton.disabled && !pinButton.hidden) pinChapter();

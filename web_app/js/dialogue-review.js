@@ -1,5 +1,7 @@
 import { drawingRevision } from './canvas-renderer.js';
 import { getPage } from './db.js';
+import { polishConversation } from './conversation.js';
+import { readingOrder } from './scene-language.js';
 import { transaction, result, putArchive } from './vault.js';
 import { inShelf } from './private-space.js';
 import { isValidTranslatedBubble, requiresPageTranslation } from './translation-reliability.js';
@@ -34,6 +36,33 @@ function rows(pages) {
     }
   }
   return items;
+}
+
+// Build a review without changing the saved chapter. Keep missing pages
+// and non-dialogue boxes as boundaries, even when they are not in the preview.
+export function conversationChanges(pages,options) {
+  const changes=[];
+  let previous, lastIndex;
+  for (const page of pages) {
+    const skip=requiresPageTranslation(page);
+    if (page.index!==lastIndex+1 || skip) previous=null;
+    lastIndex=page.index;
+    if (skip) continue;
+    const drafts=(page.bubbles || []).map(b=>({...b}));
+    const ordered=readingOrder(drafts,options.rtl);
+    polishConversation(ordered,{...options,previous,review:true});
+    const records=rows([page]);
+    const byLine=new Map([...records.values()].map(item=>[drafts[item.index],item]));
+    for (const [i,b] of ordered.entries()) {
+      const item=byLine.get(b);
+      if (!item || item.line.manual || b.thai===item.line.thai || !isValidTranslatedBubble(b)) continue;
+      const before=i?ordered[i-1]:previous;
+      const context=i ? byLine.get(before)?.line.thai : previous?.thai;
+      changes.push({...item,revised:b.thai,context});
+    }
+    previous=page.bubbles?.[byLine.get(ordered.at(-1))?.index];
+  }
+  return changes;
 }
 
 export async function createReviewFile(chapter,pages) {

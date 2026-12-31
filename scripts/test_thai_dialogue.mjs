@@ -302,3 +302,4 @@ for(const row of challenge) {
   assert.equal(polishThaiDialogue(thai,tone,false,'auto',original),thai,original);
 }
 console.log('PASS recorded challenge replay and second-pass stability',challenge.filter(r=>r.pass).length,'of',challenge.length,'match detail probes');
+await import('./test_conversation.mjs');

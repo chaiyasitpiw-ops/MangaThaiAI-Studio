@@ -59,7 +59,7 @@ function reply(previous,current) {
   const a=words(current.original).match(/^[¡]?(si|no)[.!…]*$/u);
   if (!q || !a || previous.speaker && (previous.speaker===current.speaker ||
       current.listener && current.listener!==previous.speaker) ||
-      previous.listener && current.speaker && previous.listener!==current.speaker) return;
+      previous.listener && (current.speaker && previous.listener!==current.speaker || previous.listener===current.listener)) return;
   const row=answers.find(([pattern])=>pattern.test(q[1].trim()));
   if (!row) return;
   const yes=a[1]==='si';
@@ -69,8 +69,8 @@ function reply(previous,current) {
 }
 
 function speech(b) {
-  return b?.original && b.thai && !b.hidden && !b.manual && !(b.manual==null && b.previousThai)
-    && ['speech','auto',undefined].includes(b.role) && !['thought','sign','sfx'].includes(b.kind)
+  return b?.original && b.thai && !b.hidden && !b.peekOnly && !b.manual && !(b.manual==null && b.previousThai)
+    && ['speech','auto',undefined].includes(b.role) && !['thought','sign','sfx','narration'].includes(b.kind)
     && (b.confidence==null || b.confidence>=.72) && !quoted.test(b.original+b.thai);
 }
 
