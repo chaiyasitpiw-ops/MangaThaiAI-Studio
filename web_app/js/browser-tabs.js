@@ -2274,6 +2274,7 @@ export function createBrowserTabs({
       const translateAllImages = async () => {
         if (!images.length) return;
         const rollingContext = [];
+        let previousTurn=null;
         const eraseWatermarks = settings.eraseWatermarks !== false;
         const defaultFont = settings.fontFamily || 'mali';
         const fontScale = (Number(settings.fontSize) || 16) / 16;
@@ -2319,6 +2320,7 @@ export function createBrowserTabs({
               seriesTitle: profile?.title || rawTitle || '', style: profile?.style, tone: activeTone,
               speakerGender: profile?.speakerGender || settings.speakerGender || 'auto', glossary, voices, memory,
               portraits:profile?.portraits, speakerVoices:profile?.speakerVoices,
+              previousTurn: previousTurn?.index===i-1 ? previousTurn.bubble : null,
               prevContext: rollingContext.slice(-contextSize(activeTone, profile?.style?.blend)), workerUrl: workerBase,
               resume: draft, force: Boolean(retry || isCatchUp), allowFallbackOcr: Boolean((retry && !draft) || isCatchUp),
               ocrEngine: settings.ocrEngine || 'paddle',
@@ -2394,6 +2396,7 @@ export function createBrowserTabs({
             if (rollingContext.length > 24) rollingContext.splice(0, rollingContext.length - 24);
 
             if (isCompleteImageTranslation(res)) {
+              previousTurn={index:i,bubble:bubbles.at(-1)};
               if (bubbles.length) recordTranslatedPages();
               progress.drafts.delete(i+1);
               progress.done.set(i+1,bubbles.map(b=>b.original + ' → ' + b.thai));

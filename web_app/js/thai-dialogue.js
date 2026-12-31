@@ -1,3 +1,5 @@
+import { spanishTravel } from './spanish-dialogue.js';
+
 // A match must cover the whole utterance. Never replace a noun in a longer
 // sentence (ordering cake, negating an idiom, or quoting someone else).
 const easy = [
@@ -279,7 +281,7 @@ function spokenSpanish(source, thai, tone) {
 export function contextualDialogue(source,thai,tone='natural') {
   if (!source || !thai || /["“”「」『』]/u.test(thai+source)) return thai;
   const s=clean(source);
-  let t=spokenSpanish(s,phrasing(source,thai,tone),tone);
+  let t=spokenSpanish(s,spanishTravel(s,phrasing(source,thai,tone),tone),tone);
   if (notYet.test(s) && !/[?？]/u.test(s) && !/[,，;。!]/u.test(s))
     t=t.replace(/^(ฉัน|ผม|เรา|คุณ|เธอ|เขา|คำสาป)?ไม่ได้(หายไป|กลับมา|เริ่ม|ไป|ออกไป|มาถึง|ตัดสินใจ|บอก)(?=$|[.!…])/u,'$1ยังไม่ได้$2')
       .replace(/^คำสาปยังไม่ได้หายไป$/u,'คำสาปยังไม่หายไป');

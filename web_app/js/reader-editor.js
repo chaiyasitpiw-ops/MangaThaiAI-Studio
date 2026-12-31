@@ -2883,6 +2883,7 @@ export function createReaderEditor({
         || page.translationDraft || queueTicket?.retryIds?.includes(page.id));
       if (detailedScan && !page.translationDraft) onProgress('กำลังสแกนข้อความแบบละเอียด...');
       const common = {
+        previousTurn: state.pages[idx-1]?.translated ? state.pages[idx-1].bubbles?.at(-1) : null,
         decodedImage, nextImage: nextIdx >= 0 || state.realtimeScanActive || state.queueRunning ? nextImage : null,
         liveRead,
         sourceLang: series?.sourceLang || settings.sourceLang,

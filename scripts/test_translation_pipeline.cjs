@@ -107,6 +107,33 @@ async function main() {
       assert.deepEqual(dense.translations,Array.from({length:40},(_,i)=>'ข้อความที่ '+i));
       await page.click('#btnReaderClose');
     }
+    const es=await page.evaluate(async()=>{
+      const {translatePageOffline,translateSingleClient}=await import('./js/translator-offline.js');
+      const values=new Map([['¿Lo sabes?','รู้ไหม?'],['Sí.','ใช่'],['¿Te gusta?','ชอบไหม?'],
+        ['¿Ya llegaste?','ถึงหรือยัง?'],['No.','ไม่'],['Tenía una cita,','ฉันมีนัด'],
+        ['así que pasé de camino al salir temprano.','เลยผ่านมาตอนกลับบ้านแต่เช้า']]);
+      const requests=[];
+      window.fetch=async(url,init)=>{
+        const items=JSON.parse(init.body).items;
+        requests.push(items);
+        return Response.json({model:'gtx',translations:items.map(src=>values.get(src))});
+      };
+      const run=async (texts,previousTurn)=>{
+        const missing=texts.map((original,i)=>({original,id:'es'+i,xmin:10,xmax:300,ymin:i*100,ymax:i*100+40}));
+        const page=await translatePageOffline(null,{sourceUrl:'https://submanhwa.com/serie/example/138',workerUrl:location.origin,
+          decodedImage:{naturalWidth:640,naturalHeight:1200},resume:{ready:[],missing},previousTurn});
+        return page.bubbles.map(b=>b.thai);
+      };
+      const lines=await run(['¿Lo sabes?','Sí.','¿Te gusta?','Sí.','Tenía una cita,','así que pasé de camino al salir temprano.']);
+      const neutral=await translateSingleClient('Sí.','es','natural',[],location.origin);
+      const continued=await run(['No.'],{original:'¿Ya llegaste?',thai:'ถึงหรือยัง?'});
+      return {lines,neutral,continued,requests};
+    });
+    assert.deepEqual(es.lines,['รู้ไหม?','รู้','ชอบไหม?','ชอบ','พอดีมีนัดน่ะ','ออกมาเร็วหน่อย ก็เลยแวะมาระหว่างทาง']);
+    assert.deepEqual(es.continued,['ยังไม่ถึง']);
+    assert.equal(es.neutral,'ใช่');
+    assert.equal(es.requests.flat().filter(s=>s==='Sí.').length,1);
+    console.log('PASS Spanish question context, deduplicated replies, neutral cache, split clauses and previous page');
   } finally { await browser.close(); }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

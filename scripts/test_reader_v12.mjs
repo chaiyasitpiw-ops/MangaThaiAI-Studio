@@ -1,3 +1,4 @@
+import { dialogueTranscript } from '../web_app/js/reader-tools.js';
 import assert from 'node:assert/strict';
 import { earlierRecaps } from '../web_app/js/story.js';
 import { buildRecapData } from '../web_app/js/reading-fun.js';
@@ -154,3 +155,10 @@ assert.equal(stacked.length,1);
 assert.equal(stacked[0].thai,fragments.map(b=>b.thai).join('\n'));
 assert.equal(stacked[0].eraseLines.length,2);
 console.log('PASS separate Spanish rows sharing a balloon use one Thai layout in reading order');
+
+const transcript=dialogueTranscript([{translated:true,imageUrl:'private',bubbles:[
+  {original:'¿Adónde?',thai:'ไปไหน?',speaker:'private'},{original:'private',hidden:true}]},
+  {translated:false,translationDraft:{missing:[{original:'Aquí.'}]}}]);
+assert.match(transcript,/หน้า 1.*¿Adónde\?.*ไปไหน\?.*หน้า 2.*Aquí\./su);
+assert.ok(!transcript.includes('private'));
+assert.throws(()=>dialogueTranscript([{bubbles:[]}]),/ไม่มีบทพูด/);

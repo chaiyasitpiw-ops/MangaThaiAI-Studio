@@ -1807,14 +1807,14 @@ document.getElementById('btnCheckAppUpdate')?.addEventListener('click', async (e
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (!reg) {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.7)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.8)');
       return;
     }
     await reg.update();
     if (reg.installing || reg.waiting) {
       showToast('พบเวอร์ชันใหม่ กำลังอัปเดต...');
     } else {
-      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.7)');
+      showToast('ใช้งานเวอร์ชันล่าสุดแล้ว (Hanru v12.5.8)');
     }
   } catch {
     showToast('ตรวจสอบอัปเดตไม่สำเร็จ กรุณาลองใหม่');

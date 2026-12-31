@@ -128,6 +128,24 @@ export function learnCorrections(series, oldList, edits, voices = [], tone = ser
   return Array.from(history.values()).reverse().slice(0, 100);
 }
 
+// A text-only transcript can be reviewed without sharing a library backup,
+// page URLs, embedded images, character profiles or account settings.
+export function dialogueTranscript(pages) {
+  const sections=[];
+  let count=0;
+  for (const [i,p] of pages.entries()) {
+    const lines=[...(p.bubbles || []),...(p.translationDraft?.missing || [])]
+      .filter(b=>!b.hidden && (b.original || b.thai));
+    const rows=lines.map((b,n)=>{
+      count++;
+      return '['+(n+1)+'] '+(b.original || '—')+'\nไทย  '+(b.thai || '—');
+    });
+    sections.push('หน้า '+(i+1)+(p.translated?'':' (ยังแปลไม่ครบ)')+'\n'+(rows.join('\n\n') || '—'));
+  }
+  if (!count) throw Error('ยังไม่มีบทพูดให้ส่งออก');
+  return sections.join('\n\n')+'\n';
+}
+
 export function wireReaderTools({
   state,
   history,
@@ -195,6 +213,11 @@ export function wireReaderTools({
     if (state.pages.some((p) => !p.translated) && !confirm('บางหน้ายังแปลไม่ครบ ส่งออกเท่าที่มีหรือไม่?'))
       return;
     const format = el('bookFormat').value.toLowerCase();
+    if (format==='txt') {
+      const transcript=dialogueTranscript(state.pages);
+      download(new Blob(['\uFEFF',transcript],{type:'text/plain;charset=utf-8'}),'Hanru-dialogue.txt');
+      return;
+    }
     const out = await exportBook(
       chapter,
       format,

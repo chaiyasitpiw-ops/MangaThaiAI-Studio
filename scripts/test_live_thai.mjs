@@ -13,7 +13,7 @@ const scenes = [
   ['wuxia','cn',['师兄，别逞强了。','你受伤了。'], 'A junior disciple worries about a senior disciple.'],
   ['mystery','ru',['Вы ведь не забыли?','Он мог солгать.'], 'A detective addresses a superior.'],
   ['daily','jp',['もういいよ。','今日は帰ろう。'], 'A friend wants to end an argument.'],
-  ['comedy','es',['¿Me tomas el pelo?','¡Eso es imposible!', 'Mamá, ¿qué estás haciendo?', '¿Dónde estás?', 'Olvidé que mi mamá venía hoy.'], 'A friend has told a ridiculous story. The speaker then phones their mother.'],
+  ['comedy','es',['¿Me tomas el pelo?','¡Eso es imposible!', 'Mamá, ¿qué estás haciendo?', '¿Dónde estás?', 'Olvidé que mi mamá venía hoy.', 'Tenía una cita, así que pasé de camino al salir temprano.'], 'A friend has told a ridiculous story. The speaker then phones their mother.'],
   ['drama','pt',['A gente dá um jeito.','Não desista.'], 'A friend offers reassurance.'],
   ['shojo','fr',['Tu m’en veux encore ?','Je suis désolé.'], 'A man apologizes after a disagreement.'],
   ['polite','de',['Das dürfen Sie nicht.','Bitte warten Sie hier.'], 'An official addresses one visitor.'],
@@ -128,6 +128,8 @@ for (const [tone,lang,items,scene] of scenes) {
       assert.match(spoken[2],/แม่|มาม้า|ม๊า/);
       assert.match(spoken[3],/ไหน|ที่ใด/);
       assert.match(spoken[4],/แม่.*วันนี้|วันนี้.*แม่/);
+      assert.match(spoken[5],/นัด.*ออก.*เร็ว.*แวะ.*ระหว่างทาง/);
+      assert.doesNotMatch(spoken[5],/บ้าน|เช้า/);
       assert.doesNotMatch(spoken.join(' '),/แม่[ ,]+คุณกำลัง|ฉันเป็นแม่/);
     }
     const ok=valid && detail && numbers;

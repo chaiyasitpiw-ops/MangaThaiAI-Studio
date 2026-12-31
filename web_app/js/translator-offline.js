@@ -1,3 +1,4 @@
+import { polishSpanishScene } from './spanish-dialogue.js';
 import { hasForeignSentence } from './thai-dialogue.js';
 import { detectPanels } from './panels.js';
 /**
@@ -914,7 +915,7 @@ function finishTranslation(raw, glossary, tone, isLlm, speakerGender, source, st
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, style) {
   const scopedGlossary = relevantTerms(compactGlossary, normalizedText);
   const glossarySig = scopedGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  const revision = 'tx_v23';
+  const revision = 'tx_v24';
   return `${revision}|${JSON.stringify(styleOptions(style))}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 
@@ -1635,6 +1636,7 @@ async function translatePageOfflineInner(srcOrBlob, options = {}) {
     mode, liveRead:Boolean(options.liveRead), signal:options.signal, style: styleOptions(options.style), autoLang: !sourceLang || sourceLang === 'auto',
     fallback: {used:false},
     memory: options.memory || '',
+    previousTurn: options.previousTurn,
     economy: options.economy,
     force, onCheckpoint: options.onCheckpoint, voices: options.voices || [], rtl: options.readingMode === 'manga_rtl',
     seriesTitle: (seriesTitle || titleHint || '').trim(),
@@ -2046,6 +2048,15 @@ async function finishThaiBubbles(input, saved, { imgW, imgH, langKey, tone, glos
       fallbackBubbles.add(bubble);
     }
     byRegion.set(bubble, value);
+  }
+  // Run after deduplication and cache reads. Never store the context-specific
+  // answer under the key of the isolated line, or change an existing draft.
+  if (langKey==='es' && byRegion.size) {
+    const localized=scene.map(b=>byRegion.has(b)?{...b,thai:byRegion.get(b)}:b);
+    const editable=new Set(localized.filter((b,i)=>byRegion.has(scene[i]) &&
+      b.thai!=='__WM_SKIP__' && !relevantTerms(glossary,b.original).length));
+    polishSpanishScene(localized,tone,b=>editable.has(b),meta.previousTurn);
+    localized.forEach((b,i)=>{ if (editable.has(b)) byRegion.set(scene[i],b.thai); });
   }
   const missing = [...unreadable];
   const skippedWatermarks = [];

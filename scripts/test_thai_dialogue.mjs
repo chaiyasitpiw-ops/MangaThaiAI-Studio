@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {polishThaiDialogue, LANG_PRESETS, TONE_PRESETS, lookupSlang} from '../web_app/js/slang.js';
 import {fallbackDialogue} from '../web_app/js/genre-guides.js';
 import {applySpeakerVoice, assessLine, restoreDialogueSpeakers} from '../web_app/js/scene-language.js';
+import {polishSpanishScene} from '../web_app/js/spanish-dialogue.js';
 import {ambiguousReading} from '../web_app/js/thai-dialogue.js';
 import {alternatives} from '../web_app/js/language-review.js';
 import {ruleSuggestion} from '../web_app/js/local-review.js';
@@ -139,6 +140,36 @@ assert.ok(!isValidTranslatedBubble({thai:mixed}));
 assert.ok(isValidTranslatedBubble({thai:mixed,manual:true}));
 assert.ok(isValidTranslatedBubble({thai:'เจอ Mary Jane Watson ได้ 50 XP'}));
 assert.ok(assessLine({thai:mixed,original:'¡Vamos!'},{tone:'natural'}).notes.length);
+// Accents, clause order and destination must survive comic OCR.
+const travelRaw='ฉันมีนัด เลยแวะมาตอนกลับบ้านแต่เช้า';
+for (const source of [
+  'TENIA UNA CITA, ASI QUE PASE DE CAMINO AL SALIR TEMPRANO.',
+  'Tenía una cita, así que al salir temprano pasé de camino.',
+  'Tenía una cita, así que salí temprano y pasé de camino.'
+]) {
+  const thai=natural(source,travelRaw);
+  assert.equal(thai,'พอดีมีนัดน่ะ ออกมาเร็วหน่อย ก็เลยแวะมาระหว่างทาง');
+  assert.equal(natural(source,thai),thai);
+}
+for (const source of ['Pasé de camino a casa.', 'Pasé de camino por la mañana.',
+  'No pasé de camino al salir temprano.', '¿Pasé de camino al salir temprano?',
+  'Ella pasó de camino al salir temprano.', '“Salí temprano.”'])
+  assert.equal(natural(source,travelRaw),travelRaw);
+assert.equal(natural('Salí temprano.','ฉันออกมาแต่เช้าครับ'),'ออกมาเร็วหน่อยครับ');
+const esTurn=(original,thai,extra={})=>({original,thai,...extra});
+const fixScene=(lines,prev)=>{polishSpanishScene(lines,'natural',b=>!b.locked,prev); return lines.map(b=>b.thai);};
+const visitLines=[esTurn('Tenía una reunión,','ฉันมีการประชุม'), esTurn('así que pasé de camino al salir temprano.','ฉันจึงผ่านมาตอนกลับบ้านแต่เช้า')];
+assert.deepEqual(fixScene(visitLines),['พอดีมีประชุมน่ะ','ออกมาเร็วหน่อย ก็เลยแวะมาระหว่างทาง']);
+assert.deepEqual(fixScene([esTurn('Tenía una reunión, así que pasé de camino','มีนัดประชุม'),
+  esTurn('al salir temprano.','ตอนกลับบ้านแต่เช้า')]),['พอดีมีประชุมน่ะ เลยแวะมาระหว่างทาง','เพราะออกมาเร็วหน่อย']);
+const prompt=esTurn('¿Ya has comido?','กินข้าวหรือยัง?');
+const short=esTurn('No.','ไม่ใช่ครับ');
+assert.deepEqual(fixScene([{...short}],prompt),['ยังไม่ได้กินครับ']);
+for (const extra of [{role:'thought'},{role:'sign'},{hidden:true},{manual:true},{locked:true},{confidence:.3},{panelPath:'T'}])
+  assert.equal(fixScene([prompt,{...short,...extra}])[1],short.thai);
+assert.equal(fixScene([{...prompt,speaker:'A'},{...short,speaker:'A'}])[1],short.thai);
+assert.equal(fixScene([prompt,esTurn('Otra frase.',''),{...short}])[2],short.thai);
+assert.equal(fixScene([esTurn('¿No te gusta?','ไม่ชอบเหรอ?'),{...short}])[1],short.thai);
 const fetch0=globalThis.fetch;
 Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true});
 let calls=0;
