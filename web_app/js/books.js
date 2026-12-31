@@ -1,7 +1,7 @@
 import { privateSpace } from './private-space.js';
 import { openDB, getPagesByChapter, getSettings } from './db.js';
-import { renderPageToBlob, createThumbnailDataUrl, loadImageElement } from './canvas-renderer.js';
-import { fetchImageAsBlob } from './url-fetcher.js';
+import { renderPageToBlob, createThumbnailDataUrl, loadImageElement, stripSlices, layoutBubbles, tileBubble, drawBubbleOnCanvas, loadPageFonts, eraseWatermarksOnCanvas } from './canvas-renderer.js';
+import { fetchReaderImage } from './url-fetcher.js';
 import { downloadBlob } from './dom-utils.js';
 
 const tables = ['series', 'chapters', 'pages', 'glossary'];
@@ -149,33 +149,115 @@ export async function importBook(files, title, progress, existing = null) {
   return { series, chapter };
 }
 
-export async function exportBook(chapter, format, progress) {
-  const pages = await getPagesByChapter(chapter.id);
-  check(pages.length);
-  const settings = getSettings();
-  const pdf = format === 'pdf' ? await (await import('../vendor/pdf-lib.js')).PDFDocument.create() : null;
-  const files = {};
-  let size = 0;
-  for (const [i, p] of pages.entries()) {
-    progress(i + 1, pages.length);
-    const source = p.imageBlob || (await fetchImageAsBlob(p.imageUrl, p.referer, settings.workerUrl));
-    const blob = await renderPageToBlob(source, p.bubbles, {
-      defaultFont: settings.fontFamily,
-      fontScale: settings.fontSize / 16,
-      watermarks: p.watermarks,
-      eraseWatermarks: settings.eraseWatermarks
-    });
-    check(blob, 'วาดภาพหน้า ' + (i + 1) + ' ไม่สำเร็จ');
-    size += blob.size;
-    check(size <= limit, 'ไฟล์ภาพรวมเกิน 192 MB');
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (pdf) {
-      const image = await pdf.embedJpg(bytes);
-      const scale = Math.min(1, 14400 / Math.max(image.width, image.height));
-      const dimensions = image.scale(scale);
-      pdf.addPage([dimensions.width, dimensions.height]).drawImage(image, dimensions);
-    } else files[String(i + 1).padStart(4, '0') + '.jpg'] = bytes;
+// Render long webtoons as consecutive strips. Scaling a whole strip down to
+// the phone's canvas height can shrink Thai lettering to a few pixels.
+async function* renderedImages(img, page, options) {
+  const w=img.naturalWidth, h=img.naturalHeight;
+  const bubbles=(page.bubbles || []).filter(b=>!b.peekOnly && !b.hidden);
+  const marks=options.eraseWatermarks ? (page.watermarks || []) : [];
+  const tileSize=Math.min(4096,Math.floor(12_000_000/w));
+  if (h<=tileSize || h<=w*2 || w>4096) {
+    yield {blob:await renderPageToBlob(null,bubbles,{...options,decodedImage:img,watermarks:marks})};
+    return;
   }
-  const bytes = pdf ? await pdf.save() : (await import('../vendor/fflate.js')).zipSync(files, { level: 0 });
-  return new Blob([bytes], { type: pdf ? 'application/pdf' : 'application/zip' });
+  await loadPageFonts(bubbles,options.defaultFont);
+  const draw=layoutBubbles(bubbles,undefined,img).filter(b=>!b.hidden);
+  for (const [index,{top,height}] of stripSlices(h,[...draw,...marks],tileSize).entries()) {
+    const canvas=document.createElement('canvas');
+    canvas.width=w;
+    canvas.height=height;
+    const inside=b=>b.ymax*h/1000>top && b.ymin*h/1000<top+height;
+    try {
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(img,0,top,w,height,0,0,w,height);
+      if (options.eraseWatermarks) {
+        eraseWatermarksOnCanvas(ctx,marks.filter(inside).map(b=>tileBubble(b,h,top,height)),w,height,{
+          cleanTopMargin:top===0,cleanBottomMargin:top+height===h,fullImgH:h,tileTop:top
+        });
+      }
+      for (const b of draw.filter(inside))
+        drawBubbleOnCanvas(ctx,tileBubble(b,h,top,height),w,height,options.defaultFont,options.fontScale,false,h);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',options.quality));
+      yield {blob,part:index+1};
+    } finally {
+      canvas.width=canvas.height=0;
+    }
+  }
+}
+
+// Write each JPEG once and release its working buffers before the next page.
+async function zipWriter() {
+  const {Zip,ZipPassThrough}=await import('../vendor/fflate.js');
+  const parts=[];
+  let failure,complete=false;
+  const zip=new Zip((error,chunk,last)=>{
+    if (error) { failure=error; return; }
+    parts.push(new Blob([chunk]));
+    complete=last;
+  });
+  return {
+    add(name,bytes) {
+      const entry=new ZipPassThrough(name);
+      zip.add(entry);
+      entry.push(bytes,true);
+      if (failure) throw failure;
+    },
+    finish() {
+      zip.end();
+      if (failure) throw failure;
+      check(complete,'สร้าง ZIP ไม่สำเร็จ');
+      return new Blob(parts,{type:'application/zip'});
+    }
+  };
+}
+
+export async function exportBook(chapter,format,progress=()=>{},options={}) {
+  const pages=options.pages || await getPagesByChapter(chapter.id);
+  check(pages.length,'ยังไม่มีหน้าให้บันทึก');
+  const settings=getSettings();
+  const render={
+    defaultFont:options.font || settings.fontFamily || 'mali',
+    fontScale:(Number(settings.fontSize)||16)/16,
+    quality:.95,eraseWatermarks:settings.eraseWatermarks!==false
+  };
+  const pdf=format==='pdf' ? await (await import('../vendor/pdf-lib.js')).PDFDocument.create() : null;
+  const zip=pdf ? null : await zipWriter();
+  const verify=()=>options.signal?.throwIfAborted();
+  let size=0;
+  for (const [i,page] of pages.entries()) {
+    verify();
+    const n=page.index+1;
+    progress(i+1,pages.length);
+    try {
+      const source=page.imageBlob || page._runtimeBlob;
+      const img=options.imageFor ? await options.imageFor(page)
+        : source ? await loadImageElement(source)
+        : (await fetchReaderImage(page.imageUrl,page.referer,settings.workerUrl,loadImageElement)).decodedImage;
+      verify();
+      for await (const {blob,part} of renderedImages(img,page,render)) {
+        verify();
+        check(blob?.size,'วาดภาพไม่สำเร็จ');
+        size+=blob.size;
+        check(!pdf || size<=limit,'PDF เกิน 192 MB กรุณาเลือก ZIP');
+        check(size<4_000_000_000,'ไฟล์ใหญ่เกินขนาด ZIP ที่รองรับ');
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        if (pdf) {
+          const image=await pdf.embedJpg(bytes);
+          const dimensions=image.scale(Math.min(1,14400 / Math.max(image.width,image.height)));
+          pdf.addPage([dimensions.width,dimensions.height]).drawImage(image,dimensions);
+        } else {
+          const suffix=part ? '_'+String(part).padStart(3,'0') : '';
+          zip.add((options.folder || '')+String(n).padStart(4,'0')+suffix+'.jpg',bytes);
+        }
+      }
+    } catch (error) {
+      verify();
+      throw Error('หน้า '+n+' · '+error.message);
+    }
+  }
+  verify();
+  if (pdf) return new Blob([await pdf.save()],{type:'application/pdf'});
+  for (const [name,text] of Object.entries(options.textFiles || {}))
+    zip.add(name,new TextEncoder().encode(text));
+  return zip.finish();
 }

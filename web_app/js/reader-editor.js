@@ -1,3 +1,4 @@
+import { wireChapterDownload } from './chapter-download.js';
 import { suggestionFor, ruleSuggestion } from './local-review.js';
 import { stamp, scopedSeries, chapterNo, setCharacter, characterHistory } from './chronology.js';
 import { checkPages, readingStats, downloadBudget, artAction, soundLabel } from './reader-extras.js';
@@ -305,6 +306,30 @@ export function createReaderEditor({
 
   const history = createHistory();
   wireReaderTools({state,history,repaintEditor,ensurePageImage,showToast,getVisiblePageIndex});
+  const closeDownload = wireChapterDownload({
+    state, ensurePageImage, stopAutoScroll,
+    saveOffline:()=>{
+      openStatusSheet();
+      if (!pinButton.disabled && !pinButton.hidden) pinChapter();
+    },
+    busy:()=>state.restarting || state.queueRunning || state.realtimeBusy || state.translatingSet.size || cloudBusy(),
+    onSaved:async pages=>{
+      for (const page of pages) {
+        const current=state.pages.find(p=>p.id===page.id);
+        if (!current) continue;
+        Object.assign(current,page);
+        const canvas=document.getElementById('readerCanvas_'+current.index);
+        if (canvas) canvas.dataset.bubblesSig='';
+      }
+      updateSubtitle();
+      onLibraryChanged?.();
+      for (const page of pages) {
+        const canvas=document.getElementById('readerCanvas_'+page.index);
+        if (canvas?.dataset.painted==='1' && state.pages[page.index]?.id===page.id)
+          await paintPageCanvas(canvas,state.pages[page.index],null,true);
+      }
+    }
+  });
   const economy = () => getSettings().economy || navigator.connection?.saveData;
   const smallDevice = () => (navigator.deviceMemory || 4) <= 4 || (navigator.hardwareConcurrency || 4) <= 4;
   const quality = document.getElementById('seriesQuality');
@@ -1369,7 +1394,8 @@ export function createReaderEditor({
   };
 
   const pinButton = document.getElementById('btnPinChapter');
-  pinButton.addEventListener('click', async () => {
+  pinButton.addEventListener('click', pinChapter);
+  async function pinChapter() {
     const generation = state.readerGeneration;
     if (pinningGeneration === generation) return;
     pinningGeneration = generation;
@@ -1406,7 +1432,7 @@ export function createReaderEditor({
       if (pinningGeneration === generation) pinningGeneration = null;
       if (generation === state.readerGeneration) renderReaderStatusSheet();
     }
-  });
+  }
 
   function openStatusSheet() {
     document.getElementById('toast')?.classList.remove('show');
@@ -1470,6 +1496,7 @@ export function createReaderEditor({
 
   async function openChapter(series, chapter, options = {}) {
     if (!inShelf(series)) return showToast('ตอนนี้อยู่ในชั้นอื่น');
+    closeDownload();
     pagePicker.reset();
     if (overlay.classList.contains('open') && state.chapter?.id !== chapter.id) {
       captureOffset();
@@ -1650,6 +1677,7 @@ export function createReaderEditor({
     alignment = null;
     clearTimeout(offsetTimer);
     cancelPageRequests();
+    closeDownload();
     comfort.close();
     readerMore.open = false;
     window.speechSynthesis?.cancel();

@@ -3153,3 +3153,49 @@ html:has(body.overlay-active) { overflow: hidden; overscroll-behavior: none; }
   .top-bar .brand-title { display: none; }
   .top-actions { gap: 4px; }
 }
+
+/* Chapter downloads and review */
+#chapterDownload {
+  box-sizing:border-box; width:min(460px,calc(100vw - 24px)); max-width:none;
+  max-height:88vh; max-height:88dvh; padding:0; margin:auto;
+  background:var(--surface); color:var(--text); border:1px solid var(--border-strong);
+  border-radius:22px; box-shadow:var(--shadow); text-align:left;
+  overflow:auto; overscroll-behavior:contain; line-height:1.55;
+}
+#chapterDownload::backdrop { background:rgb(3 5 10 / .78); backdrop-filter:blur(6px); }
+#chapterDownload header {
+  display:flex; gap:11px; align-items:center; padding:15px 18px 12px;
+  border-bottom:1px solid var(--border); background:var(--surface); position:sticky; top:0; z-index:1;
+}
+#chapterDownload h2 { margin:0; flex:1; font-size:18px; }
+#chapterDownload header svg { color:var(--accent); }
+#chapterDownload .download-body { padding:16px 20px 20px; }
+#downloadChapter { font-weight:600; font-size:15px; overflow-wrap:anywhere; }
+#chapterDownload p, #chapterDownload small { color:var(--text-muted); font-size:13px; margin:7px 0 13px; }
+#chapterDownload #downloadCount { margin-top:2px; }
+#chapterDownload .download-switch {
+  display:flex; gap:4px; background:var(--bg); border:1px solid var(--border);
+  border-radius:14px; padding:4px; margin:14px 0 18px;
+}
+#chapterDownload .download-switch button {
+  flex:1; border-radius:10px; min-height:40px; padding:6px; font:inherit;
+  font-size:14px; font-weight:600; color:var(--text-muted); background:transparent; cursor:pointer; border:0;
+}
+#chapterDownload .download-switch [aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }
+#chapterDownload section[hidden], #chapterDownload [hidden] { display:none; }
+#chapterDownload section { font-size:14px; }
+#chapterDownload section>label { display:block; font-weight:600; margin-bottom:6px; }
+#chapterDownload .select-input { width:100%; min-width:0; font-size:14px; min-height:44px; }
+#chapterDownload .btn { width:100%; min-height:44px; white-space:normal; font-size:15px; }
+#chapterDownload button:disabled { opacity:.55; cursor:default; }
+#chapterDownload .download-import { border-top:1px solid var(--border); padding-top:16px; margin-top:18px; }
+#chapterDownload .review-caption { display:flex; justify-content:space-between; align-items:center; }
+#chapterDownload #downloadPrivacy { display:block; margin:13px 0 0; font-size:12px; text-align:center; }
+#chapterDownload progress { width:100%; margin-top:14px; height:7px; accent-color:var(--accent); }
+#downloadMessage:not(:empty) { color:var(--accent); margin-top:10px; font-size:14px; overflow-wrap:anywhere; }
+#downloadMessage.problem { color:#ef806c; }
+#reviewChanges { max-height:min(36vh,400px); overflow:auto; margin-bottom:12px; }
+#reviewChanges label { display:flex; gap:10px; align-items:flex-start; background:var(--surface-2); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:7px; cursor:pointer; }
+#reviewChanges input { width:18px; height:18px; flex-shrink:0; accent-color:var(--accent); margin:1px 0; }
+#reviewChanges span, #reviewChanges strong, #chapterDownload #reviewChanges small { display:block; overflow-wrap:anywhere; white-space:pre-wrap; margin:0; }
+#reviewChanges strong { color:var(--accent); }

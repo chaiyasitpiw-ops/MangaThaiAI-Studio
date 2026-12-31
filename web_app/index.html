@@ -661,7 +661,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.5.8</span>
+            <span id="appVersionText">Hanru v12.5.9</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -870,6 +870,61 @@
   </dialog>
 
   <div id="readerOverlay" class="reader-overlay">
+    <dialog id="chapterDownload" aria-labelledby="downloadTitle">
+      <header>
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        <h2 id="downloadTitle">ดาวน์โหลดทั้งตอน</h2>
+        <button class="icon-btn" id="closeDownload" aria-label="ปิดหน้าดาวน์โหลด" type="button">✕</button>
+      </header>
+      <div class="download-body">
+        <div id="downloadChapter"></div>
+        <p id="downloadCount"></p>
+        <div class="download-switch" role="group" aria-label="เลือกวิธีบันทึก">
+          <button id="personalMode" type="button" aria-pressed="true">เก็บไว้อ่านเอง</button>
+          <button id="reviewMode" type="button" aria-pressed="false">ให้ AI เกลาภาษา</button>
+        </div>
+        <section id="personalFiles">
+          <label for="bookFormat">รูปแบบไฟล์</label>
+          <select class="select-input" id="bookFormat">
+            <option value="zip">ZIP · ภาพแปล JPG เรียงตามหน้า</option>
+            <option value="cbz">CBZ · เปิดด้วยแอปอ่านการ์ตูน</option>
+            <option value="pdf">PDF · อ่านต่อกันทั้งตอน</option>
+            <option value="txt">TXT · บทพูดสองภาษา</option>
+          </select>
+          <p id="bookHint"></p>
+          <button id="exportBook" class="btn btn-primary" type="button">ดาวน์โหลดภาพแปล</button>
+          <div class="download-import">
+            <strong>อ่านออฟไลน์ใน Hanru</strong>
+            <p id="storedPages"></p>
+            <button id="saveOffline" class="btn btn-secondary" type="button">เก็บภาพทั้งตอนในเครื่อง</button>
+          </div>
+        </section>
+        <section id="reviewFiles" hidden>
+          <label for="reviewFormat">ไฟล์สำหรับแนบในแชต AI</label>
+          <select class="select-input" id="reviewFormat">
+            <option value="bundle">ZIP · ภาพแปลและบทพูดสองภาษา</option>
+            <option value="json">JSON · เฉพาะบทพูดและคำแนะนำ</option>
+          </select>
+          <p>ดาวน์โหลดแล้วแนบไฟล์ให้ AI ตรวจทั้งตอน ขอให้ส่งคืน dialogue.json โดยใส่คำแก้ในช่อง revised</p>
+          <button id="exportReview" class="btn btn-primary" type="button">ดาวน์โหลดชุดเกลาภาษา</button>
+          <div class="download-import">
+            <strong>นำคำแก้กลับเข้า Hanru</strong>
+            <p>ตรวจเทียบคำแปลและเลือกกล่องที่จะบันทึก</p>
+            <button id="chooseReview" class="btn btn-secondary" type="button">เลือกไฟล์ JSON ที่แก้แล้ว</button>
+            <input type="file" id="reviewFile" hidden accept=".json,application/json">
+          </div>
+        </section>
+        <section id="reviewPreview" hidden>
+          <div class="review-caption"><strong id="reviewTotal"></strong><button id="clearReview" type="button" class="mini-btn">ย้อนกลับ</button></div>
+          <p>เลือกเฉพาะคำแก้ที่ต้องการ ระบบเว้นกล่องที่เคยแก้เองไว้ให้ตรวจ</p>
+          <div id="reviewChanges"></div>
+          <button id="applyReview" class="btn btn-primary" type="button"></button>
+        </section>
+        <progress id="downloadProgress" hidden aria-label="จัดเตรียมไฟล์"></progress>
+        <div id="downloadMessage" role="status"></div>
+        <small id="downloadPrivacy">ไฟล์จะถูกบันทึกลงเครื่อง คุณเลือกได้ว่าจะส่งให้ใคร</small>
+      </div>
+    </dialog>
     <dialog id="pagePicker" aria-labelledby="pagePickerTitle">
       <form id="pagePickerForm" novalidate>
         <header>
@@ -1105,6 +1160,7 @@
               <strong id="readerMoreTitle"></strong>
               <div class="chapter-picker" id="readerChapterPicker" hidden></div>
               <button type="button" data-restart-chapter>แปลใหม่ทั้งตอน</button>
+              <button type="button" data-chapter-download aria-haspopup="dialog">ดาวน์โหลดทั้งตอน · เกลาภาษาด้วย AI</button>
               <button type="button" id="openEase">อ่านสบาย · สองภาษา · พากย์</button>
               <button type="button" id="openWorld">✦ โลกของเรื่อง · ถาม Hanru</button>
               <button type="button" id="btnGuidedMode">โฟกัสทีละบับเบิล (Spotlight)</button>
@@ -1336,8 +1392,7 @@
         <div class="studio-row">
           <button class="btn btn-secondary btn-sm" id="comparePage">เทียบภาพ</button>
           <button class="btn btn-secondary btn-sm" id="speakPage">อ่านออกเสียง</button>
-          <select class="mini-btn" id="bookFormat" aria-label="รูปแบบส่งออก"><option>CBZ</option><option>ZIP</option><option>PDF</option><option value="txt">TXT บทพูดสองภาษา</option></select>
-          <button class="btn btn-secondary btn-sm" id="exportBook">ส่งออกตอน</button>
+          <button class="btn btn-secondary btn-sm" data-chapter-download aria-haspopup="dialog" type="button">ดาวน์โหลดทั้งตอน</button>
         </div>
         <button type="button" data-daily-usage aria-label="อัปเดตยอดแปลวันนี้"></button>
         <div id="readerStatusBanner" class="status-verdict-banner">

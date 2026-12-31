@@ -1,7 +1,6 @@
 import { stamp, prior, compareChapters } from './chronology.js';
 import { sceneLine } from './scene-language.js';
 import { getSettings, getChaptersBySeries, getPagesByChapter } from './db.js';
-import { download, exportBook } from './books.js';
 import { renderPageToBlob } from './canvas-renderer.js';
 import { isValidTranslatedBubble } from './translation-reliability.js';
 
@@ -207,23 +206,6 @@ export function wireReaderTools({
       };
       speechSynthesis.speak(u);
     }
-  });
-  handle('exportBook', async () => {
-    const chapter = state.chapter;
-    if (state.pages.some((p) => !p.translated) && !confirm('บางหน้ายังแปลไม่ครบ ส่งออกเท่าที่มีหรือไม่?'))
-      return;
-    const format = el('bookFormat').value.toLowerCase();
-    if (format==='txt') {
-      const transcript=dialogueTranscript(state.pages);
-      download(new Blob(['\uFEFF',transcript],{type:'text/plain;charset=utf-8'}),'Hanru-dialogue.txt');
-      return;
-    }
-    const out = await exportBook(
-      chapter,
-      format,
-      (i, n) => (el('exportBook').textContent = i + '/' + n)
-    ).finally(() => (el('exportBook').textContent = 'ส่งออกตอน'));
-    download(out, chapter.title + '.' + format);
   });
   for (const [id, step] of [
     ['undoEdit', -1],
