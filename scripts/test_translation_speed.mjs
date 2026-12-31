@@ -646,13 +646,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.5
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.6
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.5.5');
+  assert.equal(health.version, '12.5.6');
   assert.equal(health.freeOnly, true);
   assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);

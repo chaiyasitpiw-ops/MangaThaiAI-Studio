@@ -433,7 +433,7 @@ export function fallbackDialogue(tone, style, source, raw) {
 
 // Before a context-free fallback translator, swap known terms for their Thai form.
 // Only CJK/Hangul spellings of 2+ characters are swapped; Latin words stay intact.
-export function preApplyTerms(text, terms) {
+export function preApplyTerms(text, terms, allowMixed = false) {
   let out = String(text || '');
   for (const term of terms || []) {
     const thai = String(term.target || '').split('/')[0].trim();
@@ -464,6 +464,9 @@ export function preApplyTerms(text, terms) {
       }
     }
   }
+  // Mixed-script input (Thai glued to untranslated CJK/Hangul) makes MT output gibberish;
+  // only keep the swap when no source-script letters remain. Terms are applied after MT instead.
+  if (!allowMixed && /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/u.test(out) && /[\u0e00-\u0e7f]/u.test(out)) return String(text || '');
   return out;
 }
 

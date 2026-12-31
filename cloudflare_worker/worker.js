@@ -973,7 +973,14 @@ function runFreeProviderSingle(name, text, sl, tl) {
   return Promise.reject(new Error(`Unknown provider: ${name}`));
 }
 
+// English is the client's default guess for unknown sites; real Spanish/Portuguese/etc. text
+// sent with sl=en turns into gibberish, and auto-detect is accurate for genuine English.
+function mtSourceLang(sl) {
+  return /^en(?:-|$)/i.test(String(sl || '')) ? 'auto' : sl;
+}
+
 async function translateFreeSingle(text, sl, tl, opts = {}) {
+  sl = mtSourceLang(sl);
   const providers = orderedFreeProviders(FREE_PROVIDER_ORDER);
   let lastErr = null;
   let saw429 = false;
@@ -1010,6 +1017,7 @@ async function translateFreeSingle(text, sl, tl, opts = {}) {
 }
 
 async function translateFreeBatch(texts, sl, tl, errState = null) {
+  sl = mtSourceLang(sl);
   const providers = orderedFreeProviders(FREE_BATCH_PROVIDERS);
   const marker = makeWorkerBatchMarker(texts);
   const joined = texts.join(`\n${marker}\n`);
@@ -1110,7 +1118,7 @@ function stableStyleSig(style) {
 }
 
 function makeTxCacheKey(sl, tl, toneKey, styleSig, glossarySig, text) {
-  return JSON.stringify([sl, tl, toneKey, styleSig, glossarySig, text]);
+  return JSON.stringify(['v22', sl, tl, toneKey, styleSig, glossarySig, text]);
 }
 
 async function runPool(list, concurrency, workerFn) {
@@ -1228,8 +1236,8 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
 
   const prepareText = (src) => {
     if (isPureWeb) return src;
-    const terms = [...relevantTerms(glossaryList, src), ...genreTerms(toneKey, body.style, src, glossaryList)];
-    return preApplyTerms(src, terms);
+    // User glossary (explicit names) is swapped in; generic genre terms are applied after MT.
+    return preApplyTerms(preApplyTerms(src, relevantTerms(glossaryList, src), true), genreTerms(toneKey, body.style, src, glossaryList));
   };
 
   const finishText = (src, raw) => {
@@ -1442,7 +1450,7 @@ async function handleTranslate(request, env, ctx, reqOrigin = '') {
   }
 
   try {
-    const preparedQ = preApplyTerms(q, [...relevantTerms(glossaryList, q), ...genreTerms(toneKey, body.style, q, glossaryList)]);
+    const preparedQ = preApplyTerms(preApplyTerms(q, relevantTerms(glossaryList, q), true), genreTerms(toneKey, body.style, q, glossaryList));
     const { text: raw, provider } = await translateFreeSingle(preparedQ, sl, tl, {
       validate: (candidate) => isValidSingle(finishSingle(candidate))
     });
@@ -2814,8 +2822,8 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.5.5',
-        localizationVersion: '12.5.5',
+        version: '12.5.6',
+        localizationVersion: '12.5.6',
         freeOnly: true,
         aiConfigured: false,
         aiQuotaAvailable: false,
