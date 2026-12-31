@@ -813,7 +813,8 @@ export function getImageFetchCandidates(imageUrl, referer = '', workerUrl = '') 
     route: 'worker',
     url: `${cleanWorker}/image?url=${enc}&referer=${encodeURIComponent(referer || '')}`,
     opts: { mode: 'cors' },
-    timeout: 11000,
+    // The Worker may spend 6.5 + 5.5 + 5.5 seconds fetching the image.
+    timeout: 21000,
     isDirect: false
   } : null;
   const wsrvCand = {
@@ -885,6 +886,21 @@ export async function clearImageCache() {
   }
 }
 
+// Some CDNs serve real page images as binary attachments. Check the
+// signature rather than treating an HTML error or a download as an image.
+async function asPageImage(blob) {
+  if (blob.type.startsWith('image/')) return blob;
+  if (blob.type && !/^application\/(?:octet-stream|binary)(?:;|$)/i.test(blob.type)) return null;
+  const bytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  const header = String.fromCharCode(...bytes);
+  const format = header.startsWith('\xff\xd8\xff') ? 'jpeg'
+    : header.startsWith('\x89PNG\r\n\x1a\n') ? 'png'
+    : header.startsWith('RIFF') && header.slice(8,12) === 'WEBP' ? 'webp'
+    : /^GIF8[79]a/.test(header) ? 'gif'
+    : /^ftypavi[fs]/.test(header.slice(4)) ? 'avif' : '';
+  return format ? blob.slice(0, blob.size, 'image/' + format) : null;
+}
+
 async function tryFetchImageCandidate(cand, host, externalSignal, decode) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), cand.timeout);
@@ -898,8 +914,8 @@ async function tryFetchImageCandidate(cand, host, externalSignal, decode) {
       }
       return { ok: false, status: res.status };
     }
-    const blob = await res.blob();
-    if (blob && blob.size > 500 && (!blob.type || blob.type.startsWith('image/'))) {
+    const blob = await asPageImage(await res.blob());
+    if (blob && blob.size > 500) {
       const decodedImage = decode && await decode(blob);
       return { ok: true, blob, decodedImage, route: cand.route };
     }
@@ -956,6 +972,14 @@ export async function fetchReaderImage(imageUrl, referer = '', workerUrl = '', d
     }
     const host = extractHost(imageUrl);
     const candidates = getImageFetchCandidates(imageUrl, referer, workerUrl);
+    // A failure on another page should not permanently exclude the original
+    // host. Match the reader's display request, still requiring CORS for OCR.
+    if (/^https?:\/\//i.test(imageUrl)) {
+      const retry = {route:'direct-no-referrer', url:imageUrl, isDirect:true, timeout:6500,
+        opts:{mode:'cors', referrerPolicy:'no-referrer', cache:'reload'}};
+      if (hostRouteHealth.get(host)?.preferred === retry.route) candidates.unshift(retry);
+      else candidates.push(retry);
+    }
     const saveData = typeof navigator !== 'undefined' && navigator.connection?.saveData;
     for (let i = 0; i < candidates.length; i++) {
       const first = candidates[i], next = candidates[i+1];

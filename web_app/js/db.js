@@ -516,6 +516,26 @@ export function pinPageImage(id, blob) {
   return updateStoredPage(id, page => page && { ...page, imageBlob: blob });
 }
 
+// Re-read under one write lock so concurrent edits, pins or shelf changes
+// cannot be overwritten by a chapter repair started from an older view.
+export async function repairChapterImages(chapterId, changes) {
+  const {transaction, result} = await import('./vault.js');
+  return transaction(['series','chapters','pages'], 'readwrite', async store => {
+    const chapter = await result(store('chapters').get(chapterId));
+    if (!chapter || !inShelf(await result(store('series').get(chapter.seriesId)))) throw Error('ไม่พบตอนในชั้นนี้');
+    const pages = store('pages');
+    for (const {id,index,originalUrl,imageUrl,imageBlob} of changes) {
+      const saved = await result(pages.get(id));
+      if (!saved || saved.chapterId !== chapterId || saved.index !== index ||
+          saved.imageUrl !== originalUrl || saved.imageBlob || saved.translated ||
+          saved.translationDraft || saved.bubbles?.length) throw Error('ข้อมูลหน้าเปลี่ยนไป เปิดตอนนี้ใหม่แล้วลองอีกครั้ง');
+      if (imageBlob) saved.imageBlob = imageBlob;
+      else saved.imageUrl = imageUrl;
+      await result(pages.put(saved));
+    }
+  });
+}
+
 // ─── PERSISTENT OCR & TRANSLATION CACHES ─────────────────────────────────────
 
 // Old unscoped entries cannot reliably be attributed to either shelf.

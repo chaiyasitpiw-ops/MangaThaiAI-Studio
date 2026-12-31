@@ -3484,6 +3484,18 @@ body.overlay-active .bottom-nav {
   transition: width 0.25s ease;
 }
 
+#imageRecovery {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(245,158,11,.1);
+  border: 1px solid rgba(245,158,11,.35);
+}
+#imageRecovery strong { font-size: 14px; color: #ffc166; }
+#imageRecovery p { margin: 4px 0 10px; }
+#imageRecovery .status-sheet-actions { margin-bottom: 0; }
+#imageRecovery [hidden] { display: none; }
+
 .status-sheet-actions {
   display: flex;
   gap: 8px;

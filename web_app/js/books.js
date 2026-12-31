@@ -92,7 +92,7 @@ async function unpack(file) {
     );
 }
 const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true });
-export async function importBook(files, title, progress, existing = null) {
+export async function readBookImages(files, progress) {
   const [first] = files;
   check(files.reduce((sum, f) => sum + f.size, 0) <= limit, 'นำเข้าครั้งละไม่เกิน 192 MB');
   const images =
@@ -111,6 +111,11 @@ export async function importBook(files, title, progress, existing = null) {
     check(img.naturalWidth * img.naturalHeight <= 60000000, 'ภาพใหญ่เกิน 60 ล้านพิกเซล');
     img.src = '';
   }
+  return images;
+}
+
+export async function importBook(files, title, progress, existing = null) {
+  const images = await readBookImages(files, progress);
   const now = Date.now(),
     settings = getSettings();
   const series = existing || {

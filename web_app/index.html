@@ -661,7 +661,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <strong>เวอร์ชันแอป</strong>
-            <span id="appVersionText">Hanru v12.5.3</span>
+            <span id="appVersionText">Hanru v12.5.4</span>
           </div>
           <button id="btnCheckAppUpdate" type="button" class="btn btn-secondary btn-sm">ตรวจหาอัปเดต</button>
         </div>
@@ -1348,6 +1348,15 @@
             <div id="readerStatusBarFill" class="status-verdict-fill" style="width:0%;"></div>
           </div>
         </div>
+        <section id="imageRecovery" hidden>
+          <strong>กู้ภาพต้นฉบับ</strong>
+          <p id="imageRecoveryText" class="status-verdict-sub" role="status"></p>
+          <div class="status-sheet-actions">
+            <button id="refreshImageLinks" class="btn btn-primary btn-sm" type="button">ดึงลิงก์ภาพใหม่</button>
+            <button id="attachChapterImages" class="btn btn-secondary btn-sm" type="button">เลือกภาพทั้งตอน</button>
+            <input id="chapterImages" type="file" accept=".jpg,.jpeg,.png,.webp,.avif,.zip,.cbz,.pdf" multiple hidden>
+          </div>
+        </section>
         <div class="status-sheet-actions">
           <button type="button" data-restart-chapter class="btn btn-secondary btn-sm">แปลใหม่ทั้งตอน</button>
           <button id="btnPinChapter" class="btn btn-secondary btn-sm" type="button">บันทึกภาพลงเครื่อง</button>

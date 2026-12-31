@@ -34,6 +34,7 @@ import {
   getChapterQueue,
   setChapterQueue,
   pinPageImage,
+  repairChapterImages,
   savePage,
   saveChapter,
   saveSeries,
@@ -1144,8 +1145,9 @@ export function createReaderEditor({
     document.getElementById('offlineImageStatus').textContent = info.isComplete && !missing
       ? `อ่านฉบับแปลออฟไลน์ได้ · เก็บภาพครบ ${stored} หน้า`
       : `เก็บภาพลงเครื่องแล้ว ${stored}/${info.total} หน้า`;
+    showImageRecovery();
     pinButton.hidden = !missing;
-    pinButton.disabled = pinningGeneration === state.readerGeneration;
+    pinButton.disabled = pinningGeneration === state.readerGeneration || repairGeneration === state.readerGeneration;
     pinButton.textContent = pinButton.disabled ? 'กำลังบันทึกภาพ…' : `เก็บภาพที่เหลือ ${missing} หน้า`;
     if (!statusPageGrid) return;
     const report = chapterReport(state.pages,scopedSeries(state.series,state.chapter));
@@ -1266,17 +1268,129 @@ export function createReaderEditor({
     }
   }
 
+  const recovery = document.getElementById('imageRecovery');
+  const recoveryText = document.getElementById('imageRecoveryText');
+  const refreshLinks = document.getElementById('refreshImageLinks');
+  const attachFiles = document.getElementById('attachChapterImages');
+  const imageInput = document.getElementById('chapterImages');
+  let repairGeneration = null;
+  let pickerGeneration = null;
+  const canRepair = page => page.imageUrl && !page.imageBlob &&
+    !page.translated && !page.translationDraft && !page.bubbles?.length;
+
+  function showImageRecovery() {
+    const failures = state.pages.filter(p => p._imageFailed && !p._runtimeBlob && canRepair(p));
+    recovery.hidden = !failures.length;
+    if (recovery.hidden) return;
+    const busy = repairGeneration === state.readerGeneration;
+    refreshLinks.hidden = state.chapter.streamMode || !/^https?:\/\//i.test(state.chapter.sourceUrl || '');
+    refreshLinks.disabled = attachFiles.disabled = busy || cloudBusy() || pinningGeneration === state.readerGeneration;
+    if (!busy) recoveryText.textContent = 'โหลดภาพเพื่อแปลไม่ได้ ' + failures.length + ' หน้า · ' +
+      (refreshLinks.hidden ? '' : 'ลองดึงลิงก์ใหม่ หรือ') +
+      'เลือกภาพทั้งตอน ' + state.pages.length + ' หน้า เรียงตามชื่อไฟล์ ระบบจะเติมเฉพาะหน้าที่ขาดแล้วแปลต่อ';
+  }
+
+  async function repairImages(files) {
+    const {readerGeneration:generation, chapter, series, pages} = state;
+    const current = () => generation === state.readerGeneration;
+    if (repairGeneration === generation || pinningGeneration === generation || cloudBusy()) return;
+    if (queueTicket?.reason === 'quota' && queueTicket.until > Date.now())
+      return showToast('รอให้ครบเวลาที่บริการกำหนดก่อนลองอีกครั้ง');
+    repairGeneration = generation;
+    clearTimeout(retryTimer);
+    queueStartRequested = false;
+    state.realtimeScanActive = false;
+    stopRealtimeScanWatchdog();
+    state.cancelQueue = true;
+    state.queueGeneration++;
+    state.queueRunning = false;
+    state.restarting = false;
+    cancelPageRequests();
+    stopEtaTicker();
+    rememberQueue('paused');
+    renderReaderStatusSheet();
+    try {
+      const total = pages.length;
+      if (pages.some((p,i) => p.index !== i) || chapter.pageCount !== total)
+        throw Error('เลขหน้าในคลังไม่ต่อกัน กรุณานำเข้าเป็นตอนใหม่');
+      let images;
+      if (files) {
+        const {readBookImages} = await import('./books.js');
+        images = await readBookImages(files, (i,n) => {
+          if (!current()) throw Error('เปลี่ยนตอนแล้ว');
+          recoveryText.textContent = 'กำลังตรวจภาพ ' + i + '/' + n;
+        });
+      } else {
+        recoveryText.textContent = 'กำลังดึงรายการภาพจากเว็บต้นฉบับ…';
+        const fresh = await fetchMangaFromUrl(chapter.sourceUrl, getSettings().workerUrl);
+        images = fresh.images;
+      }
+      if (!current()) return;
+      if (images.length !== total) throw Error('พบ ' + images.length + ' หน้า ต้องมี ' + total + ' หน้า จึงยังไม่ได้เปลี่ยนภาพ');
+      if (!files) {
+        // Only refresh unique page paths at their original positions. CDN
+        // hosts and signed query parameters can change between visits.
+        const paths = images.map(url => new URL(url).pathname);
+        if (new Set(paths).size !== total || pages.some((p,i) => !p.imageUrl || new URL(p.imageUrl).pathname !== paths[i]))
+          throw Error('ลำดับหรือลิงก์ภาพเปลี่ยนไป กรุณาเลือกไฟล์ภาพทั้งตอนเพื่อป้องกันหน้าสลับ');
+      }
+      const changes = pages.filter(canRepair).map(p => ({
+        id:p.id, index:p.index, originalUrl:p.imageUrl,
+        ...(p._runtimeBlob ? {imageBlob:p._runtimeBlob} : files ? {imageBlob:images[p.index]} : {imageUrl:images[p.index]})
+      }));
+      if (!changes.length) throw Error('ไม่มีหน้าที่ต้องเติมภาพแล้ว');
+      if (files && !confirm('ใช้ภาพเรียงตามชื่อไฟล์สำหรับ ' + changes.length + ' หน้าที่ขาดในตอนนี้ แล้วแปลต่อหรือไม่?')) return;
+      if (!files && changes.every(c => c.imageBlob || c.imageUrl === c.originalUrl))
+        throw Error('เว็บส่งลิงก์เดิมกลับมา ลองเลือกภาพทั้งตอนจากเครื่อง');
+      if (!current() || state.queueRunning || state.translatingSet.size || cloudBusy())
+        throw Error('กำลังประมวลผลหน้าอื่น โปรดลองอีกครั้ง');
+      await repairChapterImages(chapter.id, changes);
+      if (!current()) return;
+      resetImageHostRoutes();
+      await openChapter(series, chapter, {startPageIndex:getVisiblePageIndex(), autoTranslateMissing:true,
+        remaining:[...remainingChapters], sourceTabId:state.sourceTabId, hasJsNextControl:state.hasJsNextControl});
+    } catch (err) {
+      if (current()) showToast(err.name === 'QuotaExceededError' ? 'พื้นที่ไม่พอสำหรับเก็บภาพ' : err.message, 5500);
+    } finally {
+      if (repairGeneration === generation) repairGeneration = null;
+      if (current()) updateSubtitle();
+    }
+  }
+
+  refreshLinks.onclick = () => repairImages(null);
+  attachFiles.onclick = () => {
+    pickerGeneration = state.readerGeneration;
+    imageInput.value = '';
+    imageInput.click();
+  };
+  imageInput.onchange = () => {
+    if (imageInput.files.length && pickerGeneration === state.readerGeneration) repairImages([...imageInput.files]);
+    imageInput.value = '';
+  };
+
   const pinButton = document.getElementById('btnPinChapter');
   pinButton.addEventListener('click', async () => {
     const generation = state.readerGeneration;
     if (pinningGeneration === generation) return;
     pinningGeneration = generation;
+    renderReaderStatusSheet();
+    const failed = [];
     try {
       let budget=await downloadBudget(Infinity);
       for (const page of state.pages) {
         if (generation !== state.readerGeneration) return;
         if (page.imageBlob?.size) continue;
-        const blob = page._runtimeBlob || (await fetchReaderImage(page.imageUrl, page.referer, getSettings().workerUrl, loadImageElement)).blob;
+        let blob;
+        try {
+          blob = page._runtimeBlob || (await fetchReaderImage(page.imageUrl, page.referer, getSettings().workerUrl, loadImageElement)).blob;
+        } catch (error) {
+          if (generation !== state.readerGeneration) return;
+          if (error.code !== 'IMAGE_UNAVAILABLE') throw error;
+          page._imageFailed = true;
+          failed.push(page.index + 1);
+          renderReaderStatusSheet();
+          continue;
+        }
         if (generation !== state.readerGeneration) return;
         if (blob.size>budget) throw new DOMException('พื้นที่ไม่พอ','QuotaExceededError');
         budget-=blob.size;
@@ -1284,6 +1398,8 @@ export function createReaderEditor({
         page.imageBlob = blob;
         if (generation === state.readerGeneration) renderReaderStatusSheet();
       }
+      if (failed.length && generation === state.readerGeneration)
+        showToast('เก็บภาพไม่ครบ · ' + formatMissingPagesTh(failed, 6), 4500);
     } catch (err) {
       showToast(err.name === 'QuotaExceededError' ? 'พื้นที่ไม่พอสำหรับภาพที่เหลือ' : 'เก็บภาพไม่ครบ กดเก็บภาพที่เหลือเพื่อลองใหม่');
     } finally {
@@ -2041,6 +2157,7 @@ export function createReaderEditor({
         }
       }
       if (generation !== state.readerGeneration) return img;
+      delete page._imageFailed;
       cache.set(page.id, img);
       while (cache.size > (economy() ? Math.min(3,MAX_IMAGE_CACHE) : MAX_IMAGE_CACHE)) {
         // Reserve the visible image and the latest decode. Evicting a new
@@ -2055,7 +2172,13 @@ export function createReaderEditor({
     })();
     pending.set(page.id, load);
     try { return await load; }
-    finally { pending.delete(page.id); }
+    catch (error) {
+      if (generation === state.readerGeneration && error.code === 'IMAGE_UNAVAILABLE') {
+        page._imageFailed = true;
+        if (statusSheet.classList.contains('open')) showImageRecovery();
+      }
+      throw error;
+    } finally { pending.delete(page.id); }
   }
 
   function prefetchNextPages(fromIdx, count = 4) {
@@ -2984,7 +3107,7 @@ export function createReaderEditor({
   }
 
   async function runTranslationQueue(automatic) {
-    if (submitting) return;
+    if (submitting || repairGeneration === state.readerGeneration) return;
     if (pendingJob(state.chapter?.id)) return showToast('กำลังแปลตอนนี้บนคลาวด์');
     if (cloudBusy() || state.restarting || !state.pages.length) return;
     const generation = state.readerGeneration;
