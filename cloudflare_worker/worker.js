@@ -1118,7 +1118,7 @@ function stableStyleSig(style) {
 }
 
 function makeTxCacheKey(sl, tl, toneKey, styleSig, glossarySig, text) {
-  return JSON.stringify(['v27', sl, tl, toneKey, styleSig, glossarySig, text]);
+  return JSON.stringify(['v28', sl, tl, toneKey, styleSig, glossarySig, text]);
 }
 
 async function runPool(list, concurrency, workerFn) {

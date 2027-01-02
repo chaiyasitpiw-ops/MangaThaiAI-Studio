@@ -116,9 +116,12 @@ console.log('PASS speaker consistency, safe Thai alternatives, fitting and free-
   assert.equal(maleizeThai('สีของผมสวยครับ', 'female'), 'สีของผมสวยค่ะ');
   assert.equal(maleizeThai('ฉันสบายดี กรุณาไว้วางใจฉัน', 'male'), 'ผมสบายดี กรุณาไว้วางใจผม');
   assert.equal(maleizeThai('เพื่อนของฉันกำลังรออยู่', 'male'), 'เพื่อนของผมกำลังรออยู่');
+  assert.equal(maleizeThai('ผมสบายดี เชื่อฉันเถอะ', 'male'), 'ผมสบายดี เชื่อผมเถอะ');
+  assert.equal(maleizeThai('เพื่อนฉันกำลังรออยู่', 'male'), 'เพื่อนผมกำลังรออยู่');
   assert.equal(maleizeThai('ผมของฉันยาวแล้ว', 'male'), 'ผมของฉันยาวแล้ว');
   assert.equal(maleizeThai('ขอบคุณครับ คุณแม่ของฉัน', 'male'), 'ขอบคุณครับ คุณแม่ของผม');
   assert.equal(harmonizeInlineSelfPronouns('ผมสบายดี กรุณาไว้วางใจฉัน'), 'ผมสบายดี กรุณาไว้วางใจผม');
+  assert.equal(harmonizeInlineSelfPronouns('ผมสบายดี เชื่อฉันเถอะ'), 'ผมสบายดี เชื่อผมเถอะ');
   assert.equal(harmonizeInlineSelfPronouns('ฉันไม่เป็นไร ช่วยบอกผมด้วยค่ะ'), 'ฉันไม่เป็นไร ช่วยบอกฉันด้วยค่ะ');
   assert.equal(harmonizeInlineSelfPronouns('ผมของฉันยาวแล้ว'), 'ผมของฉันยาวแล้ว');
   assert.equal(harmonizeInlineSelfPronouns('“ผมกับฉัน”'), '“ผมกับฉัน”');
