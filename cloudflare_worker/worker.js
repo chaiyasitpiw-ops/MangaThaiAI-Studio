@@ -1118,7 +1118,7 @@ function stableStyleSig(style) {
 }
 
 function makeTxCacheKey(sl, tl, toneKey, styleSig, glossarySig, text) {
-  return JSON.stringify(['v25', sl, tl, toneKey, styleSig, glossarySig, text]);
+  return JSON.stringify(['v26', sl, tl, toneKey, styleSig, glossarySig, text]);
 }
 
 async function runPool(list, concurrency, workerFn) {
@@ -1168,7 +1168,7 @@ function polishAdult18Output(src, text) {
     out = out.replace(/(?:ว่า)?(?:คุณ)?เกลียดมันไหม/u, ' ไม่ชอบเหรอ').replace(/\s{2,}/g, ' ').trim();
   }
   if (/さっきまで強気/u.test(s)) {
-    out = out.replace(/(?:แม้ว่า|ทั้งที่)(?:เมื่อกี้)?(?:ฉัน|คุณ|เธอ)?(?:ยัง)?(?:รั้น|มั่นใจ)(?:มาก)?(?:จนถึงตอนนี้|อยู่แล้ว)?(?:ก็ตาม)?/u, 'เมื่อกี้ยังทำเก่งอยู่เลยนะ');
+    out = out.replace(/(?:แม้ว่า|ทั้งที่)(?:เมื่อกี้)?(?:ฉัน|คุณ|เธอ)?(?:จะ)?(?:ยัง)?(?:รั้น|มั่นใจ)(?:มาก)?(?:จนถึงตอนนี้|อยู่แล้ว)?(?:ก็ตาม)?/u, 'เมื่อกี้ยังทำเก่งอยู่เลยนะ');
   }
   if (/te\s+pongo\s+nervios[oa]/i.test(s)) {
     out = out.replace(/กังวล(?=หรือเปล่า|ไหม|\?|$)/u, 'ประหม่า');
@@ -1196,7 +1196,7 @@ function lookupWorkerSfx(src) {
   if (WORKER_SFX_SLANG_RE.test(s)) return lookupSlang(s) || '';
   return '';
 }
-const BAD_MT_SFX_RE = /^(?:¡?\s*ปั่ม|ตุก[\s-]*ตุก|รถ|ฮ่าๆ?|ฮึด|ด้านข้าง|ร้อนแรง|ร้อน|น่าตื่นเต้น|ดอน|บูม|วูช|วุช|โห่|ชน|สแครช|หัวใจของฉันกำลังเต้นรัว|เคาะ(?:\s*เคาะ)*|เฮ้อ(?:[\s.!…]*เฮ้อ)*|อืม)(?:[\s.!…~])*$/u;
+const BAD_MT_SFX_RE = /^(?:¡?\s*ปั่ม|ห้า|ตุก[\s-]*ตุก|รถ|ฮ่าๆ?|ฮึด|ด้านข้าง|ร้อนแรง|ร้อน|น่าตื่นเต้น|ดอน|บูม|วูช|วุช|โห่|ชน|สแครช|หัวใจ(?:ของฉันกำลัง)?เต้น(?:รัว|แรง)|เคาะ(?:\s*เคาะ)*|เฮ้อ(?:[\s.!…]*เฮ้อ)*|อืม)(?:[\s.!…~])*$/u;
 function isBadMtSfx(thai) {
   return !thai || BAD_MT_SFX_RE.test(String(thai).trim());
 }
@@ -2900,8 +2900,8 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.5.14',
-        localizationVersion: '12.5.14',
+        version: '12.5.15',
+        localizationVersion: '12.5.15',
         freeOnly: true,
         aiConfigured: false,
         aiQuotaAvailable: false,

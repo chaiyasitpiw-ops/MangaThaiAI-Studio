@@ -646,13 +646,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.14
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.15
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.5.14');
+  assert.equal(health.version, '12.5.15');
   assert.equal(health.freeOnly, true);
   assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);
@@ -1509,6 +1509,55 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   );
   assert.equal(krOnlyWm.length, 1);
   assert.ok(krOnlyWm[0].y0 <= 932 && krOnlyWm[0].y0 >= 926, `Expected upward 뉴엑스툰 expansion clamped below dialogue y1=922 (with padY), got ${JSON.stringify(krOnlyWm[0])}`);
+}
+
+// 20. v12.5.15 Worker adult_18 TEASE-JP-1 and SFX repairs (¡Pum! -> ปัง!, ドキドキ -> ตึกตัก) with non-SFX guard
+{
+  const prevFetch = globalThis.fetch;
+  try {
+    const replies = {
+      '逃げるなよ。さっきまで強気だったくせに。': 'อย่าวิ่งหนีไป แม้ว่าฉันจะรั้นจนถึงตอนนี้ก็ตาม',
+      '¡Pum!': 'ห้า!',
+      'ドキドキ': 'หัวใจเต้นแรง',
+      'Five!': 'ห้า!'
+    };
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url));
+      if (u.hostname === 'translate.googleapis.com') {
+        const q = u.searchParams.get('q') || '';
+        const bodyParams = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams(String(init?.body || ''));
+        const text = q || bodyParams.get('q') || '';
+        const lines = text.split('\n');
+        const out = lines.map((line) => {
+          const m = line.match(/^(\[\[\[\d+\]\]\]\s*)(.*)$/);
+          const prefix = m ? m[1] : '';
+          const src = (m ? m[2] : line).trim();
+          return prefix + (replies[src] || src);
+        }).join('\n');
+        return new Response(JSON.stringify([[[out]]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    };
+    const res = await worker.fetch(new Request('https://example.org/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sl: 'auto',
+        tl: 'th',
+        tone: 'adult_18',
+        items: ['逃げるなよ。さっきまで強気だったくせに。', '¡Pum!', 'ドキドキ', 'Five!']
+      })
+    }), {});
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.match(data.translations[0], /เมื่อกี้ยังทำเก่งอยู่เลยนะ/);
+    assert.doesNotMatch(data.translations[0], /แม้ว่าฉันจะรั้น/);
+    assert.equal(data.translations[1], 'ปัง!');
+    assert.equal(data.translations[2], 'ตึกตัก');
+    assert.equal(data.translations[3], 'ห้า!');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 }
 
 console.log('PASS: all 30 styles, smooth Thai localization & decluttered UI, free Worker multi-provider failover (gtx/client5/mymemory), /ocr 410, turbo image cache & route memory, /image fallback, tilted logo guard, status sheet & library archive, split-line pre-merge, Thai cluster wrap, /search, /browse, SSRF guard, classifyOmniboxInput, reliability, Spanish OCR & SubManhwa MMR extraction tests passed');
