@@ -1,7 +1,7 @@
 import { TONE_PRESETS } from '../web_app/js/translation-style.js';
 import { relevantTerms } from '../web_app/js/glossary-match.js';
 import { genrePolish, fallbackDialogue, genreTerms, preApplyTerms, soundEffect } from '../web_app/js/genre-guides.js';
-import { applyGlossary, lookupSlang, koreanEffect, maleizeThai } from '../web_app/js/slang.js';
+import { applyGlossary, lookupSlang, koreanEffect, maleizeThai, smoothThaiPunctuation } from '../web_app/js/slang.js';
 /**
  * MangaThai X — 100% Free 24/7 Cloudflare Edge Worker (Zero-Sleep Proxy)
  * Deploy free on Cloudflare Workers (100,000 requests/day free tier, 0ms cold start).
@@ -1118,7 +1118,7 @@ function stableStyleSig(style) {
 }
 
 function makeTxCacheKey(sl, tl, toneKey, styleSig, glossarySig, text) {
-  return JSON.stringify(['v23', sl, tl, toneKey, styleSig, glossarySig, text]);
+  return JSON.stringify(['v24', sl, tl, toneKey, styleSig, glossarySig, text]);
 }
 
 async function runPool(list, concurrency, workerFn) {
@@ -1162,20 +1162,23 @@ function polishAdult18Output(src, text) {
     out = out.replace(/ปล่อยมือนะ/g, 'ปล่อยมือ');
   }
   if (/싫다고|说了不要|說了不要/u.test(s)) {
-    out = out.replace(/(บอก(?:แล้ว)?ว่า)ไม่ชอบ/g, '$1ไม่เอา');
+    out = out.replace(/(บอก(?:แล้ว)?(?:ไง)?ว่า)ไม่ชอบ/g, '$1ไม่เอา');
+  }
+  if (/눈\s*감아/u.test(s)) {
+    out = out.replace(/^ปิดตา(?:ของคุณ)?/u, 'หลับตา');
   }
   if (/やさしくして/u.test(s)) {
-    out = out.replace(/^ใจเย็น\s*ๆ\s*หน่อย/u, 'อ่อนโยนหน่อย');
+    out = out.replace(/^(?:ใจเย็น\s*ๆ\s*หน่อย|มีน้ำใจ)/u, 'อ่อนโยนหน่อย');
   }
   if (/하앗|하아|하으/u.test(s)) {
-    out = out.replace(/^ฮ่า(?=[….\s!])/u, 'ฮ้า');
+    out = out.replace(/^ฮ่าๆ?(?=[….\s!])/u, 'ฮ้า');
   }
   return out;
 }
 
-const WORKER_SFX_SLANG_RE = /^(?:긁적|힐끔|두큰|스욕|푸쇼|꼴각|오물 ?오물|끼익|꾸욱|깨작|휘익|부스럭|주우?욱|우욱|바들(?:바들)?|흠칫|흐읏|하으응|아앗|쪽|덥석|철컥|탁|쿵|번쩍|화끈|움찔|はぁ[….\s]*はぁ|んっ|ドンッ?|轰|тук-тук)[!！.…~〜]*$/iu;
+const WORKER_SFX_SLANG_RE = /^(?:¡?pum|crash|긁적|힐끔|두큰|스욕|푸쇼|꼴각|오물 ?오물|끼익|꾸욱|깨작|휘익|부스럭|주우?욱|우욱|바들(?:바들)?|흠칫|흐읏|하으응|아앗|쪽|덥석|철컥|탁|쿵|번쩍|화끈|움찔|はぁ[….\s]*はぁ|んっ|ドキドキ|ドンッ?|轰|тук-тук)[!！.…~〜]*$/iu;
 function lookupWorkerSfx(src) {
-  const s = String(src || '').trim();
+  const s = String(src || '').trim().replace(/^[¡¿]+/, '');
   if (!s || s.length > 24) return '';
   const g = soundEffect(s);
   if (g) return g.split('/')[0].trim();
@@ -1184,7 +1187,7 @@ function lookupWorkerSfx(src) {
   if (WORKER_SFX_SLANG_RE.test(s)) return lookupSlang(s) || '';
   return '';
 }
-const BAD_MT_SFX_RE = /^(?:ฮ่า|ฮึด|ด้านข้าง|ร้อนแรง|น่าตื่นเต้น|ดอน|บูม|วูช|วุช|สแครช|เคาะ(?:\s*เคาะ)*|เฮ้อ(?:[\s.!…]*เฮ้อ)*|อืม)(?:[\s.!…~])*$/u;
+const BAD_MT_SFX_RE = /^(?:ฮ่าๆ?|ฮึด|ด้านข้าง|ร้อนแรง|ร้อน|น่าตื่นเต้น|ดอน|บูม|วูช|วุช|โห่|ชน|สแครช|หัวใจของฉันกำลังเต้นรัว|เคาะ(?:\s*เคาะ)*|เฮ้อ(?:[\s.!…]*เฮ้อ)*|อืม)(?:[\s.!…~])*$/u;
 function isBadMtSfx(thai) {
   return !thai || BAD_MT_SFX_RE.test(String(thai).trim());
 }
@@ -1276,9 +1279,11 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
     const c = cleanThaiOutput(g);
     const f = fallbackDialogue(toneKey, body.style, src, c);
     const p = genrePolish(toneKey, body.style, src, f);
-    const toned = toneKey === 'adult_18' ? polishAdult18Output(src, p) : p;
+    let toned = toneKey === 'adult_18' ? polishAdult18Output(src, p) : p;
+    if (/^bis\s+morgen[!.]*$/i.test(src)) toned = toned.replace(/เจอกันตอนเช้า/u, 'เจอกันพรุ่งนี้');
     const voiced = tl === 'th' && speakerGender === 'male' ? maleizeThai(toned, 'male') : toned;
-    return String(voiced || '').replace(/[ \t]{2,}/g, ' ').trim();
+    const cleaned = tl === 'th' && !/["“”「」『』«»]/.test(voiced) ? smoothThaiPunctuation(voiced) : voiced;
+    return String(cleaned || '').replace(/[ \t]{2,}/g, ' ').trim();
   };
 
   const outArr = new Array(items.length).fill('');
@@ -1468,9 +1473,11 @@ async function handleTranslate(request, env, ctx, reqOrigin = '') {
     const c = cleanThaiOutput(g);
     const f = fallbackDialogue(toneKey, body.style, q, c);
     const p = genrePolish(toneKey, body.style, q, f);
-    const toned = toneKey === 'adult_18' ? polishAdult18Output(q, p) : p;
+    let toned = toneKey === 'adult_18' ? polishAdult18Output(q, p) : p;
+    if (/^bis\s+morgen[!.]*$/i.test(q)) toned = toned.replace(/เจอกันตอนเช้า/u, 'เจอกันพรุ่งนี้');
     const voiced = tl === 'th' && speakerGender === 'male' ? maleizeThai(toned, 'male') : toned;
-    return String(voiced || '').replace(/[ \t]{2,}/g, ' ').trim();
+    const cleaned = tl === 'th' && !/["“”「」『』«»]/.test(voiced) ? smoothThaiPunctuation(voiced) : voiced;
+    return String(cleaned || '').replace(/[ \t]{2,}/g, ' ').trim();
   };
 
   const isValidSingle = (out) => {

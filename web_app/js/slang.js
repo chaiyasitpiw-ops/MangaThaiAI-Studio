@@ -229,10 +229,13 @@ export const SLANG_MAP = {
   '움찔': 'สะดุ้ง!',
   'はぁ…はぁ…': 'แฮ่ก…แฮ่ก…',
   'んっ…': 'อื้อ…',
+  'ドキドキ': 'ตึกตัก',
   'ドンッ': 'ตูม!',
   'ドン': 'ตูม!',
   '轰': 'ตูม',
-  'тук-тук': 'ก๊อก ก๊อก'
+  'тук-тук': 'ก๊อก ก๊อก',
+  'crash': 'โครม!',
+  'pum': 'ปัง!'
 };
 
 // Never insert interjections or a sentence break into a subordinate clause.
@@ -348,8 +351,9 @@ const CONVERSATIONAL_TONES = new Set([
 ]);
 const THAI_MID_ABBREV_RE = /(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)$/;
 
-function smoothThaiPunctuation(text) {
-  let t = text
+export function smoothThaiPunctuation(text) {
+  let t = String(text || '')
+    .replace(/([!?])\s+([!?])/g, '$1$2')
     .replace(/([ก-๙])\s*\.{3,}\s*(?=[ก-๙])/gu, '$1… ')
     .replace(/(นะ|ไหม|มั้ย|หรือเปล่า|เหรอ|ยังไง|อย่างไร)ค่ะ(?=$|[\s.!?…])/gu, '$1คะ')
     .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu, 'ขอบคุณค่ะ');
