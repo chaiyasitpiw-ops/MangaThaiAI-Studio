@@ -646,13 +646,13 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
   }
 }
 
-// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.15
+// 9. v7.0 Watermark extraction + mascot expansion + collision protection + Worker /health v12.5.16
 {
   const healthRes = await worker.fetch(new Request('https://example.org/health'), {});
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.status, 'online');
-  assert.equal(health.version, '12.5.15');
+  assert.equal(health.version, '12.5.16');
   assert.equal(health.freeOnly, true);
   assert.equal(health.aiConfigured, false);
   assert.equal(health.aiQuotaAvailable, false);
@@ -1555,6 +1555,106 @@ assert.deepEqual(classifyOmniboxInput('https://fixture-chapter.test/chapter/42')
     assert.equal(data.translations[1], 'ปัง!');
     assert.equal(data.translations[2], 'ตึกตัก');
     assert.equal(data.translations[3], 'ห้า!');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
+
+// 21. v12.5.16 Worker pronoun & register polish (male/female speakerGender, stray quotes, wuxia/xianxia/court, casual/hostile 2nd-person)
+{
+  const prevFetch = globalThis.fetch;
+  try {
+    const replies = {
+      '저는 괜찮아요. 저를 믿어주세요.': 'ฉันสบายดี กรุณาไว้วางใจฉัน',
+      '私は大丈夫です。': 'ผมสบายดีครับ',
+      'Kak, tunggu aku!': '"พี่สาว รอฉันด้วย!',
+      '我不会放过你的！': 'ฉันจะไม่ปล่อยคุณไป!',
+      '在下告辞了。': 'ฉันกำลังลาพักร้อน',
+      '属下遵命！': 'ลูกน้องของเจ้าต้องเชื่อฟัง!',
+      '前辈请留步。': 'นักเรียนชั้นปีสุดท้าย กรุณารอสักครู่',
+      '晚辈不敢。': 'คนรุ่นใหม่ไม่กล้าทำ',
+      '师兄，小心！': 'พี่ใหญ่ระวัง!',
+      '师姐，等等我！': 'พี่สาว รอฉันด้วย!',
+      '朕知道了。': 'ฉันเข้าใจ',
+      '本宫绝不姑息！': 'ฉันจะไม่มีวันทนสิ่งนี้!',
+      '臣妾明白。': 'ฉันเข้าใจ',
+      '你大胆！': 'คุณกล้า!',
+      '貴様、何者だ！': 'คุณเป็นใคร!',
+      'お前、何やってんだよ！': 'คุณกำลังทำอะไร!',
+      '야, 너 미쳤어?': 'เฮ้ คุณบ้าไปแล้วเหรอ?',
+      '오빠, 어디 가?': 'พี่คะ… จะไปไหนคะ?',
+      '오빠, 밥 먹었어?': 'โอปป้า กินข้าวหรือยัง?',
+      'Mày muốn gì hả?': 'คุณต้องการอะไร?',
+      'Gue nggak peduli sama lu!': 'ฉันไม่สนใจคุณ!'
+    };
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(String(url));
+      if (u.hostname === 'translate.googleapis.com') {
+        const q = u.searchParams.get('q') || '';
+        const bodyParams = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams(String(init?.body || ''));
+        const text = q || bodyParams.get('q') || '';
+        const lines = text.split('\n');
+        const out = lines.map((line) => {
+          const m = line.match(/^(\[\[\[\d+\]\]\]\s*)(.*)$/);
+          const prefix = m ? m[1] : '';
+          const src = (m ? m[2] : line).trim();
+          return prefix + (replies[src] || src);
+        }).join('\n');
+        return new Response(JSON.stringify([[[out]]]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    };
+    const call = async (items, tone = 'natural', sl = 'auto', speakerGender = 'auto') => {
+      const res = await worker.fetch(new Request('https://example.org/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sl, tl: 'th', tone, speakerGender, items })
+      }), {});
+      assert.equal(res.status, 200);
+      return (await res.json()).translations;
+    };
+
+    const maleOut = await call(['저는 괜찮아요. 저를 믿어주세요.'], 'natural', 'ko', 'male');
+    assert.equal(maleOut[0], 'ผมสบายดี กรุณาไว้วางใจผม');
+
+    const femaleOut = await call(['私は大丈夫です。'], 'natural', 'ja', 'female');
+    assert.equal(femaleOut[0], 'ฉันสบายดีค่ะ');
+
+    const quoteOut = await call(['Kak, tunggu aku!'], 'natural', 'id');
+    assert.equal(quoteOut[0], 'พี่ รอฉันด้วย!');
+
+    const wuxiaItems = ['我不会放过你的！', '在下告辞了。', '属下遵命！', '前辈请留步。', '晚辈不敢。', '师兄，小心！', '师姐，等等我！'];
+    const wuxiaOut = await call(wuxiaItems, 'wuxia', 'zh-CN');
+    assert.deepEqual(wuxiaOut, [
+      'ข้าจะไม่ปล่อยเจ้าไป!',
+      'ข้าน้อยขอตัวลา',
+      'ข้าน้อยน้อมรับคำสั่ง!',
+      'ผู้อาวุโส โปรดหยุดก่อน',
+      'ผู้น้อยมิกล้า',
+      'ศิษย์พี่ ระวัง!',
+      'ศิษย์พี่ รอข้าด้วย!'
+    ]);
+
+    const courtItems = ['朕知道了。', '本宫绝不姑息！', '臣妾明白。', '你大胆！'];
+    const courtOut = await call(courtItems, 'court', 'zh-CN');
+    assert.deepEqual(courtOut, [
+      'เราเข้าใจ',
+      'ข้าจะไม่มีวันทนสิ่งนี้!',
+      'หม่อมฉันเข้าใจ',
+      'เจ้าช่างบังอาจ!'
+    ]);
+
+    const casualItems = ['貴様、何者だ！', 'お前、何やってんだよ！', '야, 너 미쳤어?', '오빠, 어디 가?', '오빠, 밥 먹었어?', 'Mày muốn gì hả?', 'Gue nggak peduli sama lu!'];
+    const casualOut = await call(casualItems, 'natural', 'auto');
+    assert.deepEqual(casualOut, [
+      'แกเป็นใคร!',
+      'แกกำลังทำอะไร!',
+      'เฮ้ นายบ้าไปแล้วเหรอ?',
+      'พี่ จะไปไหน?',
+      'พี่ กินข้าวหรือยัง?',
+      'แกต้องการอะไร?',
+      'ฉันไม่สนใจแก!'
+    ]);
   } finally {
     globalThis.fetch = prevFetch;
   }

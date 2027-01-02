@@ -105,3 +105,28 @@ try {
   if (savedNavigator) Object.defineProperty(globalThis,"navigator",savedNavigator); else delete globalThis.navigator;
 }
 console.log('PASS speaker consistency, safe Thai alternatives, fitting and free-only translation modes');
+
+// v12.5.16: female & male maleizeThai, object/possessive pronouns, hair/title guards, inline harmonizer, mixed-pronoun warning.
+{
+  const { harmonizeInlineSelfPronouns } = await import('../web_app/js/slang.js');
+  assert.equal(maleizeThai('ผมจะไปครับ', 'female'), 'ฉันจะไปค่ะ');
+  assert.equal(maleizeThai('พร้อมไหมครับ?', 'female'), 'พร้อมไหมคะ?');
+  assert.equal(maleizeThai('บอกผมด้วยครับ', 'female'), 'บอกฉันด้วยค่ะ');
+  assert.equal(maleizeThai('ผมสวยครับ', 'female'), 'ผมสวยค่ะ');
+  assert.equal(maleizeThai('สีของผมสวยครับ', 'female'), 'สีของผมสวยค่ะ');
+  assert.equal(maleizeThai('ฉันสบายดี กรุณาไว้วางใจฉัน', 'male'), 'ผมสบายดี กรุณาไว้วางใจผม');
+  assert.equal(maleizeThai('เพื่อนของฉันกำลังรออยู่', 'male'), 'เพื่อนของผมกำลังรออยู่');
+  assert.equal(maleizeThai('ผมของฉันยาวแล้ว', 'male'), 'ผมของฉันยาวแล้ว');
+  assert.equal(maleizeThai('ขอบคุณครับ คุณแม่ของฉัน', 'male'), 'ขอบคุณครับ คุณแม่ของผม');
+  assert.equal(harmonizeInlineSelfPronouns('ผมสบายดี กรุณาไว้วางใจฉัน'), 'ผมสบายดี กรุณาไว้วางใจผม');
+  assert.equal(harmonizeInlineSelfPronouns('ฉันไม่เป็นไร ช่วยบอกผมด้วยค่ะ'), 'ฉันไม่เป็นไร ช่วยบอกฉันด้วยค่ะ');
+  assert.equal(harmonizeInlineSelfPronouns('ผมของฉันยาวแล้ว'), 'ผมของฉันยาวแล้ว');
+  assert.equal(harmonizeInlineSelfPronouns('“ผมกับฉัน”'), '“ผมกับฉัน”');
+  const pairSeries = { speakerVoices: [{ name: 'เอ', voice: 'female' }, { name: 'บี', voice: 'male' }], voices: [{ speaker: 'เอ', listener: 'บี', self: 'หนู', address: 'พี่' }] };
+  assert.equal(applySpeakerVoice(pairSeries, { speaker: 'เอ', listener: 'บี', thai: 'เพื่อนของฉันกำลังรอคุณอยู่' }), 'เพื่อนของหนูกำลังรอพี่อยู่');
+  assert.equal(applySpeakerVoice(pairSeries, { speaker: 'เอ', listener: 'บี', thai: 'ขอบคุณคุณแม่ของคุณนะ' }), 'ขอบคุณคุณแม่ของพี่นะ');
+  assert.ok(assessLine({ original: 'I am fine, trust me.', thai: 'ผมสบายดี ไว้ใจฉันนะ' }, {}).notes.includes('สรรพนามแทนตัวต่างกันในกล่องเดียว'));
+  assert.ok(!assessLine({ original: 'My hair is long.', thai: 'ผมของฉันยาวแล้ว' }, {}).notes.includes('สรรพนามแทนตัวต่างกันในกล่องเดียว'));
+  assert.ok(!assessLine({ original: 'He said “I”.', thai: '“ผมจะบอกฉันเอง”' }, {}).notes.includes('สรรพนามแทนตัวต่างกันในกล่องเดียว'));
+}
+console.log('PASS v12.5.16 pronoun safety, female/male voice, possessives, harmonizer, and mixed-pronoun warning');

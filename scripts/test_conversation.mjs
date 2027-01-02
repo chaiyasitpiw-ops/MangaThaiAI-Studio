@@ -167,4 +167,24 @@ for (const [qText, qThai, aText, aThai, expected] of [
   assert.equal(diffSpeakers[1].thai, 'แต่ฉันจะกลับแล้วค่ะ');
 }
 
+// Same explicit speaker across two separate complete sentences aligns pronouns (incl. ข้า/possessive) and polite endings.
+{
+  const twoSentences = [
+    line('I waited for you.', 'ผมรอคุณอยู่ครับ', { speaker: 'Ren', listener: 'Mina' }),
+    line('My friend came too.', 'เพื่อนของฉันก็มาค่ะ', { speaker: 'Ren', listener: 'Mina' })
+  ];
+  polishConversation(twoSentences, { lang: 'en' });
+  assert.equal(twoSentences[1].thai, 'เพื่อนของผมก็มาครับ');
+  const snap = structuredClone(twoSentences);
+  polishConversation(twoSentences, { lang: 'en' });
+  assert.deepEqual(twoSentences, snap);
+
+  const khaSpeaker = [
+    line('I will go.', 'ข้าจะไป', { speaker: 'Master' }),
+    line('Wait for me.', 'รอฉันด้วย', { speaker: 'Master' })
+  ];
+  polishConversation(khaSpeaker, { lang: 'en', tone: 'natural' });
+  assert.equal(khaSpeaker[1].thai, 'รอข้าด้วย');
+}
+
 console.log('PASS 11 languages: questions, agreement, thanks, apologies, continuation flow, OCR line joins, readability smoothing, auto, guardrails, cross-page replies and repeated phrases');

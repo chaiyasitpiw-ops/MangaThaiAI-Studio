@@ -47,6 +47,22 @@ export function speakerVoice(series, speaker) {
   return series?.speakerVoices?.find(v => v.name === name)?.voice || 'auto';
 }
 
+// Shared Thai pronoun safety guards (hair nouns vs. male self-pronoun, titles vs. "you").
+const HAIR_AFTER_RE = /^(?:จะ)?(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง|สวย|นุ่ม|หอม|ดำ|ทอง|แดง|ขาว|น้ำตาล|ยุ่ง|เปียก|ฟู|ตรง|หยิก|หนา|มัน|พันกัน|ปิดหน้า|ปรกหน้า|ปลิว|กระเซิง|หน้าม้า|เปีย|หางม้า|บ๊อบ|ของ(?:ฉัน|เธอ|เขา|คุณ|นาย|พี่|น้อง))/u;
+const HAIR_BEFORE_RE = /(?:ตัด|สระ|หวี|ทำ|ย้อม|ดัด|มัด|ถัก|ลูบ|จับ|ดึง|กระชาก|เป่า|เช็ด|ไว้|โกน|เสย|ปัด|ทัด|ทรง|เส้น|ปลาย|โคน|สี|กลิ่น|ตรวจดู|จัด|เกล้า|สาง|ขยี้)$/u;
+const HAIR_POSSESSIVE_BEFORE_RE = /(?:สี|กลิ่น|ทรง|เส้น|ปลาย|โคน|สภาพ|ความยาว)$/u;
+const KHUN_TITLE_AFTER_RE = /^(?:แม่|พ่อ|ครู|หมอ|หนู|ชาย|หญิง|นาย|ปู่|ย่า|ตา|ยาย|ลุง|ป้า|น้า|อา|พี่|น้อง|ลูกค้า|ท่าน|ค่า|ภาพ|สมบัติ|ธรรม|ประโยชน์)/u;
+const SELF_SUBJ_PREFIX_SRC = '(?:^|[\\s!?…。,]|แต่|เพราะ|ถ้า|ว่า|งั้น|แล้ว|ส่วน|หรือ|ถึง|เมื่อ|ตอน|จน|หาก)';
+const SELF_VERBS_SRC = '(?:จะ|ไม่|ก็|กำลัง|เคย|ยัง|เพิ่ง|แค่|คง|อาจ|น่าจะ|ควร|ได้|โดน|ถูก|อยาก|คิด|ขอ(?!ง)|รู้สึก|ต้อง|ชอบ|รัก|เกลียด|โกรธ|ห่วง|เป็น|อยู่|มี|รู้|เข้าใจ|เห็น|มอง|ฟัง|ได้ยิน|พูด|บอก|ถาม|ตอบ|เรียก|ทำ|ไป|มา|กลับ|รอ|ช่วย|ลืม|จำ|เชื่อ|ไว้ใจ|ไว้วางใจ|กลัว|เจ็บ|หิว|เหนื่อย|ง่วง|ดีใจ|เสียใจ|ยินดี|พร้อม|โอเค|สบายดี|ไหว|แน่ใจ|มั่นใจ|สงสัย|หวัง|สัญญา|สาบาน|รับปาก|ตาม|หา|เจอ|พบ|กิน|ทาน|ดื่ม|นอน|ตื่น|เดิน|วิ่ง|หนี|สู้|แพ้|ชนะ|ตาย|รอด|เลือก|ยอม|หยุด|เริ่ม|เลิก|ลอง|ส่ง|รับ|เก็บ|ทิ้ง|ซื้อ|ขาย|จ่าย|เปิด|ปิด|ใช้|เอา|ให้|พา|ถือ|กอด|จูบ|เอง|ด้วย|คนเดียว)';
+const SAFE_OBJ_PREFIX_SRC = '(?:ของ|กับ|ให้|เพื่อ|ถึง|ต่อ|ตัว|ช่วย|บอก|เชื่อ|ไว้ใจ|ไว้วางใจ|รอ|ตามหา|ตาม|มาหา|ไปหา|หา|มอง|ฟัง|ถาม|เรียก|เจอ|พบ|รัก|ชอบ|เกลียด|โกรธ|คิดถึง|เป็นห่วง|ห่วง|เข้าใจ|ขอโทษ|กอด|จูบ|พา|ปล่อย|ทิ้ง|ปกป้อง|แคร์)';
+const OBJ_AFTER_BOUNDARY_SRC = '(?=$|[\\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน|เลย|ตลอด|ได้|ไม่|ก็|จะ|ที่|นี้|นั้น|กำลัง|ยัง|เพิ่ง|เคย|คง|อาจ|ต้อง|อยาก)';
+
+function isHairPhom(text, idx, len) {
+  const before = text.slice(Math.max(0, idx - 12), idx);
+  const after = text.slice(idx + len);
+  return HAIR_AFTER_RE.test(after) || HAIR_BEFORE_RE.test(before);
+}
+
 export function applySpeakerVoice(series, b, voices=series?.voices || []) {
   if (/["“”「」『』«»]/u.test((b.original||'')+(b.thai||''))) return b.thai || '';
   const text = applyBaseVoice(series,b);
@@ -61,16 +77,28 @@ export function applySpeakerVoice(series, b, voices=series?.voices || []) {
     if (Number.isFinite(a) && Number.isFinite(bAge) && a!==bAge) address=a<bAge?'พี่':'น้อง';
   }
   // เธอ can mean “she”. Preserve it in reported speech and references to a third party.
-  const thirdPerson=/(?:^|[^\p{L}])(?:ella|ellas|she|her|elle|la (?:amo|quiero|extraño|espero|vi|conozco))(?!\p{L})|彼女|그녀|她/iu.test(b.original || '');
-  const substitute=(all,prefix,word)=>{
+  const thirdPerson=/(?:^|[^\p{L}])(?:ella|ellas|ela|elas|she|her|elle|она|её|ей|cô ấy|chị ấy|la (?:amo|quiero|extraño|espero|vi|conozco))(?!\p{L})|彼女|그녀|她/iu.test(b.original || '');
+  const subject=new RegExp(`(${SELF_SUBJ_PREFIX_SRC}|^ทำไม)(ดิฉัน|ฉัน|ผม|หนู|ข้า|คุณ|เธอ|ท่าน)(?=${SELF_VERBS_SRC}|[ ,!?])`,'gu');
+  const object=new RegExp(`(${SAFE_OBJ_PREFIX_SRC})(ดิฉัน|ฉัน|ผม|หนู|คุณ|เธอ|ท่าน)${OBJ_AFTER_BOUNDARY_SRC}`,'gu');
+  const replaceSubj=(all,prefix,word,offset,full)=>{
+    const wordIdx=offset+prefix.length;
+    const after=full.slice(wordIdx+word.length);
     if (word==='เธอ' && thirdPerson) return all;
+    if (word==='ผม' && isHairPhom(full,wordIdx,word.length)) return all;
+    if (word==='คุณ' && KHUN_TITLE_AFTER_RE.test(after)) return all;
     return prefix+((/^(?:คุณ|เธอ|ท่าน)$/u.test(word)?address:pair.self)||word);
   };
-  // Match complete pronouns, never the คุณ in ขอบคุณ or a title such as คุณแม่.
-  // Keep ผม after ambiguous verbs (จับผม, ตัดผม) and in descriptions of hair.
-  const subject=/(^|[!?…]\s*|^ทำไม|^ถ้า|^แต่)(ดิฉัน|ฉัน|ผม|หนู|ข้า|คุณ|เธอ|ท่าน)(?=จะ(?!ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง)|อยาก|ลืม|คิดว่า|คิดถึง|ขอ(?!ง)|ต้อง|ชอบ|รัก|ไป|มา|ทำ|รู้|ช่วย|รอ|บอก|ยังไม่|ไม่ได้|ไม่ไป|อยู่|เห็น|เข้าใจ|กลับ|พูด|ถึงไม่|[ ,!?])/gu;
-  const object=/(คิดถึง|เป็นห่วง|เชื่อใจ|เข้าใจ|บอก|ช่วย|รัก|ชอบ|รอ|ตามหา|มาหา|ไปหา|ไปกับ|อยู่กับ|คุยกับ|พูดกับ|ให้|เพื่อ)(ดิฉัน|ฉัน|ผม|หนู|คุณ|เธอ|ท่าน)(?=$|[\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน)/gu;
-  return text.replace(subject,substitute).replace(object,substitute);
+  const replaceObj=(all,prefix,word,offset,full)=>{
+    const wordIdx=offset+prefix.length;
+    const after=full.slice(wordIdx+word.length);
+    const beforePrefix=full.slice(Math.max(0,offset-12),offset);
+    if (word==='เธอ' && thirdPerson) return all;
+    if (word==='คุณ' && KHUN_TITLE_AFTER_RE.test(after)) return all;
+    if (word==='ผม' && (HAIR_AFTER_RE.test(after) || (prefix==='ของ' && HAIR_POSSESSIVE_BEFORE_RE.test(beforePrefix)))) return all;
+    if (prefix==='ของ' && word==='ฉัน' && /ผม$/.test(beforePrefix)) return all;
+    return prefix+((/^(?:คุณ|เธอ|ท่าน)$/u.test(word)?address:pair.self)||word);
+  };
+  return text.replace(subject,replaceSubj).replace(object,replaceObj);
 }
 
 function applyBaseVoice(series, b) {
@@ -78,12 +106,25 @@ function applyBaseVoice(series, b) {
   if (!['auto', 'speech', undefined].includes(b.role)) return text;
   const voice = speakerVoice(series, b.speaker);
   if (voice === 'auto') return text;
-  // Keep the matched boundary intact. ผม can refer to hair, and คะ can end a noun.
-  const subject = /(^|[\s!?…。])(?:ดิฉัน|ฉัน|ผม)(?!จะ(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง))(?=จะ|อยาก|คิดว่า|ขอ(?!ง)|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน|ไหว|กลับ|ไป|มา|ทำ|พูด|บอก|เห็น|เข้าใจ)/gu;
-  const line = text.replace(subject, (word, prefix) => {
-    if (voice === 'male' && word.endsWith('ผม')) return word;
-    if (voice === 'female' && !word.endsWith('ผม')) return word;
-    return prefix + (voice === 'male' ? 'ผม' : 'ฉัน');
+  const targetSelf = voice === 'male' ? 'ผม' : 'ฉัน';
+  const subject = new RegExp(`(${SELF_SUBJ_PREFIX_SRC})(ดิฉัน|ฉัน|ผม)(?=${SELF_VERBS_SRC})`, 'gu');
+  const object = new RegExp(`(${SAFE_OBJ_PREFIX_SRC})(ดิฉัน|ฉัน|ผม)${OBJ_AFTER_BOUNDARY_SRC}`, 'gu');
+  let line = text.replace(subject, (all, prefix, word, offset, full) => {
+    const wordIdx = offset + prefix.length;
+    if (voice === 'male' && word === 'ผม') return all;
+    if (voice === 'female' && word !== 'ผม') return all;
+    if (word === 'ผม' && isHairPhom(full, wordIdx, word.length)) return all;
+    return prefix + targetSelf;
+  });
+  line = line.replace(object, (all, prefix, word, offset, full) => {
+    const wordIdx = offset + prefix.length;
+    const after = full.slice(wordIdx + word.length);
+    const beforePrefix = full.slice(Math.max(0, offset - 12), offset);
+    if (voice === 'male' && word === 'ผม') return all;
+    if (voice === 'female' && word !== 'ผม') return all;
+    if (prefix === 'ของ' && voice === 'male' && word === 'ฉัน' && /ผม$/.test(beforePrefix)) return all;
+    if (word === 'ผม' && voice === 'female' && (HAIR_AFTER_RE.test(after) || (prefix === 'ของ' && HAIR_POSSESSIVE_BEFORE_RE.test(beforePrefix)))) return all;
+    return prefix + targetSelf;
   });
   return line.replace(/(?:ครับ|ค่ะ|คะ)(?=$|[\s!?！？.,…ฯ。])/gu, (word, index) => {
     const before = line.slice(Math.max(0, index - 30), index);
@@ -98,6 +139,27 @@ function applyBaseVoice(series, b) {
   });
 }
 
+function hasMixedSelfPronouns(thai = '') {
+  if (!thai || /["“”「」『』«»]/u.test(thai)) return false;
+  const subjRe = new RegExp(`(${SELF_SUBJ_PREFIX_SRC})(ดิฉัน|ฉัน|ผม|ข้า)(?=${SELF_VERBS_SRC})`, 'gu');
+  const objRe = new RegExp(`(${SAFE_OBJ_PREFIX_SRC})(ดิฉัน|ฉัน|ผม|ข้า)${OBJ_AFTER_BOUNDARY_SRC}`, 'gu');
+  const found = new Set();
+  for (const m of thai.matchAll(subjRe)) {
+    const wordIdx = m.index + m[1].length;
+    if (m[2] === 'ผม' && isHairPhom(thai, wordIdx, m[2].length)) continue;
+    found.add(m[2] === 'ดิฉัน' ? 'ฉัน' : m[2]);
+  }
+  for (const m of thai.matchAll(objRe)) {
+    const wordIdx = m.index + m[1].length;
+    const after = thai.slice(wordIdx + m[2].length);
+    const beforePrefix = thai.slice(Math.max(0, m.index - 12), m.index);
+    if (m[2] === 'ผม' && (HAIR_AFTER_RE.test(after) || (m[1] === 'ของ' && HAIR_POSSESSIVE_BEFORE_RE.test(beforePrefix)))) continue;
+    if (m[1] === 'ของ' && m[2] === 'ฉัน' && /ผม$/.test(beforePrefix)) continue;
+    found.add(m[2] === 'ดิฉัน' ? 'ฉัน' : m[2]);
+  }
+  return (found.has('ผม') && found.has('ฉัน')) || (found.has('ข้า') && found.has('ผม'));
+}
+
 // Qualitative checks, not a probability of translation correctness.
 export function assessLine(b, series, glossary = []) {
   const notes = meaningChecks(b.original, b.thai);
@@ -108,6 +170,7 @@ export function assessLine(b, series, glossary = []) {
   if (b._overflow) notes.push('ข้อความแน่นหรือล้นกรอบ');
   if (b.thai && applySpeakerVoice(series,b) !== b.thai) notes.push('คำลงท้ายไม่ตรงกับผู้พูด');
   if (/(?:ครับ.*(?:ค่ะ|(?<!โย|รา|อุท)คะ)|(?:ค่ะ|(?<!โย|รา|อุท)คะ).*ครับ)(?=$|[\s!?….,])/u.test(b.thai || '')) notes.push('คำลงท้ายต่างกันในกล่องเดียว');
+  if (b.thai && b.role !== 'sfx' && hasMixedSelfPronouns(b.thai)) notes.push('สรรพนามแทนตัวต่างกันในกล่องเดียว');
   if (b.original?.length >= 36 && b.thai?.trim().length < 5) notes.push('อาจแปลตกหล่น');
   for (const g of glossary) {
     if (g.source && g.target && termInText(g, b.original) && !targetInThai(g, b.thai)) {

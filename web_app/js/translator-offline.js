@@ -915,7 +915,7 @@ function finishTranslation(raw, glossary, tone, isLlm, speakerGender, source, st
 function makeTranslationCacheKey(langKey, tone, compactGlossary, normalizedText, speakerGender, style) {
   const scopedGlossary = relevantTerms(compactGlossary, normalizedText);
   const glossarySig = scopedGlossary.map((g) => `${g.source}=${g.target}`).join(';');
-  const revision = 'tx_v25';
+  const revision = 'tx_v26';
   return `${revision}|${JSON.stringify(styleOptions(style))}|${langKey}|${tone}|${speakerGender || 'auto'}|${glossarySig}|${normalizedText}`;
 }
 

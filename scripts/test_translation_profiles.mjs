@@ -58,9 +58,9 @@ try {
   const resumed = await translatePageOffline(null,{...common,resume:{version:'["en","natural","auto"]',
     ready:[prior,fixed],missing:[fixture('I saved you.',150)]}});
   assert.equal(calls.at(-1).items.length,2);
-  assert.deepEqual(resumed.bubbles.map(b=>b.thai),['ฉันช่วยคุณ','ฉันช่วยคุณ','ขอบใจนะ']);
+  assert.deepEqual(resumed.bubbles.map(b=>b.thai),['ข้าช่วยเจ้า','ข้าช่วยเจ้า','ขอบใจนะ']);
   const changed = await restylePage({bubbles:[prior,fixed]},common);
-  assert.deepEqual(changed.bubbles.map(b=>b.thai),['ฉันช่วยคุณ','ขอบใจนะ']);
+  assert.deepEqual(changed.bubbles.map(b=>b.thai),['ข้าช่วยเจ้า','ขอบใจนะ']);
   const mirrors = [];
   globalThis.fetch = (url,{signal})=>{
     mirrors.push(url);

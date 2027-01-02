@@ -147,33 +147,80 @@ function apologyReply(a,b) {
 // Smooth split sentences and preserve pronoun/ending consistency across adjacent bubbles.
 const continuationStartRe=/^(?:…|\.{3}|—|–|\p{Ll}|(?:but|and|so|because|then|or|though|yet|pero|porque|mas|mais|aber|denn|tapi|nhưng|а|но|でも|しかし|だけど|でもね|그런데|하지만|그래서|그러니까|但是|可是|所以|不过)\b)/u;
 const continuationThaiRe=/^(?:…\s*)?(?:แต่ทว่า|อย่างไรก็ตาม|ดังนั้น|เพราะฉะนั้น|นอกจากนี้)/u;
-const selfPronounRe=/(^|[\s!?…。]|แต่|เพราะ|ถ้า|ว่า)(ฉัน|ผม)(?!จะ(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง))(?=จะ|อยาก|คิดว่า|ขอ(?!ง)|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน|ไหว|กลับ|ไป|มา|ทำ|พูด|บอก|เห็น|เข้าใจ|รอ|อยู่)/gu;
+const contHairAfterRe=/^(?:จะ)?(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง|สวย|นุ่ม|หอม|ดำ|ทอง|แดง|ขาว|น้ำตาล|ยุ่ง|เปียก|ฟู|ตรง|หยิก|หนา|มัน|พันกัน|ปิดหน้า|ปรกหน้า|ปลิว|กระเซิง|หน้าม้า|เปีย|หางม้า|บ๊อบ|ของ(?:ฉัน|เธอ|เขา|คุณ|นาย|พี่|น้อง))/u;
+const contHairBeforeRe=/(?:ตัด|สระ|หวี|ทำ|ย้อม|ดัด|มัด|ถัก|ลูบ|จับ|ดึง|กระชาก|เป่า|เช็ด|ไว้|โกน|เสย|ปัด|ทัด|ทรง|เส้น|ปลาย|โคน|สี|กลิ่น|ตรวจดู|จัด|เกล้า|สาง|ขยี้)$/u;
+const contHairPossBeforeRe=/(?:สี|กลิ่น|ทรง|เส้น|ปลาย|โคน|สภาพ|ความยาว)$/u;
+const contSubjPrefix='(?:^|[\\s!?…。,]|แต่|เพราะ|ถ้า|ว่า|งั้น|แล้ว|ส่วน|หรือ|ถึง|เมื่อ|ตอน|จน|หาก)';
+const contVerbs='(?:จะ|ไม่|ก็|กำลัง|เคย|ยัง|เพิ่ง|แค่|คง|อาจ|น่าจะ|ควร|ได้|โดน|ถูก|อยาก|คิด|ขอ(?!ง)|รู้สึก|ต้อง|ชอบ|รัก|เกลียด|โกรธ|ห่วง|เป็น|อยู่|มี|รู้|เข้าใจ|เห็น|มอง|ฟัง|ได้ยิน|พูด|บอก|ถาม|ตอบ|เรียก|ทำ|ไป|มา|กลับ|รอ|ช่วย|ลืม|จำ|เชื่อ|ไว้ใจ|ไว้วางใจ|กลัว|เจ็บ|หิว|เหนื่อย|ง่วง|ดีใจ|เสียใจ|ยินดี|พร้อม|โอเค|สบายดี|ไหว|แน่ใจ|มั่นใจ|สงสัย|หวัง|สัญญา|สาบาน|รับปาก|ตาม|หา|เจอ|พบ|กิน|ทาน|ดื่ม|นอน|ตื่น|เดิน|วิ่ง|หนี|สู้|แพ้|ชนะ|ตาย|รอด|เลือก|ยอม|หยุด|เริ่ม|เลิก|ลอง|ส่ง|รับ|เก็บ|ทิ้ง|ซื้อ|ขาย|จ่าย|เปิด|ปิด|ใช้|เอา|ให้|พา|ถือ|กอด|จูบ|เอง|ด้วย|คนเดียว)';
+const contObjPrefix='(?:ของ|กับ|ให้|เพื่อ|ถึง|ต่อ|ตัว|ช่วย|บอก|เชื่อ|ไว้ใจ|ไว้วางใจ|รอ|ตามหา|ตาม|มาหา|ไปหา|หา|มอง|ฟัง|ถาม|เรียก|เจอ|พบ|รัก|ชอบ|เกลียด|โกรธ|คิดถึง|เป็นห่วง|ห่วง|เข้าใจ|ขอโทษ|กอด|จูบ|พา|ปล่อย|ทิ้ง|ปกป้อง|แคร์)';
+const contObjAfter='(?=$|[\\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน|เลย|ตลอด|ได้|ไม่|ก็|จะ|ที่|นี้|นั้น|กำลัง|ยัง|เพิ่ง|เคย|คง|อาจ|ต้อง|อยาก)';
+
+function findFirstSelfPronoun(text, allowKha) {
+  const group=allowKha?'(ฉัน|ผม|ข้า|หนู)':'(ฉัน|ผม)';
+  const subjRe=new RegExp(`(${contSubjPrefix})${group}(?=${contVerbs})`,'gu');
+  const objRe=new RegExp(`(${contObjPrefix})${group}${contObjAfter}`,'gu');
+  let best=null;
+  for (const re of [subjRe,objRe]) {
+    for (const m of text.matchAll(re)) {
+      const idx=m.index+m[1].length;
+      const word=m[2];
+      const after=text.slice(idx+word.length);
+      const beforeWord=text.slice(Math.max(0,idx-12),idx);
+      const beforePrefix=text.slice(Math.max(0,m.index-12),m.index);
+      if (word==='ผม' && (contHairAfterRe.test(after) || contHairBeforeRe.test(beforeWord) || (m[1]==='ของ' && contHairPossBeforeRe.test(beforePrefix)))) continue;
+      if (m[1]==='ของ' && word==='ฉัน' && /ผม$/.test(beforePrefix)) continue;
+      if (!best || idx<best.idx) best={idx,word};
+    }
+  }
+  return best?.word || '';
+}
+
+function replaceSelfPronounConsistent(text, target, allowKha) {
+  const group=allowKha?'(ฉัน|ผม|ข้า|หนู)':'(ฉัน|ผม)';
+  const subjRe=new RegExp(`(${contSubjPrefix})${group}(?=${contVerbs})`,'gu');
+  const objRe=new RegExp(`(${contObjPrefix})${group}${contObjAfter}`,'gu');
+  let out=text.replace(subjRe,(all,prefix,word,offset,full)=>{
+    const idx=offset+prefix.length;
+    const after=full.slice(idx+word.length);
+    const beforeWord=full.slice(Math.max(0,idx-12),idx);
+    if (word==='ผม' && (contHairAfterRe.test(after) || contHairBeforeRe.test(beforeWord))) return all;
+    return prefix+target;
+  });
+  out=out.replace(objRe,(all,prefix,word,offset,full)=>{
+    const idx=offset+prefix.length;
+    const after=full.slice(idx+word.length);
+    const beforePrefix=full.slice(Math.max(0,offset-12),offset);
+    if (word==='ผม' && (contHairAfterRe.test(after) || (prefix==='ของ' && contHairPossBeforeRe.test(beforePrefix)))) return all;
+    if (prefix==='ของ' && word==='ฉัน' && /ผม$/.test(beforePrefix)) return all;
+    return prefix+target;
+  });
+  return out;
+}
+
 function continuationFlow(a,b) {
   const srcA=String(a.original||'').trim();
   const srcB=String(b.original||'').trim();
+  const sameExplicitSpeaker=Boolean(a.speaker && b.speaker && a.speaker===b.speaker);
   const isContinuation=((!/[.!?。！？]["'”»」』]?$/u.test(srcA) || /(?:…|\.{3}|,|—|–)$/u.test(srcA))
     && continuationStartRe.test(srcB)) || continuationThaiRe.test(b.thai.trim());
-  if (!isContinuation || /\r|\n/u.test(b.thai)) return b.thai;
-  let out=b.thai
-    .replace(/^(…\s*)?(?:แต่ทว่า|อย่างไรก็ตาม)\s*/u,'$1แต่')
-    .replace(/^(…\s*)?(?:ดังนั้น|เพราะฉะนั้น)\s*(ฉัน|ผม|เรา|หนู|เขา|เธอ)?(?:จึง)?(?=ต้อง|อยาก|จะ|ไม่|มา|ไป|กลับ|ตัดสินใจ|เลย)/u,
-      (_,lead='',subj='')=>lead+subj+'ก็เลย')
-    .replace(/^(…\s*)?นอกจากนี้\s*/u,'$1แถมยัง');
-  // Keep explicit self-pronoun consistent when a single speaker's sentence continues.
-  const sameExplicitSpeaker=Boolean(a.speaker && b.speaker && a.speaker===b.speaker);
+  if ((!isContinuation && !sameExplicitSpeaker) || /\r|\n/u.test(b.thai)) return b.thai;
+  let out=b.thai;
+  if (isContinuation) {
+    out=out
+      .replace(/^(…\s*)?(?:แต่ทว่า|อย่างไรก็ตาม)\s*/u,'$1แต่')
+      .replace(/^(…\s*)?(?:ดังนั้น|เพราะฉะนั้น)\s*(ฉัน|ผม|เรา|หนู|เขา|เธอ)?(?:จึง)?(?=ต้อง|อยาก|จะ|ไม่|มา|ไป|กลับ|ตัดสินใจ|เลย)/u,
+        (_,lead='',subj='')=>lead+subj+'ก็เลย')
+      .replace(/^(…\s*)?นอกจากนี้\s*/u,'$1แถมยัง');
+  }
   const continuationNoConflict=!(a.speaker && b.speaker && a.speaker!==b.speaker)
     && !(a.speaker && b.listener && a.speaker===b.listener);
-  if ((sameExplicitSpeaker || (continuationNoConflict && !a.speaker && !b.speaker && !/[?？]/u.test(srcA))) &&
-      selfPronounRe.test(a.thai)) {
-    selfPronounRe.lastIndex=0;
-    const prevPron=selfPronounRe.exec(a.thai)?.[2];
-    selfPronounRe.lastIndex=0;
-    if (prevPron==='ผม' || prevPron==='ฉัน') {
-      out=out.replace(selfPronounRe,(_,prefix)=>prefix+prevPron);
+  if (sameExplicitSpeaker || (isContinuation && continuationNoConflict && !a.speaker && !b.speaker && !/[?？]/u.test(srcA))) {
+    const prevPron=findFirstSelfPronoun(a.thai,sameExplicitSpeaker);
+    if (prevPron) {
+      out=replaceSelfPronounConsistent(out,prevPron,sameExplicitSpeaker);
     }
   }
-  selfPronounRe.lastIndex=0;
-  // Keep polite ending consistent only when two adjacent bubbles share the same explicit speaker.
+  // Keep polite ending consistent when two adjacent bubbles share the same explicit speaker.
   if (sameExplicitSpeaker) {
     const endA=a.thai.match(/(ครับ|ค่ะ|คะ)(?=$|[\s!?！？.,…ฯ。])/u)?.[1];
     if (endA==='ครับ') {

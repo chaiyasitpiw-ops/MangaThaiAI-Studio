@@ -1,7 +1,7 @@
 import { TONE_PRESETS } from '../web_app/js/translation-style.js';
 import { relevantTerms } from '../web_app/js/glossary-match.js';
 import { genrePolish, fallbackDialogue, genreTerms, preApplyTerms, soundEffect } from '../web_app/js/genre-guides.js';
-import { applyGlossary, lookupSlang, koreanEffect, maleizeThai, smoothThaiPunctuation } from '../web_app/js/slang.js';
+import { applyGlossary, lookupSlang, koreanEffect, maleizeThai, smoothThaiPunctuation, stripUnbalancedOuterQuotes, harmonizeInlineSelfPronouns } from '../web_app/js/slang.js';
 /**
  * MangaThai X — 100% Free 24/7 Cloudflare Edge Worker (Zero-Sleep Proxy)
  * Deploy free on Cloudflare Workers (100,000 requests/day free tier, 0ms cold start).
@@ -1118,7 +1118,7 @@ function stableStyleSig(style) {
 }
 
 function makeTxCacheKey(sl, tl, toneKey, styleSig, glossarySig, text) {
-  return JSON.stringify(['v26', sl, tl, toneKey, styleSig, glossarySig, text]);
+  return JSON.stringify(['v27', sl, tl, toneKey, styleSig, glossarySig, text]);
 }
 
 async function runPool(list, concurrency, workerFn) {
@@ -1276,7 +1276,7 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
   };
 
   const finishText = (src, raw) => {
-    const leakedCleaned = cleanGtxScriptLeaks(raw);
+    const leakedCleaned = stripUnbalancedOuterQuotes(cleanGtxScriptLeaks(raw));
     if (isPureWeb) {
       return tl === 'th' && body.tone ? fallbackDialogue(toneKey, body.style, src, leakedCleaned) : leakedCleaned;
     }
@@ -1290,8 +1290,10 @@ async function handleTranslateItems(body, _env, ctx, reqOrigin = '') {
     const p = genrePolish(toneKey, body.style, src, f);
     let toned = toneKey === 'adult_18' ? polishAdult18Output(src, p) : p;
     if (/^bis\s+morgen[!.]*$/i.test(src)) toned = toned.replace(/เจอกันตอนเช้า/u, 'เจอกันพรุ่งนี้');
-    const voiced = tl === 'th' && speakerGender === 'male' ? maleizeThai(toned, 'male') : toned;
-    const cleaned = tl === 'th' && !/["“”「」『』«»]/.test(voiced) ? smoothThaiPunctuation(voiced) : voiced;
+    const voiced = tl === 'th' && (speakerGender === 'male' || speakerGender === 'female') ? maleizeThai(toned, speakerGender) : toned;
+    const unquoted = tl === 'th' && !/["“”「」『』«»]/.test(voiced);
+    const harmonized = unquoted ? harmonizeInlineSelfPronouns(voiced) : voiced;
+    const cleaned = unquoted ? smoothThaiPunctuation(harmonized) : harmonized;
     return String(cleaned || '').replace(/[ \t]{2,}/g, ' ').trim();
   };
 
@@ -1473,7 +1475,7 @@ async function handleTranslate(request, env, ctx, reqOrigin = '') {
   const hasThai = (s) => /[\u0E00-\u0E7F]/.test(String(s || ''));
 
   const finishSingle = (raw) => {
-    const leakedCleaned = cleanGtxScriptLeaks(raw);
+    const leakedCleaned = stripUnbalancedOuterQuotes(cleanGtxScriptLeaks(raw));
     if (tl === 'th') {
       const sfxHit = lookupWorkerSfx(q);
       if (sfxHit && isBadMtSfx(leakedCleaned)) return applyGlossary(sfxHit, glossaryList);
@@ -1484,8 +1486,10 @@ async function handleTranslate(request, env, ctx, reqOrigin = '') {
     const p = genrePolish(toneKey, body.style, q, f);
     let toned = toneKey === 'adult_18' ? polishAdult18Output(q, p) : p;
     if (/^bis\s+morgen[!.]*$/i.test(q)) toned = toned.replace(/เจอกันตอนเช้า/u, 'เจอกันพรุ่งนี้');
-    const voiced = tl === 'th' && speakerGender === 'male' ? maleizeThai(toned, 'male') : toned;
-    const cleaned = tl === 'th' && !/["“”「」『』«»]/.test(voiced) ? smoothThaiPunctuation(voiced) : voiced;
+    const voiced = tl === 'th' && (speakerGender === 'male' || speakerGender === 'female') ? maleizeThai(toned, speakerGender) : toned;
+    const unquoted = tl === 'th' && !/["“”「」『』«»]/.test(voiced);
+    const harmonized = unquoted ? harmonizeInlineSelfPronouns(voiced) : voiced;
+    const cleaned = unquoted ? smoothThaiPunctuation(harmonized) : harmonized;
     return String(cleaned || '').replace(/[ \t]{2,}/g, ' ').trim();
   };
 
@@ -2900,8 +2904,8 @@ export default {
       return jsonResponse({
         status: 'online',
         service: 'MangaThai X Edge Worker',
-        version: '12.5.15',
-        localizationVersion: '12.5.15',
+        version: '12.5.16',
+        localizationVersion: '12.5.16',
         freeOnly: true,
         aiConfigured: false,
         aiQuotaAvailable: false,

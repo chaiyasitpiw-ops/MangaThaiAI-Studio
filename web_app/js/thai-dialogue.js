@@ -457,5 +457,177 @@ export function naturalDialogue(source,raw,tone='natural') {
   if (tone==='sports' && /전반전 종료/u.test(s)) out=out.replace(/^ครึ่งแรก (\d+) นาทีก่อนจบ/u,'อีก $1 นาทีจะจบครึ่งแรก');
   if (tone==='office' && /^부장님/u.test(s)) out=out.replace(/^ผู้จัดการ วันนี้ก็โอที/u,'หัวหน้าฝ่าย วันนี้ก็ทำโอที');
   if (/^还有\d+分钟/u.test(t)) out=out.replace(/เหลือเวลาอีกเพียง (\d+) นาทีเท่านั้น/u,'ยังเหลืออีก $1 นาที');
+  return polishPronounsBySource(s,out,tone);
+}
+
+const PRONOUN_HAIR_AFTER_RE = /^(?:จะ)?(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง|สวย|นุ่ม|หอม|ดำ|ทอง|แดง|ขาว|น้ำตาล|ยุ่ง|เปียก|ฟู|ตรง|หยิก|หนา|มัน|พันกัน|ปิดหน้า|ปรกหน้า|ปลิว|กระเซิง|หน้าม้า|เปีย|หางม้า|บ๊อบ|ของ(?:ฉัน|เธอ|เขา|คุณ|นาย|พี่|น้อง))/u;
+const PRONOUN_HAIR_BEFORE_RE = /(?:ตัด|สระ|หวี|ทำ|ย้อม|ดัด|มัด|ถัก|ลูบ|จับ|ดึง|กระชาก|เป่า|เช็ด|ไว้|โกน|เสย|ปัด|ทัด|ทรง|เส้น|ปลาย|โคน|สี|กลิ่น|ตรวจดู|จัด|เกล้า|สาง|ขยี้)$/u;
+const PRONOUN_HAIR_POSS_BEFORE_RE = /(?:สี|กลิ่น|ทรง|เส้น|ปลาย|โคน|สภาพ|ความยาว)$/u;
+const PRONOUN_KHUN_TITLE_AFTER_RE = /^(?:แม่|พ่อ|ครู|หมอ|หนู|ชาย|หญิง|นาย|ปู่|ย่า|ตา|ยาย|ลุง|ป้า|น้า|อา|พี่|น้อง|ลูกค้า|ท่าน|ค่า|ภาพ|สมบัติ|ธรรม|ประโยชน์)/u;
+const PRONOUN_SUBJ_PREFIX = '(?:^|[\\s!?…。,]|แต่|เพราะ|ถ้า|ว่า|งั้น|แล้ว|ส่วน|หรือ|ถึง|เมื่อ|ตอน|จน|หาก|วันนี้)';
+const PRONOUN_VERBS = '(?:จะ|ไม่|ก็|กำลัง|เคย|ยัง|เพิ่ง|แค่|คง|อาจ|น่าจะ|ควร|ได้|โดน|ถูก|อยาก|คิด|ขอ(?!ง)|รู้สึก|ต้อง|ชอบ|รัก|เกลียด|โกรธ|ห่วง|เป็น|อยู่|มี|รู้|เข้าใจ|เห็น|มอง|ฟัง|ได้ยิน|พูด|บอก|ถาม|ตอบ|เรียก|ทำ|ไป|มา|กลับ|รอ|ช่วย|ลืม|จำ|เชื่อ|ไว้ใจ|ไว้วางใจ|กลัว|เจ็บ|หิว|เหนื่อย|ง่วง|ดีใจ|เสียใจ|ยินดี|พร้อม|โอเค|สบายดี|ไหว|แน่ใจ|มั่นใจ|สงสัย|หวัง|สัญญา|สาบาน|รับปาก|ตาม|หา|เจอ|พบ|กิน|ทาน|ดื่ม|นอน|ตื่น|เดิน|วิ่ง|หนี|สู้|แพ้|ชนะ|ตาย|รอด|เลือก|ยอม|หยุด|เริ่ม|เลิก|ลอง|ส่ง|รับ|เก็บ|ทิ้ง|ซื้อ|ขาย|จ่าย|เปิด|ปิด|ใช้|เอา|ให้|พา|ถือ|กอด|จูบ|ฆ่า|ปล่อย|บ้า|กล้า|เก่ง|เอง|ด้วย|คนเดียว)';
+const PRONOUN_OBJ_PREFIX = '(?:ของ|กับ|ให้|เพื่อ|ถึง|ต่อ|ตัว|ช่วย|บอก|เชื่อ|ไว้ใจ|ไว้วางใจ|รอ|ตามหา|ตาม|มาหา|ไปหา|หา|มอง|ฟัง|ถาม|เรียก|เจอ|พบ|รัก|ชอบ|เกลียด|โกรธ|คิดถึง|เป็นห่วง|ห่วง|เข้าใจ|ขอโทษ|กอด|จูบ|พา|ปล่อย|ทิ้ง|ปกป้อง|แคร์|ฆ่า|กลัว|ยกโทษให้|สนใจ|ไม่สนใจ)';
+const PRONOUN_OBJ_AFTER = '(?=$|[\\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน|เลย|ตลอด|ได้|ไม่|ก็|จะ|ที่|นี้|นั้น|ไป|มา|กำลัง|ยัง|เพิ่ง|เคย|คง|อาจ|ต้อง|อยาก)';
+
+function replaceAddresseeKhun(thai, target) {
+  const subjRe = new RegExp(`(${PRONOUN_SUBJ_PREFIX})(คุณ)(?=${PRONOUN_VERBS}|[ ,!?]|$)`, 'gu');
+  const objRe = new RegExp(`(${PRONOUN_OBJ_PREFIX})(คุณ)${PRONOUN_OBJ_AFTER}`, 'gu');
+  const sub = (all, prefix, word, offset, full) => {
+    const after = full.slice(offset + prefix.length + word.length);
+    const before = full.slice(Math.max(0, offset + prefix.length - 3), offset + prefix.length);
+    if (/(?:ขอบ|พระ|บุญ)$/.test(before) || PRONOUN_KHUN_TITLE_AFTER_RE.test(after)) return all;
+    return prefix + target;
+  };
+  return thai.replace(subjRe, sub).replace(objRe, sub);
+}
+
+function replaceSelfPronoun(thai, target) {
+  const subjRe = new RegExp(`(${PRONOUN_SUBJ_PREFIX})(ดิฉัน|ฉัน|ผม)(?=${PRONOUN_VERBS})`, 'gu');
+  const objRe = new RegExp(`(${PRONOUN_OBJ_PREFIX})(ดิฉัน|ฉัน|ผม)${PRONOUN_OBJ_AFTER}`, 'gu');
+  let out = thai.replace(subjRe, (all, prefix, word, offset, full) => {
+    const idx = offset + prefix.length;
+    const after = full.slice(idx + word.length);
+    const before = full.slice(Math.max(0, idx - 12), idx);
+    if (word === 'ผม' && (PRONOUN_HAIR_AFTER_RE.test(after) || PRONOUN_HAIR_BEFORE_RE.test(before))) return all;
+    return prefix + target;
+  });
+  out = out.replace(objRe, (all, prefix, word, offset, full) => {
+    const idx = offset + prefix.length;
+    const after = full.slice(idx + word.length);
+    const beforePrefix = full.slice(Math.max(0, offset - 12), offset);
+    if (word === 'ผม' && (PRONOUN_HAIR_AFTER_RE.test(after) || (prefix === 'ของ' && PRONOUN_HAIR_POSS_BEFORE_RE.test(beforePrefix)))) return all;
+    if (prefix === 'ของ' && word === 'ฉัน' && /ผม$/.test(beforePrefix)) return all;
+    return prefix + target;
+  });
+  return out;
+}
+
+function polishPronounsBySource(source, thai, tone = 'natural') {
+  if (!source || !thai || /["“”「」『』«»]/u.test(source + thai) || /[\r\n]/u.test(thai)) return thai;
+  const s = source.normalize('NFKC').trim();
+  let out = thai;
+
+  if (tone === 'wuxia' || tone === 'xianxia') {
+    let humbleSelf = false;
+    if (/前辈|前輩/u.test(s)) {
+      out = out.replace(/นักเรียนชั้นปีสุดท้าย|รุ่นพี่อาวุโส|คนรุ่นก่อน/gu, 'ผู้อาวุโส');
+      if (/请留步|請留步/u.test(s)) {
+        out = out.replace(/ผู้อาวุโส\s*(?:กรุณา|โปรด)?\s*รอสักครู่/u, 'ผู้อาวุโส โปรดหยุดก่อน');
+      }
+    }
+    if (/晚辈|晚輩/u.test(s)) {
+      humbleSelf = true;
+      if (/不敢/u.test(s)) {
+        out = out.replace(/คนรุ่นใหม่ไม่กล้า(?:ทำ)?/u, 'ผู้น้อยมิกล้า');
+      } else {
+        out = out.replace(/คนรุ่นใหม่|รุ่นน้อง/gu, 'ผู้น้อย');
+      }
+    }
+    if (/在下/u.test(s)) {
+      humbleSelf = true;
+      if (/告辞|告辭/u.test(s)) {
+        out = out.replace(/(?:ฉัน|ผม|ข้า)(?:กำลังลาพักร้อน|ขอตัว(?:ลา)?ก่อน|ขอลา)/u, 'ข้าน้อยขอตัวลา');
+      } else {
+        out = replaceSelfPronoun(out, 'ข้าน้อย');
+      }
+    }
+    if (/属下|屬下/u.test(s)) {
+      humbleSelf = true;
+      if (/遵命|领命|領命/u.test(s)) {
+        out = out.replace(/ลูกน้อง(?:ของเจ้า)?(?:ต้อง)?เชื่อฟัง|ผู้ใต้บังคับบัญชา(?:รับ|เชื่อฟัง)[^!。…]*/u, 'ข้าน้อยน้อมรับคำสั่ง');
+      } else {
+        out = out.replace(/ลูกน้อง|ผู้ใต้บังคับบัญชา/gu, 'ข้าน้อย');
+      }
+    }
+    if (/师姐|師姐|사저/u.test(s)) {
+      out = out.replace(/^พี่สาว(?=[ ,!]|รอ|อย่า|ระวัง|ช่วย|ไป|มา)/u, 'ศิษย์พี่ ')
+        .replace(/^ศิษย์พี่\s+/u, 'ศิษย์พี่ ');
+    }
+    if (/师妹|師妹|사매/u.test(s)) {
+      out = out.replace(/^น้องสาว(?=[ ,!]|รอ|อย่า|ระวัง|ช่วย|ไป|มา)/u, 'ศิษย์น้อง ')
+        .replace(/^ศิษย์น้อง\s+/u, 'ศิษย์น้อง ');
+    }
+    if (/师兄|師兄|사형/u.test(s)) {
+      out = out.replace(/^พี่ใหญ่(?=[ ,!]|ระวัง|รอ|อย่า|หยุด|โปรด|ท่าน|ข้า|ช่วย|มา|ไป)/u, 'ศิษย์พี่ ')
+        .replace(/^ศิษย์พี่\s+/u, 'ศิษย์พี่ ');
+    }
+    if (/本少[爷爺]/u.test(s)) {
+      humbleSelf = true;
+      out = out.replace(/นายน้อยคนนี้/u, 'คุณชายอย่างข้า');
+    }
+    if (!humbleSelf && /(?:我|本座|本尊|老夫|老子|나|내가|난|저|제가|俺|僕|私|わし|\b(?:i|me|my|myself)\b)/iu.test(s)) {
+      out = replaceSelfPronoun(out, 'ข้า');
+    }
+    if (/(?:你|汝|尔|爾|너|네가|넌|お前|貴様|君|\b(?:you|your|yourself)\b)/iu.test(s) && !/(?:您|前辈|前輩|师父|師父|陛下|殿下)/u.test(s)) {
+      out = replaceAddresseeKhun(out, 'เจ้า');
+      if (!/(?:她|彼女|그녀|\b(?:she|her)\b|ella)/iu.test(s)) {
+        out = out.replace(/(ปล่อย|ฆ่า|กลัว|ชอบ|ช่วย|รอ|บอก)เธอ(?=$|[\s,.!?…]|ไป|มา|นะ|สิ|ก่อน|ด้วย|ได้)/gu, '$1เจ้า');
+      }
+    }
+    return out.replace(/[ \t]{2,}/g, ' ').trim();
+  }
+
+  if (tone === 'court') {
+    if (/朕/u.test(s)) {
+      out = replaceSelfPronoun(out, 'เรา').replace(/(^|[\s!?…。,])ข้า(?=[ก-๙])/gu, '$1เรา');
+    } else if (/本宫|本宮/u.test(s)) {
+      out = replaceSelfPronoun(out, 'ข้า');
+    } else if (/臣妾/u.test(s)) {
+      out = replaceSelfPronoun(out, 'หม่อมฉัน');
+    } else if (/微臣|^臣(?:明白|遵旨|领旨|領旨|不敢|告退)/u.test(s)) {
+      out = replaceSelfPronoun(out, 'กระหม่อม');
+    }
+    if (/你大[胆膽]/u.test(s)) {
+      out = out.replace(/^คุณกล้า(?=[!！.]|$)/u, 'เจ้าช่างบังอาจ');
+    }
+    if (/你/u.test(s) && !/(?:您|陛下|殿下)/u.test(s)) {
+      out = replaceAddresseeKhun(out, 'เจ้า');
+    }
+    return out;
+  }
+
+  if (['polite', 'office', 'court', 'historical', 'wuxia', 'xianxia'].includes(tone)) {
+    return out;
+  }
+
+  // Conversational / action tones.
+  if (/貴様|てめ[えぇ]|きさま/u.test(s)) {
+    out = replaceAddresseeKhun(out, 'แก');
+  } else if (/お前|おまえ|あんた/u.test(s)) {
+    const rough = /[!！]|んだよ|だろ|ふざけるな|やめろ|黙れ|何者|許さ|殺|馬鹿|バカ/u.test(s);
+    out = replaceAddresseeKhun(out, rough ? 'แก' : 'นาย');
+  }
+
+  if (/[가-힣]/u.test(s) && !/(?:요|습니다|습니까|세요|십시오|시죠|군요|네요)[!?….\s]*$/u.test(s)) {
+    if (/(?:너|네가|니가|넌|너는|너를|널)/u.test(s) || /^야[,!\s]/u.test(s)) {
+      out = replaceAddresseeKhun(out, 'นาย');
+    }
+    if (/^오빠(?:[,!\s]|$)/u.test(s)) {
+      out = out.replace(/^โอปป้า(?=[ ,!]|$)/u, 'พี่');
+    }
+    if (/(?:오빠|형|누나|언니)/u.test(s) && /[어아야지니냐가와해줘봐자][!?….\s]*$/u.test(s)) {
+      out = out.replace(/^พี่(?:คะ|ค่ะ|ครับ)(?:…|\.{3})?\s*/u, 'พี่ ')
+        .replace(/(จะไปไหน|ไปไหน|ทำอะไร|อยู่ไหน|กินข้าวหรือยัง|เป็นอะไร|เหนื่อยไหม|หิวไหม)(?:คะ|ค่ะ|ครับ)(?=[?？!]*$)/u, '$1');
+    }
+  }
+
+  if (/(?:お兄ちゃん|お姉ちゃん)/u.test(s) && /(?:の|よ|ね|て)[?？!！。…\s]*$/u.test(s) && !/(?:です|ます|ください)/u.test(s)) {
+    out = out.replace(/^พี่(?:คะ|ค่ะ|ครับ)(?:…|\.{3})?\s*/u, 'พี่ ')
+      .replace(/(จะไปไหน|ไปไหน|ทำอะไร|อยู่ไหน)(?:คะ|ค่ะ|ครับ)(?=[?？!]*$)/u, '$1');
+  }
+
+  if (/\bmày\b/iu.test(s)) {
+    out = replaceAddresseeKhun(out, 'แก');
+  }
+  if (/\b(?:lu|lo|elu|elo)\b/iu.test(s) && /\b(?:gue|gw|gua)\b/iu.test(s)) {
+    out = replaceAddresseeKhun(out, 'แก');
+  }
+  if (/^kak\b/iu.test(s)) {
+    out = out.replace(/^พี่สาว(?=[ ,!]|$)/u, 'พี่');
+  }
+  if ((/\bdu\b/iu.test(s) && !/\bsie\b/i.test(s)) || (/(?:^|[^\p{L}])ты(?!\p{L})/iu.test(s) && !/(?:^|[^\p{L}])вы(?!\p{L})/iu.test(s))) {
+    out = out.replace(/^คุณบ้าไปแล้ว/u, 'นายบ้าไปแล้ว');
+  }
+
   return out;
 }

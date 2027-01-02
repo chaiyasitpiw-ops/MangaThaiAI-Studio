@@ -58,7 +58,7 @@ export function normalizeEnglishComicText(text, langKey = 'en') {
   return t.trim();
 }
 
-function stripUnbalancedOuterQuotes(str) {
+export function stripUnbalancedOuterQuotes(str) {
   let t = String(str || '').trim();
   const pairs = [['"', '"'], ["'", "'"], ['“', '”'], ['‘', '’']];
   for (const [openQ, closeQ] of pairs) {
@@ -342,8 +342,64 @@ export function lookupSlang(text) {
 
 // Apply only to a positively identified speaker, never to an entire page.
 export function maleizeThai(text, speakerGender = 'auto') {
-  if (!text || speakerGender !== 'male') return text || '';
-  return applySpeakerVoice({speakerVoices:[{name:'identified',voice:'male'}]}, {speaker:'identified',thai:String(text)});
+  if (!text || (speakerGender !== 'male' && speakerGender !== 'female')) return text || '';
+  return applySpeakerVoice({ speakerVoices: [{ name: 'identified', voice: speakerGender }] }, { speaker: 'identified', thai: String(text) });
+}
+
+const INLINE_HAIR_AFTER_RE = /^(?:จะ)?(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง|สวย|นุ่ม|หอม|ดำ|ทอง|แดง|ขาว|น้ำตาล|ยุ่ง|เปียก|ฟู|ตรง|หยิก|หนา|มัน|พันกัน|ปิดหน้า|ปรกหน้า|ปลิว|กระเซิง|หน้าม้า|เปีย|หางม้า|บ๊อบ|ของ(?:ฉัน|เธอ|เขา|คุณ|นาย|พี่|น้อง))/u;
+const INLINE_HAIR_BEFORE_RE = /(?:ตัด|สระ|หวี|ทำ|ย้อม|ดัด|มัด|ถัก|ลูบ|จับ|ดึง|กระชาก|เป่า|เช็ด|ไว้|โกน|เสย|ปัด|ทัด|ทรง|เส้น|ปลาย|โคน|สี|กลิ่น|ตรวจดู|จัด|เกล้า|สาง|ขยี้)$/u;
+const INLINE_HAIR_POSS_BEFORE_RE = /(?:สี|กลิ่น|ทรง|เส้น|ปลาย|โคน|สภาพ|ความยาว)$/u;
+const INLINE_SUBJ_PREFIX = '(?:^|[\\s!?…。,]|แต่|เพราะ|ถ้า|ว่า|งั้น|แล้ว|ส่วน|หรือ|ถึง|เมื่อ|ตอน|จน|หาก)';
+const INLINE_VERBS = '(?:จะ|ไม่|ก็|กำลัง|เคย|ยัง|เพิ่ง|แค่|คง|อาจ|น่าจะ|ควร|ได้|โดน|ถูก|อยาก|คิด|ขอ(?!ง)|รู้สึก|ต้อง|ชอบ|รัก|เกลียด|โกรธ|ห่วง|เป็น|อยู่|มี|รู้|เข้าใจ|เห็น|มอง|ฟัง|ได้ยิน|พูด|บอก|ถาม|ตอบ|เรียก|ทำ|ไป|มา|กลับ|รอ|ช่วย|ลืม|จำ|เชื่อ|ไว้ใจ|ไว้วางใจ|กลัว|เจ็บ|หิว|เหนื่อย|ง่วง|ดีใจ|เสียใจ|ยินดี|พร้อม|โอเค|สบายดี|ไหว|แน่ใจ|มั่นใจ|สงสัย|หวัง|สัญญา|สาบาน|รับปาก|ตาม|หา|เจอ|พบ|กิน|ทาน|ดื่ม|นอน|ตื่น|เดิน|วิ่ง|หนี|สู้|แพ้|ชนะ|ตาย|รอด|เลือก|ยอม|หยุด|เริ่ม|เลิก|ลอง|ส่ง|รับ|เก็บ|ทิ้ง|ซื้อ|ขาย|จ่าย|เปิด|ปิด|ใช้|เอา|ให้|พา|ถือ|กอด|จูบ|เอง|ด้วย|คนเดียว)';
+const INLINE_OBJ_PREFIX = '(?:ของ|กับ|ให้|เพื่อ|ถึง|ต่อ|ตัว|ช่วย|บอก|เชื่อ|ไว้ใจ|ไว้วางใจ|รอ|ตามหา|ตาม|มาหา|ไปหา|หา|มอง|ฟัง|ถาม|เรียก|เจอ|พบ|รัก|ชอบ|เกลียด|โกรธ|คิดถึง|เป็นห่วง|ห่วง|เข้าใจ|ขอโทษ|กอด|จูบ|พา|ปล่อย|ทิ้ง|ปกป้อง|แคร์)';
+const INLINE_OBJ_AFTER = '(?=$|[\\s,.!?…]|นะ|สิ|หน่อย|ด้วย|ก่อน|มาก|ไหม|มั้ย|หรือเปล่า|ได้ไหม|เหรอ|จริง|ครับ|ค่ะ|คะ|แล้ว|อยู่|เหมือนกัน|เลย|ตลอด|ได้|ไม่|ก็|จะ|ที่|นี้|นั้น|กำลัง|ยัง|เพิ่ง|เคย|คง|อาจ|ต้อง|อยาก)';
+
+export function harmonizeInlineSelfPronouns(text) {
+  const s = String(text || '');
+  if (!s || /["“”「」『』«»]/u.test(s)) return s;
+  const subjRe = new RegExp(`(${INLINE_SUBJ_PREFIX})(ดิฉัน|ฉัน|ผม)(?=${INLINE_VERBS})`, 'gu');
+  const objRe = new RegExp(`(${INLINE_OBJ_PREFIX})(ดิฉัน|ฉัน|ผม)${INLINE_OBJ_AFTER}`, 'gu');
+  const hits = [];
+  for (const m of s.matchAll(subjRe)) {
+    const idx = m.index + m[1].length;
+    const after = s.slice(idx + m[2].length);
+    const before = s.slice(Math.max(0, idx - 12), idx);
+    if (m[2] === 'ผม' && (INLINE_HAIR_AFTER_RE.test(after) || INLINE_HAIR_BEFORE_RE.test(before))) continue;
+    hits.push({ idx, norm: m[2] === 'ผม' ? 'ผม' : 'ฉัน' });
+  }
+  for (const m of s.matchAll(objRe)) {
+    const idx = m.index + m[1].length;
+    const after = s.slice(idx + m[2].length);
+    const beforePrefix = s.slice(Math.max(0, m.index - 12), m.index);
+    if (m[2] === 'ผม' && (INLINE_HAIR_AFTER_RE.test(after) || (m[1] === 'ของ' && INLINE_HAIR_POSS_BEFORE_RE.test(beforePrefix)))) continue;
+    if (m[1] === 'ของ' && m[2] === 'ฉัน' && /ผม$/.test(beforePrefix)) continue;
+    hits.push({ idx, norm: m[2] === 'ผม' ? 'ผม' : 'ฉัน' });
+  }
+  const hasPhom = hits.some(h => h.norm === 'ผม');
+  const hasChan = hits.some(h => h.norm === 'ฉัน');
+  if (!hasPhom || !hasChan) return s;
+  const hasKhrap = /ครับ(?=$|[\s!?！？.,…ฯ。])/u.test(s);
+  const hasKha = /(?:ค่ะ|(?<!โย|รา|อุท)คะ)(?=$|[\s!?！？.,…ฯ。])/u.test(s);
+  let target;
+  if (hasKhrap && !hasKha) target = 'ผม';
+  else if (hasKha && !hasKhrap) target = 'ฉัน';
+  else target = hits.sort((a, b) => a.idx - b.idx)[0].norm;
+  let out = s.replace(subjRe, (all, prefix, word, offset, full) => {
+    const idx = offset + prefix.length;
+    const after = full.slice(idx + word.length);
+    const before = full.slice(Math.max(0, idx - 12), idx);
+    if (word === 'ผม' && (INLINE_HAIR_AFTER_RE.test(after) || INLINE_HAIR_BEFORE_RE.test(before))) return all;
+    return prefix + target;
+  });
+  out = out.replace(objRe, (all, prefix, word, offset, full) => {
+    const idx = offset + prefix.length;
+    const after = full.slice(idx + word.length);
+    const beforePrefix = full.slice(Math.max(0, offset - 12), offset);
+    if (word === 'ผม' && (INLINE_HAIR_AFTER_RE.test(after) || (prefix === 'ของ' && INLINE_HAIR_POSS_BEFORE_RE.test(beforePrefix)))) return all;
+    if (prefix === 'ของ' && word === 'ฉัน' && /ผม$/.test(beforePrefix)) return all;
+    return prefix + target;
+  });
+  return out;
 }
 
 const CONVERSATIONAL_TONES = new Set([
@@ -366,7 +422,7 @@ export function smoothThaiPunctuation(text) {
 
 function smoothConversationalMtThai(text, tone) {
   if (!CONVERSATIONAL_TONES.has(tone)) return text;
-  return text
+  const out = text
     .replace(/ทำการ(ตรวจสอบ|โจมตี|ค้นหา|ต่อสู้|รักษา|ช่วยเหลือ|ป้องกัน|หลบหนี|ตัดสินใจ|สังเกต)/gu, '$1')
     .replace(/ไม่มีความจำเป็น(?:ที่จะ)?ต้อง|ไม่จำเป็นที่จะต้อง/gu, 'ไม่ต้อง')
     .replace(/มีความจำเป็น(?:ที่จะ)?ต้อง|จำเป็นที่จะต้อง/gu, 'ต้อง')
@@ -385,6 +441,7 @@ function smoothConversationalMtThai(text, tone) {
     .replace(/ตามความจริงแล้ว|ในความเป็นจริงแล้ว/gu, 'จริงๆ แล้ว')
     .replace(/^มัน(สายเกินไป|เป็นไปไม่ได้|ไม่สำคัญ|ไม่เป็นไร|แปลกมาก|เจ็บมาก|อันตราย|ยากเกินไป|ง่ายมาก|ไม่ใช่แบบนั้น|ไม่ใช่ความผิดของ|ดูเหมือนว่า|คุ้มค่า|น่าเสียดาย)(?=$|แล้ว|เลย|หรอก|นะ|จัง|มาก|จริงๆ|ครับ|ค่ะ|[\s.!?…])/u, '$1')
     .replace(/(ฉัน|ผม|เรา|หนู)(คิดว่า|ไม่รู้ว่า|หวังว่า|จำได้ว่า|เชื่อว่า|รู้สึกว่า)\1(?=จะ|ต้อง|อยาก|ไม่|กำลัง|ควร|เคย|ได้|ทำ|ไป|มา|อยู่)/gu, '$1$2');
+  return harmonizeInlineSelfPronouns(out);
 }
 
 export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto', source = '', style = {}) {
