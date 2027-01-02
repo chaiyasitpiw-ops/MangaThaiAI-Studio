@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { LANG_PRESETS } from '../web_app/js/slang.js';
+import { LANG_PRESETS, polishThaiDialogue } from '../web_app/js/slang.js';
 import { polishConversation } from '../web_app/js/conversation.js';
 import { translatePageOffline } from '../web_app/js/translator-offline.js';
+import { joinBubbleLineTexts } from '../web_app/js/ocr-paddle.js';
 
 const examples={
   kr:['밥 먹었어?','이해했어?','준비됐어?','아니','응','아직','배고파','나도','고마워','천만에요'],
@@ -99,4 +100,71 @@ try {
   globalThis.fetch=originalFetch;
   if (nav) Object.defineProperty(globalThis,'navigator',nav); else delete globalThis.navigator;
 }
-console.log('PASS 11 languages: questions, agreement, thanks, auto, guardrails, cross-page replies and repeated phrases');
+// OCR line joining: hyphenated Latin wraps and space-free CJK joins.
+assert.equal(joinBubbleLineTexts([{ text: 'That is impos-' }, { text: 'sible!' }], 'en'), 'That is impossible!');
+assert.equal(joinBubbleLineTexts([{ text: 'こんにちは' }, { text: '世界' }], 'jp'), 'こんにちは世界');
+assert.equal(joinBubbleLineTexts([{ text: '你好' }, { text: '朋友' }], 'cn'), '你好朋友');
+assert.equal(joinBubbleLineTexts([{ text: '밥' }, { text: '먹었어?' }], 'kr'), '밥 먹었어?');
+assert.equal(joinBubbleLineTexts([{ text: 'Use HP' }, { text: '回復' }], 'jp'), 'Use HP 回復');
+
+// Spoken-Thai readability smoothing & safety guards.
+assert.equal(polishThaiDialogue('ฉันเข้าใจแล้ว. ไปกันเถอะ', 'natural', false), 'ฉันเข้าใจแล้ว ไปกันเถอะ');
+assert.equal(polishThaiDialogue('รอ... ฉันด้วย', 'natural', false), 'รอ… ฉันด้วย');
+assert.equal(polishThaiDialogue('เวลา 21.15 น. เขาไปแล้ว', 'natural', false), 'เวลา 21.15 น. เขาไปแล้ว');
+assert.equal(polishThaiDialogue('ไปทำการตรวจสอบหน่อย', 'natural', false), 'ไปตรวจสอบหน่อย');
+assert.equal(polishThaiDialogue('ฉันไม่รู้ว่าฉันจะต้องทำอย่างไร', 'natural', false), 'ฉันไม่รู้ว่าจะต้องทำยังไง');
+assert.equal(polishThaiDialogue('มันสายเกินไปแล้ว', 'natural', false), 'สายเกินไปแล้ว');
+assert.equal(polishThaiDialogue('ไปกันใช่หรือไม่?', 'natural', false), 'ไปกันใช่ไหม?');
+assert.equal(polishThaiDialogue('ไม่ว่าจริงหรือไม่ฉันก็ไป', 'natural', false), 'ไม่ว่าจริงหรือไม่ฉันก็ไป');
+assert.equal(polishThaiDialogue('ฉันไม่สามารถควบคุมได้', 'natural', false), 'ฉันควบคุมไม่ได้');
+assert.equal(polishThaiDialogue('“มันสายเกินไปแล้ว”', 'natural', false), '“มันสายเกินไปแล้ว”');
+assert.equal(polishThaiDialogue('ทำการตรวจสอบในสถานที่แห่งนี้', 'historical', false), 'ทำการตรวจสอบในสถานที่แห่งนี้');
+assert.equal(polishThaiDialogue('ไม่แน่ใจนะค่ะ', 'natural', false), 'ไม่แน่ใจนะคะ');
+
+// New echoQuestion predicates & apologyReply.
+for (const [qText, qThai, aText, aThai, expected] of [
+  ['Are you okay?', 'โอเคไหม?', 'No.', 'ไม่', 'ไม่ค่อยโอเค'],
+  ['Are you sure?', 'แน่ใจไหม?', 'Yes!', 'ใช่!', 'แน่ใจ!'],
+  ['Do you believe me?', 'เชื่อฉันไหม?', 'No.', 'ไม่ค่ะ', 'ไม่เชื่อค่ะ'],
+  ['Sorry.', 'ขอโทษนะ', "It's fine.", 'ไม่มีปัญหา', 'ไม่เป็นไร'],
+  ['미안해', 'ขอโทษนะ', '괜찮아', 'โอเค', 'ไม่เป็นไร']
+]) {
+  const pair = [line(qText, qThai), line(aText, aThai)];
+  polishConversation(pair, { lang: 'auto' });
+  assert.equal(pair[1].thai, expected, [qText, aText, pair[1].thai].join(' '));
+  const snapshot = structuredClone(pair);
+  polishConversation(pair, { lang: 'auto' });
+  assert.deepEqual(pair, snapshot);
+}
+
+// Split-sentence continuation flow: connector smoothing, self-pronoun continuity & explicit same-speaker ending.
+{
+  const split = [
+    line('I waited for hours,', 'ผมรออยู่หลายชั่วโมงครับ', { speaker: 'Ren' }),
+    line('but still nobody came.', 'แต่ทว่า ฉันจะกลับแล้วค่ะ', { speaker: 'Ren' })
+  ];
+  polishConversation(split, { lang: 'en' });
+  assert.equal(split[1].thai, 'แต่ผมจะกลับแล้วครับ');
+  const first = structuredClone(split);
+  polishConversation(split, { lang: 'en' });
+  assert.deepEqual(split, first);
+
+  const hairGuard = [
+    line('I wanted to go,', 'ผมจะไปก่อนนะ', { speaker: 'Ren' }),
+    line('and check my hair', 'และตรวจดูผมให้ดี', { speaker: 'Ren' })
+  ];
+  polishConversation(hairGuard, { lang: 'en' });
+  assert.equal(hairGuard[1].thai, 'และตรวจดูผมให้ดี');
+}
+
+// Different speakers must NOT overwrite each other's polite endings.
+{
+  const diffSpeakers = [
+    line('I waited,', 'ผมรออยู่ครับ', { speaker: 'A', listener: 'B' }),
+    line('but I left.', 'แต่ฉันจะกลับแล้วค่ะ', { speaker: 'B', listener: 'A' })
+  ];
+  polishConversation(diffSpeakers, { lang: 'en' });
+  assert.equal(diffSpeakers[1].thai, 'แต่ฉันจะกลับแล้วค่ะ');
+}
+
+console.log('PASS 11 languages: questions, agreement, thanks, apologies, continuation flow, OCR line joins, readability smoothing, auto, guardrails, cross-page replies and repeated phrases');

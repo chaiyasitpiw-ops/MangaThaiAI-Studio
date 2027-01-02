@@ -759,6 +759,10 @@ body.overlay-active .bottom-nav {
   justify-content: center;
 }
 
+.reader-pages.mode-paged .reader-page-card {
+  width: 100%;
+}
+
 .reader-page-card {
   position: relative;
   margin-bottom: 4px;

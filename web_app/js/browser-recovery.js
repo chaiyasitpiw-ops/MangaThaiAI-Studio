@@ -208,6 +208,104 @@ function monitorContent() {
     }
     setTimeout(check,3500);
   }, {once:true});
+
+  // Fallback for pages served by an older Worker bridge without multi-segment support.
+  if (!window.__MANGAX_SEG_BRIDGE__) {
+    let segShow = true;
+    const segStacks = new Map();
+    const origNorm = (im) => {
+      if (im.dataset?.mxOrigUrl) return im.dataset.mxOrigUrl;
+      const raw = im.getAttribute('data-src') || im.getAttribute('data-original') || im.getAttribute('src') || '';
+      try {
+        if (raw.includes('/image?')) {
+          const orig = new URL(raw, location.href).searchParams.get('url');
+          if (orig) return new URL(orig, document.baseURI).href;
+        }
+        return raw && !raw.startsWith('data:') && !raw.startsWith('blob:') ? new URL(raw, document.baseURI).href : '';
+      } catch { return ''; }
+    };
+    const clearStack = (url) => {
+      const old = segStacks.get(url);
+      if (!old) return;
+      old.urls.forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
+      old.nodes.forEach(n => n.remove());
+      segStacks.delete(url);
+    };
+    const ensureStyle = () => {
+      if (document.getElementById('__mx_seg_fb_css__')) return;
+      const st = document.createElement('style');
+      st.id = '__mx_seg_fb_css__';
+      st.textContent = '.mx-tx-stack{line-height:0;font-size:0;box-sizing:border-box;overflow:hidden}.mx-tx-seg{display:block!important;width:100%!important;height:auto!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;vertical-align:top!important}';
+      (document.head || document.documentElement).appendChild(st);
+    };
+    window.addEventListener('message', (e) => {
+      const d = e.data;
+      if (!d || typeof d !== 'object') return;
+      if (d.type === 'mangax:setTranslateView') {
+        segShow = Boolean(d.showTranslated);
+        document.querySelectorAll('img[data-mx-orig-url]').forEach((im) => {
+          const st = im._mxStack;
+          if (!st) return;
+          if (segShow) {
+            im.style.setProperty('display', 'none', 'important');
+            st.style.display = st.dataset.mxDisplay || 'block';
+          } else {
+            st.style.display = 'none';
+            if (im.dataset.mxOrigDisplay) im.style.display = im.dataset.mxOrigDisplay;
+            else im.style.removeProperty('display');
+          }
+        });
+      } else if (d.type === 'mangax:applyImage' && d.url && Array.isArray(d.segments) && d.segments.length > 1) {
+        ensureStyle();
+        clearStack(d.url);
+        const urls = d.segments.map((seg) => URL.createObjectURL(new Blob([seg.buffer], { type: seg.mimeType || 'image/jpeg' })));
+        const nodes = [];
+        document.querySelectorAll('img').forEach((im) => {
+          if (im.dataset?.mxGenerated === '1' || origNorm(im) !== d.url) return;
+          if (!im.dataset.mxOrigUrl) {
+            im.dataset.mxOrigUrl = d.url;
+            im.dataset.mxOrigDisplay = im.style.display || '';
+          }
+          if (im._mxStack) im._mxStack.remove();
+          const cs = getComputedStyle(im);
+          const disp = (cs.display === 'inline' || cs.display === 'inline-block') ? 'inline-block' : 'block';
+          const stack = document.createElement('span');
+          stack.className = 'mx-tx-stack';
+          stack.dataset.mxOrigUrl = d.url;
+          stack.dataset.mxDisplay = disp;
+          stack.style.width = '100%';
+          stack.style.marginLeft = cs.marginLeft;
+          stack.style.marginRight = cs.marginRight;
+          if (cs.maxWidth && cs.maxWidth !== 'none') stack.style.maxWidth = cs.maxWidth;
+          else if (d.naturalWidth) stack.style.maxWidth = d.naturalWidth + 'px';
+          if (d.naturalWidth && d.naturalHeight) stack.style.aspectRatio = d.naturalWidth + ' / ' + d.naturalHeight;
+          d.segments.forEach((seg, idx) => {
+            const simg = document.createElement('img');
+            simg.className = 'mx-tx-seg';
+            simg.dataset.mxGenerated = '1';
+            simg.src = urls[idx];
+            if (seg.width) simg.width = seg.width;
+            if (seg.height) simg.height = seg.height;
+            simg.alt = im.alt || '';
+            stack.appendChild(simg);
+          });
+          im.after(stack);
+          im._mxStack = stack;
+          nodes.push(stack);
+          if (segShow) {
+            im.style.setProperty('display', 'none', 'important');
+            stack.style.display = disp;
+          } else {
+            stack.style.display = 'none';
+          }
+        });
+        segStacks.set(d.url, { urls, nodes });
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      for (const u of [...segStacks.keys()]) clearStack(u);
+    });
+  }
 }
 
 export function addContentMonitor(doc, imageEndpoint) {

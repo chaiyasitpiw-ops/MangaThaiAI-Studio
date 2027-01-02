@@ -228,7 +228,11 @@ export const SLANG_MAP = {
   '화끈': 'ร้อนวูบ',
   '움찔': 'สะดุ้ง!',
   'はぁ…はぁ…': 'แฮ่ก…แฮ่ก…',
-  'んっ…': 'อื้อ…'
+  'んっ…': 'อื้อ…',
+  'ドンッ': 'ตูม!',
+  'ドン': 'ตูม!',
+  '轰': 'ตูม',
+  'тук-тук': 'ก๊อก ก๊อก'
 };
 
 // Never insert interjections or a sentence break into a subordinate clause.
@@ -243,7 +247,7 @@ const LLM_SAFE_SMOOTH_RULES = [
   [/\s+([!?…])/g, '$1']
 ];
 
-const compactAbility = [/ไม่สามารถ(ทำ(?:อะไร|เช่นนั้น|แบบนั้น)?|ไป|มา|อยู่|กลับ|รอ|ขยับ|เดิน|วิ่ง|หนี|หยุด|เข้าใจ|พูด|บอก|ช่วย|ยอมรับ|ลืม|จำ|ทน|เชื่อ)ได้(?=$|เลย|อีก|แล้ว|หรอก|ครับ|ค่ะ|[\s.!?…])/gu, '$1ไม่ได้'];
+const compactAbility = [/ไม่สามารถ(ทำ(?:อะไร|เช่นนั้น|แบบนั้น)?|ไป|มา|อยู่|กลับ|รอ|รอคอย|ขยับ|ขยับตัว|เดิน|วิ่ง|หนี|หนีรอด|หยุด|หยุดยั้ง|เข้าใจ|พูด|พูดคุย|บอก|ช่วย|ยอมรับ|ยอมแพ้|ลืม|จำ|ทน|เชื่อ|เชื่อใจ|ไว้ใจ|สู้|ต่อสู้|คิด|มองเห็น|ได้ยิน|รู้สึก|สัมผัส|ควบคุม|ปกป้อง|ปล่อย|อภัย|ยกโทษ|ตัดสินใจ|อธิบาย|เปลี่ยนแปลง|หลีกเลี่ยง|ปฏิเสธ|นอนหลับ|หายใจ)ได้(?=$|เลย|อีก|แล้ว|หรอก|ครับ|ค่ะ|[\s.!?…])/gu, '$1ไม่ได้'];
 const SHARED_SMOOTH_RULES = [
   ...LLM_SAFE_SMOOTH_RULES,
   [/^นี่คืออะไร(?=$|[!?？])/u, 'นี่มันอะไรกัน'],
@@ -339,9 +343,49 @@ export function maleizeThai(text, speakerGender = 'auto') {
   return applySpeakerVoice({speakerVoices:[{name:'identified',voice:'male'}]}, {speaker:'identified',thai:String(text)});
 }
 
+const CONVERSATIONAL_TONES = new Set([
+  'natural', 'daily', 'school', 'shojo', 'comedy', 'drama', 'seinen', 'adult_18', 'bl', 'gl', 'office', 'shonen'
+]);
+const THAI_MID_ABBREV_RE = /(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)$/;
+
+function smoothThaiPunctuation(text) {
+  let t = text
+    .replace(/([ก-๙])\s*\.{3,}\s*(?=[ก-๙])/gu, '$1… ')
+    .replace(/(นะ|ไหม|มั้ย|หรือเปล่า|เหรอ|ยังไง|อย่างไร)ค่ะ(?=$|[\s.!?…])/gu, '$1คะ')
+    .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu, 'ขอบคุณค่ะ');
+  t = t.replace(/([ก-๙])\.(?!\.)\s+(?=[ก-๙])/gu, (m, ch, offset, full) => {
+    const before = full.slice(Math.max(0, offset - 8), offset + 1);
+    return THAI_MID_ABBREV_RE.test(before) ? m : ch + ' ';
+  });
+  return t;
+}
+
+function smoothConversationalMtThai(text, tone) {
+  if (!CONVERSATIONAL_TONES.has(tone)) return text;
+  return text
+    .replace(/ทำการ(ตรวจสอบ|โจมตี|ค้นหา|ต่อสู้|รักษา|ช่วยเหลือ|ป้องกัน|หลบหนี|ตัดสินใจ|สังเกต)/gu, '$1')
+    .replace(/ไม่มีความจำเป็น(?:ที่จะ)?ต้อง|ไม่จำเป็นที่จะต้อง/gu, 'ไม่ต้อง')
+    .replace(/มีความจำเป็น(?:ที่จะ)?ต้อง|จำเป็นที่จะต้อง/gu, 'ต้อง')
+    .replace(/กำลังพยายามที่จะ/gu, 'กำลังพยายาม')
+    .replace(/มีความรู้สึกว่า/gu, 'รู้สึกว่า')
+    .replace(/สถานที่แห่งนี้/gu, 'ที่นี่')
+    .replace(/สถานที่แห่งนั้น/gu, 'ที่นั่น')
+    .replace(/บุคคลนี้/gu, 'คนนี้')
+    .replace(/บุคคลนั้น/gu, 'คนนั้น')
+    .replace(/หมายความว่าอย่างไร/gu, 'หมายความว่ายังไง')
+    .replace(/ทำอย่างไร/gu, 'ทำยังไง')
+    .replace(/เป็นอย่างไร/gu, 'เป็นยังไง')
+    .replace(/ใช่หรือไม่(?=[?？!]*$)/gu, 'ใช่ไหม')
+    .replace(/^(?!.*ไม่ว่า.{0,30}หรือไม่)(.+)หรือไม่(?=[?？!]*$)/u, '$1ไหม')
+    .replace(/อย่างไรก็ตาม/gu, 'แต่ยังไงก็ตาม')
+    .replace(/ตามความจริงแล้ว|ในความเป็นจริงแล้ว/gu, 'จริงๆ แล้ว')
+    .replace(/^มัน(สายเกินไป|เป็นไปไม่ได้|ไม่สำคัญ|ไม่เป็นไร|แปลกมาก|เจ็บมาก|อันตราย|ยากเกินไป|ง่ายมาก|ไม่ใช่แบบนั้น|ไม่ใช่ความผิดของ|ดูเหมือนว่า|คุ้มค่า|น่าเสียดาย)(?=$|แล้ว|เลย|หรอก|นะ|จัง|มาก|จริงๆ|ครับ|ค่ะ|[\s.!?…])/u, '$1')
+    .replace(/(ฉัน|ผม|เรา|หนู)(คิดว่า|ไม่รู้ว่า|หวังว่า|จำได้ว่า|เชื่อว่า|รู้สึกว่า)\1(?=จะ|ต้อง|อยาก|ไม่|กำลัง|ควร|เคย|ได้|ทำ|ไป|มา|อยู่)/gu, '$1$2');
+}
+
 export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, speakerGender = 'auto', source = '', style = {}) {
   // Direct quotations can be titles or reported speech. Do not restyle them.
-  if (/["“「『].+["”」』]/su.test(text)) return String(text).trim();
+  if (/["“「『«].+["”」』»]/su.test(text)) return String(text).trim();
   const polished = polishThaiDialogueInner(text, tone, isLlmOutput);
   const genreFixed = source ? (isLlmOutput ? genrePolish : fallbackDialogue)(tone, style, source, polished) : polished;
   return maleizeThai(genreFixed, speakerGender);
@@ -350,10 +394,13 @@ export function polishThaiDialogue(text, tone = 'natural', isLlmOutput = false, 
 function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   if (!text) return '';
   let t = String(text).trim().replace(/(\d+)\s*반/g, 'ห้อง $1');
+  const hasQuotes = /["“”「」『』«»]/.test(t);
 
-  if (!/["“”「」]/.test(t)) {
-    t = t.replace(/(นะ|ไหม|มั้ย|หรือเปล่า|เหรอ|ยังไง|อย่างไร)ค่ะ(?=$|[\s.!?…])/gu,'$1คะ')
-      .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu,'ขอบคุณค่ะ');
+  if (!hasQuotes) {
+    t = isLlmOutput
+      ? t.replace(/(นะ|ไหม|มั้ย|หรือเปล่า|เหรอ|ยังไง|อย่างไร)ค่ะ(?=$|[\s.!?…])/gu, '$1คะ')
+          .replace(/ขอบคุณคะ(?=$|[\s.!…])/gu, 'ขอบคุณค่ะ')
+      : smoothThaiPunctuation(t);
   }
   if (isLlmOutput || tone === 'natural' || tone === 'adult_18') {
     // Preserve the speaker's register. A teacher, a friend and a narrator need different endings.
@@ -378,6 +425,7 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
     }
     if (!isLlmOutput) {
       t = t.replace(...compactAbility);
+      if (!hasQuotes) t = smoothConversationalMtThai(t, tone);
     }
     if (!/(?:^|[\s\d])(?:มก|กก|ซม|มม|มล|ชม|น|พ\.ศ|ค\.ศ|ตร\.ม|ดร|ผศ|รศ)\.\s*$/u.test(t)) {
       t = t.replace(/([\u0E00-\u0E7F])\.(?!\.)\s*$/u, '$1');
@@ -388,12 +436,13 @@ function polishThaiDialogueInner(text, tone = 'natural', isLlmOutput = false) {
   for (const [pattern, replacement] of SHARED_SMOOTH_RULES) {
     t = t.replace(pattern, replacement);
   }
+  if (!hasQuotes) t = smoothConversationalMtThai(t, tone);
 
   // No global pronoun substitution. ผม may be hair and คุณ may be part of a title.
   if (tone === 'game') {
     for (const [pattern, replacement] of RPG_ACTION_RULES) t = t.replace(pattern, replacement);
   }
-  if (/["“”「」]/.test(t)) return stripUnbalancedOuterQuotes(t);
+  if (hasQuotes) return stripUnbalancedOuterQuotes(t);
   if (['fantasy','wuxia','xianxia','court','historical'].includes(tone)) {
     t = t.replace(/^คุณหมายความว่าอย่างไร([?？!]*)$/, 'หมายความว่าเช่นไร$1')
       .replace(/^(?:โทษทีนะ|ฉันขอโทษ(?:นะ|ครับ|ค่ะ)?)$/, 'ขออภัยด้วย')

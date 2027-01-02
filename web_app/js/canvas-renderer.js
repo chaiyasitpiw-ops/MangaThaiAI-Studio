@@ -559,7 +559,7 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
           const dist = Math.hypot(data[idx] - ir, data[idx + 1] - ig, data[idx + 2] - ib);
           // Keep saturated artwork when removing neutral black/white lettering.
           const chroma = Math.max(data[idx],data[idx+1],data[idx+2])-Math.min(data[idx],data[idx+1],data[idx+2]);
-          if (dist > 40 && chroma < 68) inkMask[k] = 1;
+          if (dist > 44 && chroma < 60) inkMask[k] = 1;
         }
       }
     }
@@ -570,8 +570,8 @@ export function eraseRegionSeamlessly(ctx, x, y, w, h, imgW, imgH, mode = 'seaml
       for (let iy = 0; iy < bh; iy++) {
         for (let ix = 0; ix < bw; ix++) {
           if (!inkMask[iy * bw + ix]) continue;
-          for (let oy = Math.max(0, iy - 2); oy <= Math.min(bh - 1, iy + 2); oy++) {
-            for (let ox = Math.max(0, ix - 2); ox <= Math.min(bw - 1, ix + 2); ox++) {
+          for (let oy = Math.max(0, iy - 1); oy <= Math.min(bh - 1, iy + 1); oy++) {
+            for (let ox = Math.max(0, ix - 1); ox <= Math.min(bw - 1, ix + 1); ox++) {
               dilatedMask[oy * bw + ox] = 1;
             }
           }
@@ -1240,7 +1240,8 @@ export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
   // role overrides that guess. Legacy edits may have history but no manual flag.
   const eligible = b=>visible(b) && autoDialogue(b) && !b.fontSize && !b.fontFamily && !(b.manual==null && b.previousThai) &&
     !['narration','thought'].includes(b.role) && b.kind!=='thought' &&
-    (b.kind!=='narration' || b.shape==='rounded' || b.role==='speech') && /\p{Script=Latin}{2}/u.test(b.original || '');
+    (b.kind!=='narration' || b.shape==='rounded' || b.role==='speech') &&
+    /(?:\p{Script=Latin}{2}|[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\u0400-\u04FF]{2})/u.test(b.original || '');
   const ordered=bubbles.filter(eligible).sort((a,b)=>a.ymin-b.ymin || a.eraseLines[0].ymin-b.eraseLines[0].ymin);
   if (ordered.length<2) return bubbles;
   const replacements=new Map();
@@ -1254,12 +1255,25 @@ export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
       return ctx.getImageData(0,0,w,h);
     } catch { return null; }
   }
+  const joinOriginalText=(left,right)=>{
+    const a=String(left || '').trim();
+    const b=String(right || '').trim();
+    if (!a) return b;
+    if (!b) return a;
+    if (/[A-Za-z\u00C0-\u024F]-$/u.test(a) && /^[a-z\u00DF-\u00FF]/u.test(b)) {
+      return a.slice(0,-1)+b;
+    }
+    if (/[\u3040-\u30FF\u4E00-\u9FFF]$/u.test(a) && /^[\u3040-\u30FF\u4E00-\u9FFF]/u.test(b)) {
+      return a+b;
+    }
+    return a+' '+b;
+  };
   let first=ordered[0];
   for (const b of ordered.slice(1)) {
     const a=replacements.get(first)||first;
     const overlap=Math.min(a.xmax,b.xmax)-Math.max(a.xmin,b.xmin);
     const lines=[...a.eraseLines,...b.eraseLines];
-    if (!sameParticipants(a,b) || Boolean(a.thai)!==Boolean(b.thai) || /[.!?…]["'”»]?$/u.test(a.original.trim()) ||
+    if (!sameParticipants(a,b) || Boolean(a.thai)!==Boolean(b.thai) || /[.!?…。！？]["'”»」』]?$/u.test(a.original.trim()) ||
         overlap < Math.min(a.xmax-a.xmin,b.xmax-b.xmin)*.65 ||
         Math.abs(a.xmin+a.xmax-b.xmin-b.xmax)>100 ||
         b.ymin-a.ymax>Math.min(a.ymax-a.ymin,b.ymax-b.ymin)*.55 ||
@@ -1269,7 +1283,7 @@ export function joinDialogueRows(bubbles, image, visible = b=>!b.hidden) {
     }
     const merged={...a, xmin:Math.min(a.xmin,b.xmin),xmax:Math.max(a.xmax,b.xmax),
       ymin:Math.min(a.ymin,b.ymin),ymax:Math.max(a.ymax,b.ymax),
-      original:a.original.trim()+' '+b.original.trim(),eraseLines:lines};
+      original:joinOriginalText(a.original,b.original),eraseLines:lines};
     if (a.thai) merged.thai=a.thai.trim()+(/[ก-๙]$/u.test(a.thai.trim())?'':' ')+b.thai.trim();
     replacements.set(first,merged);
     replacements.set(b,null);
@@ -1944,7 +1958,7 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
     defaultFont = 'mali',
     fontScale = 1,
     mimeType = 'image/jpeg',
-    quality = 0.92,
+    quality = 0.95,
     watermarks = [],
     eraseWatermarks = true,
     maxPixels = isMobile ? 12_000_000 : 24_000_000,
@@ -1963,6 +1977,8 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
   canvas.width = Math.max(1, Math.round(srcW * scale));
   canvas.height = Math.max(1, Math.round(srcH * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   if (eraseWatermarks) {
@@ -1982,6 +1998,103 @@ export async function renderPageToBlob(srcOrBlob, bubbles = [], options = {}) {
       resolve(blob);
     }, mimeType, quality);
   });
+}
+
+/**
+ * Render a manga/webtoon page at full horizontal sharpness by splitting ultra-tall
+ * strips into bubble-aware segments so browsers never downscale the strip to fit canvas limits.
+ */
+export async function renderPageSegmentsToBlobs(srcOrBlob, bubbles = [], options = {}) {
+  const isMobile = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const {
+    defaultFont = 'mali',
+    fontScale = 1,
+    mimeType = 'image/jpeg',
+    quality = 0.95,
+    watermarks = [],
+    eraseWatermarks = true,
+    maxDim = isMobile ? 4096 : 8192,
+    maxPixels = isMobile ? 10_000_000 : 20_000_000
+  } = options;
+  const [img] = await Promise.all([
+    options.decodedImage || loadImageElement(srcOrBlob),
+    loadPageFonts(bubbles, defaultFont)
+  ]);
+  const srcW = Math.max(1, img.naturalWidth);
+  const srcH = Math.max(1, img.naturalHeight);
+  const visibleBubbles = (Array.isArray(bubbles) ? bubbles : []).filter((b) => b && !b.hidden && !b.peekOnly);
+  const marks = eraseWatermarks && Array.isArray(watermarks) ? watermarks : [];
+  const drawList = layoutBubbles(visibleBubbles, (b) => !b.hidden && !b.peekOnly, img);
+
+  if (srcW <= maxDim && srcH <= maxDim && srcW * srcH <= maxPixels) {
+    const canvas = document.createElement('canvas');
+    canvas.width = srcW;
+    canvas.height = srcH;
+    try {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, srcW, srcH);
+      if (eraseWatermarks) eraseWatermarksOnCanvas(ctx, marks, srcW, srcH);
+      for (const b of drawList) {
+        if (!b.hidden) drawBubbleOnCanvas(ctx, b, srcW, srcH, defaultFont, fontScale);
+      }
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, mimeType, quality));
+      return { width: srcW, height: srcH, segments: [{ blob, width: srcW, height: srcH }] };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  const renderW = Math.max(1, Math.min(srcW, maxDim));
+  const tScale = renderW / srcW;
+  const fullRenderH = Math.max(1, Math.round(srcH * tScale));
+  const segmentH = Math.max(400, Math.min(maxDim, Math.floor(maxPixels / renderW)));
+  const slices = stripSlices(srcH, [...drawList, ...marks], segmentH);
+  const segments = [];
+
+  for (const { top: sy, height: sh } of slices) {
+    const tileTop = Math.round(sy * tScale);
+    const dh = Math.max(1, Math.round((sy + sh) * tScale) - tileTop);
+    const tileBot = tileTop + dh;
+    const canvas = document.createElement('canvas');
+    canvas.width = renderW;
+    canvas.height = dh;
+    try {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, sy, srcW, sh, 0, 0, renderW, dh);
+      if (eraseWatermarks) {
+        const localWms = marks
+          .filter((wm) => wm && wm.ymax * fullRenderH / 1000 > tileTop && wm.ymin * fullRenderH / 1000 < tileBot)
+          .map((wm) => {
+            const localWm = tileBubble(wm, fullRenderH, tileTop, dh);
+            return { ...localWm, ymin: Math.max(0, localWm.ymin), ymax: Math.min(1000, localWm.ymax) };
+          });
+        if (localWms.length || tileTop === 0 || tileBot >= fullRenderH) {
+          eraseWatermarksOnCanvas(ctx, localWms, renderW, dh, {
+            cleanTopMargin: tileTop === 0,
+            cleanBottomMargin: tileBot >= fullRenderH,
+            fullImgH: fullRenderH,
+            tileTop
+          });
+        }
+      }
+      for (const b of drawList) {
+        if (b.hidden || b.ymax * fullRenderH / 1000 <= tileTop || b.ymin * fullRenderH / 1000 >= tileBot) continue;
+        drawBubbleOnCanvas(ctx, tileBubble(b, fullRenderH, tileTop, dh), renderW, dh, defaultFont, fontScale, false, fullRenderH);
+      }
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, mimeType, quality));
+      segments.push({ blob, width: renderW, height: dh });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  return { width: srcW, height: srcH, segments };
 }
 
 /**

@@ -46,7 +46,14 @@ const predicates = [
   [/^เจ็บ$/u,'เจ็บ','ไม่เจ็บ'],
   [/^กลัว$/u,'กลัว','ไม่กลัว'],
   [/^ไปด้วย(?:กัน)?$/u,'ไปด้วย','ไม่ไป'],
-  [/^ไหว$/u,'ไหว','ไม่ไหว']
+  [/^ไหว$/u,'ไหว','ไม่ไหว'],
+  [/^สบายดี(?:อยู่)?$/u,'สบายดี','ไม่ค่อยดี'],
+  [/^โอเค(?:อยู่)?$/u,'โอเค','ไม่ค่อยโอเค'],
+  [/^(?:แน่ใจ|มั่นใจ)(?:แล้ว)?$/u,'แน่ใจ','ไม่แน่ใจ'],
+  [/^เชื่อ(?:ฉัน|ผม|เรา|เขา|เธอ|เรื่องนี้|เรื่องนั้น)?$/u,'เชื่อ','ไม่เชื่อ'],
+  [/^กล้า$/u,'กล้า','ไม่กล้า'],
+  [/^อยู่(?:บ้าน|ที่นี่|ที่นั่น|ข้างใน|ข้างนอก)?$/u,'อยู่','ไม่อยู่'],
+  [/^จริง(?:เหรอ|หรือ)?$/u,'จริง','ไม่จริง']
 ];
 
 function eligible(b) {
@@ -128,6 +135,65 @@ function thanks(a,b) {
   if (literal) return 'ยินดี'+(literal[1]||'นะ')+literal[2];
 }
 
+// Answer an apology with natural Thai reassurance instead of literal "it's good / no problem".
+const reassuranceSource=/^(?:it['’]s (?:okay|ok|fine|alright)|that['’]s (?:okay|ok|fine|alright)|no problem|don['’]t worry(?: about it)?|괜찮아(?:요)?|大丈夫(?:だよ|です)?|没[关關]系|沒關係|no pasa nada|est[aá] bien|tudo bem|tidak apa-apa|không sao đâu|ce n['’]est rien|schon gut|ничего страшного)$/u;
+function apologyReply(a,b) {
+  if (!/^(?:ขอโทษ|โทษที|ขออภัย)(?:มากๆ?|จริงๆ)?(?:นะ)?(?:ครับ|ค่ะ|คะ|จ้ะ)?[.!！…]*$/u.test(a.thai) || /[?？]/u.test(a.original)) return;
+  if (!reassuranceSource.test(bare(b.original))) return;
+  const literal=b.thai.match(/^(?:มัน)?(?:โอเค|ดีแล้ว|ไม่เป็นอะไร|ไม่มีปัญหา)(นะ|หรอก)?(ครับ|ค่ะ)?([.!！…]*)$/u);
+  if (literal) return 'ไม่เป็นไร'+(literal[1]||'')+(literal[2]||'')+literal[3];
+}
+
+// Smooth split sentences and preserve pronoun/ending consistency across adjacent bubbles.
+const continuationStartRe=/^(?:…|\.{3}|—|–|\p{Ll}|(?:but|and|so|because|then|or|though|yet|pero|porque|mas|mais|aber|denn|tapi|nhưng|а|но|でも|しかし|だけど|でもね|그런데|하지만|그래서|그러니까|但是|可是|所以|不过)\b)/u;
+const continuationThaiRe=/^(?:…\s*)?(?:แต่ทว่า|อย่างไรก็ตาม|ดังนั้น|เพราะฉะนั้น|นอกจากนี้)/u;
+const selfPronounRe=/(^|[\s!?…。]|แต่|เพราะ|ถ้า|ว่า)(ฉัน|ผม)(?!จะ(?:ร่วง|ยาว|สั้น|หงอก|เสีย|บาง|ขาด|แห้ง))(?=จะ|อยาก|คิดว่า|ขอ(?!ง)|รู้สึก|ต้อง|ไม่อยาก|ชอบ|รัก|เป็นคน|ไหว|กลับ|ไป|มา|ทำ|พูด|บอก|เห็น|เข้าใจ|รอ|อยู่)/gu;
+function continuationFlow(a,b) {
+  const srcA=String(a.original||'').trim();
+  const srcB=String(b.original||'').trim();
+  const isContinuation=((!/[.!?。！？]["'”»」』]?$/u.test(srcA) || /(?:…|\.{3}|,|—|–)$/u.test(srcA))
+    && continuationStartRe.test(srcB)) || continuationThaiRe.test(b.thai.trim());
+  if (!isContinuation || /\r|\n/u.test(b.thai)) return b.thai;
+  let out=b.thai
+    .replace(/^(…\s*)?(?:แต่ทว่า|อย่างไรก็ตาม)\s*/u,'$1แต่')
+    .replace(/^(…\s*)?(?:ดังนั้น|เพราะฉะนั้น)\s*(ฉัน|ผม|เรา|หนู|เขา|เธอ)?(?:จึง)?(?=ต้อง|อยาก|จะ|ไม่|มา|ไป|กลับ|ตัดสินใจ|เลย)/u,
+      (_,lead='',subj='')=>lead+subj+'ก็เลย')
+    .replace(/^(…\s*)?นอกจากนี้\s*/u,'$1แถมยัง');
+  // Keep explicit self-pronoun consistent when a single speaker's sentence continues.
+  const sameExplicitSpeaker=Boolean(a.speaker && b.speaker && a.speaker===b.speaker);
+  const continuationNoConflict=!(a.speaker && b.speaker && a.speaker!==b.speaker)
+    && !(a.speaker && b.listener && a.speaker===b.listener);
+  if ((sameExplicitSpeaker || (continuationNoConflict && !a.speaker && !b.speaker && !/[?？]/u.test(srcA))) &&
+      selfPronounRe.test(a.thai)) {
+    selfPronounRe.lastIndex=0;
+    const prevPron=selfPronounRe.exec(a.thai)?.[2];
+    selfPronounRe.lastIndex=0;
+    if (prevPron==='ผม' || prevPron==='ฉัน') {
+      out=out.replace(selfPronounRe,(_,prefix)=>prefix+prevPron);
+    }
+  }
+  selfPronounRe.lastIndex=0;
+  // Keep polite ending consistent only when two adjacent bubbles share the same explicit speaker.
+  if (sameExplicitSpeaker) {
+    const endA=a.thai.match(/(ครับ|ค่ะ|คะ)(?=$|[\s!?！？.,…ฯ。])/u)?.[1];
+    if (endA==='ครับ') {
+      out=out.replace(/(?:ค่ะ|คะ)(?=$|[\s!?！？.,…ฯ。])/gu,(word,index)=>{
+        const before=out.slice(Math.max(0,index-30),index);
+        if (word==='คะ' && /(?:โย|รา|อุท)$/.test(before)) return word;
+        return 'ครับ';
+      });
+    } else if (endA==='ค่ะ' || endA==='คะ') {
+      out=out.replace(/ครับ(?=$|[\s!?！？.,…ฯ。])/gu,(_,index)=>{
+        const before=out.slice(Math.max(0,index-30),index);
+        const question=/(?:นะ|ไหม|มั้ย|เหรอ|หรือ|เปล่า|อะไร|ทำไม|ใคร|ไหน|ยังไง|เมื่อไร|เมื่อไหร่|กี่โมง|เท่าไร|เท่าไหร่)$/.test(before)
+          || /^\s*[?？]/.test(out.slice(index+4));
+        return question?'คะ':'ค่ะ';
+      });
+    }
+  }
+  return out;
+}
+
 // Tighten spoken Thai without deleting tense, conditions, names, or titles.
 function spoken(b) {
   if (/\r|\n/u.test(b.thai)) return b.thai;
@@ -165,9 +231,14 @@ export function polishConversation(lines,{lang='auto',auto=false,review=false,to
     if (!editable.has(b)) continue;
     b.thai=spoken(b);
     const a=i?lines[i-1]:previous;
-    if (!eligible(a) || !partners(a,b)) continue;
+    if (!eligible(a)) continue;
     if (i && (a.panelPath!==b.panelPath || JSON.stringify(a.panel)!==JSON.stringify(b.panel))) continue;
-    const echo=echoQuestion(a,b,language,auto || language==='auto') || agreement(a,b) || thanks(a,b);
-    if (echo) b.thai=echo;
+    if (partners(a,b)) {
+      const echo=echoQuestion(a,b,language,auto || language==='auto') || agreement(a,b) || thanks(a,b) || apologyReply(a,b);
+      if (echo) { b.thai=echo; continue; }
+    }
+    if (a.speaker && b.speaker && a.speaker===b.speaker || partners(a,b)) {
+      b.thai=continuationFlow(a,b);
+    }
   }
 }

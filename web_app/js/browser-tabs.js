@@ -2371,23 +2371,70 @@ export function createBrowserTabs({
             if (isStale()) return 'stale';
             const needsRender = bubbles.length > 0 || (eraseWatermarks && watermarks.length > 0);
             if (needsRender) {
-              const outBlob = await canvasMod.renderPageToBlob(blob, bubbles, {
-                decodedImage, defaultFont,
-                fontScale,
-                watermarks,
-                eraseWatermarks,
-                mimeType: 'image/jpeg',
-                quality: 0.88
-              });
-              if (isStale()) return 'stale';
-              const buffer = await outBlob.arrayBuffer();
-              if (isStale()) return 'stale';
-              frame.contentWindow?.postMessage({
-                type: 'mangax:applyImage',
-                url: imgUrl,
-                buffer,
-                mimeType: outBlob.type || 'image/jpeg'
-              }, '*', [buffer]);
+              const supportsSegments = Boolean(payload?.supportsSegments || modeFor(tab) !== 'off');
+              if (supportsSegments && typeof canvasMod.renderPageSegmentsToBlobs === 'function') {
+                const rendered = await canvasMod.renderPageSegmentsToBlobs(blob, bubbles, {
+                  decodedImage, defaultFont,
+                  fontScale,
+                  watermarks,
+                  eraseWatermarks,
+                  mimeType: 'image/jpeg',
+                  quality: 0.95
+                });
+                if (isStale()) return 'stale';
+                const segs = Array.isArray(rendered?.segments) ? rendered.segments : [];
+                if (segs.length === 1) {
+                  const buffer = await segs[0].blob.arrayBuffer();
+                  if (isStale()) return 'stale';
+                  frame.contentWindow?.postMessage({
+                    type: 'mangax:applyImage',
+                    url: imgUrl,
+                    buffer,
+                    mimeType: segs[0].blob.type || 'image/jpeg',
+                    naturalWidth: rendered.width,
+                    naturalHeight: rendered.height
+                  }, '*', [buffer]);
+                } else if (segs.length > 1) {
+                  const segPayloads = [];
+                  const transfer = [];
+                  for (const seg of segs) {
+                    const buf = await seg.blob.arrayBuffer();
+                    if (isStale()) return 'stale';
+                    segPayloads.push({
+                      buffer: buf,
+                      mimeType: seg.blob.type || 'image/jpeg',
+                      width: seg.width,
+                      height: seg.height
+                    });
+                    transfer.push(buf);
+                  }
+                  frame.contentWindow?.postMessage({
+                    type: 'mangax:applyImage',
+                    url: imgUrl,
+                    segments: segPayloads,
+                    naturalWidth: rendered.width,
+                    naturalHeight: rendered.height
+                  }, '*', transfer);
+                }
+              } else {
+                const outBlob = await canvasMod.renderPageToBlob(blob, bubbles, {
+                  decodedImage, defaultFont,
+                  fontScale,
+                  watermarks,
+                  eraseWatermarks,
+                  mimeType: 'image/jpeg',
+                  quality: 0.95
+                });
+                if (isStale()) return 'stale';
+                const buffer = await outBlob.arrayBuffer();
+                if (isStale()) return 'stale';
+                frame.contentWindow?.postMessage({
+                  type: 'mangax:applyImage',
+                  url: imgUrl,
+                  buffer,
+                  mimeType: outBlob.type || 'image/jpeg'
+                }, '*', [buffer]);
+              }
             }
 
             for (const b of bubbles) {
@@ -2396,7 +2443,8 @@ export function createBrowserTabs({
             if (rollingContext.length > 24) rollingContext.splice(0, rollingContext.length - 24);
 
             if (isCompleteImageTranslation(res)) {
-              previousTurn={index:i,bubble:bubbles.at(-1)};
+              const lastSpeech=[...bubbles].reverse().find(b=>!b.hidden && !b.peekOnly && b.role!=='sfx' && b.kind!=='sfx');
+              if (lastSpeech) previousTurn={index:i,bubble:lastSpeech};
               if (bubbles.length) recordTranslatedPages();
               progress.drafts.delete(i+1);
               progress.done.set(i+1,bubbles.map(b=>b.original + ' → ' + b.thai));

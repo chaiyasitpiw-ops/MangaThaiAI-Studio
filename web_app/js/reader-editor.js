@@ -1514,6 +1514,12 @@ export function createReaderEditor({
   function clearCanvasTiles(card) {
     if (!card) return;
     stripWindows.delete(card);
+    card.classList.remove('ease-cropped');
+    const primary = card.querySelector('.reader-canvas:not(.reader-canvas-tile)');
+    if (primary) {
+      primary.style.width = '';
+      primary.style.margin = '';
+    }
     card.querySelectorAll('.reader-canvas-tile').forEach((tile) => {
       tile.width = 0;
       tile.height = 0;
@@ -2366,7 +2372,7 @@ export function createReaderEditor({
       ]);
       // Compare mode builds its two canvases before attaching them.
       if ((card && !canvas.isConnected) || canvas._paintToken !== paintToken) return;
-      if (img.naturalWidth > 0 && img.naturalHeight > 0 && (!page.width || !page.height)) {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         page.width = img.naturalWidth;
         page.height = img.naturalHeight;
       }
@@ -2380,13 +2386,14 @@ export function createReaderEditor({
       clearCanvasTiles(card);
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const viewW = pagesEl.clientWidth || stageEl.clientWidth || 420;
-      const preferredWidth = Math.max(IS_MOBILE_READER ? 1000 : 1200, Math.round(viewW*dpr));
-      const renderW = Math.min(img.naturalWidth, IS_MOBILE_READER ? 1200 : 2000, preferredWidth);
+      const preferredWidth = Math.max(IS_MOBILE_READER ? 1200 : 1400, Math.round(viewW * dpr));
+      const maxRenderW = IS_MOBILE_READER ? 1600 : 2400;
+      const renderW = Math.min(img.naturalWidth, maxRenderW, preferredWidth);
       const tScale = renderW / img.naturalWidth;
-      const fullRenderH = Math.max(1,Math.round(img.naturalHeight*tScale));
-      const windowed = card && renderW*fullRenderH > MAX_CANVAS_PIXELS;
-      const isUltraTall = img.naturalHeight > img.naturalWidth*2.5 &&
-        (img.naturalHeight > MAX_CANVAS_DIM || windowed);
+      const fullRenderH = Math.max(1, Math.round(img.naturalHeight * tScale));
+      const windowed = card && renderW * fullRenderH > MAX_CANVAS_PIXELS;
+      const isUltraTall = img.naturalHeight > img.naturalWidth * 1.4 &&
+        (fullRenderH > MAX_CANVAS_DIM || windowed);
       const eraseWm = !useOrig && s.eraseWatermarks !== false;
 
       const drawList = useOrig ? [] : layoutBubbles(page.bubbles || [], b=>artAction(b,artMode.value)==='draw', img);
@@ -2415,7 +2422,7 @@ export function createReaderEditor({
           if(t>0) target.addEventListener('click',event=>comfort.click(event,target,page,page.index,
             ()=>setReaderBarsVisible(overlay.classList.contains('chrome-hidden'))));
           target.dataset.ratio = (renderW / dh).toFixed(5);
-          target.style.aspectRatio = target.dataset.ratio;
+          target.style.aspectRatio = `${renderW} / ${dh}`;
           target.style.minHeight = '';
           target.width = target.height = 0;
           tiles.push({target,sy,sh,tileTop,dh});
@@ -2484,12 +2491,14 @@ export function createReaderEditor({
         if (longest * scale > MAX_CANVAS_DIM) scale = MAX_CANVAS_DIM / longest;
         const px = img.naturalWidth * scale * img.naturalHeight * scale;
         if (px > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / px);
+        const outW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const outH = Math.max(1, Math.round(img.naturalHeight * scale));
         canvas.dataset.ratio = (img.naturalWidth / img.naturalHeight).toFixed(5);
-        canvas.style.aspectRatio = canvas.dataset.ratio;
+        canvas.style.aspectRatio = `${outW} / ${outH}`;
         canvas.style.minHeight = '';
 
-        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        canvas.width = outW;
+        canvas.height = outH;
 
         let ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
@@ -2998,7 +3007,7 @@ export function createReaderEditor({
         || page.translationDraft || queueTicket?.retryIds?.includes(page.id));
       if (detailedScan && !page.translationDraft) onProgress('กำลังสแกนข้อความแบบละเอียด...');
       const common = {
-        previousTurn: state.pages[idx-1]?.translated ? state.pages[idx-1].bubbles?.at(-1) : null,
+        previousTurn: state.pages[idx-1]?.translated ? [...(state.pages[idx-1].bubbles || [])].reverse().find(b => !b.hidden && !b.peekOnly && b.role !== 'sfx' && b.kind !== 'sfx') || null : null,
         decodedImage, nextImage: nextIdx >= 0 || state.realtimeScanActive || state.queueRunning ? nextImage : null,
         liveRead,
         sourceLang: series?.sourceLang || settings.sourceLang,

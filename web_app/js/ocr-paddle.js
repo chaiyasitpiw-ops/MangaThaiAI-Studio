@@ -1351,6 +1351,29 @@ function rayCastLobeInterior(imgData, imgW, imgH, uX0, uY0, uX1, uY1, contour, l
   };
 }
 
+export function joinBubbleLineTexts(lines, langKey = '') {
+  const parts = (Array.isArray(lines) ? lines : [])
+    .map((l) => String(typeof l === 'string' ? l : (l?.text || '')).replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (!parts.length) return '';
+  const isCjkLang = ['jp', 'ja', 'cn', 'zh'].includes(langKey);
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const next = parts[i];
+    if (/[A-Za-z\u00C0-\u024F]-$/u.test(out) && /^[a-z\u00DF-\u00FF]/u.test(next)) {
+      out = out.slice(0, -1) + next;
+    } else if (
+      (isCjkLang && !/[A-Za-z0-9\u00C0-\u024F]$/u.test(out) && !/^[A-Za-z0-9\u00C0-\u024F]/u.test(next)) ||
+      (/[\u3040-\u30FF\u4E00-\u9FFF]$/u.test(out) && /^[\u3040-\u30FF\u4E00-\u9FFF]/u.test(next))
+    ) {
+      out += next;
+    } else {
+      out += ' ' + next;
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Group detected OCR lines into complete speech/narration bubbles:
  *  Stage 0: Preserve tilted oriented lines individually with rotated coords & sampled ink color
@@ -1549,7 +1572,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
       uY0: Math.min(...members.map((g) => g.y0)),
       uX1: Math.max(...members.map((g) => g.x1)),
       uY1: Math.max(...members.map((g) => g.y1)),
-      text: members.map((g) => g.text).join(' ').replace(/\s+/g, ' ').trim(),
+      text: joinBubbleLineTexts(members, langKey),
       avgH: members.reduce((s, g) => s + (g.y1 - g.y0), 0) / members.length
     })).sort((a, b) => a.uY0 - b.uY0 || a.uX0 - b.uX0);
 
@@ -1709,7 +1732,7 @@ export function groupOcrLinesIntoBubbles(lines, options = {}) {
 
   for (const g of vGroups) {
     g.lines.sort(sortLinesFor(g.lines));
-    const text = g.lines.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim();
+    const text = joinBubbleLineTexts(g.lines, langKey);
     const avgLineH = g.lines.reduce((s, l) => s + (l.y1 - l.y0), 0) / g.lines.length;
     const bd = imgData
       ? sampleBackdropAtBox(imgData, imgW, imgH, g.x0, g.y0, g.x1, g.y1)
